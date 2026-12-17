@@ -64,10 +64,10 @@ upatches/test/build.sh
 java -jar upatches/test/badDecoder.jar
 ```
 
-A test VM sees the checkout at `/mnt/shirudo-src`, so the jar built on
+A test VM sees the checkout at `/workspace/shirudo`, so the jar built on
 the host runs there, in a JVM that a user manager starts after the
 upatch is loaded:
 
 ```sh
-java -jar /mnt/shirudo-src/upatches/test/badDecoder.jar
+java -jar /workspace/shirudo/upatches/test/badDecoder.jar
 ```

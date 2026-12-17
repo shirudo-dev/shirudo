@@ -19,8 +19,8 @@ Before you begin
 ----------------
 
 - A shirudo checkout built with ``make`` and ``make shirudo-build``
-- A Linux host with KVM, root, and the host packages the test VM needs,
-  listed in :doc:`/contribute/testing/testing`
+- A Linux host with KVM and the host packages the test VM needs, listed
+  in :doc:`/contribute/testing/testing`
 - A upatch and its unload directive, built as in
   :doc:`/upatches/learn/kernel-fix-tutorial`, or one of the signed fixtures
   below
@@ -32,7 +32,7 @@ Boot the test VM
 
    .. code-block:: console
 
-      # make -C testing vm VM_NAME=upatch-dev
+      operator$ make -C testing vm VM_NAME=upatch-dev
 
    ``VM_NAME`` is optional and names the VM for the commands below. The VM
    boots a bpf-next kernel by default. ``KERNEL=7.4``, or a later release,
@@ -44,7 +44,7 @@ Boot the test VM
 
    .. code-block:: console
 
-      # make -C testing vm-ssh VM_NAME=upatch-dev
+      operator$ make -C testing vm-ssh VM_NAME=upatch-dev
 
    Without ``VM_NAME``, ``vm-ssh`` opens the most recently started VM.
 
@@ -52,19 +52,20 @@ Boot the test VM
 
    .. code-block:: console
 
-      target# shirudo-runtime status
+      target# shirudo status
       Host:                  upatch-dev
       Roles:                 target
       Status:                ok
       ...
 
-   The ``Status:`` line reads ``ok``. In the VM, run every shirudo command
-   as ``shirudo-runtime``. It executes shirudo from the verified runtime
-   image, and only a process started from that image has shirudo's runtime
-   authority. The plain ``shirudo`` in the VM, ``/usr/local/bin/shirudo``,
-   is the same binary outside the runtime image. Every command of it that
-   reads shirudo's state stops with ``<command>: image state: Permission
-   denied``.
+   The ``Status:`` line reads ``ok``. In the shell ``vm-ssh`` opens,
+   ``shirudo`` is an alias of ``shirudo-runtime``, which executes shirudo
+   from the verified runtime image. Only a process started from that image
+   has shirudo's runtime authority. ``/usr/local/bin/shirudo`` in the VM
+   is the same binary outside the runtime image, and every command of it
+   that reads shirudo's state stops with ``<command>: image state:
+   Permission denied``. In a shell you reach another way, such as the
+   console, run ``alias shirudo=shirudo-runtime`` first.
 
 Get the upatch into the VM
 --------------------------
@@ -73,14 +74,14 @@ Get the upatch into the VM
    The bundle keeps it outside the checkout, which the VM can read, in
    ``/tmp/shirudo-test-vm-private-<uid>/operator-keys/keys``, where
    ``<uid>`` is your user ID, or under ``TEST_VM_HOST_PRIVATE_DIR`` when
-   you set it. Pass that directory to ``shirudo build --keys-dir``, as
-   root: the bundle belongs to the user who built the VM.
+   you set it. Pass that directory to ``shirudo build --keys-dir`` as the
+   user who built the VM, the only user who can open it.
 
 5. Put both files under the checkout, for example under ``build/``. The VM
-   sees the checkout read-only at ``/mnt/shirudo-src``, so
+   sees the checkout at ``/workspace/shirudo``, so
    ``build/rpl-shield/cve-2026-63984-rpl.upatch`` on the host is
-   ``/mnt/shirudo-src/build/rpl-shield/cve-2026-63984-rpl.upatch`` in the
-   VM.
+   ``/workspace/shirudo/build/rpl-shield/cve-2026-63984-rpl.upatch``
+   in the VM. Files you change in the VM stay in the VM.
 
 Load and observe it
 -------------------
@@ -89,8 +90,8 @@ Load and observe it
 
    .. code-block:: console
 
-      target# shirudo-runtime upatch load --report=/tmp/load.json \
-          /mnt/shirudo-src/<path>.upatch
+      target# shirudo upatch load --report=/tmp/load.json \
+          /workspace/shirudo/<path>.upatch
 
    ``<path>`` is the upatch's path in the checkout. The command exits with 0
    on success, 2 when an attach target is missing or the command line is
@@ -98,19 +99,19 @@ Load and observe it
    and :doc:`/upatches/test/debugging` goes through each one. To refuse the load
    unless the measurement register still holds a value you read before, add
    ``--expect-chain=<chain>``, with ``<chain>`` the ``tpm.chain`` field of
-   ``shirudo-runtime status --json``.
+   ``shirudo status --json``.
 
 7. List what is loaded and archived:
 
    .. code-block:: console
 
-      target# shirudo-runtime upatch list
+      target# shirudo upatch list
 
 8. Show where the upatch attached, its maps and its program source lines:
 
    .. code-block:: console
 
-      target# shirudo-runtime upatch get <name> --source
+      target# shirudo upatch get <name> --source
 
    ``<name>`` is the upatch name, which ``shirudo upatch info`` shows on
    the operator host.
@@ -120,9 +121,9 @@ Load and observe it
 
    .. code-block:: console
 
-      target# shirudo-runtime upatch map <name> <map>
+      target# shirudo upatch map <name> <map>
 
-   ``shirudo-runtime upatch map <name>`` lists the upatch's maps. The
+   ``shirudo upatch map <name>`` lists the upatch's maps. The
    command shows what the map's decoder returns, or the map as read when
    it has none; ``--raw`` shows it as read either way. A map with a
    serializer is read through it, which leaves the records for the
@@ -135,8 +136,8 @@ Unload it
 
     .. code-block:: console
 
-       target# shirudo-runtime upatch unload --report=- \
-           /mnt/shirudo-src/<path>.unload.upatch
+       target# shirudo upatch unload --report=- \
+           /workspace/shirudo/<path>.unload.upatch
 
     The report shows category ``ok``. ``already_unloaded``, with exit
     status 0, means nothing of that name was loaded. ``payload_mismatch``,
@@ -147,8 +148,8 @@ Unload it
 
     .. code-block:: console
 
-       target# shirudo-runtime upatch list
-       target# shirudo-runtime status
+       target# shirudo upatch list
+       target# shirudo status
 
     The upatch is not listed, and ``status`` still reads ``ok``. Every
     load and unload moved the measurement register forward.
@@ -157,7 +158,7 @@ Unload it
 
     .. code-block:: console
 
-       # make -C testing vm-stop VM_NAME=upatch-dev
+       operator$ make -C testing vm-stop VM_NAME=upatch-dev
 
     Without ``VM_NAME``, ``vm-stop`` stops every VM it tracks. The VM's
     state stays under ``build/test-vm/vms/``.

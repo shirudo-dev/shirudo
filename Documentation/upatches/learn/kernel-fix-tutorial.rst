@@ -28,7 +28,7 @@ Before you begin
 - A Linux kernel git tree, to read the fix.
 - For the last step only, an OCI registry you can push to.
 
-Run the operator commands as root, the user who built the test VM and
+Run the operator commands as the user who built the test VM and
 owns the key it enrolled, from the checkout's root at first, with the
 binary and the helper on your path:
 
@@ -249,16 +249,17 @@ In a second terminal, at the checkout's root, open a shell on the test VM:
 
 .. code-block:: console
 
-   # make -C testing vm-ssh
+   operator$ make -C testing vm-ssh
 
-The VM sees the checkout read-only at ``/mnt/shirudo-src``. Run shirudo
-there as ``shirudo-runtime``, which executes the binary from the verified
-runtime image. Load the upatch and print the report:
+The VM sees the checkout at ``/workspace/shirudo``. In this shell,
+``shirudo`` runs the binary of the verified runtime image, as
+:doc:`/upatches/test/testing` explains. Load the upatch and print the
+report:
 
 .. code-block:: console
 
-   target# shirudo-runtime upatch load --report=- \
-       /mnt/shirudo-src/build/rpl-shield/cve-2026-63984-rpl.upatch
+   target# shirudo upatch load --report=- \
+       /workspace/shirudo/build/rpl-shield/cve-2026-63984-rpl.upatch
    upatch load: signed loader accepted, keyring 531121468, 172 instructions
    upatch load: loader ran, 2 maps and 1 program
    upatch load: program 0 (fentry) pinned at /run/shirudo/bpffs/upatches/cve-2026-63984-rpl/link
@@ -266,7 +267,7 @@ runtime image. Load the upatch and print the report:
    upatch load: map 1 (activity) pinned at /run/shirudo/bpffs/upatches/cve-2026-63984-rpl/maps/activity
    upatch load: cve-2026-63984-rpl loaded, 1 program, keyring 531121468
    upatch load: cve-2026-63984-rpl measured, register 3380b0e2d22c066ecba561c182869b1366e5706f73fc3a657b907394953cfbfc
-   {"schema":1,"result":"ok","op":"upatch_load","phase":"done","errno":null,"errno_name":null,"category":"ok","message":null,"verifier_log":null,"loader_return":0,"upatch":{"path":"/mnt/shirudo-src/build/rpl-shield/cve-2026-63984-rpl.upatch","name":"cve-2026-63984-rpl","payload_sha256":"f3e2894d7c20d90e759b9d716849fc2acf01ff5de2ad8565b1e0f0320ef9e711"},"kernel":{"release":"7.3.0-bpf-next+"},"tpm":{"nv_index":"0x01818E00","chain_after":"3380b0e2d22c066ecba561c182869b1366e5706f73fc3a657b907394953cfbfc"}}
+   {"schema":1,"result":"ok","op":"upatch_load","phase":"done","errno":null,"errno_name":null,"category":"ok","message":null,"verifier_log":null,"loader_return":0,"upatch":{"path":"/workspace/shirudo/build/rpl-shield/cve-2026-63984-rpl.upatch","name":"cve-2026-63984-rpl","payload_sha256":"f3e2894d7c20d90e759b9d716849fc2acf01ff5de2ad8565b1e0f0320ef9e711"},"kernel":{"release":"7.3.0-bpf-next+"},"tpm":{"nv_index":"0x01818E00","chain_after":"3380b0e2d22c066ecba561c182869b1366e5706f73fc3a657b907394953cfbfc"}}
 
 The log lines go to standard error and the JSON report to standard
 output. The report has ``"result":"ok"``, phase ``done`` and category
@@ -280,7 +281,7 @@ Check where the kernel attached it and read the counters:
 
 .. code-block:: console
 
-   target# shirudo-runtime upatch get cve-2026-63984-rpl --source
+   target# shirudo upatch get cve-2026-63984-rpl --source
    Name:                  cve-2026-63984-rpl
    Location:              fentry/ipv6_rpl_srh_decompress
    Program ID:            77
@@ -315,7 +316,7 @@ Read one map:
 
 .. code-block:: console
 
-   target# shirudo-runtime upatch map cve-2026-63984-rpl hits
+   target# shirudo upatch map cve-2026-63984-rpl hits
    upatch:                cve-2026-63984-rpl
    Map:                   hits
    Type:                  percpu_array
@@ -343,18 +344,18 @@ Apply the unload directive:
 
 .. code-block:: console
 
-   target# shirudo-runtime upatch unload --report=- \
-       /mnt/shirudo-src/build/rpl-shield/cve-2026-63984-rpl.unload.upatch
+   target# shirudo upatch unload --report=- \
+       /workspace/shirudo/build/rpl-shield/cve-2026-63984-rpl.unload.upatch
    upatch unload: signed loader accepted, keyring 531121468, 165 instructions
    upatch unload: cve-2026-63984-rpl carries the directive's payload
    upatch unload: cve-2026-63984-rpl measured, register 3b96bfbac667807c99332a8d2ba9d2a7b5eb74db42aba18eea452bef9a7d0c6b
    upatch unload: cve-2026-63984-rpl detached and unpinned
-   {"schema":1,"result":"ok","op":"upatch_unload","phase":"done","errno":null,"errno_name":null,"category":"ok","message":null,"verifier_log":null,"loader_return":0,"upatch":{"path":"/mnt/shirudo-src/build/rpl-shield/cve-2026-63984-rpl.unload.upatch","name":"cve-2026-63984-rpl","payload_sha256":"f3e2894d7c20d90e759b9d716849fc2acf01ff5de2ad8565b1e0f0320ef9e711"},"kernel":{"release":"7.3.0-bpf-next+"},"tpm":{"nv_index":"0x01818E00","chain_after":"3b96bfbac667807c99332a8d2ba9d2a7b5eb74db42aba18eea452bef9a7d0c6b"}}
+   {"schema":1,"result":"ok","op":"upatch_unload","phase":"done","errno":null,"errno_name":null,"category":"ok","message":null,"verifier_log":null,"loader_return":0,"upatch":{"path":"/workspace/shirudo/build/rpl-shield/cve-2026-63984-rpl.unload.upatch","name":"cve-2026-63984-rpl","payload_sha256":"f3e2894d7c20d90e759b9d716849fc2acf01ff5de2ad8565b1e0f0320ef9e711"},"kernel":{"release":"7.3.0-bpf-next+"},"tpm":{"nv_index":"0x01818E00","chain_after":"3b96bfbac667807c99332a8d2ba9d2a7b5eb74db42aba18eea452bef9a7d0c6b"}}
 
 The report again shows category ``ok``. The kernel verified the
 directive's signature, shirudo matched its digest against the pinned
 upatch, measured the unload, and removed the pins and the archive copy.
-``shirudo-runtime upatch list`` no longer shows the upatch. Leave the VM
+``shirudo upatch list`` no longer shows the upatch. Leave the VM
 shell.
 
 Package it

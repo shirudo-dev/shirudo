@@ -32,8 +32,9 @@ Get the report
 
    ``<file>`` is the upatch. ``--report=<path>`` writes the report to a
    file instead of standard output. Log lines, including the verifier log,
-   go to standard error and to the journal. In the test VM, run
-   ``shirudo-runtime`` instead of ``shirudo``.
+   go to standard error and to the journal. In a test VM shell that
+   ``make -C testing vm-ssh`` did not open, run
+   ``alias shirudo=shirudo-runtime`` first.
 
    A failed load is undone: shirudo removes whatever it pinned, and a load
    that the measurement register did not record is taken back out. You can

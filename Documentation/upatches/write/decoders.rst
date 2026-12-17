@@ -251,24 +251,24 @@ Run it on a target
 
    .. code-block:: console
 
-      target# shirudo-runtime upatch map <upatch> <map> --json
+      target# shirudo upatch map <upatch> <map> --json
 
-   ``shirudo-runtime`` is the command in the test VM, as
-   :doc:`/upatches/test/testing`
-   explains. ``<upatch>`` is the upatch name and ``<map>`` the map's. The
-   command prints what the decoder returned as one JSON document, and
-   without ``--json`` as an outline; ``--raw`` shows the map as the
-   decoder got it. A failure prints one of ``upatch map: decoder load
-   failed: <message>``, ``upatch map: decoder entrypoint <name> not
-   found``, ``upatch map: decoder failed: <message>`` or ``upatch map:
-   decoder encode failed: <message>``, the instruction limit shows as
-   ``decoder instruction limit exceeded``, and the command exits 1.
+   In the test VM, run it in the shell ``make -C testing vm-ssh`` opens,
+   as :doc:`/upatches/test/testing` explains. ``<upatch>`` is the upatch
+   name and ``<map>`` the map's. The command prints what the decoder
+   returned as one JSON document, and without ``--json`` as an outline;
+   ``--raw`` shows the map as the decoder got it. A failure prints one
+   of ``upatch map: decoder load failed: <message>``, ``upatch map:
+   decoder entrypoint <name> not found``, ``upatch map: decoder failed:
+   <message>`` or ``upatch map: decoder encode failed: <message>``, the
+   instruction limit shows as ``decoder instruction limit exceeded``,
+   and the command exits 1.
 
 8. Send one snapshot to a collector:
 
    .. code-block:: console
 
-      target# shirudo-runtime upatch map <upatch> <map> --peek --otel
+      target# shirudo upatch map <upatch> <map> --peek --otel
 
    The snapshot goes to the collector ``map_export.otel_endpoint``
    names, ``<url>``: a log decoder's record to ``<url>/v1/logs``, a

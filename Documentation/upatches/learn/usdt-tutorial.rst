@@ -218,28 +218,29 @@ In a second terminal, at the checkout's root, open a shell on the test VM:
 
 .. code-block:: console
 
-   $ make -C testing vm-ssh
+   operator$ make -C testing vm-ssh
 
-The VM sees the checkout read-only at ``/mnt/shirudo-src``. Install the
+The VM sees the checkout at ``/workspace/shirudo``. Install the
 application at the path the upatch names:
 
 .. code-block:: console
 
-   target# install -m 0755 /mnt/shirudo-src/build/usdt-requests/request-app \
+   target# install -m 0755 \
+       /workspace/shirudo/build/usdt-requests/request-app \
        /usr/local/bin/request-app
 
 Install this file and no rebuilt one. A load compares the build ID of
 the binary at that path with the one in the upatch, and refuses another
 build with ``binary_mismatch``.
 
-Run shirudo on the target as ``shirudo-runtime``, which executes the
-binary from the verified runtime image. Load the upatch and print the
-report:
+In this shell, ``shirudo`` runs the binary of the verified runtime
+image, as :doc:`/upatches/test/testing` explains. Load the upatch and
+print the report:
 
 .. code-block:: console
 
-   target# shirudo-runtime upatch load --report=- \
-       /mnt/shirudo-src/build/usdt-requests/count-requests.upatch
+   target# shirudo upatch load --report=- \
+       /workspace/shirudo/build/usdt-requests/count-requests.upatch
    upatch load: signed loader accepted, keyring 331189829, 270 instructions
    upatch load: loader ran, 5 maps and 1 program
    upatch load: program 0 (usdt) pinned at /run/shirudo/bpffs/upatches/count-requests/link
@@ -249,7 +250,7 @@ report:
    upatch load: map 3 (bytes) pinned at /run/shirudo/bpffs/upatches/count-requests/maps/bytes
    upatch load: count-requests loaded, 1 program, keyring 331189829
    upatch load: count-requests measured, register 63d8b015bd827c0772bf0eede2213c8cb07f19b484d8cb604b259c652e01f441
-   {"schema":1,"result":"ok","op":"upatch_load","phase":"done","errno":null,"errno_name":null,"category":"ok","message":null,"verifier_log":null,"loader_return":0,"upatch":{"path":"/mnt/shirudo-src/build/usdt-requests/count-requests.upatch","name":"count-requests","payload_sha256":"c6e6dc1a856095d68705232a68537f86732c081f30b46c5180e74c523e5e373a"},"kernel":{"release":"7.4-shirudo-ci-20261123"},"tpm":{"nv_index":"0x01818E00","chain_after":"63d8b015bd827c0772bf0eede2213c8cb07f19b484d8cb604b259c652e01f441"}}
+   {"schema":1,"result":"ok","op":"upatch_load","phase":"done","errno":null,"errno_name":null,"category":"ok","message":null,"verifier_log":null,"loader_return":0,"upatch":{"path":"/workspace/shirudo/build/usdt-requests/count-requests.upatch","name":"count-requests","payload_sha256":"c6e6dc1a856095d68705232a68537f86732c081f30b46c5180e74c523e5e373a"},"kernel":{"release":"7.4-shirudo-ci-20261123"},"tpm":{"nv_index":"0x01818E00","chain_after":"63d8b015bd827c0772bf0eede2213c8cb07f19b484d8cb604b259c652e01f441"}}
 
 The log lines go to standard error and the JSON report to standard
 output. The report has ``"result":"ok"``, phase ``done`` and category
@@ -263,7 +264,7 @@ Check where the kernel attached it:
 
 .. code-block:: console
 
-   target# shirudo-runtime upatch get count-requests --source
+   target# shirudo upatch get count-requests --source
    Name:                  count-requests
    Location:              uprobe.multi//usr/local/bin/request-app (1 funcs)
    Program ID:            93
@@ -316,7 +317,7 @@ Read the number of requests the upatch saw:
 
 .. code-block:: console
 
-   target# shirudo-runtime upatch map count-requests requests
+   target# shirudo upatch map count-requests requests
    upatch:                count-requests
    Map:                   requests
    Type:                  array
@@ -334,7 +335,7 @@ Read the bytes they carried:
 
 .. code-block:: console
 
-   target# shirudo-runtime upatch map count-requests bytes
+   target# shirudo upatch map count-requests bytes
    upatch:                count-requests
    Map:                   bytes
    Type:                  array
@@ -360,17 +361,17 @@ Apply the unload directive:
 
 .. code-block:: console
 
-   target# shirudo-runtime upatch unload --report=- \
-       /mnt/shirudo-src/build/usdt-requests/count-requests.unload.upatch
+   target# shirudo upatch unload --report=- \
+       /workspace/shirudo/build/usdt-requests/count-requests.unload.upatch
    upatch unload: signed loader accepted, keyring 331189829, 165 instructions
    upatch unload: count-requests carries the directive's payload
    upatch unload: count-requests measured, register a15878b1561a45f3bb0fe01d8063526f77d4df05e659944d2f6b34d4854f742f
    upatch unload: count-requests detached and unpinned
-   {"schema":1,"result":"ok","op":"upatch_unload","phase":"done","errno":null,"errno_name":null,"category":"ok","message":null,"verifier_log":null,"loader_return":0,"upatch":{"path":"/mnt/shirudo-src/build/usdt-requests/count-requests.unload.upatch","name":"count-requests","payload_sha256":"c6e6dc1a856095d68705232a68537f86732c081f30b46c5180e74c523e5e373a"},"kernel":{"release":"7.4-shirudo-ci-20261123"},"tpm":{"nv_index":"0x01818E00","chain_after":"a15878b1561a45f3bb0fe01d8063526f77d4df05e659944d2f6b34d4854f742f"}}
+   {"schema":1,"result":"ok","op":"upatch_unload","phase":"done","errno":null,"errno_name":null,"category":"ok","message":null,"verifier_log":null,"loader_return":0,"upatch":{"path":"/workspace/shirudo/build/usdt-requests/count-requests.unload.upatch","name":"count-requests","payload_sha256":"c6e6dc1a856095d68705232a68537f86732c081f30b46c5180e74c523e5e373a"},"kernel":{"release":"7.4-shirudo-ci-20261123"},"tpm":{"nv_index":"0x01818E00","chain_after":"a15878b1561a45f3bb0fe01d8063526f77d4df05e659944d2f6b34d4854f742f"}}
 
 The kernel verified the directive's signature, shirudo matched its
 digest against the pinned upatch, measured the unload, and removed the
-pins and the archive copy. ``shirudo-runtime upatch list`` no longer
+pins and the archive copy. ``shirudo upatch list`` no longer
 shows the upatch. Remove the application and leave the VM shell:
 
 .. code-block:: console
