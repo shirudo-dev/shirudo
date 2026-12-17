@@ -221,7 +221,8 @@ Files and environment
 - With ``--otel``: the TPM, ``map_export.*`` and the
   ``OTEL_EXPORTER_OTLP_*`` variables (see :doc:`/reference/environment`).
   ``shirudo-keepalive.service`` reads them from
-  ``/etc/shirudo/map-export.env``
+  ``/run/shirudo/config/etc/shirudo/map-export.env``, in the config
+  image
 
 Examples
 --------

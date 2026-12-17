@@ -227,11 +227,12 @@ Host files
    * - Item
      - Why
      - Checked
-   * - ``/etc/shirudo/map-export.env`` and
-       ``/etc/shirudo/bpm/environment`` empty, or owned by root with mode
-       ``0600`` and reviewed
-     - The timer services read them, and they are host files outside the
-       signed config. Their variables reach processes with shirudo's
+   * - ``/etc/shirudo/bpm/environment`` empty, or owned by root with
+       mode ``0600`` and reviewed; the config image's ``map-export.env``
+       owned by root with mode ``0600`` and reviewed
+     - The timer services read them. The bpm file is a host file
+       outside the signed config, and a drop-in can add variables to
+       any unit. Their variables reach processes with shirudo's
        authority: ``BPM_OCI_SCHEME=http`` switches registry traffic to
        cleartext, ``BPM_OCI_CA_FILE`` adds a trusted CA, and the
        ``OTEL_EXPORTER_OTLP_*`` variables name an export destination when

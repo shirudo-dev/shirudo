@@ -47,9 +47,8 @@ What to back up
      - The upatch archive that ``init`` restores at boot, the installed
        packages and the tree state. The registry holds the packages.
    * - ``/etc/shirudo/``
-     - Host files: ``bpm/environment``, ``map-export.env``, and
-       ``shirudo.conf`` when the dracut module takes the initrd's
-       bootstrap file from there.
+     - Host files: ``bpm/environment`` and, when the dracut module
+       takes the initrd's bootstrap file from there, ``shirudo.conf``.
    * - ``/etc/systemd/system/shirudo*.d/``
      - The runtime drop-ins of the shirudo units.
    * - On the operator host

@@ -399,11 +399,11 @@ Assets
      - Nothing on the target: root reads it (R20).
    * - Registry and collector credentials
      - The environment of the bpm and export units, Docker and registry
-       auth files, ``/etc/shirudo/map-export.env``
+       auth files, the config image's ``map-export.env``
      - File permissions only; root reads them (U3).
-   * - Host EnvironmentFiles
-     - ``/etc/shirudo/bpm/environment``,
-       ``/etc/shirudo/map-export.env``
+   * - Host environment of the units
+     - ``/etc/shirudo/bpm/environment`` and drop-ins of the shirudo
+       units
      - Nothing: root writes them, and the processes that read them hold
        runtime authority (U3).
    * - Repository certificates
@@ -2430,20 +2430,20 @@ U3 The environment reaches authorized processes
    :Consequence: ``BPM_OCI_SCHEME=http`` turns TLS off,
       ``BPM_OCI_CA_FILE`` adds a trust anchor, proxy variables redirect
       the traffic, and credentials come from the environment and auth
-      files. The environment files of the shipped units are writable
-      by root. ``TSS2_LOGFILE`` (tpm2-tss) and ``SSLKEYLOGFILE``
-      (libcurl), which open a file root names with the process's
-      authority, are refused on a target like shirudo's own overrides
-      (``t6136``): with the first set, ``shirudo status`` wrote the
-      library's log into a sealed file. The personality the caller sets
-      is dropped at start (``t6151``): under ``UNAME26``, ``uname()``
-      reported a 2.6 release to the tree selector, and an operation it
-      skipped for that release stayed skipped.
+      files. The bpm units' environment file is writable by root, and a
+      drop-in can add variables to any unit. ``TSS2_LOGFILE`` (tpm2-tss)
+      and ``SSLKEYLOGFILE`` (libcurl), which open a file root names with
+      the process's authority, are refused on a target like shirudo's
+      own overrides (``t6136``): with the first set, ``shirudo status``
+      wrote the library's log into a sealed file. The personality the
+      caller sets is dropped at start (``t6151``): under ``UNAME26``,
+      ``uname()`` reported a 2.6 release to the tree selector, and an
+      operation it skipped for that release stayed skipped.
    :Status: Confirmed in code for shirudo's own variables; the library
       log file was reproduced on a test VM and is refused now.
-   :Meanwhile: Keep ``/etc/shirudo/bpm/environment`` and
-      ``/etc/shirudo/map-export.env`` absent or empty and owned by root,
-      and watch who runs runtime commands.
+   :Meanwhile: Keep ``/etc/shirudo/bpm/environment`` absent or empty
+      and owned by root, give the shirudo units no drop-in that sets
+      variables, and watch who runs runtime commands.
 
 U6 The eventlog becomes unreadable at 8 MiB
    :Affects: Every reader of the eventlog: replay, ``shirudo status``,

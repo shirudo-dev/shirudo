@@ -171,7 +171,8 @@ Files and environment
 - Appends to the ``--json`` or ``map_export.json_path`` file
 - OTLP and S3: the ``OTEL_EXPORTER_OTLP_*`` and ``AWS_*`` variables (see
   :doc:`/reference/environment`). ``shirudo-map-export.service`` reads
-  them from ``/etc/shirudo/map-export.env``
+  them from ``/run/shirudo/config/etc/shirudo/map-export.env``, in the
+  config image
 
 Examples
 --------

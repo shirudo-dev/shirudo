@@ -136,8 +136,9 @@ Causes
 
 Action
    - Unset the variable in your shell, or remove it from the
-     environment file of the unit: ``/etc/shirudo/map-export.env`` or
-     ``/etc/shirudo/bpm/environment``.
+     environment of the unit: ``/etc/shirudo/bpm/environment``, a
+     drop-in, or ``map-export.env`` in the config image, which takes a
+     new config image.
 
 ``<command>: image state: Operation now in progress``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

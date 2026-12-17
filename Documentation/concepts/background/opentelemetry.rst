@@ -159,12 +159,12 @@ uploads the snapshot and sends a log record with the event name
 ``shirudo.bpf.map.snapshot.reference`` that points to it.
 
 The destination, tenant, retries and size limits are ``map_export.*``
-settings in ``etc/shirudo/shirudo.conf`` of the signed config image. Both
-units also read ``/etc/shirudo/map-export.env``, which carries the
-``OTEL_EXPORTER_OTLP_*`` headers, CA certificate, client certificate and
-key, compression and timeout, and the ``AWS_*`` credentials for S3.
-:doc:`/reference/configuration` lists the settings, and
-:doc:`/reference/formats/otlp` the documents on the wire.
+settings in ``etc/shirudo/shirudo.conf`` of the signed config image.
+Both units also read ``etc/shirudo/map-export.env`` of the config image,
+which carries the ``OTEL_EXPORTER_OTLP_*`` headers, CA certificate,
+client certificate and key, compression and timeout, and the ``AWS_*``
+credentials for S3. :doc:`/reference/configuration` lists the settings,
+and :doc:`/reference/formats/otlp` the documents on the wire.
 
 The connection uses TLS 1.3 with a hybrid ML-KEM key exchange, the same
 policy as shirudo's other HTTPS connections. A collector that offers only
@@ -186,13 +186,13 @@ Limits
 
 Map snapshots carry no proof of origin: they are not signed and not
 bound to the TPM. The keepalive's quote shows that its body is unchanged
-since the attestation key signed it, and its clock orders the
-keepalives of one key. It does not show that the key lives in a genuine
-TPM, and the body is still what the target reports. The host name in a
-document is whatever the host reports. The credentials and the CA certificate for the collector come
-from ``/etc/shirudo/map-export.env``, a file root on the target can
-change, and ``map_export.otel_insecure`` turns off certificate
-verification.
+since the attestation key signed it, and its clock orders the keepalives
+of one key. It does not show that the key lives in a genuine TPM, and
+the body is still what the target reports. The host name in a document
+is whatever the host reports. The credentials and the CA certificate for
+the collector come from the config image's ``map-export.env``, but root
+on the target can give the units other values with a drop-in, and
+``map_export.otel_insecure`` turns off certificate verification.
 
 Root on the target can therefore stop the timers, drain a map by running
 ``shirudo upatch map`` itself, point the keepalive at another collector

@@ -184,10 +184,11 @@ Set credentials and TLS material
 
 Credentials, headers and certificates are environment variables, not
 configuration. systemd reads them for both services from
-``/etc/shirudo/map-export.env``.
+``etc/shirudo/map-export.env`` of the config image, mounted at
+``/run/shirudo/config``.
 
 #. Write the variables your collector needs to
-   ``/etc/shirudo/map-export.env``:
+   ``etc/shirudo/map-export.env`` in the config image's source tree:
 
    .. code-block:: text
 
@@ -204,11 +205,18 @@ configuration. systemd reads them for both services from
    target sends the tenant token as the ``Authorization`` header
    instead, and refuses an ``authorization`` pair here.
 
-#. Make the file readable by root alone:
+#. Make the file readable by root alone. The image keeps the owner and
+   the mode the file has in the source tree:
 
    .. code-block:: console
 
-      target# chmod 0600 /etc/shirudo/map-export.env
+      operator$ sudo chown 0:0 <config-root>/etc/shirudo/map-export.env
+      operator$ sudo chmod 0600 <config-root>/etc/shirudo/map-export.env
+
+   ``<config-root>`` is the config image's source directory.
+
+#. Build the config image and activate it on the target, as
+   :ref:`deliver-packages-config-update` says.
 
 The target also reads these variables:
 
@@ -235,10 +243,10 @@ The endpoint variables behave differently for the two services:
 - ``upatch map --all`` sends OTLP only when ``map_export.otel_endpoint``
   is set. An endpoint variable alone does not turn the map export on.
 
-``/etc/shirudo/map-export.env`` is host state outside the signed
-config, and root on the target can change it. While the signed config
-names no endpoint, the file decides where keepalives go. Set the
-endpoint in the signed config.
+Root on the target can give the services other variables with a
+drop-in. While ``map_export.otel_endpoint`` is empty, the variables
+decide where keepalives go. Set the endpoint in the config image's
+``shirudo.conf``.
 
 Set up the collector
 --------------------
@@ -292,12 +300,12 @@ reboot.
    to storage: a processor that parses it into a structure or rewrites
    it breaks the quote.
 
-The target names no tenant to route by: a header it sends, from its
-config or from ``/etc/shirudo/map-export.env``, says what root on the
-target chose. Route by a credential the backend checks instead, the
-tenant token or a client certificate, or by the key that signed the
-record: the example backend files each keepalive under the tenant its
-attestation key enrolled into (:doc:`/operate/backend/index`).
+The target names no tenant to route by: root on the target can change
+any header it sends with a drop-in for the unit. Route by a credential
+the backend checks instead, the tenant token or a client certificate, or
+by the key that signed the record: the example backend files each
+keepalive under the tenant its attestation key enrolled into
+(:doc:`/operate/backend/index`).
 
 Any HTTPS server that accepts those two requests works as a destination.
 It answers ``200`` to accept. A ``200`` whose ``partialSuccess`` reports
@@ -477,7 +485,9 @@ Limits
   image's settings and the environment. While an activation is pending,
   it uses the pending config's settings only when that config is the one
   mounted. To keep keepalives arriving in those states, also set
-  ``OTEL_EXPORTER_OTLP_ENDPOINT`` in ``/etc/shirudo/map-export.env``.
+  ``OTEL_EXPORTER_OTLP_ENDPOINT`` in the config image's
+  ``map-export.env``. systemd reads it from whichever config image is
+  mounted at ``/run/shirudo/config``.
   The map export is refused in those states.
 - The keepalive interval is 60 seconds after the previous run ends, not
   a fixed schedule. Size the alert for a missing keepalive to several

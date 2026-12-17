@@ -46,8 +46,13 @@ signed UKI on, as Figure 1 shows.
      - ``/etc/shirudo/shirudo.conf`` on the root file system
      - Nothing. Read on operator hosts. A target takes its settings from
        the bootstrap files and the config image.
-   * - Unit environment files
-     - ``/etc/shirudo/map-export.env``, ``/etc/shirudo/bpm/environment``
+   * - Export unit environment
+     - ``etc/shirudo/map-export.env`` in the config image, read through the
+       image mounted at ``/run/shirudo/config``
+     - The config image's signed dm-verity root. A drop-in can add
+       variables. See :doc:`/reference/environment`.
+   * - bpm unit environment
+     - ``/etc/shirudo/bpm/environment`` on the root file system
      - Nothing. See :doc:`/reference/environment`.
 
 The two bootstrap files are different files with different required

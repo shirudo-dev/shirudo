@@ -202,8 +202,9 @@ Never attach these files:
 
 - ``/etc/shirudo/shirudo.conf`` from the initrd or from the runtime
   image. Both carry ``tpm.owner_auth``.
-- ``/etc/shirudo/bpm/environment`` and ``/etc/shirudo/map-export.env``.
-  They carry registry and collector credentials.
+- ``/etc/shirudo/bpm/environment`` and
+  ``/run/shirudo/config/etc/shirudo/map-export.env``. They carry
+  registry and collector credentials.
 - Registry authentication files.
 - The operator's key directory, ``/var/lib/shirudo/keys`` by default or
   the one ``--keys-dir`` names. It holds the private signing key.

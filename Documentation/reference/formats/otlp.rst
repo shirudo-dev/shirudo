@@ -130,7 +130,8 @@ Environment
 For each ``OTEL_EXPORTER_OTLP_<setting>`` below, the signal variable
 ``OTEL_EXPORTER_OTLP_LOGS_<setting>`` or
 ``OTEL_EXPORTER_OTLP_METRICS_<setting>`` takes precedence. The systemd
-services read them from ``/etc/shirudo/map-export.env``.
+services read them from ``etc/shirudo/map-export.env`` of the config
+image.
 
 .. list-table::
    :header-rows: 1

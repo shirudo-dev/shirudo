@@ -100,7 +100,7 @@ Prepare the target
        runtime image.
      - :ref:`unit-drop-ins`
    * - 15
-     - Environment files ``/etc/shirudo/map-export.env`` and
+     - The config image's ``map-export.env`` and the host's
        ``/etc/shirudo/bpm/environment`` reviewed.
      - :doc:`/operate/plan/hardening`
    * - 16
