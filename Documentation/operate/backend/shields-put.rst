@@ -35,7 +35,7 @@ read the file, so the host that runs it needs ``python3`` and
         {"id": "cve-2026-63984-rpl-detector",
          "package": "cve-2026-63984-rpl-detector", "version": "1.0.0",
          "reference": "oci://registry.example.com/shields/cve-2026-63984-rpl-detector:1.0.0",
-         "manifest_digest": "sha256:65fc…",
+         "manifest_digest": "sha256:65fc...",
          "fixes": ["CVE-2026-63984"],
          "selector": {"architecture": ["x86_64"], "kernel_release_prefix": ["7.2"]},
          "description": "Counts RPL source routing headers whose n + 1 exceeds 127, CVE-2026-63984"}

@@ -209,9 +209,9 @@ before you choose which to append:
 
    operator$ tools/put-shields --version 1.0.0 --keys-dir <keys-dir> \
        --new-index oci://<registry>/<namespace> >append.sh
-   put-shields: pushed oci://<registry>/<namespace>/cve-2025-71093-e1000-tbi-detector:1.0.0 sha256:b751…
-   put-shields: pushed oci://<registry>/<namespace>/cve-2026-31675-netem-detector:1.0.0 sha256:f369…
-   put-shields: pushed oci://<registry>/<namespace>/cve-2026-63984-rpl-detector:1.0.0 sha256:23c4…
+   put-shields: pushed oci://<registry>/<namespace>/cve-2025-71093-e1000-tbi-detector:1.0.0 sha256:b751...
+   put-shields: pushed oci://<registry>/<namespace>/cve-2026-31675-netem-detector:1.0.0 sha256:f369...
+   put-shields: pushed oci://<registry>/<namespace>/cve-2026-63984-rpl-detector:1.0.0 sha256:23c4...
 
 It builds every ``Beefile`` and ``*.bee`` under :src:`upatches/` that has
 an ``[upatches.tree]`` entry, or, when you name Beefiles and directories
@@ -241,9 +241,9 @@ fill in:
 .. code-block:: console
 
    operator$ cat append.sh
-   shirudo bpm tree append oci://<registry>/<namespace>/cve-2025-71093-e1000-tbi-detector:1.0.0 --package-digest sha256:b751… oci://<registry>/<tree> --tree-id <tree-id>
-   shirudo bpm tree append oci://<registry>/<namespace>/cve-2026-31675-netem-detector:1.0.0 --package-digest sha256:f369… oci://<registry>/<tree> --tree-id <tree-id>
-   shirudo bpm tree append oci://<registry>/<namespace>/cve-2026-63984-rpl-detector:1.0.0 --package-digest sha256:23c4… oci://<registry>/<tree> --tree-id <tree-id>
+   shirudo bpm tree append oci://<registry>/<namespace>/cve-2025-71093-e1000-tbi-detector:1.0.0 --package-digest sha256:b751... oci://<registry>/<tree> --tree-id <tree-id>
+   shirudo bpm tree append oci://<registry>/<namespace>/cve-2026-31675-netem-detector:1.0.0 --package-digest sha256:f369... oci://<registry>/<tree> --tree-id <tree-id>
+   shirudo bpm tree append oci://<registry>/<namespace>/cve-2026-63984-rpl-detector:1.0.0 --package-digest sha256:23c4... oci://<registry>/<tree> --tree-id <tree-id>
 
 Run the lines of the shields you choose with your tree's repository and
 id, and ``--keys-dir``. The digest decides which package is appended:

@@ -49,8 +49,8 @@ the key. Take the names from the builder, never from the node.
    .. code-block:: console
 
       $ jobs/enroll-put bindings.json
-      enroll-put: 000b5df9…9f75e78 (ek_name 000c8c1f…a3b4cd, node_id edge-01, tenant acme): enrolled
-      enroll-put: 000b0e4c…5b7d9f1e3a (ek_name none, node_id none, tenant acme): enrolled
+      enroll-put: 000b5df9...9f75e78 (ek_name 000c8c1f...a3b4cd, node_id edge-01, tenant acme): enrolled
+      enroll-put: 000b0e4c...5b7d9f1e3a (ek_name none, node_id none, tenant acme): enrolled
       enroll-put: loaded bindings: 2
 
    The job prints each name whole; they are shortened here.

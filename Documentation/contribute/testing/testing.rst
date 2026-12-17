@@ -932,18 +932,18 @@ it:
    $ make vm-enroll
    $ cat build/test-vm/enroll.json
    {"source": "test-vm", "tenant": "acme", "nodes": [
-    {"ak_name": "000b…", "ek_name": "000b…", "node_id": "interactive-Xa3k9q"},
-    {"ak_name": "000b…", "ek_name": "000b…", "node_id": "interactive-pL2m7c"}
+    {"ak_name": "000b...", "ek_name": "000b...", "node_id": "interactive-Xa3k9q"},
+    {"ak_name": "000b...", "ek_name": "000b...", "node_id": "interactive-pL2m7c"}
    ]}
    $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/tenants-put acme
    tenants-put: acme: already known
    tenants-put: added tenants: 0
    $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/enroll-put build/test-vm/enroll.json
-   enroll-put: 000b… (ek_name 000b…, node_id interactive-Xa3k9q, tenant acme): already enrolled
-   enroll-put: 000b… (ek_name 000b…, node_id interactive-pL2m7c, tenant acme): enrolled
+   enroll-put: 000b... (ek_name 000b..., node_id interactive-Xa3k9q, tenant acme): already enrolled
+   enroll-put: 000b... (ek_name 000b..., node_id interactive-pL2m7c, tenant acme): enrolled
    enroll-put: loaded bindings: 2
-   $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/put-shirudo-build --note 'test-vm build' 6e52d48e…
-   put-shirudo-build: 6e52d48e…: allowed
+   $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/put-shirudo-build --note 'test-vm build' 6e52d48e...
+   put-shirudo-build: 6e52d48e...: allowed
 
 A VM enrolled before, and a build allowed before, are loaded again,
 which changes nothing, so run it
@@ -971,8 +971,8 @@ it:
 .. code-block:: console
 
    $ make vm-sbom
-   $ tools/backend/jobs/sbom-put --store file://build/test-vm/stack/sbom --tenant - --image-id test-vm --image-version 2db4c1808e8a build/test-vm/cache/runtime/rootfs-….cdx.json
-   sbom-put: -/test-vm/2db4c1808e8a/-: stored, sha256 7596…, components: 692
+   $ tools/backend/jobs/sbom-put --store file://build/test-vm/stack/sbom --tenant - --image-id test-vm --image-version 2db4c1808e8a build/test-vm/cache/runtime/rootfs-....cdx.json
+   sbom-put: -/test-vm/2db4c1808e8a/-: stored, sha256 7596..., components: 692
    $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/sbom-scan --store file://build/test-vm/stack/sbom
    sbom-scan: -/test-vm/2db4c1808e8a/-: ok, components: 692, findings: 2680
    sbom-scan: loaded images: 1, findings: 2680
@@ -998,12 +998,12 @@ command before it runs it:
 
    $ make shields
    $ tools/put-shields --version 1.0.1 --keys-dir /tmp/shirudo-test-vm-private-1000/operator-keys/keys --catalog build/test-vm/stack/shields.json --new-index oci://127.0.0.1:15444/shields
-   put-shields: pushed oci://127.0.0.1:15444/shields/cve-2025-71093-e1000-tbi-detector:1.0.1 sha256:1fdb…
-   shirudo bpm tree append oci://127.0.0.1:15444/shields/cve-2025-71093-e1000-tbi-detector:1.0.1 --package-digest sha256:1fdb… oci://<registry>/<tree> --tree-id <tree-id>
-   …
+   put-shields: pushed oci://127.0.0.1:15444/shields/cve-2025-71093-e1000-tbi-detector:1.0.1 sha256:1fdb...
+   shirudo bpm tree append oci://127.0.0.1:15444/shields/cve-2025-71093-e1000-tbi-detector:1.0.1 --package-digest sha256:1fdb... oci://<registry>/<tree> --tree-id <tree-id>
+   ...
    $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/shields-put build/test-vm/stack/shields.json
    shields-put: oci://127.0.0.1:15444/shields/cve-2025-71093-e1000-tbi-detector:1.0.1 cve-2025-71093-e1000-tbi-detector (CVE-2025-71093)
-   …
+   ...
    shields-put: loaded shields: 3
 
 ``SHIELDS`` publishes other shields instead: Beefiles, and directories
