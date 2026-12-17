@@ -2243,6 +2243,26 @@ R24 A Java agent reaches only the JVMs its options reach
    before it could see them. Without it, a JVM's ``-javaagent``
    arguments, ``jcmd <pid> VM.command_line``.
 
+R25 ML-DSA-87 and SHA-2 as single points of failure
+   Every loader, Java upatch, index, tree publication, vouch and config
+   root is authorized by one ML-DSA-87 signature. With OpenSSL 3.x the
+   signature covers the SHA-512 digest of the content. SHA-256 ties a
+   loader to its payload, the register to its events and an image to
+   its dm-verity root. If ML-DSA-87 signatures can be forged, G1 and G7
+   no longer hold on any target. With a second preimage for SHA-512, an
+   existing signature is valid for other content. With one for SHA-256,
+   a signed dm-verity root or a measured event matches other content
+   (G1, G5, G7). Neither algorithm has a fallback. The TLS key exchange
+   combines ML-KEM with an elliptic curve, so an adversary has to break
+   both (T7), but an artifact carries only one signature. The kernel
+   shirudo requires does not allow a second signature of another kind
+   on a loader. Its X.509 parser accepts RSA, ECDSA, EC-RDSA and ML-DSA
+   keys, but no hash-based scheme. It also accepts a PKCS#7 message as
+   soon as one of the signers chains to the keyring, so it cannot be
+   told to require two. A move to another algorithm needs a shirudo
+   release that accepts it, a kernel that verifies it and a new runtime
+   image on every target. A signed config cannot switch the algorithm.
+
 R26 An enrollment service is trusted with enrollment
    An enrollment service decides which attestation keys a backend
    reads as ``enrolled``. Whoever controls it can enroll any key, as an
@@ -2389,26 +2409,6 @@ These gaps are in the code today and are not closed. Each entry says
 what it affects, the consequence, whether it is confirmed in the code
 or a reading of a code path that is not reproduced yet, and what a
 deployer can do meanwhile.
-
-R25 ML-DSA-87 and SHA-2 as single points of failure
-   Every loader, Java upatch, index, tree publication, vouch and config
-   root is authorized by one ML-DSA-87 signature. With OpenSSL 3.x the
-   signature covers the SHA-512 digest of the content. SHA-256 ties a
-   loader to its payload, the register to its events and an image to
-   its dm-verity root. If ML-DSA-87 signatures can be forged, G1 and G7
-   no longer hold on any target. With a second preimage for SHA-512, an
-   existing signature is valid for other content. With one for SHA-256,
-   a signed dm-verity root or a measured event matches other content
-   (G1, G5, G7). Neither algorithm has a fallback. The TLS key exchange
-   combines ML-KEM with an elliptic curve, so an adversary has to break
-   both (T7), but an artifact carries only one signature. The kernel
-   shirudo requires does not allow a second signature of another kind
-   on a loader. Its X.509 parser accepts RSA, ECDSA, EC-RDSA and ML-DSA
-   keys, but no hash-based scheme. It also accepts a PKCS#7 message as
-   soon as one of the signers chains to the keyring, so it cannot be
-   told to require two. A move to another algorithm needs a shirudo
-   release that accepts it, a kernel that verifies it and a new runtime
-   image on every target. A signed config cannot switch the algorithm.
 
 U1 Verification passes without a pinned key or an expected state
    :Affects: ``shirudo attest verify``.
