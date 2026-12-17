@@ -473,13 +473,14 @@ List the suites and families:
 
    $ make -C testing help
 
-Boot the interactive test VM, log in and stop it:
+Boot the interactive test VM, log in, stop it and start it again:
 
 .. code-block:: console
 
-   $ make -C testing vm
-   $ make -C testing vm-ssh
-   $ make -C testing vm-stop
+   $ make -C testing vm VM_NAME=dev
+   $ make -C testing vm-ssh VM_NAME=dev
+   $ make -C testing vm-stop VM_NAME=dev VM_STOP_GRACEFUL=1
+   $ make -C testing vm-start VM_NAME=dev
 
 Run the fuzz targets for a minute each, or under AFL++ for ten minutes
 each:

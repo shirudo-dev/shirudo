@@ -29,7 +29,7 @@ test-vm-arch = $(shell TEST_VM_ARCH='$(TEST_VM_ARCH)'; \
 .DEFAULT_GOAL := all
 .PHONY: all help clean unit ci-checks functional end2end backend build-host build-operator build-unit kernel-btf \
 	test-helpers \
-	fuzz afl bundle test-vm-bundle require-vm-kernel vm vm-console vm-ssh vm-enroll vm-sbom vm-stop vm-clean \
+	fuzz afl bundle test-vm-bundle require-vm-kernel vm vm-console vm-ssh vm-enroll vm-sbom vm-start vm-stop vm-clean \
 	vm-operator-end2end
 
 PACKAGE_FORMAT ?= $(call test-vm-arch,TEST_VM_HOST_PKG_FORMAT)
@@ -383,8 +383,13 @@ $(addprefix vm-test-,register signer-algorithm \
 		vm-test-%: require-vm-kernel test-vm-bundle
 	$(Q)$(call run-target-vm,$*,$(if $(VM_NAME),$(VM_NAME)-$*),$(if $(filter register,$*),0,1))
 
+vm-start:
+	$(Q)VM_NAME="$(VM_NAME)" \
+		TEST_VM_WORK_DIR="$(TEST_VM_WORK_DIR)" $(ROOT)/testing/vm/run.sh --start
+
 vm-stop:
 	$(Q)VM_NAME="$(VM_NAME)" \
+		VM_STOP_GRACEFUL="$(VM_STOP_GRACEFUL)" \
 		TEST_VM_WORK_DIR="$(TEST_VM_WORK_DIR)" $(ROOT)/testing/vm/run.sh --stop
 
 vm-clean:
@@ -468,7 +473,8 @@ help:
 	  '  BACKEND=0 leaves out the backend tests, which need docker or podman.' \
 	  '  make -C testing fuzz [FUZZ_SECONDS=60] [FUZZ_CORPUS=<dir>] [FUZZERS=<target>...]' \
 	  '  make -C testing afl [AFL_SECONDS=600] [FUZZ_CORPUS=<dir>] [FUZZERS=<target>...]' \
-	  '  make -C testing vm, vm-console, vm-ssh, vm-enroll, vm-sbom, vm-stop, or vm-clean' \
+	  '  make -C testing vm, vm-console, vm-ssh, vm-enroll, vm-sbom, vm-start, vm-stop, or vm-clean' \
+	  '  make -C testing vm-stop VM_NAME=<name> VM_STOP_GRACEFUL=1' \
 	  '  VM_KERNEL=bpf-next (default) selects the pinned CI kernel artifact,' \
 	  '  fetched when artifacts/bpf-next-kernel-debs has none' \
 	  '  make -C testing bundle or test-helpers' \

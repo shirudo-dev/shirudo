@@ -160,7 +160,8 @@ Unload it
        # make -C testing vm-stop VM_NAME=upatch-dev
 
     Without ``VM_NAME``, ``vm-stop`` stops every VM it tracks. The VM's
-    state stays under ``build/test-vm/vms/``.
+    state stays under ``build/test-vm/vms/``. Run
+    ``make -C testing vm-start VM_NAME=upatch-dev`` to boot it again.
 
 Use the signed fixtures
 -----------------------

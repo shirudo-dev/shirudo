@@ -658,6 +658,13 @@ if [[ "$VM_MODE" == node ]]; then
 fi
 
 if [[ "$VM_MODE" == interactive ]]; then
+	# Cloud-init mounts the shares only on the first boot.
+	findmnt -rn -t 9p -o SOURCE,TARGET,FSTYPE,OPTIONS |
+		awk '{ print $0 " 0 0" }' >>/etc/fstab
+	if mountpoint -q "$WORKSPACE"; then
+		printf 'overlay %s overlay lowerdir=%s,upperdir=%s,workdir=%s,x-systemd.requires-mounts-for=%s 0 0\n' \
+			"$WORKSPACE" "$LOWER" "$UPPER" "$OVERLAY_WORK" "$LOWER" >>/etc/fstab
+	fi
 	# init above was deliberately run directly so the current boot gets one
 	# TPM measurement; enable the service only for future boots and start the
 	# periodic timers after initialization has completed.
@@ -671,6 +678,9 @@ if [[ "$VM_MODE" == interactive ]]; then
 	systemctl enable --now shirudo-bpm-repo-update.timer
 	systemctl enable --now shirudo-bpm-tree-sync.timer
 
+	# The disk and networking are configured. On later boots cloud-init
+	# would try to resize the root filesystem after shirudo has sealed it.
+	touch /etc/cloud/cloud-init.disabled
 	log "guest prepared; interactive mode skipping integration tests"
 	exit 0
 fi

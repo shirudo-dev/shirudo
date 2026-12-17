@@ -639,10 +639,8 @@ run_sbom()
 	exec "$REPO_ROOT/testing/vm/stack.sh" sbom "${args[@]}"
 }
 
-start_swtpm()
+prepare_swtpm()
 {
-	local _
-
 	chmod 0700 "$RUN_DIR/tpm"
 	# An end2end node's or an interactive VM's TPM comes from a builder the
 	# operator trusts, which records the names of its keys before the guest
@@ -660,6 +658,14 @@ start_swtpm()
 			die "cannot read the version_id of the bundle's shirudo; see $RUN_DIR/swtpm.log"
 		log "builder's records of the vTPM keys and the build: $RUN_DIR/enroll.json, $RUN_DIR/shirudo-build (make vm-enroll loads them)"
 	fi
+}
+
+start_swtpm()
+{
+	local _
+
+	SWTPM_SOCKET="$RUN_DIR/tpm/swtpm-sock"
+	SWTPM_PIDFILE="$RUN_DIR/tpm/swtpm.pid"
 	if user_systemd_available; then
 		SWTPM_UNIT_FILE="${RUN_DIR}/swtpm.unit"
 		SWTPM_UNIT="shirudo-vm-${VM_NAME}-swtpm.service"
@@ -754,7 +760,6 @@ start_user_unit()
 	local unit="$1" log_path="$2"
 	shift 2
 
-	systemctl --user stop "$unit" >/dev/null 2>&1 || true
 	systemctl --user reset-failed "$unit" >/dev/null 2>&1 || true
 	systemd-run --user --unit="$unit" --collect \
 		--working-directory="$RUN_DIR" \
@@ -845,22 +850,29 @@ select_latest_run_dir()
 	RUN_DIR="${VMS_DIR}/${VM_NAME}"
 }
 
+qemu_process_matches()
+{
+	local pid="$1" cmdline
+
+	cmdline="$(tr '\0' ' ' 2>/dev/null <"/proc/$pid/cmdline")" || return 1
+	[[ "$cmdline" == *"$QEMU_BIN"* && "$cmdline" == *"$RUN_DIR"* ]]
+}
+
 require_running_vm()
 {
-	local pid cmdline
+	local pid start_goal=vm
 
 	select_named_run_dir
+	[[ ! -s "$RUN_DIR/qemu.args" ]] || start_goal=vm-start
 	[[ -s "$RUN_DIR/qemu.pid" ]] ||
-		die "VM '$VM_NAME' is not running; start it with 'make -C testing vm VM_NAME=$VM_NAME'"
+		die "VM '$VM_NAME' is not running; start it with 'make -C testing $start_goal VM_NAME=$VM_NAME'"
 	pid="$(<"$RUN_DIR/qemu.pid")"
 	[[ "$pid" =~ ^[0-9]+$ ]] ||
 		die "VM '$VM_NAME' has an invalid QEMU PID file"
 	if ! kill -0 "$pid" 2>/dev/null; then
-		die "VM '$VM_NAME' is not running; start it with 'make -C testing vm VM_NAME=$VM_NAME'"
+		die "VM '$VM_NAME' is not running; start it with 'make -C testing $start_goal VM_NAME=$VM_NAME'"
 	fi
-	cmdline="$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null || true)"
-	[[ "$cmdline" == *"$QEMU_BIN"* &&
-	   "$cmdline" == *"$RUN_DIR"* ]] ||
+	qemu_process_matches "$pid" ||
 		die "VM '$VM_NAME' has a stale or unrelated QEMU PID file"
 }
 
@@ -968,14 +980,8 @@ serve_target_tests()
 	die "VM '$VM_NAME' did not power off after its target tests (status $SERVE_STATUS)"
 }
 
-run_ssh()
+read_ssh_access()
 {
-	if [[ -z "$VM_NAME_REQUEST" ]]; then
-		select_latest_run_dir
-		VM_NAME_REQUEST="$VM_NAME"
-	fi
-	require_running_vm
-	check_host_dependencies ssh:openssh-client:openssh-clients
 	SSH_DIR="${RUN_DIR}/ssh"
 	SSH_KEY="$SSH_DIR/id_ed25519"
 	[[ ! -s "$RUN_DIR/ssh.key" ]] || SSH_KEY="$(<"$RUN_DIR/ssh.key")"
@@ -984,6 +990,17 @@ run_ssh()
 	SSH_PORT="$(<"$RUN_DIR/ssh.port")"
 	[[ "$SSH_PORT" =~ ^[0-9]+$ ]] ||
 		die "VM '$VM_NAME' has an invalid SSH port"
+}
+
+run_ssh()
+{
+	if [[ -z "$VM_NAME_REQUEST" ]]; then
+		select_latest_run_dir
+		VM_NAME_REQUEST="$VM_NAME"
+	fi
+	require_running_vm
+	check_host_dependencies ssh:openssh-client:openssh-clients
+	read_ssh_access
 	ssh_options
 	wait_for_ssh ||
 		die "SSH did not become ready for VM '$VM_NAME'"
@@ -1000,9 +1017,33 @@ run_ssh()
 	exec ssh "${SSH_ARGS[@]}" root@127.0.0.1
 }
 
+graceful_stop_qemu()
+(
+	local pid _
+
+	require_running_vm
+	pid="$(<"$RUN_DIR/qemu.pid")"
+	check_host_dependencies ssh:openssh-client:openssh-clients \
+		timeout:coreutils:coreutils
+	read_ssh_access
+	ssh_options
+	log "requesting guest shutdown for VM '$VM_NAME'"
+	timeout 10 ssh "${SSH_ARGS[@]}" -o BatchMode=yes root@127.0.0.1 \
+		'systemctl poweroff' </dev/null ||
+		die "could not request guest shutdown for VM '$VM_NAME' over SSH"
+	for _ in {1..60}; do
+		qemu_process_matches "$pid" || break
+		sleep 1
+	done
+	if qemu_process_matches "$pid"; then
+		die "guest shutdown for VM '$VM_NAME' timed out after 60 seconds"
+	fi
+	rm -f -- "$RUN_DIR/qemu.pid"
+)
+
 stop_named_state()
 {
-	local pidfile unit_file vm_dir
+	local graceful="${1:-0}" pidfile unit_file vm_dir
 
 	[[ -n "$VM_NAME_REQUEST" ]] ||
 		die "VM_NAME is required for named VM stop/cleanup"
@@ -1012,6 +1053,7 @@ stop_named_state()
 	[[ -d "$vm_dir" ]] ||
 		die "VM_NAME '$VM_NAME_REQUEST' has no state directory under $VMS_DIR"
 	collect_coverage "$vm_dir"
+	[[ "$graceful" == 0 ]] || graceful_stop_qemu
 	while IFS= read -r -d '' unit_file; do
 		stop_user_unit_file "$unit_file"
 	done < <(find "$vm_dir" -type f \( -name qemu.unit -o -name swtpm.unit \) -print0)
@@ -1037,10 +1079,16 @@ stop_all_state()
 
 stop_state()
 {
+	local graceful="${VM_STOP_GRACEFUL:-0}"
+
 	[[ -n "$VM_ROOT" && "$VM_ROOT" != "/" ]] ||
 		die "refusing to stop unsafe VM root '$VM_ROOT'"
+	[[ "$graceful" == 0 || "$graceful" == 1 ]] ||
+		die "VM_STOP_GRACEFUL must be 0 or 1"
+	[[ "$graceful" == 0 || -n "$VM_NAME_REQUEST" ]] ||
+		die "VM_NAME is required for a graceful VM stop"
 	if [[ -n "$VM_NAME_REQUEST" ]]; then
-		stop_named_state
+		stop_named_state "$graceful"
 		log "stopped VM: $VM_NAME_REQUEST (state preserved)"
 	else
 		stop_all_state
@@ -1551,8 +1599,6 @@ resolve_kernel()
 
 allocate_ssh_access()
 {
-	local port
-
 	SSH_DIR="${RUN_DIR}/ssh"
 	SSH_KEY="${PRIVATE_DIR:-$SSH_DIR}/id_ed25519"
 	mkdir -p "$SSH_DIR"
@@ -1564,6 +1610,12 @@ allocate_ssh_access()
 	[[ -z "$PRIVATE_DIR" ]] ||
 		printf '%s\n' "$SSH_KEY" >"$RUN_DIR/ssh.key"
 	SSH_PUBLIC_KEY="$(<"$SSH_KEY.pub")"
+	allocate_ssh_port
+}
+
+allocate_ssh_port()
+{
+	local port
 
 	exec {SSH_PORT_LOCK_FD}>"${VM_ROOT}/ssh-port.lock"
 	flock "$SSH_PORT_LOCK_FD"
@@ -1616,6 +1668,8 @@ allocate_run_dir()
 		valid_vm_name "$VM_NAME_REQUEST" ||
 			die "VM_NAME must start with an alphanumeric and contain only A-Z, a-z, 0-9, '.', '_', or '-' (max 63 characters)"
 		RUN_DIR="${VMS_DIR}/${VM_NAME_REQUEST}"
+		[[ ! -s "$RUN_DIR/qemu.args" ]] ||
+			die "VM_NAME '$VM_NAME_REQUEST' already has state at $RUN_DIR; use 'make -C testing vm-start VM_NAME=$VM_NAME_REQUEST'"
 		[[ ! -e "$RUN_DIR" ]] ||
 			die "VM_NAME '$VM_NAME_REQUEST' already has state at $RUN_DIR; remove it with: make -C testing vm-clean VM_NAME=$VM_NAME_REQUEST"
 		mkdir "$RUN_DIR" || die "could not create VM state directory $RUN_DIR"
@@ -1630,8 +1684,83 @@ allocate_run_dir()
 	mkdir -p "$RUN_DIR/result" "$RUN_DIR/tpm"
 }
 
+launch_interactive_qemu()
+{
+	if user_systemd_available; then
+		QEMU_UNIT_FILE="$RUN_DIR/qemu.unit"
+		QEMU_UNIT="shirudo-vm-$VM_NAME-qemu.service"
+		start_user_unit "$QEMU_UNIT" "$RUN_DIR/qemu.log" \
+			"$QEMU_BIN" "${QEMU_ARGS[@]}"
+		printf '%s\n' "$QEMU_UNIT" >"$QEMU_UNIT_FILE"
+		QEMU_PID="$(user_unit_pid "$QEMU_UNIT")" || die "could not determine QEMU systemd PID"
+	else
+		nohup "$QEMU_BIN" "${QEMU_ARGS[@]}" \
+			>>"$RUN_DIR/qemu.log" 2>&1 </dev/null &
+		QEMU_PID=$!
+	fi
+	printf '%s\n' "$QEMU_PID" >"$RUN_DIR/qemu.pid"
+	wait_for_ssh_listener
+}
+
+start_saved_vm()
+{
+	local index lock_fd
+
+	[[ -n "$VM_NAME_REQUEST" ]] || die "VM_NAME is required for vm-start"
+	select_named_run_dir
+	[[ -s "$RUN_DIR/qemu.args" && -s "$RUN_DIR/kernel.sha256" ]] ||
+		die "VM '$VM_NAME' has no saved launch configuration"
+	check_host_dependencies flock:util-linux:util-linux
+	exec {lock_fd}>>"$RUN_DIR/start.lock"
+	if ! flock -n "$lock_fd"; then
+		RUN_DIR=""
+		die "VM '$VM_NAME' already has a start in progress"
+	fi
+	[[ ! -e "$RUN_DIR/qemu.pid" && ! -e "$RUN_DIR/qemu.unit" &&
+	   ! -e "$RUN_DIR/tpm/swtpm.pid" && ! -e "$RUN_DIR/swtpm.unit" ]] ||
+		die "stop VM '$VM_NAME' with 'make -C testing vm-stop VM_NAME=$VM_NAME' before starting it"
+	[[ -s "$RUN_DIR/tpm/tpm2-00.permall" ]] ||
+		die "VM '$VM_NAME' has no saved TPM state"
+	check_host_dependencies ssh:openssh-client:openssh-clients \
+		"${QEMU_BIN}:${TEST_VM_ARCH_QEMU_DEB}:${TEST_VM_ARCH_QEMU_RPM}" \
+		swtpm:swtpm:swtpm ss:iproute2:iproute
+	[[ -r /dev/kvm && -w /dev/kvm ]] || die "/dev/kvm is required and must be accessible"
+	sha256sum --status -c "$RUN_DIR/kernel.sha256" ||
+		die "VM '$VM_NAME' no longer has its original kernel"
+	read_ssh_access
+	mapfile -d '' -t QEMU_ARGS <"$RUN_DIR/qemu.args"
+	for index in "${!QEMU_ARGS[@]}"; do
+		[[ "${QEMU_ARGS[index]}" == user,id=net0,hostfwd=tcp:127.0.0.1:*-:22 ]] &&
+			break
+	done
+	[[ "${QEMU_ARGS[index]}" == user,id=net0,hostfwd=tcp:127.0.0.1:*-:22 ]] ||
+		die "VM '$VM_NAME' has no saved SSH forwarding argument"
+	allocate_ssh_port
+	QEMU_ARGS[index]="user,id=net0,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22"
+	cd "$RUN_DIR"
+	rm -f -- console.sock tpm/swtpm-sock
+	# Release the lock when this invocation exits, even if the VM stays up.
+	start_swtpm {lock_fd}>&-
+	launch_interactive_qemu {lock_fd}>&-
+	ssh_options
+	wait_for_ssh ||
+		die "SSH did not become ready for VM '$VM_NAME'"
+	timeout "$VM_TIMEOUT" ssh "${SSH_ARGS[@]}" -o BatchMode=yes root@127.0.0.1 \
+		'systemctl is-active --quiet shirudo.service && shirudo-runtime status --check >/dev/null' \
+		</dev/null || die "shirudo did not initialize in VM '$VM_NAME'; see $RUN_DIR/console.log"
+	LEAVE_RUNNING=1
+	FINAL_STATUS=0
+	log "VM ready: name=$VM_NAME state=$RUN_DIR qemu_pid=$QEMU_PID swtpm_pid=$(<"$SWTPM_PIDFILE")"
+}
+
 while [[ "$#" -gt 0 ]]; do
 	case "$1" in
+	--start)
+		[[ "$#" -eq 1 ]] || die "--start does not accept additional arguments"
+		VM_MODE=interactive
+		start_saved_vm
+		exit 0
+		;;
 	--stop)
 		[[ "$#" -eq 1 ]] || die "--stop does not accept additional arguments"
 		stop_state
@@ -1731,8 +1860,6 @@ SEED="${RUN_DIR}/seed.img"
 USER_DATA="${RUN_DIR}/user-data"
 META_DATA="${RUN_DIR}/meta-data"
 NETWORK_CONFIG="${RUN_DIR}/network-config"
-SWTPM_SOCKET="${RUN_DIR}/tpm/swtpm-sock"
-SWTPM_PIDFILE="${RUN_DIR}/tpm/swtpm.pid"
 OTEL_CA_DIR=""
 OCI_CA_DIR=""
 BPM_TREE_DIR=""
@@ -1955,7 +2082,10 @@ EOF
 make_seed
 
 cd "$RUN_DIR" || die "cannot enter $RUN_DIR"
-[[ "$VM_ROLE" != target ]] || start_swtpm
+if [[ "$VM_ROLE" == target ]]; then
+	prepare_swtpm
+	start_swtpm
+fi
 
 log "booting $(basename "$KERNEL") with ${CPUS} CPUs and ${MEMORY} memory"
 
@@ -2163,21 +2293,11 @@ if [[ "$VM_MODE" == node ]]; then
 	log "node ready: name=$VM_NAME state=$RUN_DIR ssh_port=$SSH_PORT"
 	print_memory_summary
 elif [[ "$VM_MODE" == interactive ]]; then
-	if user_systemd_available; then
-		QEMU_UNIT_FILE="$RUN_DIR/qemu.unit"
-		QEMU_UNIT="shirudo-vm-$VM_NAME-qemu.service"
-		start_user_unit "$QEMU_UNIT" "$RUN_DIR/qemu.log" \
-			"$QEMU_BIN" "${QEMU_ARGS[@]}"
-		printf '%s\n' "$QEMU_UNIT" >"$QEMU_UNIT_FILE"
-		QEMU_PID="$(user_unit_pid "$QEMU_UNIT")" || die "could not determine QEMU systemd PID"
-	else
-		nohup "$QEMU_BIN" "${QEMU_ARGS[@]}" \
-			>"$RUN_DIR/qemu.log" 2>&1 < /dev/null &
-		QEMU_PID=$!
-	fi
-	printf '%s\n' "$QEMU_PID" >"$RUN_DIR/qemu.pid"
-	wait_for_ssh_listener
+	launch_interactive_qemu
 	wait_for_guest_status
+	sha256sum "$KERNEL" >"$RUN_DIR/kernel.sha256"
+	printf '%s\0' "${QEMU_ARGS[@]}" >"$RUN_DIR/qemu.args.tmp"
+	mv -- "$RUN_DIR/qemu.args.tmp" "$RUN_DIR/qemu.args"
 	capture_host_memory_report
 	LEAVE_RUNNING=1
 	FINAL_STATUS=0

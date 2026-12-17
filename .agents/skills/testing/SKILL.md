@@ -149,10 +149,10 @@ systemd-run --user --pipe --same-dir --wait --collect \
 	make -C testing <goal>
 ```
 
-- `make -C testing vm` adds `-p KillMode=process`, so that QEMU and
-  `swtpm`, started inside the unit, outlive it. Leave it out for the
-  families and `end2end`, whose VM ends with the run: stopping the unit,
-  `systemctl --user stop run-u<N>.service` with the name `systemd-run`
+- Add `-p KillMode=process` to `systemd-run` for the `vm` and `vm-start`
+  goals so QEMU and `swtpm` outlive the unit. Use the default for the
+  families and `end2end`, whose VM ends with the run.
+  `systemctl --user stop run-u<N>.service`, with the name `systemd-run`
   prints, then stops everything the run started.
 - Run `vm-stop` and `vm-clean` the same way. `vm-ssh` and `vm-console`
   need the terminal and signal nothing; run them from the shell.
@@ -220,8 +220,18 @@ make -C testing vm VM_NAME=<name> [KERNEL=<kernel>]
 make -C testing vm-ssh VM_NAME=<name>
 make -C testing vm-console VM_NAME=<name>
 make -C testing vm-stop VM_NAME=<name>
+make -C testing vm-stop VM_NAME=<name> VM_STOP_GRACEFUL=1
+make -C testing vm-start VM_NAME=<name>
 make -C testing vm-clean VM_NAME=<name>
 ```
+
+`vm-start` boots a stopped interactive VM by name. Keep the disk's backing
+image, the original kernel and initrd, and the host bundle at the paths used
+for the first boot. `make -C testing clean` removes the bundle.
+Wait for `vm-start` to finish before stopping or cleaning that VM.
+With `VM_STOP_GRACEFUL=1`, `vm-stop` requests guest shutdown over SSH
+and waits for QEMU to exit. If that request fails or QEMU is still running
+after 60 seconds, the command returns an error.
 
 Adding `VM_SSH_COMMAND='<command>'` to `vm-ssh` runs one command in the
 guest and returns. In the guest, `shirudo-runtime` is the runtime the

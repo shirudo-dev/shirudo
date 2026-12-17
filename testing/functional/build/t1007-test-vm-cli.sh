@@ -675,7 +675,8 @@ test_expect_success 'an operator VM serves without a TPM and alone gets the key'
 	grep -q "VM_MODE=serve" "$WORK/target-make.out" &&
 	! grep -q "TEST_VM_OPERATOR_KEYS\|TEST_VM_ROLE\|TEST_VM_PRIVATE_DIR" \
 		"$WORK/target-make.out" &&
-	grep -Fq "[[ \"\$VM_ROLE\" != target ]] || start_swtpm" vm/run.sh &&
+	grep -A2 -F "if [[ \"\$VM_ROLE\" == target ]]; then" vm/run.sh |
+		grep -q start_swtpm &&
 	grep -q "mount_tag=shirudo-operator-keys" vm/run.sh &&
 	grep -q "the operator VM has a TPM" vm/guest.sh &&
 	grep -q "bindeb-pkg PKG_ROLES=operator" vm/guest.sh
@@ -771,7 +772,9 @@ test_expect_success 'VM bundle installs target units and interactive mode activa
 		vm/guest.sh
 '
 
-test_expect_success 'VM stop and cleanup use the VM runner paths' '
+test_expect_success 'VM start, stop and cleanup use the VM runner paths' '
+	grep -q "^vm-start:" ../testing/Makefile &&
+	grep -q "testing/vm/run.sh --start" ../testing/Makefile &&
 	grep -q "^vm-stop:" ../testing/Makefile &&
 	grep -q "testing/vm/run.sh --stop" ../testing/Makefile &&
 	grep -q "^vm-clean:" ../testing/Makefile &&
@@ -779,6 +782,51 @@ test_expect_success 'VM stop and cleanup use the VM runner paths' '
 	grep -q "VM_NAME=\"\$(VM_NAME)\"" ../testing/Makefile &&
 	grep -q "stop_pid_file" vm/run.sh &&
 	grep -q "removed VM state and logs" vm/run.sh
+'
+
+test_expect_success 'vm-start requires a named interactive VM with saved boot state' '
+	root="$WORK/start" &&
+	state="$root/vms/one" &&
+	mkdir -p "$state" &&
+	printf disk >"$state/rootfs.qcow2" &&
+	! VM_NAME= TEST_VM_WORK_DIR="$root" "$RUNNER" --start \
+		>"$WORK/start-unnamed.out" 2>&1 &&
+	grep -q "VM_NAME is required" "$WORK/start-unnamed.out" &&
+	! VM_NAME=one TEST_VM_WORK_DIR="$root" "$RUNNER" --start \
+		>"$WORK/start-unsaved.out" 2>&1 &&
+	grep -q "has no saved launch configuration" "$WORK/start-unsaved.out" &&
+	test "$(cat "$state/rootfs.qcow2")" = disk
+'
+
+test_expect_success 'vm-start refuses a VM that has not been stopped' '
+	root="$WORK/start-active" &&
+	state="$root/vms/one" &&
+	mkdir -p "$state" &&
+	printf "args\000" >"$state/qemu.args" &&
+	printf "checksum\n" >"$state/kernel.sha256" &&
+	printf "123\n" >"$state/qemu.pid" &&
+	! VM_NAME=one TEST_VM_WORK_DIR="$root" "$RUNNER" --start \
+		>"$WORK/start-active.out" 2>&1 &&
+	grep -q "vm-stop VM_NAME=one" "$WORK/start-active.out" &&
+	test "$(cat "$state/qemu.pid")" = 123
+'
+
+test_expect_success 'vm-start excludes another start of the same VM' '
+	root="$WORK/start-locked" &&
+	mkdir -p "$root/vms/one" "$root/vms/two" &&
+	for name in one two; do
+		printf "args\000" >"$root/vms/$name/qemu.args" &&
+		printf "checksum\n" >"$root/vms/$name/kernel.sha256" || exit 1
+	done &&
+	(
+		flock -n 9 &&
+		! VM_NAME=one TEST_VM_WORK_DIR="$root" "$RUNNER" --start \
+			9>&- >"$WORK/start-locked.out" 2>&1 &&
+		grep -q "already has a start in progress" "$WORK/start-locked.out" &&
+		! VM_NAME=two TEST_VM_WORK_DIR="$root" "$RUNNER" --start \
+			9>&- >"$WORK/start-other.out" 2>&1 &&
+		grep -q "has no saved TPM state" "$WORK/start-other.out"
+	) 9>"$root/vms/one/start.lock"
 '
 
 test_expect_success 'named vm-stop preserves the selected VM state' '
@@ -789,6 +837,61 @@ test_expect_success 'named vm-stop preserves the selected VM state' '
 	VM_NAME=one TEST_VM_WORK_DIR="$root" "$RUNNER" --stop &&
 	test -e "$root/vms/one/sentinel" &&
 	test -e "$root/logs/one/sentinel"
+'
+
+test_expect_success 'vm-stop validates the graceful shutdown option' '
+	root="$WORK/stop-option" &&
+	mkdir -p "$root/vms/one" &&
+	printf "123\n" >"$root/vms/one/qemu.pid" &&
+	! VM_STOP_GRACEFUL=1 VM_NAME= TEST_VM_WORK_DIR="$root" "$RUNNER" --stop \
+		>"$WORK/stop-unnamed.out" 2>&1 &&
+	grep -q "VM_NAME is required for a graceful VM stop" "$WORK/stop-unnamed.out" &&
+	! VM_STOP_GRACEFUL=yes VM_NAME=one TEST_VM_WORK_DIR="$root" "$RUNNER" --stop \
+		>"$WORK/stop-invalid.out" 2>&1 &&
+	grep -q "VM_STOP_GRACEFUL must be 0 or 1" "$WORK/stop-invalid.out" &&
+	test "$(cat "$root/vms/one/qemu.pid")" = 123
+'
+
+test_expect_success 'graceful vm-stop leaves the VM running if the shutdown request fails' '
+	root="$WORK/stop-graceful" &&
+	state="$root/vms/one" &&
+	bin="$root/bin" &&
+	mkdir -p "$state/ssh" "$state/tpm" "$bin" &&
+	printf "22000\n" >"$state/ssh.port" &&
+	touch "$state/ssh/id_ed25519" &&
+	printf disk >"$state/rootfs.qcow2" &&
+	printf "invalid\n" >"$state/tpm/swtpm.pid" &&
+	cat >"$bin/qemu-test" <<-\EOF &&
+	#!/bin/sh
+	while :; do sleep 0.1; done
+	EOF
+	cat >"$bin/ssh" <<-\EOF &&
+	#!/bin/sh
+	for arg do :; done
+	[ "$arg" = "systemctl poweroff" ] || exit 2
+	[ "${FAIL_SHUTDOWN:-0}" = 0 ] || exit 1
+	kill "$STOP_QEMU_PID"
+	EOF
+	chmod +x "$bin/qemu-test" "$bin/ssh" &&
+	(
+		"$bin/qemu-test" "$state" &
+		pid=$!
+		trap "kill $pid 2>/dev/null || :; wait $pid 2>/dev/null || :" EXIT
+		printf "%s\n" "$pid" >"$state/qemu.pid" &&
+		export PATH="$bin:$PATH" TEST_VM_QEMU="$bin/qemu-test" \
+			VM_STOP_GRACEFUL=1 VM_NAME=one TEST_VM_WORK_DIR="$root" \
+			STOP_QEMU_PID="$pid" &&
+		! FAIL_SHUTDOWN=1 "$RUNNER" --stop >"$WORK/stop-failed.out" 2>&1 &&
+		grep -q "could not request guest shutdown" "$WORK/stop-failed.out" &&
+		kill -0 "$pid" &&
+		test -e "$state/qemu.pid" &&
+		test -e "$state/tpm/swtpm.pid" &&
+		"$RUNNER" --stop &&
+		! kill -0 "$pid" 2>/dev/null &&
+		test ! -e "$state/qemu.pid" &&
+		test ! -e "$state/tpm/swtpm.pid" &&
+		test "$(cat "$state/rootfs.qcow2")" = disk
+	)
 '
 
 test_expect_success 'unnamed vm-stop stops all VMs and preserves state' '
