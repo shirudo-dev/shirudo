@@ -138,6 +138,26 @@ for ``syscall`` and sleepable programs. Do not build a program on a
 guarantee that only its current attach type gives: an ``fentry`` program
 moved to ``lsm`` loses it.
 
+Figure 1 shows the two ways a second run starts on a CPU before the
+first run ends, and where the first hazard below arises. Run A stores
+its data into a per-CPU value. Run B, of the same or another program,
+comes in on top of it or in between and stores into the same value, and
+run A then loads B's data. A run on top also shares the task storage of
+the task it interrupted. A run of another task uses that task's
+storage.
+
+.. figure:: /images/upatches-nested-runs.svg
+   :alt: Two timelines of one CPU. In the first, run A in a process
+         stores into a per-CPU value, an interrupt, a softirq or an NMI
+         runs run B on top, which stores into the same value, and run A
+         continues and loads B's data. In the second, a preemption lets
+         task 2's run B in between task 1's run A and its continuation,
+         with the same result. A note says that the kernel skips run B
+         when it is the same fentry, fexit, fmod_ret or tp_btf program,
+         or when both are kprobe or kretprobe programs.
+
+   Figure 1. Nested runs on one CPU and a per-CPU value both use.
+
 Where each hazard applies
 -------------------------
 
