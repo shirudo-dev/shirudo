@@ -776,6 +776,21 @@ again, so keys a node ignores, such as ``fixes``, appear as signed. The
 document may hold newlines; read the output as a JSON value, not as a
 line.
 
+A tree of one ``add``, published to a test registry on the operator
+host that serves plain HTTP, prints this, with each digest cut to its
+first 8 hex digits:
+
+.. code-block:: console
+
+   operator$ export BPM_OCI_SCHEME=http
+   operator$ shirudo bpm tree show oci://127.0.0.1:5000/shirudo/tree --cert ~/shirudo-keys/cert.der
+   {"manifest_digest":"sha256:3731d4e9...","document":{"schema":1,"tree_id":"local-tree","generation":1,"base":{"seq":0},"operations":[{"seq":1,"op":"add","id":"cve-2026-31431-alg-splice-block","selector":{"kconfig":{"CONFIG_CRYPTO_USER_API_AEAD":["m","y"]}},"artifact":{"repository":"oci://127.0.0.1:5000/shirudo/tree","manifest_digest":"sha256:87a8dde3...","layer_digest":"sha256:631150c0...","payload_sha256":"sha256:50ad4e82..."},"fixes":["CVE-2026-31431"],"operation_digest":"sha256:dcb9e8da..."}],"head":{"seq":1}}}
+
+The document is the tree's first generation, from ``base.seq`` 0 to
+``head.seq`` 1, and its one operation carries the ``fixes`` of the
+package's Beefile. :doc:`/reference/formats/upatch-tree` describes each
+key.
+
 With ``--walk``, it prints every segment of the tree that way, one
 object and a newline per segment, oldest first: the segment at
 ``base.seq`` 0 first and the publication ``<reference>`` names last. It
@@ -799,6 +814,19 @@ segment that the registry no longer serves, or serves with other bytes,
 when it is fetched again stops the output after the segments before it,
 with ``bpm tree show: the sealed segment <digest> cannot be fetched
 again or changed`` and the errno.
+
+A tree of an ``add`` and its ``delete``, each appended with
+``--segment-ops 1``, holds two segments:
+
+.. code-block:: console
+
+   operator$ shirudo bpm tree show oci://127.0.0.1:5000/shirudo/segs --cert ~/shirudo-keys/cert.der --walk
+   {"manifest_digest":"sha256:41350005...","document":{"schema":1,"tree_id":"local-segs","generation":1,"base":{"seq":0},"operations":[{"seq":1,"op":"add","id":"cve-2026-31431-alg-splice-block","selector":{"kconfig":{"CONFIG_CRYPTO_USER_API_AEAD":["m","y"]}},"artifact":{"repository":"oci://127.0.0.1:5000/shirudo/segs","manifest_digest":"sha256:87a8dde3...","layer_digest":"sha256:631150c0...","payload_sha256":"sha256:50ad4e82..."},"fixes":["CVE-2026-31431"],"operation_digest":"sha256:ca46b424..."}],"head":{"seq":1}}}
+   {"manifest_digest":"sha256:7d917ac0...","document":{"schema":1,"tree_id":"local-segs","generation":2,"parent_manifest_digest":"sha256:41350005...","base":{"seq":1,"segment_manifest_digest":"sha256:41350005...","history_root":"14fd42fe...","snapshot":{"manifest_digest":"sha256:4e9bdbd6...","operations":1}},"operations":[{"seq":2,"op":"delete","id":"cve-2026-31431-alg-splice-block","selector":{"kconfig":{"CONFIG_CRYPTO_USER_API_AEAD":["m","y"]}},"artifact":{"repository":"oci://127.0.0.1:5000/shirudo/segs","manifest_digest":"sha256:e2f6791e...","layer_digest":"sha256:d6beec0e...","payload_sha256":"sha256:b0dd1b78..."},"operation_digest":"sha256:2fe5b38d..."}],"head":{"seq":2}}}
+
+The second object is the publication ``stable`` names. Its
+``base.segment_manifest_digest`` is the ``manifest_digest`` of the first
+object, the sealed segment, which ends at ``base.seq`` 1.
 
 A refusal prints ``bpm tree show: <error>`` with the errno ``tree sync``
 reports for the same publication: ``Key was rejected by service`` for a
