@@ -93,8 +93,8 @@ and findings. The matcher reads a copy of the bytes that were hashed,
 not the store again. Each reader is one function in
 :src:`tools/backend/jobs/sbom-rows.py` that turns a file into component
 rows, beside the name of the format's file: a second format is one more
-reader there, and one the matcher reads too. Nothing after the job
-depends on the format.
+reader there, and one the matcher reads too. The tables and views after
+the job do not depend on the format.
 
 Matcher
 -------

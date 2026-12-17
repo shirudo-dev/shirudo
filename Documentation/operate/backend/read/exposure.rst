@@ -49,8 +49,9 @@ Inputs
 :src:`tools/backend/jobs/sbom-scan` writes ``sbom_images`` and
 ``sbom_vulns`` from the SBOM store, see
 :doc:`/operate/backend/run/jobs/sbom-scan`, which an image pipeline
-fills itself or with :doc:`/operate/backend/run/jobs/sbom-put`. Nothing
-in the backend fills ``kernel_vulns``: the operator writes it.
+fills itself or with :doc:`/operate/backend/run/jobs/sbom-put`. The
+operator inserts the rows of ``kernel_vulns``, which no job of the
+backend fills.
 
 ``shirudo.sbom_images``:
 
@@ -243,13 +244,15 @@ says, and the newest operation of the upatch in the tree.
      - Find out why the upatch was deleted and whether its successor is
        on the way, which ``next_op`` ``add`` says.
    * - The tree's newest add only
-     - Nothing, or an operation after an add the link does not name
+     - No operation, or an operation after an add the link does not
+       name
      - Not read
      - ``add``
      - ``shield_pending``
      - Wait for the rollout, unless check 5 calls the node stuck.
    * - The tree's newest add only
-     - Nothing, or an operation after an add the link does not name
+     - No operation, or an operation after an add the link does not
+       name
      - Not read
      - ``delete``
      - ``shield_withdrawn``
@@ -262,7 +265,7 @@ says, and the newest operation of the upatch in the tree.
      - ``exposed_no_shield``
      - No known shield: none was published, or none is linked to the
        advisory. A node with the right upatch loaded reads so too when
-       nothing links that upatch to the advisory.
+       no row of ``upatch_fixes`` links that upatch to the advisory.
 
 ``exposed_no_shield`` leaves ``upatch_id`` empty, the two ``seq`` 0, the
 two operations empty, ``next_shields`` false and ``shield_link``

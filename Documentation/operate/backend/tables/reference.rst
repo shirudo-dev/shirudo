@@ -301,7 +301,7 @@ shirudo.tenants
    The tenants the backend knows. enroll-put, labels-put, tree-ingest
    and sbom-put refuse a tenant this table does not hold.
 
-   - Read with FINAL. Nothing removes a tenant.
+   - Read with FINAL. No job or view removes a tenant.
 
    :tenant: The tenant's name.
    :put_at: When tenants-put added it.
@@ -328,7 +328,7 @@ shirudo.enrollments
    - The row may come before the node's first record.
 
    :ak_name: The attestation key's name.
-   :ek_name: The endorsement key's name the builder saw beside it, empty when it gave none. Nothing checks against it; attest verify --ek-name does.
+   :ek_name: The endorsement key's name the builder saw beside it, empty when it gave none. Only shirudo attest verify --ek-name compares a key with it.
    :node_id: The name the builder gave the node, empty when it gave none.
    :source: The builder, as the file named it.
    :tenant: The tenant the node belongs to.

@@ -36,8 +36,8 @@ POSIX shell around ``clickhouse-client``.
 
 A tenant's name is a lowercase letter or digit and up to 62 of ``a-z``,
 ``0-9``, ``.``, ``_`` and ``-``. The job refuses every name it is given
-when one of them is not, and adds none. Nothing removes a tenant: the
-rows filed under it stay where they are.
+when one of them is not, and adds none. No job or view removes a
+tenant, and the rows filed under it stay where they are.
 
 The table holds names alone. The token a tenant's targets send is known
 to your enrollment and tree services, not to the backend

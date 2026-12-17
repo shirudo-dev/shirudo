@@ -128,11 +128,11 @@ with its next record.
 Set the retention
 -----------------
 
-``shirudo.rejected`` keeps a row for 7 days. ``shirudo.keepalive``
-keeps a record for ``keepalive_retention_seconds`` of
-``shirudo.settings`` after it was received, one hour by default. Nothing
-reads those records but an audit: the newest record of every node stays
-in ``keepalive_latest`` and the baseline of its boot in ``boot_first``,
+``shirudo.rejected`` keeps a row for 7 days. ``shirudo.keepalive`` keeps
+a record for ``keepalive_retention_seconds`` of ``shirudo.settings``
+after it was received, one hour by default. No view reads those records,
+which are kept for an audit. The newest record of every node stays in
+``keepalive_latest`` and the baseline of its boot in ``boot_first``,
 whatever this retention. A ClickHouse TTL cannot read a table, so a
 setting takes effect when the script applies it. To keep 30 days, at
 about 200 bytes a record:

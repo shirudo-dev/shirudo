@@ -10,7 +10,7 @@ Status
 
 Once a minute: extend each node's operation history, mark nodes whose
 records contradict it, then run checks 1 to 7 for every node and replace
-node_status in one step. Nothing here reads shirudo.keepalive.
+node_status in one step. No view of this file reads shirudo.keepalive.
 
 Schema: :src:`tools/backend/sql/40-status.sql`
 

@@ -19,9 +19,9 @@ read the file, so the host that runs it needs ``python3`` and
 ``clickhouse-client``.
 
 The backend's labels are what the operator says, not what the node
-matches: tree sync on the node reads its own ``node.labels``, and nothing
-the job loads reaches a node. Load them from the same source as the
-config images, after each change, or the two drift apart.
+matches: tree sync on the node reads its own ``node.labels``, and no
+label the job loads reaches a node. Load them from the same source as
+the config images, after each change, or the two drift apart.
 
 1. Write the sets of one tenant, each named by a node's ``node_id`` or
    ``ak_name``, or by the ``config_root`` of a config image, for every

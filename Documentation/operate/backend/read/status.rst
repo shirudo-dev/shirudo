@@ -523,10 +523,10 @@ with ``shirudo attest``:
 
    DELETE FROM shirudo.history_contradictions WHERE ak_name = '<ak_name>';
 
-Its history then grows again from where it stopped. A record that
-still contradicts it is marked again at the next refresh; one whose
-window has moved past it starts a gap, as for a node not heard from.
-To hold the node's next records against nothing it said before, delete
+Its history then grows again from where it stopped. A record that still
+contradicts it is marked again at the next refresh; one whose window has
+moved past it starts a gap, as for a node not heard from. So that the
+node's next records are not checked against those it sent before, delete
 its history with the mark, as for a node that is gone, see
 :doc:`/operate/backend/run/maintain`.
 :src:`tools/backend/test/history-base.sql` shows both rules with
@@ -537,18 +537,18 @@ along.
 Size
 ~~~~
 
-``node_ops`` gains a row per node for every
-operation the node processes, whatever its outcome, about 34 bytes on
-disk, mostly the root: a publication of one operation to 10,000 nodes
-adds 10,000 rows, and 10,000 nodes that each go through a tree of
-65,000 operations hold about 650 million rows, some 22 GB. ``node_sets``
-holds a row per node and upatch the node ever applied, about 70 bytes.
-Neither has a TTL, and nothing removes their rows but the operator:
-trimming them would reopen the gaps they close, turning the base of
-check 4, the set of check 6 and older shields in ``node_vulns`` back into
-``gap`` and ``unknown``. A refresh reads one row of the projection per node
-to find where its history ends, and the rows it needs at ``base_seq``,
-not the whole table.
+``node_ops`` gains a row per node for every operation the node
+processes, whatever its outcome, about 34 bytes on disk, mostly the
+root: a publication of one operation to 10,000 nodes adds 10,000 rows,
+and 10,000 nodes that each go through a tree of 65,000 operations hold
+about 650 million rows, some 22 GB. ``node_sets`` holds a row per node
+and upatch the node ever applied, about 70 bytes. Neither has a TTL, and
+only the operator removes their rows. Trimming them would reopen the
+gaps they close, turning the base of check 4, the set of check 6 and
+older shields in ``node_vulns`` back into ``gap`` and ``unknown``. A
+refresh reads one row of the projection per node to find where its
+history ends, and the rows it needs at ``base_seq``, not the whole
+table.
 
 No retention is chosen for ``node_ops`` and ``node_sets``. It needs
 measurements on real clusters, together with ``stale_seconds``, which
