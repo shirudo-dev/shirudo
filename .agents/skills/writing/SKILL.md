@@ -1,6 +1,6 @@
 ---
 name: writing
-description: "Writes and edits shirudo's prose so that it reads as an engineer wrote it for another: pages, commit messages, code comments, program messages and help, skills and pull request text. Covers saying the point instead of building up to it, letting the content set the shape, plain words and verbs, grammar and punctuation, numbers and units, plain formatting, leaving out talk about the text itself, the tree's wording rules, what a rewrite never touches, and a grep over the changed lines. Use whenever writing or reviewing prose in shirudo, and before a page, a commit message, a comment or a help text is handed over."
+description: "Writes and edits shirudo's prose so that it reads like an engineer wrote it for another engineer: pages, commit messages, code comments, program messages and help, skills and pull request text. Covers saying the point instead of building up to it, letting the content set the shape, plain words and verbs, grammar and punctuation, numbers and units, plain formatting, leaving out talk about the text itself, the tree's wording rules, what a rewrite never touches, and a grep over the changed lines. Use whenever writing or reviewing prose in shirudo, and before a page, a commit message, a comment or a help text is handed over."
 ---
 
 # Writing
@@ -133,6 +133,11 @@ prose they share.
   own"): write the fact, "a separate VM", "in a new mount namespace".
   Drop "own" where it only adds weight, and keep it where it marks a
   contrast: "its own tenant's tree", not another tenant's.
+- Name the noun again where a bare "another", "one" or "the other"
+  would stand for it at the end of a phrase: "reads like an engineer
+  wrote it for another engineer", not "reads as an engineer wrote it
+  for another"; "fails with another credential", not "fails with
+  another".
 - A participle tail that only adds weight (", ensuring that ...",
   ", highlighting ...", ", reflecting ...") becomes a separate sentence
   with an actor, or goes.
@@ -267,7 +272,7 @@ added() { git diff -U0 "$@" | grep '^+[^+]'; }
 added | grep -n -i -E \
 	"\b(delve|underscor|showcas|intricate|meticulous|commendable|notably|additionally|enhanc|insights?\b|nuanced|leverag|robust|seamless|comprehensive|crucial|pivotal|vital|landscape|ecosystem|testament|foster|empower|streamlin|elevat|holistic|journey|realm)|serves as|acts as|functions as|performs the|worth noting|importantly|note that|in order to|\b(simply|just|easily|obviously|please)\b|, (ensuring|highlighting|reflecting|underscoring)| -- | — |\bnot (just|only)\b|in short|overall,|all tests pass|unexpected behavior|\ban ``?upatch"
 added | grep -n -i -E \
-	"(proves?|says|shows|tells|gains|worth) nothing|only (as good|as useful|worth as much) as|[a-z]'s to [a-z]+\b|\b(rides|launder|papers? over|on the word of|earns? its|keeps the moment)|\bof (its|their|your) own\b"
+	"(proves?|says|shows|tells|gains|worth) nothing|only (as good|as useful|worth as much) as|[a-z]'s to [a-z]+\b|\b(rides|launder|papers? over|on the word of|earns? its|keeps the moment)|\bof (its|their|your) own\b|\b(for|with|to|of|than) (another|the other)[.,:;)]"
 added | grep -n -i -E \
 	"\bonly [a-z]+s? (when|if|by|for)\b|, (since|as (it|they|the|a|an|no|this|that)) |\b(towards|labelled|modelled|signalled|nonzero|nonempty|preflight|rerun|keypair|hostnames|filenames|user space|at runtime)\b|\b(is|are|was|be) proven\b|[0-9] ?(KB|MB|GB|kB)\b|\b[0-9]+[kM] |~ ?[0-9]|[0-9] %|\bevery 1 [a-z]"
 added | awk '/^\+(=+|-+|~+)$/ && p ~ / [A-Z][a-z]/ {print p} {p = $0}'
@@ -276,11 +281,11 @@ added | grep -n -P '[^\x00-\x7F]'
 ```
 
 The second grep finds verdicts, sayings, figures, possession in place of
-an actor and "of its own", the third the grammar, spelling and units of
-the sections above; a manner "as" or a decimal size is a fair hit. The
-`awk` line prints a page heading in title case; a proper name such as
-Linux trips it too. The last grep finds every byte outside ASCII: a name
-or a quoted string keeps its letters, a symbol becomes a word. For a
-commit message, pipe `git log -1 --format=%B` into the same greps in
-place of `added`. Then read the text once more as its reader: whether a
-sentence is needed is a judgment the grep cannot make.
+an actor, "of its own" and a bare "another", the third the grammar,
+spelling and units of the sections above; a manner "as" or a decimal
+size is a fair hit. The `awk` line prints a page heading in title case;
+a proper name such as Linux trips it too. The last grep finds every byte
+outside ASCII: a name or a quoted string keeps its letters, a symbol
+becomes a word. For a commit message, pipe `git log -1 --format=%B` into
+the same greps in place of `added`. Then read the text once more as its
+reader: whether a sentence is needed is a judgment the grep cannot make.
