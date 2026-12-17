@@ -193,17 +193,21 @@ configuration. systemd reads them for both services from
    .. code-block:: text
 
       OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20<token>
-      OTEL_EXPORTER_OTLP_CERTIFICATE=/etc/shirudo/collector-ca.pem
+      OTEL_EXPORTER_OTLP_CERTIFICATE=/run/shirudo/config/etc/shirudo/collector-ca.pem
 
    ``OTEL_EXPORTER_OTLP_HEADERS`` takes comma-separated
    ``<key>=<value>`` pairs with percent-encoded values, so ``%20`` is a
    space. It refuses ``Content-Type``, ``Content-Encoding``,
    ``Content-Length``, ``Host`` and ``User-Agent``.
    ``OTEL_EXPORTER_OTLP_CERTIFICATE`` names the CA bundle that signed
-   the collector's certificate. ``<token>`` is your collector's ingest
-   token. With ``tenant.token_file`` set in ``shirudo.conf``, the
-   target sends the tenant token as the ``Authorization`` header
-   instead, and refuses an ``authorization`` pair here.
+   the collector's certificate. The target opens the path as written, so
+   put the bundle in ``etc/shirudo`` of the config image's source tree
+   and name it under ``/run/shirudo/config``. A path outside the image
+   names a host file that root can replace. ``<token>`` is your
+   collector's ingest token. With ``tenant.token_file`` set in
+   ``shirudo.conf``, the target sends the tenant token as the
+   ``Authorization`` header instead, and refuses an ``authorization``
+   pair here.
 
 #. Make the file readable by root alone. The image keeps the owner and
    the mode the file has in the source tree:
