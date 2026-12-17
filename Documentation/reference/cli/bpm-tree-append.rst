@@ -284,7 +284,7 @@ Files and environment
 - Registry access: ``BPM_OCI_USERNAME`` and ``BPM_OCI_PASSWORD``,
   ``BPM_OCI_BEARER_TOKEN``, ``REGISTRY_AUTH_FILE``, ``DOCKER_CONFIG`` and
   ``~/.docker/config.json``, ``BPM_OCI_SCHEME`` (``https`` or ``http``),
-  ``BPM_OCI_CA_FILE``. See :doc:`/reference/environment`
+  ``BPM_OCI_CA_FILE``. See :doc:`/reference/environment`.
 
 Related
 -------

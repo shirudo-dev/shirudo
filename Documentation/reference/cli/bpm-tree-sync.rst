@@ -134,7 +134,7 @@ Files and environment
   ``BPM_OCI_BEARER_TOKEN``, ``REGISTRY_AUTH_FILE``, ``DOCKER_CONFIG`` and
   ``~/.docker/config.json``, ``BPM_OCI_SCHEME`` (``https`` or ``http``),
   ``BPM_OCI_CA_FILE``. The timer services read them from
-  ``/etc/shirudo/bpm/environment``. See :doc:`/reference/environment`
+  ``/etc/shirudo/bpm/environment``. See :doc:`/reference/environment`.
 
 Examples
 --------
