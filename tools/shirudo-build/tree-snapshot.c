@@ -198,17 +198,21 @@ struct snapshot_fixes {
 	const struct bpm_fixes	*of;
 };
 
+void tree_emit_fixes(struct json_emit *e, const struct bpm_fixes *fixes)
+{
+	if (!fixes->n)
+		return;
+	json_arr_open(e, "fixes");
+	for (int i = 0; i < fixes->n; i++)
+		json_str(e, fixes->ids[i]);
+	json_arr_close(e);
+}
+
 static int snapshot_emit_fixes(struct json_emit *e, int index, void *ctx)
 {
 	const struct snapshot_fixes *fixes = ctx;
-	const struct bpm_fixes *f = &fixes->of[index];
 
-	if (!f->n)
-		return 0;
-	json_arr_open(e, "fixes");
-	for (int i = 0; i < f->n; i++)
-		json_str(e, f->ids[i]);
-	json_arr_close(e);
+	tree_emit_fixes(e, &fixes->of[index]);
 	return 0;
 }
 

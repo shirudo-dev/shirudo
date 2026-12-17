@@ -55,4 +55,10 @@ int tree_snapshot_emit_fixes(const struct tree_publication *snap,
 			     const struct bpm_fixes *fixes,
 			     char **out, size_t *out_len) __must_check;
 
+/*
+ * The "fixes" key of an operation, in a publication or a snapshot;
+ * nothing for an operation that fixes none.
+ */
+void tree_emit_fixes(struct json_emit *e, const struct bpm_fixes *fixes);
+
 #endif /* SHIRUDO_BUILD_TREE_SNAPSHOT_H */

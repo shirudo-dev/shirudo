@@ -776,16 +776,6 @@ static int tree_read_fixes(const struct bpm_buffer *document,
 	return ret;
 }
 
-static void tree_emit_fixes(struct json_emit *e, const struct bpm_fixes *fixes)
-{
-	if (!fixes->n)
-		return;
-	json_arr_open(e, "fixes");
-	for (int i = 0; i < fixes->n; i++)
-		json_str(e, fixes->ids[i]);
-	json_arr_close(e);
-}
-
 /*
  * Describe one immutable upatch artifact for the tree, with the manifest
  * its upload will put. The bytes are checked to be the directive the
