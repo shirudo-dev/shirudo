@@ -186,7 +186,7 @@ The test VM enrolled the certificate of the key in
        --uprobe-file /usr/local/bin/request-app=request-app \
        --keys-dir <keys-dir> -o count-requests.upatch
    uprobe target /usr/local/bin/request-app: reading <checkout>/build/usdt-requests/request-app
-   build: wrote count-requests.upatch, upatch count-requests, 1 program, 5 maps, 0 decoders, 2160 loader instructions
+   build: wrote count-requests.upatch, upatch count-requests, 1 program, 5 maps, 0 decoders, 270 loader instructions
 
 ``<keys-dir>`` is that directory and ``<checkout>`` the path of your
 checkout. Before these lines clang prints two ``-Wsign-compare``
@@ -209,7 +209,7 @@ Build the unload directive, bound to the payload digest of the upatch:
    operator$ shirudo build --unload count-requests \
        --payload-sha256 "$(shirudo upatch info --json count-requests.upatch | jq -r .payload_sha256)" \
        --keys-dir <keys-dir> -o count-requests.unload.upatch
-   build: wrote count-requests.unload.upatch, unload directive of count-requests, 1 program, 1 map, 0 decoders, 1320 loader instructions
+   build: wrote count-requests.unload.upatch, unload directive of count-requests, 1 program, 1 map, 0 decoders, 165 loader instructions
 
 Load it on the target
 ---------------------

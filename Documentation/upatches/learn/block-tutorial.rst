@@ -198,7 +198,7 @@ The test VM enrolled the certificate of the key in
 
    operator$ shirudo build cve-2026-31431-splice.bpf.c --vmlinux vmlinux.h \
        --keys-dir <keys-dir> -o cve-2026-31431-splice.upatch
-   build: wrote cve-2026-31431-splice.upatch, upatch cve-2026-31431-splice, 1 program, 0 maps, 0 decoders, 992 loader instructions
+   build: wrote cve-2026-31431-splice.upatch, upatch cve-2026-31431-splice, 1 program, 0 maps, 0 decoders, 124 loader instructions
 
 ``<keys-dir>`` is that directory. ``shirudo build`` compiled the source,
 generated the signed loader around the object, signed it with ML-DSA-87
@@ -252,7 +252,7 @@ Build the unload directive next, bound to the payload digest:
    operator$ shirudo build --unload cve-2026-31431-splice \
        --payload-sha256 "$(shirudo upatch info --json cve-2026-31431-splice.upatch | jq -r .payload_sha256)" \
        --keys-dir <keys-dir> -o cve-2026-31431-splice.unload.upatch
-   build: wrote cve-2026-31431-splice.unload.upatch, unload directive of cve-2026-31431-splice, 1 program, 1 map, 0 decoders, 1320 loader instructions
+   build: wrote cve-2026-31431-splice.unload.upatch, unload directive of cve-2026-31431-splice, 1 program, 1 map, 0 decoders, 165 loader instructions
 
 Test it on the target
 ---------------------

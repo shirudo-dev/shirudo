@@ -183,7 +183,7 @@ The test VM enrolled the certificate of the key in
 
    operator$ shirudo build cve-2026-63984-rpl.bpf.c --vmlinux vmlinux.h \
        --keys-dir <keys-dir> -o cve-2026-63984-rpl.upatch
-   build: wrote cve-2026-63984-rpl.upatch, upatch cve-2026-63984-rpl, 1 program, 2 maps, 0 decoders, 1376 loader instructions
+   build: wrote cve-2026-63984-rpl.upatch, upatch cve-2026-63984-rpl, 1 program, 2 maps, 0 decoders, 172 loader instructions
 
 ``<keys-dir>`` is that directory. ``shirudo build`` compiled the source, generated the
 signed loader around the object, signed it with ML-DSA-87 and named the
@@ -238,7 +238,7 @@ Build the unload directive next, bound to that digest:
    operator$ shirudo build --unload cve-2026-63984-rpl \
        --payload-sha256 "$(shirudo upatch info --json cve-2026-63984-rpl.upatch | jq -r .payload_sha256)" \
        --keys-dir <keys-dir> -o cve-2026-63984-rpl.unload.upatch
-   build: wrote cve-2026-63984-rpl.unload.upatch, unload directive of cve-2026-63984-rpl, 1 program, 1 map, 0 decoders, 1320 loader instructions
+   build: wrote cve-2026-63984-rpl.unload.upatch, unload directive of cve-2026-63984-rpl, 1 program, 1 map, 0 decoders, 165 loader instructions
 
 The directive removes only a loaded upatch with exactly this payload.
 
