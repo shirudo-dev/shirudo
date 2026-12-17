@@ -498,6 +498,19 @@ for reference in ("stable", "updated", "deleted", "restored", "kconfig",
           json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode())
 PY
 }
+# keep_publication <repo> <k>: what the reference stable of the test
+# registry's repository <repo> names, a head, as g<k>, and the segment that
+# head names, or the publication itself where it holds its operations, as
+# s<k>.
+keep_publication()
+{
+	local segment
+
+	cp "$1/manifests/stable" "$1/manifests/g$2" &&
+	segment=$(python3 "$REPO_ROOT/testing/helper/tree_head.py" "$1") &&
+	cp "$segment" "$1/manifests/s$2"
+}
+
 # build_tree_limit <work> <port> <builder> <bpm tree command...>: one
 # operation more than the target of the bundle holds upatches, and the
 # unload directive of the first upatch, which the test unloads by hand.
@@ -554,7 +567,7 @@ build_tree_limit()
 			"oci://127.0.0.1:$port/shirudo/limit" \
 			--keys-dir "$FIXTURE_WORK/trusted" \
 			--tree-id shirudo-test-limit --op add >/dev/null || return 1
-		cp "$repo/manifests/stable" "$repo/manifests/g$tag"
+		keep_publication "$repo" "$tag"
 	done
 	echo "$pkg" >"$repo/appends"
 	echo "$upatch_limit" >"$repo/cap"
@@ -573,9 +586,10 @@ build_tree_limit()
 
 # The tree t7108 walks: one operation per append with --segment-ops 2, so
 # segments of two, published by bpm tree append to a registry on the
-# loopback. Each generation's manifest stays as g<k>, and the test moves the
-# reference the target follows from one to the next. Its artifacts name the
-# registry's port, so the guest serves the copy on the same one.
+# loopback. The head each append leaves stays as g<k> and the segment it
+# names as s<k>, and the test moves the reference the target follows from
+# one head to the next. Its artifacts name the registry's port, so the
+# guest serves the copy on the same one.
 build_tree_segments_registry()
 {
 	local work="$FIXTURE_WORK/segments"
@@ -583,7 +597,7 @@ build_tree_segments_registry()
 	local repo="$registry/shirudo/segments"
 	local builder="$REPO_ROOT/tools/shirudo-build/shirudo-build"
 	local empty="$registry/shirudo/empty"
-	local pid port pkg op k
+	local pid port pkg op k into tag
 	local -a tree
 
 	mkdir -p "$work"
@@ -627,11 +641,12 @@ build_tree_segments_registry()
 			--keys-dir "$FIXTURE_WORK/trusted" --tree-id shirudo-test-segments \
 			--segment-ops 2 --op "$op" >/dev/null ||
 			{ kill "$pid"; die "bpm tree append $k of the segment tree failed"; }
-		cp "$repo/manifests/stable" "$repo/manifests/g$k"
+		keep_publication "$repo" "$k"
 	done
 	# The tree t7120 follows, in a repository of its own: bpm tree create
 	# publishes it without operations, and two appends add and delete
-	# the upatch this node takes. Its generations stay as g1 to g3.
+	# the upatch this node takes. What create and each append leave stays
+	# as g1 to g3, and the segment each names as s1 to s3.
 	tree=(env -u BPM_OCI_CA_FILE -u BPM_OCI_USERNAME -u BPM_OCI_PASSWORD
 	      BPM_OCI_SCHEME=http REGISTRY_AUTH_FILE="$work/absent-auth.json"
 	      NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 SHIRUDO_BUILD="$builder"
@@ -640,7 +655,7 @@ build_tree_segments_registry()
 		--keys-dir "$FIXTURE_WORK/trusted" \
 		--tree-id shirudo-test-empty >/dev/null ||
 		{ kill "$pid"; die "bpm tree create of the empty tree failed"; }
-	cp "$empty/manifests/stable" "$empty/manifests/g1"
+	keep_publication "$empty" 1
 	k=1
 	for op in add delete; do
 		k=$((k + 1))
@@ -649,7 +664,7 @@ build_tree_segments_registry()
 			--keys-dir "$FIXTURE_WORK/trusted" \
 			--tree-id shirudo-test-empty --op "$op" >/dev/null ||
 			{ kill "$pid"; die "bpm tree append $op to the empty tree failed"; }
-		cp "$empty/manifests/stable" "$empty/manifests/g$k"
+		keep_publication "$empty" "$k"
 	done
 	# The tree t7123 follows, in a repository of its own: one upatch
 	# more than the target of this bundle holds, each an add every node
@@ -705,45 +720,78 @@ def with_digest(op):
     return dict(canonical, operation_digest=digest(body))
 
 
-g20, g22, g24 = document("g20"), document("g22"), document("g24")
-pred = {"schema": 1, "tree_id": g20["tree_id"], "generation": 21,
-        "parent_manifest_digest": digest(manifest("g20")),
+# s<k> is the segment the head g<k> names, of generation 2k - 1: the
+# documents below stand in such a segment at the reference, as a node
+# takes one, each of the generation of the segment it replaces.
+s20, s22, s24 = document("s20"), document("s22"), document("s24")
+pred = {"schema": 1, "tree_id": s20["tree_id"], "generation": 43,
+        "parent_manifest_digest": digest(manifest("g21")),
         "base": {"seq": 20,
-                 "segment_manifest_digest": digest(manifest("g18")),
+                 "segment_manifest_digest": digest(manifest("s20")),
                  "history_root": "ab" * 32},
-        "operations": g22["operations"], "head": {"seq": 22}}
-forked = dict(g20["operations"][0], selector={"labels": {"env": ["forked"]}})
+        "operations": s22["operations"], "head": {"seq": 22}}
+forked = dict(s20["operations"][0], selector={"labels": {"env": ["forked"]}})
 docs = {
     # A predecessor that starts from another history than the node's.
     "fork-pred": pred,
-    # The current segment, its first operation not the one nodes took.
-    "fork-prefix": {"schema": 1, "tree_id": g20["tree_id"], "generation": 21,
+    # The segment the node is in, its first operation not the one nodes
+    # took, the direct successor of the head g20.
+    "fork-prefix": {"schema": 1, "tree_id": s20["tree_id"], "generation": 41,
                     "parent_manifest_digest": digest(manifest("g20")),
-                    "base": g20["base"],
-                    "operations": [with_digest(forked), g20["operations"][1],
-                                   g22["operations"][0]],
+                    "base": s20["base"],
+                    "operations": [with_digest(forked), s20["operations"][1],
+                                   s22["operations"][0]],
                     "head": {"seq": 21}},
     # A segment that names a sealed one ending a step before its base.
-    "head-gap": {"schema": 1, "tree_id": g20["tree_id"], "generation": 23,
-                 "parent_manifest_digest": digest(manifest("g22")),
+    "head-gap": {"schema": 1, "tree_id": s20["tree_id"], "generation": 47,
+                 "parent_manifest_digest": digest(manifest("g23")),
                  "base": {"seq": 23,
-                          "segment_manifest_digest": digest(manifest("g22")),
+                          "segment_manifest_digest": digest(manifest("s22")),
                           "history_root": "cd" * 32},
-                 "operations": [g24["operations"][1]], "head": {"seq": 24}},
+                 "operations": [s24["operations"][1]], "head": {"seq": 24}},
 }
 for name, doc in docs.items():
     (work / (name + ".json")).write_bytes(
         json.dumps(doc, separators=(",", ":")).encode())
 PY
-	# legacy-g<k>: the tree as a publisher that wrote no snapshot left
-	# it, each segment naming the one before, for a join by a walk, and
-	# generation 5 naming generation 4 as its parent, for a node whose
-	# state names that one. miscount-g5: generation 5 saying of its
-	# snapshot that it holds one operation more than it does.
+	# legacy-g<k>: the tree as a publisher that wrote no snapshot and no
+	# head left it, segment s<k> at the reference with the generation of
+	# the head g<k>, each naming the one before, for a join by a walk, and
+	# legacy-g5 naming legacy-g4 as its parent, one generation on, for a
+	# node whose state names that one.
+	# miscount-g5: the head g5 saying of its snapshot that it holds one
+	# operation more than it does. legacy-g3 of the empty tree: its
+	# segment s3, which holds both of its operations from seq 0, with the
+	# generation of the head g3, for a node that left the tree at that
+	# head to come back to by a walk.
 	for name in fork-pred fork-prefix head-gap fork-base \
 		legacy-g4 legacy-g5 legacy-g6 legacy-g8 legacy-g9 \
-		miscount-g5; do
+		miscount-g5 empty-legacy-g3; do
+		into=$repo tag=$name
 		case $name in
+		empty-legacy-g3)
+			into=$empty tag=legacy-g3
+			python3 - "$empty" "$work" <<'PY'
+import json
+import pathlib
+import sys
+
+empty, work = map(pathlib.Path, sys.argv[1:3])
+DOC = "application/vnd.shirudo.upatch.tree.v1+json"
+
+
+def document(ref):
+    layers = json.loads((empty / "manifests" / ref).read_bytes())["layers"]
+    blob = [layer for layer in layers if layer["mediaType"] == DOC][0]
+    return json.loads((empty / "blobs" / blob["digest"]).read_bytes())
+
+
+doc = document("s3")
+doc["generation"] = document("g3")["generation"]
+(work / "empty-legacy-g3.json").write_bytes(
+    json.dumps(doc, separators=(",", ":")).encode())
+PY
+			;;
 		miscount-g5)
 			python3 - "$repo" "$work" <<'PY'
 import json
@@ -781,16 +829,19 @@ def digest(body):
     return "sha256:" + hashlib.sha256(body).hexdigest()
 
 
-layers = json.loads(manifest("g%d" % k))["layers"]
+layers = json.loads(manifest("s%d" % k))["layers"]
 blob = [layer for layer in layers if layer["mediaType"] == DOC][0]
 doc = json.loads((repo / "blobs" / blob["digest"]).read_bytes())
 del doc["base"]["snapshot"]
-# g2 starts at seq 0 and names no snapshot as it is.
-before = {4: "g2", 5: "legacy-g4", 6: "legacy-g4", 8: "legacy-g6",
+doc["generation"] = 2 * k
+# s2 starts at seq 0 and names no snapshot as it is.
+before = {4: "s2", 5: "legacy-g4", 6: "legacy-g4", 8: "legacy-g6",
           9: "legacy-g8"}[k]
 doc["base"]["segment_manifest_digest"] = digest(manifest(before))
 if k == 5:
     doc["parent_manifest_digest"] = digest(manifest("legacy-g4"))
+    before_doc = json.loads((work / "legacy-g4.json").read_bytes())
+    doc["generation"] = before_doc["generation"] + 1
 (work / ("legacy-g%d.json" % k)).write_bytes(
     json.dumps(doc, separators=(",", ":")).encode())
 PY
@@ -806,20 +857,20 @@ import sys
 repo, work = map(pathlib.Path, sys.argv[1:3])
 pred_manifest = (repo / "manifests" / "fork-pred").read_bytes()
 pred = json.loads((work / "fork-pred.json").read_bytes())
-for layer in json.loads((repo / "manifests" / "g24").read_bytes())["layers"]:
+for layer in json.loads((repo / "manifests" / "s24").read_bytes())["layers"]:
     if layer["mediaType"] == "application/vnd.shirudo.upatch.tree.v1+json":
-        g24 = json.loads((repo / "blobs" / layer["digest"]).read_bytes())
+        s24 = json.loads((repo / "blobs" / layer["digest"]).read_bytes())
 root = bytes.fromhex(pred["base"]["history_root"])
 for op in pred["operations"]:
     root = hashlib.sha256(b"shirudo-tree-history\0" + root +
                           bytes.fromhex(op["operation_digest"][7:])).digest()
 pred_digest = "sha256:" + hashlib.sha256(pred_manifest).hexdigest()
 # The segment after the forked predecessor, consistent with it.
-doc = {"schema": 1, "tree_id": pred["tree_id"], "generation": 23,
+doc = {"schema": 1, "tree_id": pred["tree_id"], "generation": 47,
        "parent_manifest_digest": pred_digest,
        "base": {"seq": 22, "segment_manifest_digest": pred_digest,
                 "history_root": root.hex()},
-       "operations": g24["operations"], "head": {"seq": 24}}
+       "operations": s24["operations"], "head": {"seq": 24}}
 (work / "fork-base.json").write_bytes(
     json.dumps(doc, separators=(",", ":")).encode())
 PY
@@ -829,14 +880,14 @@ PY
 			-inkey "$FIXTURE_WORK/trusted/signing_key.pem" \
 			-outform DER -out "$work/$name.sig" \
 			-nosmimecap -nocerts -keyid
-		python3 - "$repo" "$work" "$name" <<'PY'
+		python3 - "$into" "$work" "$name" "$tag" <<'PY'
 import hashlib
 import json
 import pathlib
 import sys
 
 repo, work = map(pathlib.Path, sys.argv[1:3])
-name = sys.argv[3]
+name, tag = sys.argv[3:5]
 
 
 def digest(body):
@@ -862,7 +913,7 @@ manifest = json.dumps({
          "digest": digest(signature), "size": len(signature)},
     ],
 }, sort_keys=True, separators=(",", ":")).encode()
-for ref in (name, digest(manifest)):
+for ref in (tag, digest(manifest)):
     (repo / "manifests" / ref).write_bytes(manifest)
 PY
 	done

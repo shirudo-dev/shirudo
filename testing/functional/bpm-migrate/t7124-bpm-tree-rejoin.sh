@@ -3,23 +3,26 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # t7124 -- a node that joins a tree again takes no publication from before
-# it left. The node leaves the segment tree at generation 6 and comes
-# back to it as its segments name no snapshot, so by a walk from its
-# first segment, and the registry stops its first sync in that segment
-# by no longer serving an artifact: the state then names that sealed
-# segment, of a lower generation than the one the node left at. The
-# registry then serves generation 5 at the reference, which is newer
+# it left. The node leaves the segment tree at the head g6, of generation
+# 12, and comes back to it as a publisher without snapshots and heads
+# left it, legacy-g6 of the same generation, so by a walk from its first
+# segment, and the registry stops its first sync in that segment by no
+# longer serving an artifact: the state then names that sealed segment,
+# of a lower generation than the one the node left at. The registry then
+# serves legacy-g5, of generation 9, at the reference, which is newer
 # than the state and older than the leave. The sync refuses it under
 # tree_rejoin and changes nothing, and the node applies the tree to its
-# head once the registry serves generation 6 again. A node that joins
+# head once the registry serves legacy-g6 again. A node that joins
 # through a snapshot has a state of the generation its leave checked
 # from the start, which refuses an older one as any state does.
-# The node was on the tree through its snapshot at seq 4, which its state
+# The node was on the tree through its snapshot at seq 6, which its state
 # and its keepalive name in join_seq. While it is on the other tree, the
 # leave for a publication from before it left is refused and the node
 # stays. The walk it comes back by starts below that snapshot: its state
 # names no join from the first segment on, and its keepalive at the
-# tree's head has no join_seq.
+# tree's head has no join_seq. The other tree is served as legacy-g3,
+# its segment s3 with the generation of its head g3, at which t7122 left
+# it, which the node walks from seq 0.
 # After t7122, on the tree it left the node on.
 
 cd "$(dirname "$0")/../.."
@@ -36,8 +39,8 @@ OTHER="$SERVED/shirudo/empty"
 TREE="$SERVED/shirudo/segments"
 SERVER_PID=
 
-for fixture in "$SOURCE/port" "$SOURCE/shirudo/empty/manifests/g3" \
-	"$SOURCE/shirudo/segments/manifests/g6" \
+for fixture in "$SOURCE/port" "$SOURCE/shirudo/empty/manifests/legacy-g3" \
+	"$SOURCE/shirudo/segments/manifests/s6" \
 	"$SOURCE/shirudo/segments/manifests/legacy-g5" \
 	"$SOURCE/shirudo/segments/manifests/legacy-g6" \
 	"$SHIRUDO_TEST_KEY_FIXTURES/config-tree-empty.img" \
@@ -61,14 +64,14 @@ cleanup()
 }
 trap cleanup EXIT
 
-# The manifest digest of the artifact of the operation $1 of generation 6,
-# which its last segment holds.
+# The manifest digest of the artifact of the operation $1 of the segment
+# s6, which holds seq 5 and 6.
 artifact_manifest()
 {
 	python3 - "$TREE" "$1" <<-'PY'
 	import json, pathlib, sys
 	repo = pathlib.Path(sys.argv[1])
-	layers = json.loads((repo / "manifests" / "g6").read_bytes())["layers"]
+	layers = json.loads((repo / "manifests" / "s6").read_bytes())["layers"]
 	blob = [l for l in layers if l["mediaType"] ==
 	        "application/vnd.shirudo.upatch.tree.v1+json"][0]
 	doc = json.loads((repo / "blobs" / blob["digest"]).read_bytes())
@@ -98,7 +101,7 @@ sync_err()
 }
 
 cp -R "$SOURCE" "$SERVED"
-cp "$OTHER/manifests/g3" "$OTHER/manifests/empty"
+cp "$OTHER/manifests/legacy-g3" "$OTHER/manifests/empty"
 cp "$TREE/manifests/legacy-g6" "$TREE/manifests/segments"
 # The delete of seq 6 takes the unload directive the delete of seq 3 does.
 DELETE=$(artifact_manifest 6) && [ -s "$TREE/manifests/$DELETE" ] ||
@@ -126,13 +129,13 @@ keepalive_join_is()
 	PY
 }
 
-test_expect_success 'the node is on the tree through its snapshot at seq 4' '
-	[ "$(tree_state_field join_seq)" = 4 ] &&
+test_expect_success 'the node is on the tree through its snapshot at seq 6' '
+	[ "$(tree_state_field join_seq)" = 6 ] &&
 	"$SHIRUDO_BIN" status --keepalive >"$WORK/before-body.json" &&
-	keepalive_join_is "$WORK/before-body.json" 4
+	keepalive_join_is "$WORK/before-body.json" 6
 '
 
-test_expect_success 'the node leaves the tree at generation 6' '
+test_expect_success 'the node leaves the tree at generation 12' '
 	before=$(wc -l <"$EVENTLOG") &&
 	tree_configure empty >/dev/null &&
 	tree_sync "$WORK/left.json" &&
@@ -165,7 +168,7 @@ test_expect_success 'a sync that joins it again stops in the first segment' '
 	grep -q "artifact_fetch_or_verify failed at seq " "$WORK/first.err" &&
 	[ "$(tree_state_field tree_id)" = shirudo-test-segments ] &&
 	[ "$(tree_state_field last_seq)" = 2 ] &&
-	[ "$(tree_state_field generation)" -lt 5 ] &&
+	[ "$(tree_state_field generation)" -lt 9 ] &&
 	[ -z "$(tree_state_field join_seq)" ]
 '
 
@@ -187,7 +190,7 @@ test_expect_success 'the node applies the tree to its head at the generation it 
 	before=$(wc -l <"$EVENTLOG") &&
 	tree_sync "$WORK/head.json" &&
 	[ "$(tree_state_field last_seq)" = 6 ] &&
-	[ "$(tree_state_field generation)" = 6 ] &&
+	[ "$(tree_state_field generation)" = 12 ] &&
 	events_from "$before" >"$WORK/events" &&
 	cat >"$WORK/expected" <<-EOF &&
 	tree_op 3

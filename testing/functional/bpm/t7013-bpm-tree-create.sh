@@ -8,7 +8,9 @@
 # publication, its own or another key's, and one whose manifest is served
 # without a layer, each without writing to the registry; and takes its
 # usage errors before it reads a key. bpm tree append then extends the
-# tree from sequence number 1 and carries its accepts list.
+# tree from sequence number 1 in a segment whose parent is that first
+# generation, signs the head after it, and carries the accepts list into
+# both.
 # Needs clang, shirudo-build, python3 and an OpenSSL >= 3.5 (ML-DSA).
 
 cd "$(dirname "$0")/../.."
@@ -191,20 +193,26 @@ test_expect_success 'tree create signs the trees the tree accepts nodes from' '
 '
 
 test_expect_success 'tree append extends the tree from sequence number 1' '
+	created=$(cut -d" " -f2 "$WORK/out") &&
 	! "$S" bpm tree append "$WORK/t7013-1.0.0.bee" "oci://$REGISTRY/ns/next" \
 		--keys-dir "$WORK/keys" >/dev/null 2>"$WORK/noid.err" &&
 	grep -q "holds tree next; name the tree to extend with --tree-id" \
 		"$WORK/noid.err" &&
 	"$S" bpm tree append "$WORK/t7013-1.0.0.bee" "oci://$REGISTRY/ns/next" \
 		--tree-id next --keys-dir "$WORK/keys" >/dev/null 2>&1 &&
-	"$S" bpm tree show "oci://$REGISTRY/ns/next" --cert "$CERT" |
+	"$S" bpm tree show "oci://$REGISTRY/ns/next" --cert "$CERT" --walk |
 		python3 -c "
 import json, sys
-doc = json.load(sys.stdin)[\"document\"]
+seg, head = [json.loads(l) for l in sys.stdin]
+doc = seg[\"document\"]
 assert doc[\"generation\"] == 2 and doc[\"base\"] == {\"seq\": 0}, doc
 assert doc[\"head\"] == {\"seq\": 1} and doc[\"accepts\"] == [\"empty\", \"other\"], doc
 assert [(o[\"seq\"], o[\"op\"], o[\"id\"]) for o in doc[\"operations\"]] == [(1, \"add\", \"t7013\")], doc
-assert doc[\"parent_manifest_digest\"].startswith(\"sha256:\"), doc"
+assert doc[\"parent_manifest_digest\"] == sys.argv[1], doc
+doc = head[\"document\"]
+assert doc[\"generation\"] == 3 and doc[\"operations\"] == [], doc
+assert doc[\"parent_manifest_digest\"] == seg[\"manifest_digest\"], doc
+assert doc[\"accepts\"] == [\"empty\", \"other\"], doc" "$created"
 '
 
 test_done

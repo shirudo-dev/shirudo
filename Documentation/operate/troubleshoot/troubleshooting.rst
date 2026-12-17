@@ -909,9 +909,9 @@ would apply:
    target# shirudo bpm tree sync --dry-run
    operator$ shirudo bpm tree show oci://<registry-host>/<repository> --cert <cert.der> --reference <reference> --walk
 
-``bpm tree show`` verifies the publication, and with ``--walk`` its
-sealed segments, as a node does, and refuses with the error a sync
-reports for the same publication.
+``bpm tree show`` verifies the publication, and with ``--walk`` the open
+segment and the sealed segments behind it, as a node does, and refuses
+with the error a sync reports for the same publication.
 
 ``tree_config``
 ~~~~~~~~~~~~~~~

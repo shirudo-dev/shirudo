@@ -8,7 +8,8 @@
 # empty one at sequence number 0: it records the tree and its first
 # generation, measures the leave and nothing else, and loads nothing. A
 # second sync changes nothing. Once bpm tree append has added the first
-# operation, the node applies it as sequence number 1, its status and
+# operation, in a segment of generation 2 that the head of generation 3
+# names, the node applies it as sequence number 1, its status and
 # evidence hold, and a delete takes the upatch out again. The bundle
 # published the tree on the operator host, in the registry of the segment
 # tree. After t7119, on the tree it left the node on.
@@ -52,8 +53,8 @@ cleanup()
 }
 trap cleanup EXIT
 
-# Have the registry serve generation $1 of the tree at the reference the
-# node follows.
+# Have the registry serve the publication $1 of the tree, what create or
+# an append left, at the reference the node follows.
 serve()
 {
 	cp "$REPO/manifests/$1" "$REPO/manifests/empty"
@@ -124,7 +125,7 @@ test_expect_success 'the first operation of the tree is applied as sequence numb
 	serve g2 &&
 	before=$(wc -l <"$EVENTLOG") &&
 	tree_sync "$WORK/first.json" &&
-	[ "$(tree_state_field generation)" = 2 ] &&
+	[ "$(tree_state_field generation)" = 3 ] &&
 	[ "$(report_field last_seq <"$WORK/first.json")" = 1 ] &&
 	[ "$(report_field applied <"$WORK/first.json")" = 1 ] &&
 	[ -d "$PIN" ] &&

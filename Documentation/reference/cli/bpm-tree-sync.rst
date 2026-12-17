@@ -64,12 +64,13 @@ that an earlier sync recorded, as step 1 says, and otherwise exits with
 #. It drops from ``upatch-tree/outcomes`` what a sync that stopped left
    past the recorded ``last_seq`` and refuses a record that does not
    cover it.
-#. When the publication is a segment that starts past the recorded
-   ``last_seq``, it walks back through the sealed segments by their
-   digests to the one ``last_seq`` lies in, and refuses a walk of more
-   than 65,536 operations, or 1,048,576 when the node has processed
-   none. It then takes the segments oldest first, the publication
-   last.
+#. When the publication starts past the recorded ``last_seq``, as a
+   head does once the node is behind it, it walks back through the
+   segments by their digests to the one ``last_seq`` lies in, and
+   refuses the walk when a publication on the way starts more than
+   65,536 operations past ``last_seq``, or 1,048,576 when the node has
+   processed none. A head starts at its own ``seq``. It then takes the
+   segments oldest first, the publication last.
 #. It refuses a segment that does not start from the node's
    ``history_root`` at its base, or whose operations up to ``last_seq``
    are not the ones the node processed. It completes an operation a

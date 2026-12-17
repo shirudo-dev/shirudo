@@ -10,9 +10,10 @@
 # another key signed, and one that merges the new tree in turn, each
 # without writing to the registry. bpm tree append refuses a merged
 # tree. bpm tree merge copies what the sources published since the last
-# run, in the byte order of the upatch names, each copy with the operation
-# it came from, its fixes and its artifact where the source put it, and
-# moves the cursors; publishes nothing when nothing is new; copies a
+# run into a segment, in the byte order of the upatch names, each copy
+# with the operation it came from, its fixes and its artifact where the
+# source put it, and moves the cursors, which the head after the segment
+# carries too; publishes nothing when nothing is new; copies a
 # merged tree into another, through a sealed segment too; copies a
 # delete; takes once what two sources hold alike; refuses, with nothing
 # written, sources that differ on a upatch for a node both select, a tree
@@ -269,9 +270,21 @@ merge_refused() {
 		registry_sum | cmp -s - "$WORK/before"
 }
 
-# What tree show prints of the repository $1, into $WORK/$2.json.
+# What tree show --walk prints of the repository $1: the publication at
+# stable into $WORK/$2.head.json, and the segment that holds the
+# operations into $WORK/$2.json, the one that publication names when it
+# is a head, else that publication itself.
 show() {
-	"$S" bpm tree show "$1" --cert "$CERT" >"$WORK/$2.json"
+	"$S" bpm tree show "$1" --cert "$CERT" --walk >"$WORK/$2.walk" &&
+	PYTHONPATH="$PWD/helper" PYTHONDONTWRITEBYTECODE=1 \
+		python3 - "$WORK/$2" <<-\PY
+	import json, sys
+	from tree_head import is_head
+	lines = open(sys.argv[1] + ".walk").read().splitlines()
+	head = is_head(json.loads(lines[-1])["document"])
+	open(sys.argv[1] + ".head.json", "w").write(lines[-1] + "\n")
+	open(sys.argv[1] + ".json", "w").write(lines[-2 if head else -1] + "\n")
+	PY
 }
 
 # The operations of the document in $WORK/$1.json, one "<seq> <op> <id>
@@ -283,6 +296,14 @@ for o in json.load(open(sys.argv[1]))["document"]["operations"]:
     print(o["seq"], o["op"], o["id"],
           "%s:%d" % (o["from"]["tree_id"], o["from"]["seq"])
           if "from" in o else "-")' "$WORK/$1.json"
+}
+
+# A field of the document in $WORK/$1.json, as Python prints it.
+field() {
+	python3 -c '
+import json, sys
+print(json.load(open(sys.argv[1]))["document"].get(sys.argv[2]))' \
+		"$WORK/$1.json" "$2"
 }
 
 # The cursor of the source $2 in the document of $WORK/$1.json.
@@ -343,8 +364,11 @@ test_expect_success 'tree merge copies what its sources hold, by name' '
 import json, sys
 work, A, B = sys.argv[1:]
 a, b, c = (json.load(open("%s/%s.json" % (work, t))) for t in "abc")
+heads = [json.load(open("%s/%s.head.json" % (work, t))) for t in "abc"]
 doc = c["document"]
 assert doc["generation"] == 2 and doc["head"] == {"seq": 3}, doc
+head = heads[2]["document"]
+assert head["generation"] == 3 and head["merge"] == doc["merge"], head
 for op, (src, i) in zip(doc["operations"], ((a, 0), (a, 1), (b, 0))):
     origin = src["document"]["operations"][i]
     assert op["from"]["operation_digest"] == origin["operation_digest"], op
@@ -360,8 +384,8 @@ assert doc["operations"][0]["artifact"]["repository"] == A, doc
 sources = doc["merge"]["sources"]
 assert [(s["tree_id"], s["endpoint"], s["seq"]) for s in sources] == \
     [("a", A, 2), ("b", B, 1)], sources
-assert sources[0]["manifest_digest"] == a["manifest_digest"], sources
-assert sources[1]["manifest_digest"] == b["manifest_digest"], sources
+assert sources[0]["manifest_digest"] == heads[0]["manifest_digest"], sources
+assert sources[1]["manifest_digest"] == heads[1]["manifest_digest"], sources
 assert all(len(s["history_root"]) == 64 for s in sources), sources
 PY
 '
@@ -386,16 +410,17 @@ test_expect_success 'what a source deleted the merge deletes, onto the generatio
 	append t7015 "$A" a --op delete &&
 	merge_refused 1 "$C:stable holds publication $(shown "$C" merge >/dev/null; python3 -c "
 import json, sys
-print(json.load(open(sys.argv[1]))[\"manifest_digest\"])" "$WORK/c.json"), not sha256:$(printf %064d 0)" \
+print(json.load(open(sys.argv[1]))[\"manifest_digest\"])" "$WORK/c.head.json"), not sha256:$(printf %064d 0)" \
 		"$C" --tree-id c --parent-digest "sha256:$(printf %064d 0)" &&
 	parent=$(python3 -c "
 import json, sys
-print(json.load(open(sys.argv[1]))[\"manifest_digest\"])" "$WORK/c.json") &&
+print(json.load(open(sys.argv[1]))[\"manifest_digest\"])" "$WORK/c.head.json") &&
 	merge "$C" --tree-id c --parent-digest "$parent" &&
 	show "$C" c && show "$A" a &&
 	copies c | tail -n 1 | grep -qx "4 delete t7015 -" &&
-	[ "$(shown "$C" parent_manifest_digest)" = "$parent" ] &&
-	[ "$(shown "$C" generation)" = 3 ] &&
+	[ "$(field c parent_manifest_digest)" = "$parent" ] &&
+	[ "$(field c generation)" = 4 ] &&
+	[ "$(shown "$C" generation)" = 5 ] &&
 	[ "$(cursor c a)" = 3 ] &&
 	python3 - "$WORK" <<'"'"'PY'"'"'
 import json, sys
@@ -484,7 +509,7 @@ test_expect_success 'a full segment is sealed, and a merge reads a source from i
 	append t7015a "$A" a --op delete &&
 	merge "$C" --tree-id c --segment-ops 2 &&
 	show "$C" c &&
-	[ "$(shown "$C" base | cut -c1-9)" != "{'"'"'seq'"'"': 0" ] &&
+	[ "$(field c base | cut -c1-9)" != "{'"'"'seq'"'"': 0" ] &&
 	"$S" bpm tree show "$C" --cert "$CERT" --walk >/dev/null &&
 	merge "oci://$REGISTRY/ns/d" --tree-id d &&
 	show "oci://$REGISTRY/ns/d" d &&
@@ -743,7 +768,8 @@ k$i = [\"1\"]" && i=$((i + 1)) || return 1
 '
 
 
-# Use a real signed artifact but fill the source in one publication.
+# Use a real signed artifact but fill the source in one publication at
+# stable, which holds operations and so is its own segment.
 # k0 separates all 86 selectors while every other key adds to their cost.
 wide_work_source() {
 	show "$1" wide-work &&

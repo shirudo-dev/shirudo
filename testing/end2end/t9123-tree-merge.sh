@@ -127,11 +127,13 @@ measured() {
 # Sync node $1 of role $2 and check it at seq $3 of the merged tree with
 # xfs-fix $4 loaded and the operations $5 measured: its outcomes are
 # those of a node of that role.
+# Both nodes take the tree after its first merge, through the snapshot
+# the head names at seq 2.
 synced() {
 	unit_ok "$1" "$UNIT.service" &&
 	node_view "$1" &&
 	test "$(view "$1" last_seq) $(view "$1" head_seq)" = "$3 $3" &&
-	test "$(view "$1" join_seq)" = 0 &&
+	test "$(view "$1" join_seq)" = 2 &&
 	python3 "$CHECKS" expect "$W/view-$1" "$W/walk" "role=$2" >/dev/null &&
 	test "$(loaded "$1")" = "xfs-fix $(cat "$W/payload-$4")" &&
 	test "$(measured "$1")" = "$5"

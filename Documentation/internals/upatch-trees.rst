@@ -208,10 +208,10 @@ done, outcome 4 at ``join_seq``. From then on ``last_seq`` is
 ``join_seq`` and the target syncs as any target does.
 
 A join that stops goes on with the snapshot ``state.json`` names, even
-when the reference has moved to a segment that names a later snapshot.
-``join_cursor`` is a ``seq`` within that snapshot. A later snapshot
-leaves out an ``add`` and its ``delete`` once the ``delete`` has
-withdrawn it from every target the ``add`` reaches, so a join that
+when the reference has moved to a publication that names a later
+snapshot. ``join_cursor`` is a ``seq`` within that snapshot. A later
+snapshot leaves out an ``add`` and its ``delete`` once the ``delete``
+has withdrawn it from every target the ``add`` reaches, so a join that
 switched snapshots partway could keep a upatch it loaded from the first
 snapshot after the tree withdrew it. Recovery of an operation in flight
 runs against the snapshot too.
@@ -258,7 +258,7 @@ must not bring A back, so each unload removes the upatch's archive, and
 an archive the tree left without a load is removed too.
 
 The record holds the start of the join of B that the check read: the
-segment and, for a join through a snapshot, the snapshot with its
+publication and, for a join through a snapshot, the snapshot with its
 ``seq`` and history root. The state of B is written from the record,
 not from what the reference names later, so the join starts where it
 was checked.

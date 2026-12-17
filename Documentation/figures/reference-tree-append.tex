@@ -2,8 +2,9 @@
 % Copyright (c) 2026 Authors of shirudo
 %
 % What bpm tree append does with n operations: a segment with room takes
-% them in a new generation that names the old one as its parent, a full
-% one is tagged segment-<k> and the new operations start the next segment
+% them in a new generation, a full one is tagged segment-<k> and the new
+% operations start the next segment, and either way a new head at stable
+% names the segment that holds them
 % (reference/cli/bpm-tree-append.rst, reference/formats/upatch-tree.rst).
 \documentclass[tikz,dvisvgm]{standalone}
 \usepackage{shirudo-figure}
@@ -11,32 +12,22 @@
 \begin{document}
 \begin{tikzpicture}[
     seg/.style={box, rounded corners=3bp},
-    gone/.style={draw=fig-line, dash pattern=on 3bp off 3bp,
-      rounded corners=3bp}]
-  \useasboundingbox (0,0) rectangle (840,292);
+    head/.style={draw=fig-s1, fill=fig-s1, fill opacity=0.12,
+      text opacity=1, rounded corners=3bp}]
+  \useasboundingbox (0,0) rectangle (840,306);
 
-  \draw[axis] (420,8) -- (420,284);
+  \draw[axis] (420,8) -- (420,298);
 
-  % Room in the segment: a new generation of it.
-  \draw[seg] (0,74) rectangle ++(110,56);
-  \draw[seg] (150,74) rectangle ++(112,56);
-  \draw[flow] (149,102) -- (112,102);
-  \draw[seg] (0,186) rectangle ++(110,56);
-  \draw[gone] (150,186) rectangle ++(112,56);
-  \draw[seg] (302,186) rectangle ++(106,56);
-  \draw[flow] (301,214) -- (264,214);
-  \draw[flow] (360,242) -- (360,262) -- (55,262) -- (55,244);
-
-  % A full segment: sealed, and a new one started.
-  \draw[seg] (432,74) rectangle ++(106,56);
-  \draw[seg] (582,74) rectangle ++(106,56);
-  \draw[flow] (581,102) -- (540,102);
-  \draw[seg] (432,186) rectangle ++(106,56);
-  \draw[seg] (582,186) rectangle ++(106,56);
-  \draw[seg] (730,186) rectangle ++(108,56);
-  \draw[flow] (581,214) -- (540,214);
-  \draw[flow] (729,206) -- (690,206);
-  \draw[flow] (729,226) -- (690,226);
+  % Room in the segment: a new generation of it and a new head. A full
+  % segment: sealed, a new one started, and a new head.
+  \foreach \o in {0, 432}
+    \foreach \y in {74, 186} {
+      \draw[seg] (\o,\y) rectangle ++(108,56);
+      \draw[seg] (\o+144,\y) rectangle ++(128,56);
+      \draw[head] (\o+304,\y) rectangle ++(104,56);
+      \draw[flow] (\o+143,\y+28) -- (\o+110,\y+28);
+      \draw[flow] (\o+303,\y+28) -- (\o+274,\y+28);
+    }
 
   \begin{scope}[every node/.append style={anchor=base west}]
     \node[title] at (0,20) {The segment has room};
@@ -51,35 +42,37 @@
     \node[note, small] at (432,176) {after appending n = 3 operations};
 
     \foreach \x/\y/\t/\s/\g in {
-        0/74/:segment-2/65 to 128/,
-        150/74/:stable/129 to 150/generation g,
-        0/186/:segment-2/65 to 128/,
-        150/186//129 to 150/generation g,
-        302/186/:stable/129 to 153/generation g+1,
-        432/74/:segment-2/65 to 128/,
-        582/74/:stable/129 to 192/generation g,
-        432/186/:segment-2/65 to 128/,
-        582/186/:segment-3/129 to 192/generation g,
-        730/186/:stable/193 to 195/generation g+1} {
+        0/74/:segment-2/seq 65 to 128/,
+        144/74/:segment-<hex>/seq 129 to 150/generation g,
+        304/74/:stable/head at 150/generation g+1,
+        0/186/:segment-2/seq 65 to 128/,
+        144/186/:segment-<hex>/seq 129 to 153/generation g+2,
+        304/186/:stable/head at 153/generation g+3,
+        432/74/:segment-2/seq 65 to 128/,
+        576/74/:segment-<hex>/seq 129 to 192/generation g,
+        736/74/:stable/head at 192/generation g+1,
+        432/186/:segment-3/seq 129 to 192/generation g,
+        576/186/:segment-<hex>/seq 193 to 195/generation g+2,
+        736/186/:stable/head at 195/generation g+3} {
       \node[code] at (\x+8,\y+19) {\t};
-      \node at (\x+8,\y+36) {seq \s};
+      \node at (\x+8,\y+36) {\s};
       \node[note, small] at (\x+8,\y+51) {\g};
     }
 
-    \node[note] at (158,205) {untagged};
+    \node[note, small] at (0,268)
+      {the new generation holds every operation of the segment and};
     \node[note, small] at (0,284)
-      {the new generation holds every operation of the segment};
+      {names the head before it as its parent};
+    \node[note, small] at (432,268)
+      {the full segment is tagged segment-3 as it is; the new one holds};
     \node[note, small] at (432,284)
-      {the new segment holds only the n new operations};
+      {only the n new operations and names the head before it as parent};
   \end{scope}
   \begin{scope}[every node/.append style={anchor=base, note, small}]
-    \node at (130,96) {base};
-    \node at (130,257) {base};
-    \node at (282,208) {parent};
-    \node at (560,96) {base};
-    \node at (560,208) {base};
-    \node at (709,200) {base};
-    \node at (709,220) {parent};
+    \foreach \x in {126, 288, 558, 720} {
+      \node at (\x,96) {base};
+      \node at (\x,208) {base};
+    }
   \end{scope}
 \end{tikzpicture}
 \end{document}

@@ -231,7 +231,7 @@ enough for them. The operator host pushes to the package repositories,
 to ``<namespace>/bpm-index`` and to the tree repositories.
 
 The registry keeps :ref:`the tags that a retention policy must keep
-<publishing-retention>`, sealed segments and snapshots included.
+<publishing-retention>`, segments and snapshots included.
 
 Before you begin
 ----------------

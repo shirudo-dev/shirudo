@@ -8,7 +8,10 @@
 # which passes the operation and leaves its record behind the cursor, and
 # then a sync of the next segment, which no longer holds the operation,
 # removes the record and goes on. On the tree t7108 walks, in a VM of its
-# own, as the node starts without a tree.
+# own, as the node starts without a tree. The first sync is served the
+# tree's first segment s2 at the reference, as a publisher without heads
+# left it, so that the node walks it rather than join through a snapshot;
+# the later ones the heads g4 and g6, of generations 8 and 12.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -62,7 +65,8 @@ print([op for op in document["operations"]
 PY
 }
 
-# The target follows the reference segments, which names generation $1.
+# The target follows the reference segments, which names the publication
+# $1.
 serve()
 {
 	cp "$REPO/manifests/$1" "$REPO/manifests/segments"
@@ -94,18 +98,18 @@ done
 # Operation 2 adds the upatch the labels env=not-this-node select, which no
 # sync fetched before: with its manifest gone the sync stops after writing
 # pending.json and before measuring the operation.
-OTHER=$(artifact_of g2 2) || test_skip_all "cannot read the segment fixtures"
+OTHER=$(artifact_of s2 2) || test_skip_all "cannot read the segment fixtures"
 
 test_expect_success 'a sync stopped before measuring an operation leaves it pending' '
 	"$SHIRUDO_BIN" image update \
 		"$SHIRUDO_TEST_KEY_FIXTURES/config-tree-segments-other" >/dev/null &&
-	serve g2 &&
+	serve s2 &&
 	mv "$REPO/manifests/$OTHER" "$WORK/other-manifest" &&
 	! sync_tree stopped &&
 	mv "$WORK/other-manifest" "$REPO/manifests/$OTHER" &&
 	grep -q "bpm tree sync: artifact_fetch_or_verify failed" "$WORK/stopped.err" &&
 	[ -e "$PENDING" ] &&
-	state_is 0 2 0 2
+	state_is 0 3 0 2
 '
 
 test_expect_success 'a sync under labels no operation selects passes it and leaves its record' '
@@ -114,7 +118,7 @@ test_expect_success 'a sync under labels no operation selects passes it and leav
 	sync_tree passed &&
 	[ "$(report_field applied <"$WORK/passed.json")" = 0 ] &&
 	[ -e "$PENDING" ] &&
-	state_is 2 2 0 2
+	state_is 2 3 0 2
 '
 
 test_expect_success 'the next segment, which no longer holds the operation, syncs and removes its record' '
@@ -122,13 +126,13 @@ test_expect_success 'the next segment, which no longer holds the operation, sync
 	sync_tree next &&
 	[ ! -e "$PENDING" ] &&
 	[ "$(report_field last_seq <"$WORK/next.json")" = 4 ] &&
-	state_is 4 4 2 4
+	state_is 4 8 4 4
 '
 
 test_expect_success 'a sync after it goes on from there' '
 	serve g6 &&
 	sync_tree after &&
-	state_is 6 6 4 6
+	state_is 6 12 6 6
 '
 
 test_done

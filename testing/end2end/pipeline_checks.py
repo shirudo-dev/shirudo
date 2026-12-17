@@ -143,10 +143,12 @@ def walk(path):
 
 
 def segments(path):
-    """One line per segment of a walk, oldest first: base, head,
-    generation, manifest digest, the sealed segment it names (- for none)
-    and its history_root. Each segment continues the one before it, and
-    its history_root is the fold of every earlier operation."""
+    """One line per publication of a walk, its segments oldest first and
+    then the head: base, head, generation, manifest digest, the segment it
+    names (- for none) and its history_root. Each continues the one
+    before it, its history_root is the fold of every earlier operation,
+    and the head holds no operation and starts where the segment it names
+    ends."""
     history_root = ZERO
     previous, head, out = None, 0, []
     for segment in walk(path):
@@ -162,7 +164,10 @@ def segments(path):
             raw = bytes.fromhex(hexdigest(op["operation_digest"]))
             history_root = hashlib.sha256(HISTORY_TAG + history_root + raw).digest()
         head = document["head"]["seq"]
-        assert document["operations"][-1]["seq"] == head, document
+        if document["operations"]:
+            assert document["operations"][-1]["seq"] == head, document
+        else:
+            assert previous is not None and head == base["seq"], document
         manifest = hexdigest(segment["manifest_digest"])
         sealed = hexdigest(base.get("segment_manifest_digest", "-"))
         root = base.get("history_root", ZERO.hex())
@@ -231,8 +236,8 @@ def expect(view_path, walk_path, *labels):
 
 
 def snapshot(path):
-    """The manifest digest of the snapshot the newest segment of a walk
-    names."""
+    """The manifest digest of the snapshot the publication the tag names,
+    the last of a walk, names."""
     base = walk(path)[-1]["document"]["base"]
     return hexdigest(base["snapshot"]["manifest_digest"])
 

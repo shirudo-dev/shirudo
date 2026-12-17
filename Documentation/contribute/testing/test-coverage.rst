@@ -908,7 +908,9 @@ signed config image.
      - ``bpm build``, the ``fixes`` lists it takes and refuses, and its
        refusal of a target below another member and of members a target
        could not unpack together, ``bpm push`` with a signed index,
-       ``bpm tree append``, the unload directive it publishes with an
+       ``bpm tree append``, which signs the segment that holds the
+       operations and the head without operations that names it, the
+       unload directive it publishes with an
        ``add`` under the tag the ``add``'s payload gives, which a later
        ``delete`` names, and its refusal of an XDP device class two
        upatches of a tree select, which a Java upatch beside them does
@@ -941,29 +943,31 @@ signed config image.
        tampered layer and a document
        ``tree sync`` would refuse with the errno sync reports, and
        leaves every file of the registry as it was; with ``--walk``
-       prints a tree never sealed as without it and every segment of a
-       tree sealed by ``--segment-ops 1`` oldest first, stops at ``seq``
-       0 from a sealed segment, and refuses a tree whose sealed segment
-       is gone; ``bpm tree append`` refuses the ``beta`` tree served in
+       prints the one segment of a tree never sealed and then the head,
+       and every segment of a tree sealed by ``--segment-ops 1`` oldest
+       first and then the head, each as without it, stops at ``seq`` 0
+       from a sealed segment, and refuses a tree whose sealed segment is
+       gone; ``bpm tree append`` refuses the ``beta`` tree served in
        place of ``stable``.
    * - ``t7009-bpm-tree-seal``
      - ``bpm tree append`` seals a segment at ``--segment-ops``, a value
        that may change between appends, or before one append would pass
        512 operations, never splits an append, tags the sealed manifest
-       ``segment-<k>`` with its bytes unchanged and keeps a tag an earlier
-       run left, starts the next segment with the sealed head, digest and
-       a ``history_root`` recomputed independently and the snapshot of
-       the operations in effect there, recomputed as well, in a manifest
-       tagged ``snapshot-<hex>`` for its digest, which two trees of one
-       repository each keep, keeps a ``delete`` that reaches some
-       nodes of an ``add`` in the snapshot and drops both once one
-       reaches all, drops a ``delete`` once every ``add`` left of its
-       upatch is for other nodes, stops at a snapshot that is missing
-       or not the one named, refuses an append that would leave a
-       snapshot longer than 8 MiB and takes the ``delete`` that empties
-       it, carries
-       ``fixes`` and
-       selectors across a seal, refuses a current segment that does not
+       ``segment-<k>`` with its bytes unchanged and keeps a tag an
+       earlier run left, starts the next segment with the sealed head,
+       digest and a ``history_root`` recomputed independently and the
+       snapshot of the operations in effect there, recomputed as well,
+       in a manifest tagged ``snapshot-<hex>`` for its digest, which two
+       trees of one repository each keep, keeps a ``delete`` that
+       reaches some nodes of an ``add`` in the snapshot and drops both
+       once one reaches all, drops a ``delete`` once every ``add`` left
+       of its upatch is for other nodes, stops at a snapshot that is
+       missing or not the one named, refuses an append that would leave
+       a snapshot longer than 8 MiB and takes the ``delete`` that
+       empties it, carries ``fixes`` and selectors across a seal, ends
+       each append with a head without operations that names the open
+       segment, tagged ``segment-<hex>`` for its digest, and the
+       snapshot at its ``seq``, refuses an open segment that does not
        verify, refuses an XDP ``add`` whose class a live ``add`` of a
        sealed segment selects and takes it once a later segment deleted
        that ``add``, reading the snapshot and no sealed segment, fetches
@@ -994,7 +998,8 @@ signed config image.
        accepts itself and its usage errors, each without writing to the
        registry; another reference of the repository takes a different
        tree; ``bpm tree append`` extends the tree from sequence number 1
-       and carries its ``accepts`` list.
+       and carries its ``accepts`` list into the segment and the head
+       it signs.
    * - ``t7015-bpm-tree-merge``
      - ``bpm tree create --merge-from`` publishes a merged tree whose
        first generation names its sources, each with a cursor at 0, a
@@ -1059,37 +1064,36 @@ signed config image.
      - In ``functional/bpm-segments/``, a separate VM, so that the node
        starts without a tree, on a tree ``bpm tree append --segment-ops
        2`` published and a bundle that lowers the walk limits to 4 and 6
-       operations. A new node joins through the snapshot its segment
-       names: it refuses one the registry lost, one that is not the
-       one named and one that holds another number of operations than
-       the segment says, with nothing recorded, a dry run fetches the segment
-       and the snapshot and no sealed segment, and a join killed at the
-       artifact of a snapshot operation sends a keepalive with no
-       window and without ``tree_log_mismatch``, and goes on with the
-       same snapshot
-       after the tree sealed again, then walks from it, with the tree
-       eventlog, ``tree_op`` records, projection root and outcomes of
-       the snapshot and the operations after it; its keepalive window
-       starts at the join, which the body names in ``join_seq``, and a
-       collector that ``status --otel`` sends it to receives the same
-       tree record with ``join_seq`` between ``mask`` and
-       ``set_sha256``. On a
-       copy of the tree
-       signed without snapshots, a new node refuses a walk past its
-       limit before it fetches a sealed segment, and a dry run walks
-       back through four segments, past the running limit. A node inside the current
-       segment fetches only it; a walk stopped between two segments, at
-       a registry request held, or with an operation pending, resumes
-       with a shorter walk and applies no operation twice; a forked
-       predecessor fails the base check and a forked current segment the
-       prefix check; a sealed segment the registry lost, a predecessor
-       ending before its successor's base and a running node's walk past
-       its limit are refused with nothing applied; a dry run walks and
-       leaves the tree state as it was; ``init`` fetches no segment and
-       takes the projection root one publication gives; ``bpm tree show
-       --walk``, run by the bundle on the operator host, printed every
-       segment of the tree oldest first, each as plain ``show`` prints
-       it and naming the one before.
+       operations. A new node joins through the snapshot the head names:
+       it refuses one the registry lost, one that is not the one named
+       and one that holds another number of operations than the head
+       says, with nothing recorded, a dry run fetches the head and the
+       snapshot and no segment, and a join killed at the artifact of a
+       snapshot operation sends a keepalive with no window and without
+       ``tree_log_mismatch``, and goes on with the same snapshot after
+       the tree sealed again, then walks back before the join through a
+       segment whose base it has no root for, with the tree eventlog,
+       ``tree_op`` records, projection root and outcomes of the snapshot
+       and the operations after it; its keepalive window starts at the
+       join, which the body names in ``join_seq``, and a collector that
+       ``status --otel`` sends it to receives the same tree record with
+       ``join_seq`` between ``mask`` and ``set_sha256``. On a copy of
+       the tree signed without snapshots, a new node refuses a walk past
+       its limit before it fetches a sealed segment, and a dry run walks
+       back through four segments, past the running limit. A node inside
+       the open segment fetches the head and that segment only; a walk
+       stopped between two segments, at a registry request held, or with
+       an operation pending, resumes with a shorter walk and applies no
+       operation twice; a forked predecessor fails the base check and a
+       forked open segment the prefix check; a sealed segment the
+       registry lost, a predecessor ending before its successor's base
+       and a running node's walk past its limit are refused with nothing
+       applied; a dry run walks and leaves the tree state as it was;
+       ``init`` fetches no segment and takes the projection root one
+       publication gives;
+       ``bpm tree show --walk``, run by the bundle on the operator host,
+       printed every segment of the tree oldest first and then the head,
+       each as plain ``show`` prints it and naming the one before.
    * - ``t7109-bpm-tree-keepalive``
      - ``status --keepalive``: the keys of the body in order, its tree
        keys and mask as ``state.json`` and the outcomes record have them
@@ -1118,7 +1122,8 @@ signed config image.
        ``java_unload``.
    * - ``t7113-bpm-tree-pending-passed``
      - In ``functional/bpm-pending/``, a separate VM, on the tree
-       ``t7108`` walks: a sync stopped after ``pending.json`` and before
+       ``t7108`` walks, from its first segment: a sync stopped after
+       ``pending.json`` and before
        the measure, under labels that select the operation, and a sync
        under labels that select none, which passes it and leaves its
        record behind the cursor; the next segment, which no longer
@@ -1210,11 +1215,11 @@ signed config image.
        six operations of the three segments in order, with ``status``
        ``ok``. Back on the tree it came from, the node leaves for the
        same tree with its snapshots: the killed sync has it at the
-       newest segment's generation, manifest and head, with the join
-       through the snapshot that segment names recorded and not begun;
-       the next sync fetches the snapshot once and no sealed segment,
-       and applies the operations of the snapshot and of the segment
-       that select the node, with ``status`` ``ok``.
+       head's generation, manifest and ``seq``, with the join through
+       the snapshot the head names recorded and not begun; the next sync
+       fetches the snapshot once and no segment, and applies nothing,
+       as no operation of the snapshot selects the node, with
+       ``status`` ``ok``.
    * - ``t7122-bpm-tree-stuck``
      - In ``functional/bpm-migrate/``, after ``t7121``. A node joins a
        tree whose first operation names an artifact the registry no
@@ -1222,14 +1227,15 @@ signed config image.
        ``artifact_fetch_or_verify`` with the cursor at 0, nothing loaded
        and no record added. A signed config that names another tree
        takes the node off the stuck one, with a ``tree_leave`` event at
-       the cursor it stopped at, and the node applies the other tree to
-       its head through its snapshot, with ``status`` ``ok`` and a
+       the cursor it stopped at, and the node joins the other tree
+       through the snapshot its head names, which selects nothing, with
+       ``status`` ``ok`` and a
        ``state.json`` that names the repository it synced that tree from.
    * - ``t7124-bpm-tree-rejoin``
      - In ``functional/bpm-migrate/``, after ``t7122``. A node that
-       joined a tree through its snapshot at seq 4, which its state and
-       its keepalive name in ``join_seq``, leaves it at generation 6.
-       The leave back for generation 5 fails under ``leave_check``
+       joined a tree through its snapshot at seq 6, which its state and
+       its keepalive name in ``join_seq``, leaves it at generation 12.
+       The leave back for generation 9 fails under ``leave_check``
        (``ERANGE``) and the node stays on the other tree with its state
        and the eventlog unchanged. It joins the tree again, as its
        segments name no snapshot, by a walk from below that snapshot:
@@ -1237,9 +1243,9 @@ signed config image.
        no ``join_seq``. Its first sync stops in
        the first segment on an artifact the registry no longer serves,
        with a state that names that sealed segment. The registry then
-       serves generation 5 at the reference: the sync fails under
+       serves generation 9 at the reference: the sync fails under
        ``tree_rejoin`` with the state and the eventlog unchanged. With
-       generation 6 served again the node applies the tree to its head,
+       generation 12 served again the node applies the tree to its head,
        with ``status`` ``ok``.
    * - ``t7123-bpm-tree-limit``
      - In ``functional/bpm-limit/``, a separate VM, run only when the
@@ -1353,8 +1359,9 @@ signed config image.
        does not become the latest
    * - ``t9109-pipeline``
      - The whole keepalive pipeline on a fresh edge node and node B, run
-       by ``host.sh`` on the host: ``bpm build`` and ``bpm tree append``
-       of a upatch with ``fixes``, tree sync on both nodes, quoted
+       by ``host.sh`` on the host: ``bpm build``, ``bpm tree create`` and
+       ``bpm tree append`` of a upatch with ``fixes``, tree sync by a
+       walk from seq 0 on both nodes, quoted
        keepalives through the backend's collector and checker, its tree
        ingest and sbom-scan jobs, node B enrolled from its vTPM
        builder's names and the edge node left untrusted,
@@ -1366,22 +1373,24 @@ signed config image.
      - The backend's history of each node over a tree of segments, run by
        ``host.sh`` after ``t9109`` on the same nodes: ``bpm tree append
        --segment-ops 2`` past the lowered keepalive window, the ingest
-       job loading every segment through ``bpm tree show --walk``, a
-       running node's walk back, ``base_root`` verified against
+       job loading every segment and head through ``bpm tree show
+       --walk``, a running node's walk back from the head, ``base_root``
+       verified against
        ``node_ops``, a node first seen past seq 0 reading ``gap`` and
        ``healthy``, and a shield below the window still ``shielded``
    * - ``t9111-pipeline-segments``
-     - A join through a snapshot and a backward walk on real data, run
+     - Joins through a snapshot and a backward walk on real data, run
        by ``host.sh`` after ``t9110`` on a second fresh edge node and
-       node B: ``bpm tree append --segment-ops 2`` sealing three
-       segments, a node without tree state joining through the snapshot
-       at seq 2 without a request for a sealed segment and a node behind
-       inside a sealed segment fetching it by its digest, as the
+       node B: ``bpm tree append --segment-ops 2`` sealing two segments
+       and signing a head at each append, node B joining through the
+       snapshot at seq 1 and the edge node through the one at seq 4
+       without a request for a segment, node B, behind inside a sealed
+       segment below its join, walking back to it by its digest, as the
        registry's access log shows, then applying forward with the
-       masks ``UA==`` and ``mg==``, no walk once both are at the new
-       segment's base, keepalives that start at seq 0 and at the join
-       the body names, and both nodes ``healthy`` without being peers,
-       the joiner with its base unverified
+       masks ``aA==`` and ``QA==``, no walk past the open segment after
+       that, keepalives that start at each node's join, which the body
+       names, and both nodes ``healthy`` without being peers, with
+       their base and set unverified
    * - ``t9112-activation``
      - Enrollment through credential activation on a real vTPM, run by
        ``host.sh`` after ``t9110`` on the same nodes: the endorsement
@@ -1481,17 +1490,18 @@ signed config image.
      - A join and a leave through the newest snapshot, run by
        ``host.sh`` against a fresh edge node, with
        :src:`testing/helper/tree-mock.py` on the host as the tree
-       service: two trees of two sealed segments each, with snapshots
-       at seq 2 and 4; a node without tree state joining the first
-       through the snapshot at seq 4, with no request for the one at
-       seq 2 or for a sealed segment, as the registry's access log
-       shows, ``tree_op`` events for the operations in effect there and
-       the one after, and ``join_seq`` in its keepalive body; the
-       service naming the second tree and the node leaving the first
-       for it through its snapshot at seq 4 the same way, with the
+       service: two trees of two sealed segments and an open one each,
+       with heads that name snapshots at seq 4 and 5; a node without
+       tree state joining the first through the snapshot at seq 5, with
+       no request for the one at seq 4 or for a segment, as the
+       registry's access log shows, a ``tree_op`` event for the
+       operation in effect there, and ``join_seq`` in its keepalive
+       body; the service naming the second tree and the node leaving
+       the first for it through its snapshot at seq 5 the same way, with
+       the
        unload and the ``tree_leave`` event between the two joins in
        evidence that ``attest verify`` accepts; a registry that lost
-       the newest snapshot, or serves the one at seq 2 for its digest,
+       the newest snapshot, or serves the one at seq 4 for its digest,
        refusing the join with nothing recorded or loaded and the leave
        with the node's tree records unchanged and its upatch loaded;
        and a second tree that does not accept the first refusing the
@@ -1500,8 +1510,9 @@ signed config image.
        (``ERANGE``) while the first tree's tag serves a generation from
        before the node left it, leaving the second and joining the first
        through its snapshot once the tag serves the generation it left
-       at, and applying the operation appended after that with
-       ``join_seq`` 4 in its keepalive body
+       at, and applying the operation appended after that from the open
+       segment, which starts below the join, with ``join_seq`` 5 in its
+       keepalive body
 
 Quickstart and quick guides
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -63,7 +63,8 @@ cleanup()
 }
 trap cleanup EXIT
 
-# The target follows the reference segments, which names generation $1.
+# The target follows the reference segments, which names the head the
+# $1-th append left.
 serve()
 {
 	cp "$REPO/manifests/g$1" "$REPO/manifests/segments"
@@ -204,7 +205,7 @@ done
 
 test_expect_success 'a body at seq 24 reports a window that starts in an older segment' '
 	[ "$(tree_state_field last_seq)" = 24 ] &&
-	[ "$(tree_state_field segment_base_seq)" = 22 ] &&
+	[ "$(tree_state_field segment_base_seq)" = 24 ] &&
 	keepalive "$WORK/at-24.json" &&
 	[ "$(report_field base_seq <"$WORK/at-24.json")" = 17 ] &&
 	window_agrees "$WORK/at-24.json" settled spans

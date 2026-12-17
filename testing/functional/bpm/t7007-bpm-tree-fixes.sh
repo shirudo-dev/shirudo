@@ -83,16 +83,18 @@ done
 TREE="oci://127.0.0.1:$PORT/ns/tree"
 
 # Append the package of $1 with the rest of the arguments, and keep the
-# publication it leaves as $WORK/gen<generation>.json.
+# segment that the head it leaves at stable names as
+# $WORK/gen<generation>.json.
 append() {
 	pkg=$1
 	shift
 	"$S" bpm tree append "$WORK/$pkg-1.0.0.bee" "$TREE" --tree-id t7007a \
 		--keys-dir "$WORK/keys" "$@" >/dev/null 2>"$WORK/append.err" &&
-	python3 - "$REG/ns/tree" "$WORK" <<'PY'
+	segment=$(python3 ./helper/tree_head.py "$REG/ns/tree") &&
+	python3 - "$REG/ns/tree" "$WORK" "$segment" <<'PY'
 import json, pathlib, sys
-repo, work = map(pathlib.Path, sys.argv[1:3])
-manifest = json.loads((repo / "manifests" / "stable").read_bytes())
+repo, work, segment = map(pathlib.Path, sys.argv[1:4])
+manifest = json.loads(segment.read_bytes())
 layer = [l for l in manifest["layers"] if l["mediaType"].endswith("+json")][0]
 body = (repo / "blobs" / layer["digest"]).read_bytes()
 pub = json.loads(body)
@@ -142,8 +144,8 @@ assert op[\"operation_digest\"] != \"sha256:\" + hashlib.sha256(text).hexdigest(
 
 test_expect_success 'an add without fixes writes no key, and earlier fixes carry over' '
 	append t7007b &&
-	check 2 "
-first = json.load(open(sys.argv[1].replace(\"gen2\", \"gen1\")))[\"operations\"][0]
+	check 3 "
+first = json.load(open(sys.argv[1].replace(\"gen3\", \"gen1\")))[\"operations\"][0]
 assert pub[\"operations\"][0] == first, pub
 assert list(pub[\"operations\"][0]) == list(first), pub
 op = pub[\"operations\"][1]
@@ -153,15 +155,15 @@ assert op[\"id\"] == \"t7007b\" and \"fixes\" not in op, op
 
 test_expect_success 'a delete writes no fixes, though its Beefile names some' '
 	append t7007a --op delete &&
-	check 3 "
-before = json.load(open(sys.argv[1].replace(\"gen3\", \"gen2\")))[\"operations\"]
+	check 5 "
+before = json.load(open(sys.argv[1].replace(\"gen5\", \"gen3\")))[\"operations\"]
 assert pub[\"operations\"][:2] == before, pub
 op = pub[\"operations\"][2]
 assert op[\"op\"] == \"delete\" and op[\"id\"] == \"t7007a\", op
 assert \"fixes\" not in op, op
 " &&
 	append t7007a &&
-	check 4 "
+	check 7 "
 assert pub[\"operations\"][0][\"fixes\"] == [\"A\", \"B\"], pub
 assert \"fixes\" not in pub[\"operations\"][1], pub
 assert \"fixes\" not in pub[\"operations\"][2], pub
@@ -169,8 +171,9 @@ assert pub[\"operations\"][3][\"fixes\"] == [\"A\", \"B\"], pub
 "
 '
 
-# Sign $1, a document, with the operator key and make it the tree's
-# stable publication.
+# Sign $1, a document, with the operator key and put it at the tree's
+# stable tag, where tree append takes a publication with operations as
+# the open segment.
 publish_signed() {
 	openssl cms -sign -binary -md sha512 -in "$1" \
 		-signer "$WORK/keys/cert.der" -inkey "$WORK/keys/signing_key.pem" \
@@ -198,9 +201,10 @@ manifest = {"schemaVersion": 2,
 PY
 }
 
-# Generation 4 with fixes $2 on its operation $1 (from 0), re-signed.
+# Generation 7, the segment of the fourth append, with fixes $2 on its
+# operation $1 (from 0), re-signed.
 malformed() {
-	python3 - "$WORK/gen4.json" "$1" "$2" "$WORK/bad.json" <<'PY'
+	python3 - "$WORK/gen7.json" "$1" "$2" "$WORK/bad.json" <<'PY'
 import json, sys
 pub = json.load(open(sys.argv[1]))
 op = pub["operations"][int(sys.argv[2])]
@@ -246,7 +250,7 @@ test_expect_success 'tree append refuses to carry fixes it would not write' '
 test_expect_success 'a re-signed publication of 16 IDs in byte order carries over' '
 	malformed 1 "[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\",\"7\",\"8\",\"9\",\"A\",\"B\",\"C\",\"D\",\"E\",\"F\",\"G\"]" &&
 	append t7007b &&
-	check 5 "
+	check 8 "
 assert pub[\"operations\"][1][\"fixes\"] == list(\"123456789ABCDEFG\"), pub
 assert pub[\"operations\"][0][\"fixes\"] == [\"A\", \"B\"], pub
 assert \"fixes\" not in pub[\"operations\"][4], pub

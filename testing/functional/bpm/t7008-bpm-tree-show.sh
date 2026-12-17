@@ -3,11 +3,13 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # t7008 -- bpm tree show prints a tree publication's manifest digest and
-# its document bytes verbatim, fixes included, after verifying it as tree
-# sync does; refuses a bad signature, a wrong certificate, a tampered
-# layer and a signed document sync would refuse with the errno sync
-# reports; and writes nothing to the registry. With --walk it prints every
-# segment of a sealed tree, oldest first, and refuses a lost segment.
+# its document bytes verbatim after verifying it as tree sync does: the
+# head at the tag, or by its digest or tag the segment the head names,
+# fixes included. It refuses a bad signature, a wrong certificate, a
+# tampered layer and a signed document sync would refuse with the errno
+# sync reports, and changes no file of the registry. With --walk it
+# prints every segment, oldest first, the open one included, then the
+# head, and refuses a lost segment.
 # Needs clang, shirudo-build, python3 and an OpenSSL >= 3.5 (ML-DSA).
 
 cd "$(dirname "$0")/../.."
@@ -46,6 +48,7 @@ trap cleanup EXIT HUP INT TERM
 CERT="$WORK/keys/cert.der"
 
 export SHIRUDO_BUILD="$B" BPM_OCI_SCHEME=http
+export PYTHONPATH="$PWD/helper" PYTHONDONTWRITEBYTECODE=1
 export REGISTRY_AUTH_FILE="$WORK/absent-auth.json" NO_PROXY=127.0.0.1 no_proxy=127.0.0.1
 unset BPM_OCI_CA_FILE BPM_OCI_USERNAME BPM_OCI_PASSWORD
 
@@ -102,6 +105,22 @@ refused() {
 	cmp -s "$WORK/before" "$WORK/after"
 }
 
+# The digest of the manifest in the file $1.
+manifest_digest() {
+	printf 'sha256:%s\n' "$(sha256sum <"$1" | cut -d" " -f1)"
+}
+
+# The manifest file of the segment the head at ns/$1:stable names, under
+# its segment-<hex> tag.
+segment_manifest() {
+	python3 ./helper/tree_head.py "$REG/ns/$1"
+}
+
+# The segment-<hex> tag of the segment the head at ns/tree:stable names.
+segment_tag() {
+	tag=$(segment_manifest tree) && printf '%s\n' "${tag##*/}"
+}
+
 test_expect_success 'tree append publishes the package with its fixes' '
 	"$S" bpm tree append "$WORK/t7008-1.0.0.bee" "$TREE" \
 		--keys-dir "$WORK/keys" >"$WORK/append.out" &&
@@ -113,24 +132,28 @@ test_expect_success 'tree append publishes the package with its fixes' '
 test_expect_success 'show prints the digest and the document bytes verbatim' '
 	registry_sum >"$WORK/before" &&
 	show "$TREE" --cert "$CERT" &&
+	test ! -s "$WORK/err" &&
+	mv "$WORK/out" "$WORK/head" &&
+	seg=$(segment_manifest tree) &&
+	show "$TREE" --cert "$CERT" --reference "$(manifest_digest "$seg")" &&
+	test ! -s "$WORK/err" &&
 	registry_sum >"$WORK/after" &&
 	cmp -s "$WORK/before" "$WORK/after" &&
-	test ! -s "$WORK/err" &&
-	python3 - "$REG/ns/tree" "$WORK/out" "$(head -n1 "$WORK/append.out")" <<-\PY
-	import hashlib, json, pathlib, sys
-	repo, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
-	raw = (repo / "manifests" / "stable").read_bytes()
-	digest = "sha256:" + hashlib.sha256(raw).hexdigest()
-	assert sys.argv[3].endswith(" " + digest), sys.argv[3]
-	manifest = json.loads(raw)
-	layer = [l for l in manifest["layers"] if l["mediaType"].endswith("+json")][0]
-	document = (repo / "blobs" / layer["digest"]).read_bytes()
-	text = out.read_bytes()
-	assert text == (b"{\"schema\":1,\"manifest_digest\":\"" +
-	                digest.encode() + b"\",\"document\":" + document +
-	                b"}\n"), text
-	shown = json.loads(text)
-	assert list(shown) == ["schema", "manifest_digest", "document"], shown
+	python3 - "$REG/ns/tree" "$WORK/head" "$WORK/out" \
+		"$(head -n1 "$WORK/append.out")" <<-\PY
+	import json, pathlib, sys
+	from tree_head import segment_at
+	segment = segment_at(pathlib.Path(sys.argv[1]))
+	head = segment["head"]
+	assert head, "the publication at stable is not a head"
+	assert sys.argv[4].endswith(" " + head["digest"]), sys.argv[4]
+	for pub, out in ((head, sys.argv[2]), (segment, sys.argv[3])):
+	    text = pathlib.Path(out).read_bytes()
+	    assert text == (b"{\"schema\":1,\"manifest_digest\":\"" +
+	                    pub["digest"].encode() +
+	                    b"\",\"document\":" + pub["document"] + b"}\n"), text
+	    shown = json.loads(text)
+	    assert list(shown) == ["schema", "manifest_digest", "document"], shown
 	op = shown["document"]["operations"][0]
 	assert op["fixes"] == ["EXAMPLE-0101"], op
 	PY
@@ -167,17 +190,18 @@ test_expect_success 'show refuses a wrong certificate' '
 		--cert "$WORK/other/cert.der"
 '
 
-# Replace the stable publication's layer of media type $1 with $2, a
-# file, under the digest of the bytes or, with $3 set, under the old one.
+# Replace the layer of media type $2 of the publication at the tag $1 of
+# ns/tree with $3, a file, under the digest of the bytes or, with $4 set,
+# under the old one.
 replace_layer() {
-	python3 - "$REG/ns/tree" "$1" "$2" "${3:-}" <<-\PY
+	python3 - "$REG/ns/tree" "$1" "$2" "$3" "${4:-}" <<-\PY
 	import hashlib, json, pathlib, sys
-	repo, media = pathlib.Path(sys.argv[1]), sys.argv[2]
-	body = pathlib.Path(sys.argv[3]).read_bytes()
-	path = repo / "manifests" / "stable"
+	repo, media = pathlib.Path(sys.argv[1]), sys.argv[3]
+	body = pathlib.Path(sys.argv[4]).read_bytes()
+	path = repo / "manifests" / sys.argv[2]
 	manifest = json.loads(path.read_bytes())
 	layer = [l for l in manifest["layers"] if l["mediaType"] == media][0]
-	if sys.argv[4]:
+	if sys.argv[5]:
 	    (repo / "blobs" / layer["digest"]).write_bytes(body)
 	else:
 	    layer["digest"] = "sha256:" + hashlib.sha256(body).hexdigest()
@@ -194,7 +218,17 @@ sign() {
 		-nosmimecap -nocerts -keyid
 }
 
-# Put back the publication the appends left.
+# Write the document of the publication at the tag $1 of ns/tree to $2.
+document() {
+	python3 - "$REG/ns/tree" "$1" "$2" <<-\PY
+	import pathlib, sys
+	from tree_head import publication
+	pub = publication(pathlib.Path(sys.argv[1]), sys.argv[2])
+	pathlib.Path(sys.argv[3]).write_bytes(pub["document"])
+	PY
+}
+
+# Put back the publications the appends left.
 restore() {
 	rm -rf "$REG/ns/tree" && cp -R "$WORK/saved" "$REG/ns/tree"
 }
@@ -204,15 +238,9 @@ SIG_MEDIA=application/vnd.shirudo.upatch.tree.signature.v1
 
 test_expect_success 'show refuses a signature by another key' '
 	cp -R "$REG/ns/tree" "$WORK/saved" &&
-	python3 - "$REG/ns/tree" "$WORK/doc.json" <<-\PY &&
-	import json, pathlib, sys
-	repo = pathlib.Path(sys.argv[1])
-	manifest = json.loads((repo / "manifests" / "stable").read_bytes())
-	layer = [l for l in manifest["layers"] if l["mediaType"].endswith("+json")][0]
-	pathlib.Path(sys.argv[2]).write_bytes((repo / "blobs" / layer["digest"]).read_bytes())
-	PY
+	document stable "$WORK/doc.json" &&
 	sign "$WORK/doc.json" "$WORK/other" &&
-	replace_layer "$SIG_MEDIA" "$WORK/doc.json.sig" &&
+	replace_layer stable "$SIG_MEDIA" "$WORK/doc.json.sig" &&
 	refused "Key was rejected by service" "$TREE" --cert "$CERT"
 '
 
@@ -229,35 +257,45 @@ test_expect_success 'show refuses a classical certificate and signature' '
 		-signer "$WORK/rsa/cert.pem" \
 		-inkey "$WORK/rsa/signing_key.pem" -outform DER \
 		-out "$WORK/doc.json.sig" -nosmimecap -nocerts -keyid &&
-	replace_layer "$SIG_MEDIA" "$WORK/doc.json.sig" &&
+	replace_layer stable "$SIG_MEDIA" "$WORK/doc.json.sig" &&
 	refused "Key was rejected by service" "$TREE" \
 		--cert "$WORK/rsa/cert.der"
 '
 
+# The tests below change the document of the segment the head names,
+# which holds the operations, at its segment-<hex> tag, and show the
+# segment at that tag.
 test_expect_success 'show refuses a document its signature does not cover' '
 	restore &&
-	sed "s/EXAMPLE-0101/EXAMPLE-0102/" "$WORK/doc.json" >"$WORK/forged.json" &&
-	replace_layer "$DOC_MEDIA" "$WORK/forged.json" &&
-	refused "Key was rejected by service" "$TREE" --cert "$CERT"
+	seg=$(segment_tag) &&
+	document "$seg" "$WORK/seg.json" &&
+	sed "s/EXAMPLE-0101/EXAMPLE-0102/" "$WORK/seg.json" >"$WORK/forged.json" &&
+	replace_layer "$seg" "$DOC_MEDIA" "$WORK/forged.json" &&
+	refused "Key was rejected by service" "$TREE" --cert "$CERT" \
+		--reference "$seg"
 '
 
 test_expect_success 'show refuses a layer that does not match its digest' '
 	restore &&
-	replace_layer "$DOC_MEDIA" "$WORK/forged.json" keep &&
-	refused "Key was rejected by service" "$TREE" --cert "$CERT"
+	seg=$(segment_tag) &&
+	replace_layer "$seg" "$DOC_MEDIA" "$WORK/forged.json" keep &&
+	refused "Key was rejected by service" "$TREE" --cert "$CERT" \
+		--reference "$seg"
 '
 
-# Publish $1, a document, signed with the operator key.
+# Publish $2, a document, signed with the operator key, at the tag $1 of
+# ns/tree.
 resigned() {
-	sign "$1" "$WORK/keys" &&
-	replace_layer "$DOC_MEDIA" "$1" &&
-	replace_layer "$SIG_MEDIA" "$1.sig"
+	sign "$2" "$WORK/keys" &&
+	replace_layer "$1" "$DOC_MEDIA" "$2" &&
+	replace_layer "$1" "$SIG_MEDIA" "$2.sig"
 }
 
 test_expect_success 'show prints a re-signed document with other fixes as signed' '
 	restore &&
-	resigned "$WORK/forged.json" &&
-	show "$TREE" --cert "$CERT" &&
+	seg=$(segment_tag) &&
+	resigned "$seg" "$WORK/forged.json" &&
+	show "$TREE" --cert "$CERT" --reference "$seg" &&
 	python3 -c "
 import json, sys
 shown = json.load(open(sys.argv[1]))
@@ -267,14 +305,16 @@ assert shown[\"document\"][\"operations\"][0][\"fixes\"] == [\"EXAMPLE-0102\"], 
 
 test_expect_success 'show refuses a signed document tree sync would refuse' '
 	restore &&
-	sed "s/\"id\":\"t7008\"/\"id\":\"t7009\"/" "$WORK/doc.json" >"$WORK/renamed.json" &&
-	! cmp -s "$WORK/doc.json" "$WORK/renamed.json" &&
-	resigned "$WORK/renamed.json" &&
-	refused "Key was rejected by service" "$TREE" --cert "$CERT" &&
+	seg=$(segment_tag) &&
+	sed "s/\"id\":\"t7008\"/\"id\":\"t7009\"/" "$WORK/seg.json" >"$WORK/renamed.json" &&
+	! cmp -s "$WORK/seg.json" "$WORK/renamed.json" &&
+	resigned "$seg" "$WORK/renamed.json" &&
+	refused "Key was rejected by service" "$TREE" --cert "$CERT" \
+		--reference "$seg" &&
 	restore &&
 	printf "not json" >"$WORK/text.json" &&
-	resigned "$WORK/text.json" &&
-	refused "Invalid argument" "$TREE" --cert "$CERT"
+	resigned "$seg" "$WORK/text.json" &&
+	refused "Invalid argument" "$TREE" --cert "$CERT" --reference "$seg"
 '
 
 test_expect_success 'show without --cert is a usage error' '
@@ -286,19 +326,17 @@ test_expect_success 'show without --cert is a usage error' '
 	show "$TREE" --cert "$CERT"
 '
 
-test_expect_success 'show --walk of a tree never sealed prints what show prints' '
+test_expect_success 'show --walk of a tree never sealed prints its segment, then what show prints' '
+	seg=$(segment_manifest tree) &&
+	show "$TREE" --cert "$CERT" --reference "$(manifest_digest "$seg")" &&
+	mv "$WORK/out" "$WORK/expected" &&
 	show "$TREE" --cert "$CERT" &&
-	mv "$WORK/out" "$WORK/plain" &&
+	cat "$WORK/out" >>"$WORK/expected" &&
 	show "$TREE" --cert "$CERT" --walk &&
-	cmp -s "$WORK/plain" "$WORK/out"
+	cmp -s "$WORK/expected" "$WORK/out"
 '
 
 SEGS="oci://127.0.0.1:$PORT/ns/segs"
-
-# The digest of the manifest in the file $1.
-manifest_digest() {
-	printf 'sha256:%s\n' "$(sha256sum <"$1" | cut -d" " -f1)"
-}
 
 test_expect_success 'tree append with --segment-ops 1 seals a segment per append' '
 	n=0 &&
@@ -307,17 +345,18 @@ test_expect_success 'tree append with --segment-ops 1 seals a segment per append
 			--tree-id t7008 --keys-dir "$WORK/keys" --segment-ops 1 \
 			--op "$op" >/dev/null || return 1
 		n=$((n + 1)) &&
-		cp "$REG/ns/segs/manifests/stable" "$WORK/g$n" || return 1
+		cp "$(segment_manifest segs)" "$WORK/g$n" || return 1
 	done
 '
 
-test_expect_success 'show --walk prints every segment, oldest first, as show prints it' '
+test_expect_success 'show --walk prints every segment, oldest first, then the head, as show prints them' '
 	registry_sum >"$WORK/before" &&
 	show "$SEGS" --cert "$CERT" --walk &&
 	registry_sum >"$WORK/after" &&
 	cmp -s "$WORK/before" "$WORK/after" &&
 	test ! -s "$WORK/err" &&
-	python3 - "$REG/ns/segs" "$WORK/out" "$WORK/g1" "$WORK/g2" "$WORK/g3" <<-\PY
+	python3 - "$REG/ns/segs" "$WORK/out" "$WORK/g1" "$WORK/g2" "$WORK/g3" \
+		"$REG/ns/segs/manifests/stable" <<-\PY
 	import hashlib, json, pathlib, sys
 	repo, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
 	expected = b""
@@ -337,7 +376,7 @@ test_expect_success 'show --walk prints every segment, oldest first, as show pri
 	    shown, end = decoder.raw_decode(rest.lstrip())
 	    rest = rest.lstrip()[end:]
 	    bases.append(shown["document"]["base"]["seq"])
-	assert bases == [0, 1, 2], bases
+	assert bases == [0, 1, 2, 3], bases
 	PY
 '
 

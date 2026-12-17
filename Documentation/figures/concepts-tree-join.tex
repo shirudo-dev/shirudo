@@ -1,9 +1,10 @@
 % SPDX-License-Identifier: BSD-2-Clause
 % Copyright (c) 2026 Authors of shirudo
 %
-% A tree of three segments with its snapshots, and what a target fetches
-% and applies to reach seq 150: through a snapshot, by a walk from seq 0
-% and by a walk from seq 70 (concepts/upatch-trees.rst).
+% A tree of three segments and its head with their snapshots, and what a
+% target fetches and applies to reach seq 150: through the head's
+% snapshot, by a walk from seq 0 and by a walk from seq 70
+% (concepts/upatch-trees.rst).
 \documentclass[tikz,dvisvgm]{standalone}
 \usepackage{shirudo-figure}
 
@@ -21,76 +22,79 @@
   \draw[frame] (2,32) rectangle (838,196);
   \node[anchor=base west, note] at (14,24)
     {a tree with snapshots, as the registry holds it};
-  \draw[signed] (20,46) rectangle (240,112);
-  \draw[signed] (310,46) rectangle (530,112);
-  \draw[signed] (600,46) rectangle (820,112);
-  \draw[flow] (309,72) -- (241,72);
-  \draw[flow] (599,72) -- (531,72);
-  \draw[pinned] (330,134) rectangle (510,182);
-  \draw[pinned] (620,134) rectangle (800,182);
-  \draw[flow] (420,112) -- (420,133);
-  \draw[flow] (710,112) -- (710,133);
+  \foreach \x in {20, 230, 440, 650}
+    \draw[signed] (\x,46) rectangle ++(170,66);
+  \foreach \x in {229, 439, 649}
+    \draw[flow] (\x,72) -- (\x-38,72);
+  \foreach \x in {240, 450, 660} {
+    \draw[pinned] (\x,134) rectangle ++(150,48);
+    \draw[flow] (\x+75,112) -- (\x+75,133);
+  }
 
   \begin{scope}[every node/.append style={anchor=base west}]
-    \foreach \x/\t/\s/\b in {20/:segment-1/1 to 64/0,
-        310/:segment-2/65 to 128/64,
-        600/:stable/129 to 150/128} {
-      \node[code] at (\x+12,68) {\t};
-      \node at (\x+12,86) {seq \s};
-      \node[note, small] at (\x+12,102) {base.seq \b};
+    \foreach \x/\t/\s/\b in {20/:segment-1/seq 1 to 64/0,
+        230/:segment-2/seq 65 to 128/64,
+        440/:segment-<hex>/seq 129 to 150/128,
+        650/:stable/{head, no operations}/150} {
+      \node[code] at (\x+10,68) {\t};
+      \node at (\x+10,86) {\s};
+      \node[note, small] at (\x+10,102) {base.seq \b};
     }
-    \node at (342,154) {snapshot at seq 64};
-    \node at (632,154) {snapshot at seq 128};
-    \node[note, small] at (342,172) {the operations in effect};
-    \node[note, small] at (632,172) {the operations in effect};
-    \node[note, small] at (426,127) {base.snapshot};
-    \node[note, small] at (716,127) {base.snapshot};
+    \foreach \x/\q in {240/64, 450/128, 660/150} {
+      \node at (\x+10,154) {snapshot at seq \q};
+      \node[note, small] at (\x+10,172) {the operations in effect};
+    }
     \node[note, small] at (32,154) {The first segment names};
     \node[note, small] at (32,170) {no snapshot.};
   \end{scope}
-  \begin{scope}[every node/.append style={anchor=base, note, small}]
-    \node at (275,66) {base};
-    \node at (565,66) {base};
-  \end{scope}
 
   % What three targets fetch and apply.
-  \foreach \y/\s/\a/\b/\c/\d/\e/\f/\g/\h in {
-      222/apply/fetch stable/seq 129 to 150/fetch the snapshot/at 128 by digest/%
-        apply the snapshot/joined at seq 128/apply/seq 129 to 150,
-      304/apply/fetch stable/seq 129 to 150/walk back to/segment-1 by digest/%
+  \foreach \y/\a/\b/\c/\d/\e/\f in {
+      304/walk back to/segment-1 by digest/%
         fetch each again/apply seq 1 to 128/apply/seq 129 to 150,
-      386/apply/fetch stable/seq 129 to 150/walk back to/segment-2 by digest/%
-        fetch it again/apply seq 71 to 128/apply/seq 129 to 150} {
+      386/walk back to/segment-2 by digest/%
+        fetch both again/apply seq 71 to 128/apply/seq 129 to 150} {
     \draw[fetch] (196,\y) rectangle ++(143,44);
     \draw[fetch] (359,\y) rectangle ++(143,44);
-    \draw[\s] (522,\y) rectangle ++(143,44);
+    \draw[apply] (522,\y) rectangle ++(143,44);
     \draw[apply] (685,\y) rectangle ++(143,44);
     \foreach \x in {339, 502, 665}
       \draw[flow] (\x,\y+22) -- (\x+19,\y+22);
     \begin{scope}[every node/.append style={anchor=base west, small}]
-      \node at (204,\y+19) {\a};
-      \node[note] at (204,\y+35) {\b};
-      \node at (367,\y+19) {\c};
-      \node[note] at (367,\y+35) {\d};
-      \node at (530,\y+19) {\e};
-      \node[note] at (530,\y+35) {\f};
-      \node at (693,\y+19) {\g};
-      \node[note] at (693,\y+35) {\h};
+      \node at (204,\y+19) {fetch stable};
+      \node[note] at (204,\y+35) {head at 150};
+      \node at (367,\y+19) {\a};
+      \node[note] at (367,\y+35) {\b};
+      \node at (530,\y+19) {\c};
+      \node[note] at (530,\y+35) {\d};
+      \node at (693,\y+19) {\e};
+      \node[note] at (693,\y+35) {\f};
     \end{scope}
   }
+  \draw[fetch] (196,222) rectangle ++(143,44);
+  \draw[fetch] (359,222) rectangle ++(143,44);
+  \draw[apply] (522,222) rectangle ++(143,44);
+  \foreach \x in {339, 502}
+    \draw[flow] (\x,244) -- (\x+19,244);
+  \begin{scope}[every node/.append style={anchor=base west, small}]
+    \node at (204,241) {fetch stable};
+    \node[note] at (204,257) {head at 150};
+    \node at (367,241) {fetch the snapshot};
+    \node[note] at (367,257) {at 150 by digest};
+    \node at (530,241) {apply the snapshot};
+    \node[note] at (530,257) {joined at seq 150};
+  \end{scope}
 
   \begin{scope}[every node/.append style={anchor=base west}]
     \node[font=\figbody\bfseries] at (14,238) {Join through a snapshot};
     \node[note, small] at (14,256) {no state for the tree};
     \node[note, small] at (196,284)
-      {Fetches no sealed segment. A snapshot holds at most 4,096
-       operations.};
+      {Fetches no segment. A snapshot holds at most 4,096 operations.};
     \node[font=\figbody\bfseries] at (14,320) {Join by a walk};
     \node[note, small] at (14,338) {no state, and the tree};
     \node[note, small] at (14,354) {names no snapshot};
     \node[note, small] at (196,366)
-      {Fetches each sealed segment twice. Refused past 1,048,576
-       operations.};
+      {Fetches each segment twice. Refused past 1,048,576 operations.};
     \node[font=\figbody\bfseries] at (14,402) {Catch up by a walk};
     \node[note, small] at (14,420) {the target is at seq 70};
     \node[note, small] at (196,448)
@@ -103,8 +107,8 @@
   \draw[fetch] (520,476) rectangle ++(18,14);
   \draw[apply] (680,476) rectangle ++(18,14);
   \begin{scope}[every node/.append style={anchor=base west, note, small}]
-    \node at (42,488) {signed segment};
-    \node at (202,488) {not signed, named by digest in its segment};
+    \node at (42,488) {signed publication};
+    \node at (202,488) {not signed, named by digest in a publication};
     \node at (546,488) {fetch};
     \node at (706,488) {apply and measure};
   \end{scope}

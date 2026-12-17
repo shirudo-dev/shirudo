@@ -3,7 +3,8 @@
 %
 % One registry namespace as bpm push and bpm tree append leave it: the
 % signed index pins the packages, each tree segment names the sealed one
-% before it, and a node behind walks back by digest before it applies
+% before it, the head at stable names the open one, and a node behind
+% walks back by digest before it applies
 % (reference/formats/upatch-tree.rst, upatches/publish/publishing.rst).
 \documentclass[tikz,dvisvgm]{standalone}
 \usepackage{shirudo-figure}
@@ -57,16 +58,17 @@
     \node at (36,424) {not read by shirudo};
   \end{scope}
 
-  % The tree: segments, artifacts and a node behind.
+  % The tree: segments, the head, artifacts and a node behind.
   \draw[box] (276,46) rectangle (826,446);
-  \foreach \x/\s in {290/pinned, 474/pinned, 658/loose} {
-    \draw[\s] (\x,92) rectangle ++(150,128);
-    \draw[signed] (\x+8,154) rectangle ++(66,28);
-    \draw[signed] (\x+80,154) rectangle ++(62,28);
+  \foreach \x/\s in {290/pinned, 425/pinned, 560/pinned, 695/loose} {
+    \draw[\s] (\x,92) rectangle ++(112,128);
+    \draw[signed] (\x+6,148) rectangle ++(100,20);
+    \draw[signed] (\x+6,171) rectangle ++(100,20);
   }
-  \draw[flow] (473,124) -- (442,124);
-  \draw[walk] (657,124) -- (626,124);
-  \foreach \x in {365, 549, 733}
+  \draw[flow] (424,124) -- (403,124);
+  \draw[walk] (559,124) -- (538,124);
+  \draw[walk] (694,124) -- (673,124);
+  \foreach \x in {346, 481, 616}
     \draw[flow] (\x,220) -- (\x,238);
   \draw[pinned] (290,240) rectangle (808,290);
   \draw[gone] (290,304) rectangle (808,336);
@@ -74,40 +76,43 @@
 
   \node[anchor=base west, code] at (290,68) {<namespace>/<tree>};
   \node[anchor=base west, note, small] at (290,84)
-    {each segment names the sealed one before it by
+    {each publication names the segment before it by
      base.segment\_manifest\_digest};
   \begin{scope}[every node/.append style={anchor=base west}]
-    \foreach \x/\t/\s/\b in {290/:segment-1/1 to 64/0,
-        474/:segment-2/65 to 128/64,
-        658/:stable/129 to 150/128} {
-      \node[code] at (\x+10,112) {\t};
-      \node at (\x+10,130) {seq \s};
-      \node[note, small] at (\x+10,146) {base.seq \b};
+    \foreach \x/\t/\s/\b in {290/:segment-1/seq 1 to 64/0,
+        425/:segment-2/seq 65 to 128/64,
+        560/:segment-<hex>/seq 129 to 150/128,
+        695/:stable/{no operations}/150} {
+      \node[code] at (\x+8,110) {\t};
+      \node at (\x+8,127) {\s};
+      \node[note, small] at (\x+8,142) {base.seq \b};
     }
-    \node[small, color=fig-accent] at (484,206) {1: applies 71 to 128};
-    \node[small, color=fig-accent] at (668,206) {2: applies 129 to 150};
     \node at (300,260)
       {artifact manifests and their .upatch layers, one per operation,};
     \node at (300,279) {pinned by its artifact.manifest\_digest, tagged};
     \node[mono] at (577,279) {upatch-<id>-<payload16>};
     \node[note, small] at (300,325)
-      {superseded generations: untagged, never fetched by a target,
-       may be collected};
+      {superseded heads: untagged, never fetched by a target, may be
+       collected};
     \node[font=\figbody\bfseries] at (300,374) {A node at seq 70};
     \node[small] at (300,394)
-      {walks back by digest from stable to segment-2, where seq 70
-       lies,};
+      {walks back by digest from stable to the open segment and
+       segment-2, where seq 70 lies,};
     \node[small] at (300,412)
-      {then applies oldest first, 1 and then 2. It never reads a
-       segment-<k> tag.};
+      {then applies what each one marks, oldest first. It reads no
+       segment tag.};
   \end{scope}
-  \begin{scope}[every node/.append style={anchor=base, note, small}]
-    \node at (457,116) {base};
-    \node[color=fig-accent] at (641,116) {base};
-    \foreach \x in {290, 474, 658} {
-      \node[color=fig-ink] at (\x+41,172) {document};
-      \node[color=fig-ink] at (\x+111,172) {signature};
+  \begin{scope}[every node/.append style={anchor=base, note, small,
+      color=fig-ink}]
+    \foreach \x in {290, 425, 560, 695} {
+      \node at (\x+56,162) {document};
+      \node at (\x+56,185) {signature};
     }
+  \end{scope}
+  \begin{scope}[every node/.append style={anchor=base, small}]
+    \node[color=fig-accent] at (481,209) {applies 71 to 128};
+    \node[color=fig-accent] at (616,209) {applies 129 to 150};
+    \node[note] at (751,209) {snapshot at 150};
   \end{scope}
 
   % Legend.

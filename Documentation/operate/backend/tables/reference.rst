@@ -107,10 +107,10 @@ shirudo.tree_pubs
 .. clickhouse-table:: shirudo.tree_pubs
    :kind: ref
    :written-by: :src:`tools/backend/jobs/tree-ingest`, from the verified output of ``shirudo bpm
-      tree show --walk``: the newest publication and every sealed segment
-      before it, back to seq 0
+      tree show --walk``: the head the tag names and every segment before
+      it, back to seq 0
    :row-size: About 450 B (estimate: six 64-hex digests and roots).
-   :scale: Publications (segments) per tree. Not per node.
+   :scale: Publications (segments and heads) per tree. Not per node.
    :reference: hundreds of rows, negligible
    :bytes: 100000
 
@@ -136,11 +136,11 @@ shirudo.tree_pubs
    :manifest_digest: OCI manifest of this publication.
    :parent_manifest_digest: Previous publication's manifest; empty for the first.
    :head_seq: Seq of the last operation in this publication; for a head,
-      the seq where the segment it names ends.
+      the seq where the open segment it names ends.
    :segment_base_seq: The segment holds the operations after this seq; 0
       for the first segment.
    :segment_manifest_digest: The segment before this one, for a head the
-      segment it names; empty for the first.
+      open segment it names; empty for the first.
    :history_root: The tree's history root at segment_base_seq; 64 zeros for the first
       segment.
    :published_at: Load time, default now64(3).

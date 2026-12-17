@@ -9,7 +9,12 @@
 # loaded, the operation after it never reached. A signed config that
 # names another tree takes the node off the stuck one, measured at the
 # cursor it stopped at, and the node applies the other tree to its head,
-# through the snapshot its newest segment names.
+# through the snapshot its head names, which selects nothing here. The
+# stuck tree is served as legacy-g3, its segment s3 with the generation
+# of the head g3, at which t7121 left it: a publication without a head,
+# whose two operations a node walks from seq 0. The head g3 names a
+# snapshot that holds neither, which a node would join through without
+# fetching the artifact.
 # After t7121, on the tree it left the node on.
 
 cd "$(dirname "$0")/../.."
@@ -27,7 +32,7 @@ STUCK="$SERVED/shirudo/empty"
 GOOD="$SERVED/shirudo/segments"
 SERVER_PID=
 
-for fixture in "$SOURCE/port" "$SOURCE/shirudo/empty/manifests/g3" \
+for fixture in "$SOURCE/port" "$SOURCE/shirudo/empty/manifests/legacy-g3" \
 	"$SOURCE/shirudo/segments/manifests/g6" \
 	"$SHIRUDO_TEST_KEY_FIXTURES/config-tree-empty.img" \
 	"$SHIRUDO_TEST_KEY_FIXTURES/config-tree-segments-named.img" \
@@ -56,7 +61,7 @@ artifact_manifest()
 	python3 - "$STUCK" "$1" <<-'PY'
 	import json, pathlib, sys
 	repo = pathlib.Path(sys.argv[1])
-	layers = json.loads((repo / "manifests" / "g3").read_bytes())["layers"]
+	layers = json.loads((repo / "manifests" / "legacy-g3").read_bytes())["layers"]
 	blob = [l for l in layers if l["mediaType"] ==
 	        "application/vnd.shirudo.upatch.tree.v1+json"][0]
 	doc = json.loads((repo / "blobs" / blob["digest"]).read_bytes())
@@ -86,7 +91,7 @@ sync_err()
 }
 
 cp -R "$SOURCE" "$SERVED"
-cp "$STUCK/manifests/g3" "$STUCK/manifests/empty"
+cp "$STUCK/manifests/legacy-g3" "$STUCK/manifests/empty"
 cp "$GOOD/manifests/g6" "$GOOD/manifests/segments"
 FIRST=$(artifact_manifest 1) && [ -s "$STUCK/manifests/$FIRST" ] ||
 	test_skip_all "cannot find the artifact of the tree's first operation"
@@ -130,15 +135,13 @@ test_expect_success 'a config that names another tree takes the node off the stu
 	[ "$(tree_state_field tree_id)" = shirudo-test-segments ] &&
 	[ "$(tree_state_field last_seq)" = 6 ] &&
 	[ "$(report_field last_seq <"$WORK/moved.json")" = 6 ] &&
-	[ "$(report_field applied <"$WORK/moved.json")" = 2 ] &&
+	[ "$(report_field applied <"$WORK/moved.json")" = 0 ] &&
 	[ "$(tree_state_field endpoint)" = "oci://127.0.0.1:$PORT/shirudo/segments" ] &&
 	[ -n "$(tree_state_field reference)" ] &&
 	[ ! -e /var/lib/shirudo/bpm/tree-leaving.json ] &&
 	events_from "$before" >"$WORK/events" &&
 	cat >"$WORK/expected" <<-EOF &&
 	tree_leave shirudo-test-empty 0
-	tree_op 4
-	tree_op 6
 	EOF
 	diff -u "$WORK/expected" "$WORK/events" >&2
 '

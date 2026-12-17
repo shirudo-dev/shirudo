@@ -119,18 +119,20 @@ Append it to the tree
    ``<tree>`` is the tree's repository. Without a publication there,
    the append starts the tree; ``shirudo bpm tree create`` publishes one
    without operations beforehand, where targets are to follow the tree
-   before it holds any. The command fetches the current
-   publication at ``<tree>:stable`` and verifies its signature against
-   your certificate. For every entry it checks that the artifact is a
-   load directive whose upatch name equals the entry's ``id``, pushes
+   before it holds any. The command fetches the publication at
+   ``<tree>:stable`` and, when that is a head, the open segment it
+   names, and verifies their signatures against your certificate. For
+   every entry it checks that the artifact is a load directive whose
+   upatch name equals the entry's ``id``, pushes
    the artifact as a separate OCI artifact, and appends an operation
    with the entry's selector and, when the entry has one, its ``fixes``
    list. It also pushes the package's unload directive of that build,
    tagged ``unload-<id>-<hex>``, so that a merged tree can delete the
-   ``add`` without the package. It then signs the next generation, which
-   names the previous publication's digest as its parent, and prints the
-   tree's reference and new digest. Every earlier operation goes into
-   the new generation as it was, its ``fixes`` included.
+   ``add`` without the package. It then signs the open segment's next
+   generation, which names the publication it read as its parent, and
+   a head after it, and prints the tree's reference and the new head's
+   digest. Every earlier operation of the open segment goes into its
+   new generation as it was, its ``fixes`` included.
 
    A repository without a publication starts a new tree at generation 1,
    with the id ``--tree-id`` gives, else the package name at ``stable``
@@ -383,46 +385,54 @@ the rest under the same version, naming their Beefiles.
 Segments and registry retention
 -------------------------------
 
-A tree grows as a chain of segments. Once the current segment holds 64
+A tree grows as a chain of segments. ``<tree>:stable`` names the head,
+a publication without operations that names the open segment, which
+holds the newest operations. Each ``tree append`` signs the open
+segment's next generation, which it tags ``segment-<hex>`` by its
+digest, and then a head that names it. It also writes the tree's
+snapshot, the operations still in effect where the open segment ends,
+tagged ``snapshot-<hex>``. The head names the snapshot by digest, and a
+target that joins the tree fetches it in place of the segments. Once
+the open segment holds 64
 operations, or the number ``--segment-ops`` gives, ``tree append`` seals
 it, tags it ``segment-<k>`` and publishes the new operations as the next
-segment, which ``<tree>:stable`` names. The seal also writes the tree's
-snapshot, the operations still in effect where the sealed segment ends,
-tagged ``snapshot-<hex>``. The new segment names it by digest, and a
-target that joins the tree fetches it in place of the sealed segments.
-Figure 1 shows the namespace this leaves, without the snapshots, and
-:doc:`/reference/cli/bpm-tree-append` the exact rule.
+segment. Figure 1 shows the namespace this leaves, without the snapshot
+manifests, and :doc:`/reference/cli/bpm-tree-append` the exact rule.
 
 .. figure:: /images/reference-tree-registry.svg
    :alt: One registry namespace holds a package repository with its
          package manifest and certificate referrer, the bpm-index
          repository whose signed index document pins the package
          manifest and archive by digest, and the tree repository. In the
-         tree, the segments tagged segment-1 with seq 1 to 64 and
-         segment-2 with seq 65 to 128 and the current one tagged stable
-         with seq 129 to 150 each hold a signed document and its
-         signature, and each names the one before it by
-         base.segment_manifest_digest. The operations pin artifact
-         manifests tagged upatch-id-payload16. Superseded generations
-         are untagged and may be collected. A node at seq 70 walks back
-         from stable to segment-2 by digest and then applies seq 71 to
-         128 and 129 to 150, oldest first.
+         tree, the sealed segments tagged segment-1 with seq 1 to 64 and
+         segment-2 with seq 65 to 128, the open segment tagged
+         segment-hex with seq 129 to 150, and the head tagged stable,
+         which holds no operations and names the snapshot at 150, each
+         hold a signed document and its signature, and each names the
+         segment before it by base.segment_manifest_digest. The
+         operations pin artifact manifests tagged upatch-id-payload16.
+         Superseded heads are untagged and may be collected. A node at
+         seq 70 walks back from stable through the open segment to
+         segment-2 by digest and then applies seq 71 to 128 and 129 to
+         150, oldest first.
 
    Figure 1. A namespace after ``bpm push`` and ``bpm tree append``, with
    a target at seq 70 that is behind.
 
 Keep the tags: ``:<version>``, ``bpm-index:stable``, ``stable``,
 ``segment-*``, ``snapshot-*``, ``upatch-*`` and ``unload-*``. A target
-fetches packages, sealed segments, snapshots and artifacts by digest, so
+fetches packages, segments, snapshots and artifacts by digest, so
 a retention policy that prunes old tags, or a registry that then deletes
 untagged manifests, removes an object a target may still have to fetch:
 ``bpm tree sync`` then refuses rather than skip it, and an install or
-upgrade fails. ``bpm tree append`` reads the snapshot the current
-segment names at every append, and fails without it. ``bpm tree merge``
-finds the unload directive of an ``add`` by its ``unload-*`` tag, and
-fails without it where a merged tree has to delete that ``add``. A
-superseded generation of a segment or of the index, which the next
-append or push took the tag from, may be collected.
+upgrade fails. ``bpm tree append`` reads the open segment and the
+snapshot it names at every append, and fails without them. Each append
+adds one ``segment-<hex>`` and one ``snapshot-<hex>`` tag, which these
+patterns keep. ``bpm tree merge`` finds the unload directive of an
+``add`` by its ``unload-*`` tag, and fails without it where a merged
+tree has to delete that ``add``. A
+superseded head or index, which the next append or push took the tag
+from, may be collected.
 
 An ``add`` whose XDP programs select a device class makes ``tree
 append`` fetch every sealed segment, so its class check covers the whole

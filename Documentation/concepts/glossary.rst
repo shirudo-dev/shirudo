@@ -171,6 +171,14 @@ it.
       means refresh the state and decide again, never retry the same
       input. See :doc:`/reference/failure-categories`.
 
+   head
+      The publication of a upatch tree that its tag, ``stable`` by
+      default, names after ``shirudo bpm tree append`` or ``bpm tree
+      merge``. It holds no operations and names the open segment, which
+      holds the newest ones, and the tree's snapshot where that segment
+      ends. Each append signs a head that replaces the one before. See
+      :doc:`/reference/formats/upatch-tree`.
+
    identity map
       A one-entry BPF array map, pinned at
       ``/run/shirudo/bpffs/identity``, in which ``init`` records what the
@@ -366,10 +374,13 @@ it.
    segment
       A part of a upatch tree of up to 64 operations, or the number
       ``bpm tree append --segment-ops`` gives, published as one signed
-      publication. Once it is full, ``shirudo bpm tree append`` seals it,
-      tags it ``segment-<k>`` and starts the next segment, which names
-      it by manifest digest. A target that is behind walks back through
-      the sealed segments by digest. See :doc:`/concepts/upatch-trees`.
+      publication. The open segment, which the head names, holds the
+      newest operations, and every generation of it is tagged
+      ``segment-<hex>`` by its digest. Once it is full, ``shirudo bpm
+      tree append`` seals it, tags it ``segment-<k>`` and starts the next
+      segment, which names it by manifest digest. A target that is behind
+      walks back from the head through the open segment and the sealed
+      segments by digest. See :doc:`/concepts/upatch-trees`.
 
    selector
       The condition on a upatch tree operation: lists of architectures,
@@ -432,12 +443,13 @@ it.
       :doc:`/internals/signed-loader`.
 
    snapshot
-      The operations of a upatch tree still in effect where a sealed
-      segment ends, which ``shirudo bpm tree append`` writes when it
-      seals the segment and which the next segment names by digest. A
-      target that joins the tree applies the snapshot's operations in
-      place of every sealed segment. Only the segment's signature vouches
-      for it. See :doc:`/concepts/upatch-trees`.
+      The operations of a upatch tree still in effect at one ``seq``.
+      ``shirudo bpm tree append`` writes one where the open segment ends
+      and names it by digest in the head; a segment it starts after a
+      seal names the one where the sealed segment ends. A target that
+      joins the tree applies the head's snapshot in place of every
+      segment. Only the signature of the publication that names a
+      snapshot vouches for it. See :doc:`/concepts/upatch-trees`.
 
    integrity counter
       A counter for one way to change or read the running kernel that
@@ -479,13 +491,15 @@ it.
       the tenant holds the same token. See :doc:`/concepts/upatch-trees`.
 
    tree publication
-      One generation of a upatch tree: a JSON document with the tree ID,
-      the generation number, the digest of the manifest it replaces and
-      the operations of the tree's newest segment, published with a
-      detached CMS signature under a tag of the tree repository,
-      ``stable`` by default. ``shirudo bpm tree append`` publishes the
-      next generation, and targets verify it against the active config's
-      trusted set. See :doc:`/reference/formats/upatch-tree`.
+      One generation of a upatch tree, a segment or a head: a JSON
+      document with the tree ID, the generation number, the digest of the
+      manifest before it and the segment's operations, none in a head,
+      published with a detached CMS signature. A tag of the tree
+      repository, ``stable`` by default, names the head. ``shirudo bpm
+      tree append`` publishes two generations, the open segment's next
+      one and a head after it, and targets verify each against the
+      active config's trusted set. See
+      :doc:`/reference/formats/upatch-tree`.
 
    tree service
       An HTTPS service, run beside shirudo and not part of it, that tells

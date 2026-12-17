@@ -1415,12 +1415,15 @@ and the nodes' directory in its environment; its output is
    schema again;
 #. builds ``xfs-fix`` 1.0.0 and 1.1.0 from
    :src:`testing/fixtures/pipeline/xfs-fix/`, whose Beefile names
-   ``fixes = ["EXAMPLE-0101"]`` and selects ``role=edge``, and appends
-   add 1.0.0, delete 1.0.0 and add 1.1.0 to ``shirudo/pipeline-tree``;
+   ``fixes = ["EXAMPLE-0101"]`` and selects ``role=edge``, creates
+   ``shirudo/pipeline-tree``, which both nodes sync at seq 0, and
+   appends add 1.0.0, delete 1.0.0 and add 1.1.0 to it;
 #. loads the publication with the backend's tree ingest job;
 #. syncs the fresh edge node, which applies all three operations, and
-   node B, which passes over all three, with ``shirudo-bpm-tree-sync``,
-   and sends two keepalives from each a few seconds apart with
+   node B, which passes over all three, with ``shirudo-bpm-tree-sync``.
+   Both walk from seq 0, as a node with a state for the tree does, so
+   that each has an outcome for every operation. It sends two
+   keepalives from each a few seconds apart with
    ``shirudo-keepalive``;
 #. writes the SBOM store of the nodes' image, and one image for each
    other state of an SBOM, and runs the backend's sbom-scan job with the
@@ -1471,13 +1474,16 @@ at seq 3 of it. It:
    operations 4 and 5, 6 and 7, then 8 to 11, which seal four segments;
 #. after each step loads the tree with the ingest job and syncs the
    nodes. The edge node sends a keepalive each time, so the backend sees
-   it from seq 1. Node B syncs to seq 7, walking back one segment, and
+   it from seq 1. Node B syncs to seq 7, walking back from the head
+   through the open segment to the one that starts at its seq 3, and
    sends no keepalive until seq 11, so the backend first sees it with a
    window that starts at seq 4.
 
-It then checks that ``bpm tree show --walk`` and ``tree_pubs`` hold the
-five segments with their bases, ``segment-<k>`` tags and
-``history_root``, and ``tree_ops`` all 11 operations; that each node's
+It then checks that ``bpm tree show --walk`` holds the five segments,
+the four sealed ones at their ``segment-<k>`` tags, and the head; that
+``tree_pubs`` holds them and the heads the earlier ingests loaded, with
+their bases and ``history_root``, and ``tree_ops`` all 11 operations;
+that each node's
 newest record, its ``status --keepalive`` body and its ``outcomes`` agree
 on ``base_seq`` 4, ``base_root`` and the mask; that ``node_ops`` holds
 the edge node from seq 1 and node B from a gap row at seq 4, with the
@@ -1523,15 +1529,15 @@ after ``t9110``, against the same nodes and backend, and its output is
 The backward walk
 ~~~~~~~~~~~~~~~~~
 
-``t9111`` shows a join through a snapshot and a node's walk back over a
-sealed segment on real data: the publisher seals the segment, a node
-without tree state loads the snapshot the next segment names, a node
-behind inside the sealed segment follows its signed digest back, both
-apply forward, and the backend sees one tree. ``host.sh`` runs it
-last, after ``t9112``, against the second pair, a fresh edge node and a
-fresh node B, and the same backend, and its output is ``build/test-vm/end2end/t9111.log``. The
-tree's five operations fit in the walk, join and keepalive window of the
-bundle's targets. It:
+``t9111`` shows joins through a snapshot and a node's walk back over a
+sealed segment on real data: each append signs the open segment and then
+the head the tag names, a node without tree state loads the snapshot the
+head names, a node behind follows the segments' signed digests back from
+the head, both apply forward, and the backend sees one tree. ``host.sh``
+runs it last, after ``t9112``, against the second pair, a fresh edge
+node and a fresh node B, and the same backend, and its output is
+``build/test-vm/end2end/t9111.log``. The tree's five operations fit in
+the walk, join and keepalive window of the bundle's targets. It:
 
 #. checks that neither node has tree state and that the registry holds
    no tree, empties the keepalive backend, loads its schema again and
@@ -1540,50 +1546,56 @@ bundle's targets. It:
    :src:`testing/fixtures/pipeline/net-guard/`, which selects no label,
    so that node B applies something;
 #. appends, with ``--segment-ops 2`` and the tree id ``segments``, add
-   ``xfs-fix`` 1.0.0 for ``role=edge``, which node B alone syncs, then add
-   ``net-guard``, delete ``xfs-fix`` 1.0.0 and add ``xfs-fix`` 1.1.0,
-   which seal segment 1 at generation 2 as ``segment-1``;
+   ``xfs-fix`` 1.0.0 for ``role=edge``, and syncs node B, which fetches
+   ``stable`` and the snapshot at seq 1 its head names, selects nothing
+   in it and joins at seq 1;
+#. appends add ``net-guard``, delete ``xfs-fix`` 1.0.0 and add
+   ``xfs-fix`` 1.1.0, which seal segment 1 at generation 3 as
+   ``segment-1`` and leave segment 2 open at seq 4;
 #. syncs the edge node, which has no tree state, and node B, at seq 1,
-   one after the other. Each fetches ``stable``, segment 2. The edge
-   node then fetches the snapshot at seq 2 by its digest, applies its
-   two adds and goes on to seq 4; node B fetches segment 1 by its
-   digest and applies forward to seq 4;
+   one after the other. Each fetches ``stable``. The edge node then
+   fetches the snapshot at seq 4 by its digest, loads its two adds and
+   joins at seq 4, with no request for a segment; node B walks back
+   from the head through segment 2 to segment 1 by their digests and
+   applies forward to seq 4;
 #. loads the tree with the ingest job and sends a keepalive from each
    node;
-#. appends delete ``net-guard``, which seals segment 2 as ``segment-2``,
-   syncs both nodes, which fetch ``stable`` and the manifest of the
-   ``net-guard`` package the delete names, which ``bpm tree append``
-   keeps in the tree's repository, but no sealed segment, and sends
-   keepalives again.
+#. appends delete ``net-guard``, which seals segment 2 as
+   ``segment-2``, syncs both nodes, which fetch ``stable``, the open
+   segment its head names and the manifest of the ``net-guard`` package
+   the delete names, which ``bpm tree append`` keeps in the tree's
+   repository, but no sealed segment, and sends keepalives again.
 
 The registry's access log (``stack_oci_log`` of
 :src:`testing/vm/stack-lib.sh`) is how it sees each fetch: the test
 writes a mark there before and after each sync, a request for a manifest
 that does not exist, and reads the requests for the tree's repository
-between them. It checks that the join fetches the snapshot by its digest
-after ``stable`` and no sealed segment, that node B's walk fetches
-segment 1 by its digest and never by its ``segment-1`` tag, and that no
-sync after seq 5 fetches a sealed segment. It checks that each segment's
-``base`` names the manifest its tag names and the ``history_root`` the
+between them. It checks that each join fetches the snapshot by its
+digest after ``stable``, the edge node's with no segment, that node B's
+walk fetches segment 1 by its digest and never by its ``segment-1`` tag,
+and that no sync after seq 5 fetches a sealed segment. It checks that
+each sealed segment is the manifest its ``segment-<k>`` tag names, that
+each segment's ``base`` names the one before it and each head's the open
+segment, and that the ``history_root`` at seq 2, 4 and 5 is the one the
 test folds from the published digests; that each node's ``outcomes``,
 ``tree-eventlog`` and ``projection_root`` follow from the published
-operations and its role, the edge node's from the operations in effect
-at its join and those after it, with the masks ``UA==`` and ``mg==`` at
-seq 4 and ``VA==`` and ``mkA=`` at seq 5, the same ``history_root`` at
-the head of both, ``segment_base_seq`` 2 and then 4, ``join_seq`` 2 on
-the edge node alone, the ``tree_op`` events of its attested eventlog
-and its loaded upatches; that node B's keepalive covers all five
-operations from ``base_seq`` 0 and the edge node's those past its join,
-which the body names; and that ``tree_pubs`` holds the three segments,
-``tree_ops`` the five operations and ``node_ops`` node B from seq 1 and
-the edge node from a gap at seq 2, with no contradiction marked, and
-both nodes are ``healthy`` with ``4 chain: pass``, ``5 head: pass, seq 5
-of 5`` and ``7 peers: no peers``, node B with ``6 set: pass`` and the
-edge node with its base and its set unverified, as for any node whose
-history the backend does not hold from seq 1. :src:`testing/end2end/pipeline-lib.sh` holds
-what ``t9109`` to ``t9115`` and ``t9121`` to ``t9124`` do to the nodes,
-the registry and ClickHouse, how they build the packages of the
-pipeline fixtures, and how they start and stop the tree service.
+operations and its role, from the operations in effect at its join and
+those after it, with an empty mask on the edge node and ``aA==`` on node
+B at seq 4 and ``QA==`` and ``aQ==`` at seq 5, the same
+``history_root`` at the head of both, ``join_seq`` 4 on the edge node
+and 1 on node B, the ``tree_op`` events of its attested eventlog and its
+loaded upatches; that each node's keepalive covers the operations past
+the join its body names; and that ``tree_pubs`` holds the three
+segments and the heads at seq 4 and 5, ``tree_ops`` the five operations
+and ``node_ops`` the edge node from a gap at seq 4 and node B from a gap
+at seq 1, with no contradiction marked, and both nodes are ``healthy``
+with ``5 head: pass, seq 5 of 5, generation 10`` and ``7 peers: no
+peers``, each with its base and its set unverified, as for any node
+whose history the backend does not hold from seq 1.
+:src:`testing/end2end/pipeline-lib.sh` holds what ``t9109`` to ``t9115``
+and ``t9121`` to ``t9124`` do to the nodes, the registry and ClickHouse,
+how they build the packages of the pipeline fixtures, and how they start
+and stop the tree service.
 
 .. _testing-service-retry:
 
@@ -1618,8 +1630,9 @@ reaches it at QEMU's address for the host. It:
    journal, the service answers, and the node applies seq 6 and loads
    ``net-guard`` beside ``xfs-fix``;
 #. checks that the node's attested eventlog holds the ``tree_op``
-   events 1 to 6, and that its ``state.json`` names the registry's
-   repository and ``stable``, not the service.
+   events 2 and 4, of the snapshot it joined through in ``t9111``, and
+   5 and 6, and that its ``state.json`` names the registry's repository
+   and ``stable``, not the service.
 
 .. _testing-snapshots:
 
@@ -1641,26 +1654,26 @@ host as ``t9121`` does, without the backend, and its output is
    ``first-tree``, with ``--segment-ops 2``: add ``xfs-fix`` 1.0.0, add
    ``net-guard``, delete ``xfs-fix`` 1.0.0, add ``xfs-fix`` 1.1.0 with
    ``--accept-from second-tree`` and delete ``net-guard``. That seals
-   two segments and publishes two
-   snapshots. The one at seq 2 holds the first two adds; the one at seq
-   4, which the newest segment names, holds ``net-guard`` and
-   ``xfs-fix`` 1.1.0;
+   two segments and leaves the third open at seq 5. The head of each
+   append names the snapshot at its seq: the one at seq 4 holds
+   ``net-guard`` and ``xfs-fix`` 1.1.0, and the one at seq 5, which the
+   head at the tag names, holds ``xfs-fix`` 1.1.0 alone;
 #. removes the file the registry keeps the manifest of the snapshot at
-   seq 4 in, with ``docker exec`` in the registry's container, so that
+   seq 5 in, with ``docker exec`` in the registry's container, so that
    the registry answers 404 for its digest, then copies the manifest of
-   the snapshot at seq 2 there, so that the registry serves the older
+   the snapshot at seq 4 there, so that the registry serves the older
    snapshot for that digest. The node's sync fails under
    ``snapshot_fetch``, with ``ENOENT`` and then with ``EKEYREJECTED``,
    and both times the node has no tree record, no upatch loaded and no
    ``tree_op`` event;
 #. puts the manifest back and syncs the node. The registry's access log
-   shows that it fetches ``stable``, the snapshot at seq 4 by its digest
-   and the packages of seq 2, 4 and 5, and no other manifest of the
-   repository by digest or by tag, neither the snapshot at seq 2 nor a
-   sealed segment. Its records are those of a join at seq 4, with
-   ``join_seq`` 4 and the mask ``QA==``, its attested eventlog holds the
-   ``tree_op`` events 2, 4 and 5, it has ``xfs-fix`` 1.1.0 loaded, and
-   its keepalive body names ``join_seq`` 4 and starts its window there;
+   shows that it fetches ``stable``, the snapshot at seq 5 by its digest
+   and the package of seq 4, and no other manifest of the repository
+   by digest or by tag, neither the snapshot at seq 4 nor a segment.
+   Its records are those of a join at seq 5, with ``join_seq`` 5 and an
+   empty mask, its attested eventlog holds the ``tree_op`` event 4, it
+   has ``xfs-fix`` 1.1.0 loaded, and its keepalive body names
+   ``join_seq`` 5 and starts its window there;
 #. appends four operations to ``shirudo/second-tree`` as the tree
    ``second-tree``: add ``net-guard``, add ``xfs-fix`` 1.1.0, delete it
    and add ``xfs-fix`` 1.0.0. It activates ``config-assign`` on the node
@@ -1669,7 +1682,7 @@ host as ``t9121`` does, without the backend, and its output is
    ``EPERM``;
 #. appends the delete of ``net-guard`` with ``--accept-from
    first-tree``, which seals the second segment, then removes the
-   snapshot at seq 4 from the registry and serves the one at seq 2 for
+   snapshot at seq 5 from the registry and serves the one at seq 4 for
    it, as before. The sync fails under ``leave_check`` with ``ENOENT``
    and then with ``EKEYREJECTED``. After each of the three refusals the
    node's ``state.json``, ``outcomes`` and ``tree-eventlog`` are the
@@ -1677,34 +1690,35 @@ host as ``t9121`` does, without the backend, and its output is
    recorded and measured no leave;
 #. puts the manifest back and syncs the node, which leaves
    ``first-tree`` and joins ``second-tree`` through its snapshot at seq
-   4: it fetches ``stable``, that snapshot and the packages of seq 1, 4
-   and 5 from the second repository and no other manifest, and has
-   ``xfs-fix`` 1.0.0 loaded;
+   5: it fetches ``stable``, that snapshot and the package of seq 4 from
+   the second repository and no other manifest, and has ``xfs-fix``
+   1.0.0 loaded;
 #. checks that the node's attested eventlog holds, in this order, the
-   ``tree_op`` events 2, 4 and 5, the unload of ``xfs-fix`` 1.1.0 with
-   the reason ``tree_leave``, the ``tree_leave`` event with the cursor
-   and projection root the node left ``first-tree`` at, and the
-   ``tree_op`` events 1, 4 and 5; that ``tree-left.json`` marks
-   ``first-tree`` at generation 5 and seq 5; and that the service was
+   ``tree_op`` event 4, the unload of ``xfs-fix`` 1.1.0 with the reason
+   ``tree_leave``, the ``tree_leave`` event with the cursor and
+   projection root the node left ``first-tree`` at, and the ``tree_op``
+   event 4 of ``second-tree``; that ``tree-left.json`` marks
+   ``first-tree`` at generation 10 and seq 5; and that the service was
    asked at each of the four syncs after the activation;
-#. puts the manifest of the fourth generation of ``first-tree`` at the
-   tag ``stable`` of its repository, as a mirror that fell behind
+#. puts the head of the fourth append to ``first-tree``, generation 8,
+   at the tag ``stable`` of its repository, as a mirror that fell behind
    would serve it, and starts the tree service again, which now names
-   ``first-tree``. That generation accepts ``second-tree`` and is older
-   than the one the node left the tree at, so the sync fails under
+   ``first-tree``. That head accepts ``second-tree`` and is older than
+   the one the node left the tree at, so the sync fails under
    ``leave_check`` with ``ERANGE``: the node's tree records and
    ``tree-left.json`` are the bytes they were, ``xfs-fix`` 1.0.0 is
    loaded and nothing more is measured;
-#. puts the fifth generation back at the tag and syncs the node, which
-   leaves ``second-tree`` and joins ``first-tree`` through its snapshot
-   at seq 4 again, with ``xfs-fix`` 1.1.0 loaded. Its attested eventlog
-   goes on with the unload of ``xfs-fix`` 1.0.0, the ``tree_leave``
-   event of ``second-tree`` and the ``tree_op`` events 2, 4 and 5, and
-   ``tree-left.json`` marks both trees at generation 5 and seq 5;
+#. puts the head of the fifth append back at the tag and syncs the
+   node, which leaves ``second-tree`` and joins ``first-tree`` through
+   its snapshot at seq 5 again, with ``xfs-fix`` 1.1.0 loaded. Its
+   attested eventlog goes on with the unload of ``xfs-fix`` 1.0.0, the
+   ``tree_leave`` event of ``second-tree`` and the ``tree_op`` event 4,
+   and ``tree-left.json`` marks both trees at generation 10 and seq 5;
 #. appends the delete of ``xfs-fix`` 1.1.0 to ``first-tree`` and syncs
-   the node, which applies it from the segment it is in: it is at seq
-   6 with ``join_seq`` 4 in its state and its keepalive body, has no
-   upatch loaded and has measured the ``tree_op`` event 6;
+   the node, which applies it from the open segment, which starts at seq
+   4, below its join: it is at seq 6 with ``join_seq`` 5 in its state
+   and its keepalive body, has no upatch loaded and has measured the
+   ``tree_op`` event 6;
 #. checks that the service was asked at each of these three syncs, and
    that ``attest verify`` accepts the evidence for the key names the
    node's builder recorded.
@@ -1728,7 +1742,8 @@ that holds no tree, without the backend, and its output is
    ``merged`` with ``--merge-from`` both, and runs ``bpm tree merge``.
    No node has both roles, so the merged tree takes both adds, the one
    of ``site-core`` first, as the lower tree ID;
-#. syncs both nodes. The edge node loads 1.0.0 and has measured the
+#. syncs both nodes, which join the tree through the snapshot its head
+   names at seq 2. The edge node loads 1.0.0 and has measured the
    ``tree_op`` event 2; node B loads 1.1.0 and has measured event 1.
    Each has passed over the other add;
 #. replaces 1.0.0 in ``site-edge`` by 1.2.0, which selects node B too.
@@ -1765,7 +1780,8 @@ no tree, without the backend, and its output is
    as the tree ``merged`` with ``--merge-from`` both. The merged tree
    holds no operation until ``bpm tree merge`` takes both adds, each
    with the source and seq it came from;
-#. syncs both nodes. The edge node loads ``net-guard`` and has measured
+#. syncs both nodes, which join the tree through the snapshot its head
+   names at seq 2. The edge node loads ``net-guard`` and has measured
    the ``tree_op`` event 1; node B loads ``net-guard`` and ``xfs-fix``
    1.1.0, with the events 1 and 2;
 #. deletes ``net-guard`` from ``site-edge`` and appends ``xfs-fix``

@@ -66,12 +66,15 @@ keepalive backend reads it to report which nodes a upatch shields from
 which advisory (:doc:`/operate/backend/read/exposure`).
 
 Every ``bpm tree append``, and every run of ``bpm tree merge`` that
-appends, signs a new generation of the tree, numbered one above the
-generation it replaces and naming that generation's manifest digest as
-its parent. The operations already published stay as they are, in the
-new generation or in the sealed segments it names. ``bpm tree create``
-signs a first generation without operations, which targets can follow
-before the tree holds any.
+appends, signs two generations of the tree, each numbered one above the
+generation before it and naming that generation's manifest digest as
+its parent. The first is the next generation of the open segment, the
+part of the tree that holds the newest operations, and the second a
+head, which holds no operations and which the tag moves to. The
+operations already published stay as they are, in the open segment or
+in the sealed segments behind it (`Segments and snapshots`_). ``bpm
+tree create`` signs a first generation without operations, which
+targets can follow before the tree holds any.
 
 A target records the generation it accepted and refuses an older
 generation. It also keeps a history root, a hash over the digest of
@@ -121,61 +124,66 @@ Segments and snapshots
 
 A publication document holds at most 512 operations, and every append
 signs it again whole. A tree therefore grows as a chain of segments.
-``bpm tree append`` adds operations to the current segment until it
-holds 64, or the number ``--segment-ops`` gives, and then seals it. The
+``bpm tree append`` adds operations to the open segment until it holds
+64, or the number ``--segment-ops`` gives, and then seals it. The
 sealed segment's manifest stays as it is, under a ``segment-<k>`` tag
 that only keeps registry garbage collection from removing it, and the
 new operations start the next segment. Each segment names the sealed
 segment before it by manifest digest, with the ``seq`` it ends at and
 the history root there. The reference, ``stable`` by default, names the
-newest segment, and a target reaches the sealed segments by digest.
+head, which names the open segment the same way. Every generation of
+the open segment is tagged ``segment-<hex>`` by its digest, for the
+same reason, and a target reaches every segment by digest.
 
-A target behind the newest segment walks back from it, segment by
-segment, to the segment its cursor lies in, and then applies the
-segments oldest first. The walk is refused past 65,536 operations from
-the target's cursor, so a registry cannot keep a target walking without
-end.
+A target behind the head walks back from it through the open segment,
+segment by segment, to the segment its cursor lies in, and then applies
+the segments oldest first. The walk is refused past 65,536 operations
+from the target's cursor, so a registry cannot keep a target walking
+without end.
 
 A target that has applied no operation of a tree would walk back to
-``seq`` 1, fetching every sealed segment twice, and its join would grow
-with the length of the tree, up to the 1,048,576 operations a joining
-target is allowed to walk. A snapshot shortens that join. When ``bpm
-tree append`` seals a segment, it writes the tree's snapshot at the
-sealed segment's end: the operations still in effect there. Those are
-each ``add`` that no later ``delete`` withdrew from every target it
-reaches, and each ``delete`` of a upatch whose ``add`` the snapshot
-still holds. The new segment names the snapshot's manifest by digest in
-its signed base. A target without a state for the tree applies the
-snapshot's operations and then the segment's, and fetches no sealed
-segment, so its join costs what the operations in effect cost, at most
+``seq`` 1, fetching every segment twice, and its join would grow with
+the length of the tree, up to the 1,048,576 operations a joining target
+is allowed to walk. A snapshot shortens that join. Every append writes
+the tree's snapshot where the open segment ends: the operations still
+in effect there. Those are each ``add`` that no later ``delete``
+withdrew from every target it reaches, and each ``delete`` of a upatch
+whose ``add`` the snapshot still holds. The head names the snapshot's
+manifest by digest in its signed base, and a segment that a seal starts
+names the snapshot where the sealed segment ends. A target without a
+state for the tree applies the head's snapshot and fetches no segment,
+so its join costs what the operations in effect cost, at most
 4,096 of them. Once a target has joined, it walks when it is behind and
 reads no snapshot. Figure 2 compares the three cases.
 
 .. figure:: /images/concepts-tree-join.svg
    :alt: A tree of three signed segments, segment-1 with seq 1 to 64,
-         segment-2 with seq 65 to 128 and stable with seq 129 to 150,
-         each naming the one before it as its base. segment-2 names the
-         snapshot at seq 64 and stable the snapshot at seq 128. A target
-         without a state fetches stable and the snapshot at 128 by
-         digest, applies the snapshot and then 129 to 150, and fetches
-         no sealed segment. A target without a state in a tree without
-         snapshots fetches stable, walks back to segment-1 by digest,
-         fetches each segment again and applies 1 to 128, then 129 to
-         150. A target at seq 70 fetches stable, walks back to
-         segment-2, fetches it again, applies 71 to 128 and then 129 to
-         150, and reads no snapshot.
+         segment-2 with seq 65 to 128 and the open segment with seq 129
+         to 150, each naming the one before it as its base, and the head
+         tagged stable at seq 150, which names the open segment.
+         segment-2 names the snapshot at seq 64, the open segment the
+         snapshot at seq 128 and the head the snapshot at seq 150. A
+         target without a state fetches stable and the snapshot at 150
+         by digest, applies the snapshot and fetches no segment. A
+         target without a state in a tree without snapshots fetches
+         stable, walks back through the open segment to segment-1 by
+         digest, fetches each segment again and applies 1 to 128, then
+         129 to 150. A target at seq 70 fetches stable, walks back
+         through the open segment to segment-2, fetches both again,
+         applies 71 to 128 and then 129 to 150, and reads no snapshot.
 
    Figure 2. What a target fetches and applies to reach seq 150 through
    a snapshot, by a walk from seq 0 and by a walk from seq 70.
 
-The operator's signature on the segment is what vouches for its
-snapshot. A target that joins through a snapshot never sees the
-operations it leaves out, so its projection root and its ``tree_op``
-events differ from those of a target that processed every operation,
-with the same upatches loaded. No target compares a snapshot with the
-segments before it, so a wrong snapshot reaches only the targets that
-join through it (:ref:`R30 <tm-r30>` in :doc:`/security/threat-model`).
-A target fetches sealed segments and snapshots by digest, so the
+The operator's signature on the head or the segment that names a
+snapshot is what vouches for it. A target that joins through a snapshot
+never sees the operations it leaves out, so its projection root and its
+``tree_op`` events differ from those of a target that processed every
+operation, with the same upatches loaded. No target compares a snapshot
+with the segments before it, so a wrong snapshot reaches only the
+targets that join through it (:ref:`R30 <tm-r30>` in
+:doc:`/security/threat-model`). A target fetches segments and snapshots
+by digest, so the
 registry has to keep them: :doc:`/upatches/publish/publishing` lists the
 tags to keep.
 
@@ -323,7 +331,7 @@ Joining and leaving a tree
 
 A target follows one tree at a time, the tree its ``state.json`` names.
 It joins a tree with nothing of it applied, and takes the tree from
-``seq`` 1 or through the snapshot the newest segment names. It leaves
+``seq`` 1 or through the snapshot the head names. It leaves
 that tree only when it is told to follow a different tree, in one of two
 ways:
 
@@ -429,16 +437,16 @@ Limits
 ------
 
 The registry decides what a target sees of a tree. It can withhold the
-newest generation or a sealed segment, which stops the target where it
-is, and keep serving a stale tag, which the target takes for current
-until a later one reaches it (:ref:`R8 <tm-r8>`).
+newest generation or a segment, which stops the target where it is, and
+keep serving a stale tag, which the target takes for current until a
+later one reaches it (:ref:`R8 <tm-r8>`).
 
 A tree service decides which of the signed trees each target follows,
 within the ``accepts`` lists, and can move a target between trees that
 accept each other as often as it answers (:ref:`R28 <tm-r28>`).
 
-A snapshot is checked against its segment's signature, not against the
-segments it stands for (:ref:`R30 <tm-r30>`).
+A snapshot is checked against the signature of the publication that
+names it, not against the segments it stands for (:ref:`R30 <tm-r30>`).
 
 The ``tree_op`` and ``tree_leave`` events do not check
 ``eventlog.max_bytes`` (:ref:`U6 <tm-u6>`).

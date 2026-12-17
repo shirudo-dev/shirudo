@@ -33,11 +33,13 @@ Overview
 --------
 
 A tree lives in its own repository of a registry namespace, beside the
-packages and the index of :doc:`bpm-formats`, as Figure 1 shows. Each
-publication is one segment of operations, a signed document behind a
-manifest. The tag ``<reference>`` names the current segment, and each
-segment names the sealed one before it by digest. Each operation pins
-the artifact manifest of its ``.upatch`` by digest. The sections below
+packages and the index of :doc:`bpm-formats`, as Figure 1 shows. The
+operations are in segments, each a signed document behind a manifest
+that names the sealed segment before it by digest. The tag
+``<reference>`` names the head, a signed publication without operations
+that names the open segment, the one that holds the newest operations,
+and the tree's snapshot where it ends (`Head`_). Each operation pins the
+artifact manifest of its ``.upatch`` by digest. The sections below
 define the objects and keys: `Registry objects`_, `Publication
 document`_, `Operation`_ and `Selector`_.
 
@@ -46,15 +48,17 @@ document`_, `Operation`_ and `Selector`_.
          package manifest and certificate referrer, the bpm-index
          repository whose signed index document pins the package
          manifest and archive by digest, and the tree repository. In the
-         tree, the segments tagged segment-1 with seq 1 to 64 and
-         segment-2 with seq 65 to 128 and the current one tagged stable
-         with seq 129 to 150 each hold a signed document and its
-         signature, and each names the one before it by
-         base.segment_manifest_digest. The operations pin artifact
-         manifests tagged upatch-id-payload16. Superseded generations
-         are untagged and may be collected. A node at seq 70 walks back
-         from stable to segment-2 by digest and then applies seq 71 to
-         128 and 129 to 150, oldest first.
+         tree, the sealed segments tagged segment-1 with seq 1 to 64 and
+         segment-2 with seq 65 to 128, the open segment tagged
+         segment-hex with seq 129 to 150, and the head tagged stable,
+         which holds no operations and names the snapshot at 150, each
+         hold a signed document and its signature, and each names the
+         segment before it by base.segment_manifest_digest. The
+         operations pin artifact manifests tagged upatch-id-payload16.
+         Superseded heads are untagged and may be collected. A node at
+         seq 70 walks back from stable through the open segment to
+         segment-2 by digest and then applies seq 71 to 128 and 129 to
+         150, oldest first.
 
    Figure 1. A tree and its namespace in the registry, with a node at
    seq 70 that is behind.
@@ -119,8 +123,9 @@ Registry objects
    * - Object
      - Content
    * - Publication manifest
-     - At ``<repository>:<reference>``, ``stable`` unless
-       ``--reference`` names another tag. OCI image manifest,
+     - The manifest of a head or a segment. The head's is at
+       ``<repository>:<reference>``, ``stable`` unless ``--reference``
+       names another tag. OCI image manifest,
        ``schemaVersion`` 2, ``artifactType``
        ``application/vnd.shirudo.upatch.tree.v1``, the empty config, and
        exactly one document layer and one signature layer, in that order.
@@ -132,14 +137,20 @@ Registry objects
        ``bpm tree append`` refuse a manifest in any other form, so that the
        manifest digest a target records and a successor names as its
        parent or segment follows from the two signed layers.
+   * - Open segment
+     - The publication manifest the head names in
+       ``base.segment_manifest_digest``. Each append signs a generation
+       of it and tags that generation ``segment-<hex>``, ``<hex>`` the 64
+       hex digits of its digest, only so that registry garbage
+       collection keeps it; targets fetch it by digest and never read the
+       tag, and no tag moves.
    * - Sealed segment
      - A publication manifest that a later segment names in
        ``base.segment_manifest_digest``, unchanged since it was the
-       current one. Tagged ``segment-<k>``, ``k`` counting the sealed
-       segments from 1, only so that registry garbage collection keeps
-       it; targets fetch it by digest and never read the tag.
+       open one. Tagged ``segment-<k>`` as well, ``k`` counting the
+       sealed segments from 1, for the same reason.
    * - Snapshot manifest
-     - One per segment after the first, named by that segment's
+     - One per head and one per segment after the first, named by its
        ``base.snapshot.manifest_digest``. OCI image manifest in the
        form of a publication manifest, ``artifactType``
        ``application/vnd.shirudo.upatch.tree.snapshot.v1``, the empty
@@ -176,24 +187,30 @@ Registry objects
        the whole payload digest. A ``delete`` of the same build names
        the same manifest.
    * - Superseded generation
-     - A publication manifest that ``<reference>`` named before an
-       append that did not seal it. Untagged once the reference moves. A
-       target never fetches it, so registry garbage collection may
-       remove it.
+     - A head that ``<reference>`` named before an append, and an open
+       segment that a later generation of the same segment replaced. A
+       target never fetches one once the reference moves past it. The
+       head is untagged then, and registry garbage collection may remove
+       it; the segment keeps its ``segment-<hex>`` tag and the head's
+       snapshot its ``snapshot-<hex>`` tag, which a retention policy may
+       remove once the reference has moved on.
 
-``bpm tree append`` adds to the current segment or seals it and starts
-the next, as Figure 2 shows; :doc:`/reference/cli/bpm-tree-append`
-gives the rule.
+``bpm tree append`` adds to the open segment or seals it and starts the
+next, as Figure 2 shows, then signs the head after it;
+:doc:`/reference/cli/bpm-tree-append` gives the rule.
 
 .. figure:: /images/reference-tree-append.svg
-   :alt: Two cases of appending three operations. When the segment
-         tagged stable, seq 129 to 150, has room, the new generation
-         tagged stable holds seq 129 to 153, names the old generation,
-         now untagged, as its parent and keeps segment-2 as its base.
-         When the segment holds seq 129 to 192 and is full, its
-         manifest is tagged segment-3 unchanged, and the new generation
-         tagged stable holds only seq 193 to 195 and names segment-3 as
-         both its base and its parent.
+   :alt: Two cases of appending three operations to a tree whose head,
+         tagged stable at generation g+1, names the open segment of
+         generation g. When the open segment, seq 129 to 150, has room,
+         its new generation g+2 holds seq 129 to 153, names the old head
+         as its parent and keeps segment-2 as its base, and the new head
+         of generation g+3 at 153 names it. When the open segment holds
+         seq 129 to 192 and is full, its manifest is tagged segment-3
+         unchanged, a new segment of generation g+2 holds only seq 193
+         to 195, names segment-3 as its base and the old head as its
+         parent, and the new head of generation g+3 at 195 names it.
+         Each open segment is tagged segment-hex.
 
    Figure 2. What an append of three operations does to a segment with
    room and to a full one.
@@ -201,9 +218,10 @@ gives the rule.
 Publication document
 --------------------
 
-One JSON object per generation. Every append signs a new document that
-holds the segment's operations so far. ``bpm tree create`` signs a first
-one that holds none.
+One JSON object per generation, a segment or a head. Every append signs
+two: the open segment's next generation, which holds the segment's
+operations so far, and the head after it, which holds none. ``bpm tree
+create`` signs a first one that holds none, at ``seq`` 0, and no head.
 
 .. code-block:: text
 
@@ -236,11 +254,14 @@ one that holds none.
    * - ``tree_id``
      - A package name. Required.
    * - ``generation``
-     - Required. 1 for the first publication, one more for each append.
-       From 0 to 2\ :sup:`63` - 2.
+     - Required. 1 for the first publication and one more for each
+       after it: an append signs the segment one above the publication
+       ``<reference>`` named and the head one above the segment. From 0
+       to 2\ :sup:`63` - 2.
    * - ``parent_manifest_digest``
-     - Digest of the publication manifest this one replaces. Absent in
-       the first publication.
+     - Digest of the publication manifest before this one: for a segment
+       the one ``<reference>`` named when the append read it, for a head
+       the segment it names. Absent in the first publication.
    * - ``accepts``
      - Optional, and absent when empty. The IDs of the trees this tree
        accepts nodes from, at most 16, each a tree ID other than
@@ -257,42 +278,68 @@ one that holds none.
        reads it.
    * - ``base.seq``
      - Required. 0 for the first segment of the tree, otherwise the
-       ``head.seq`` of the sealed segment before it.
+       ``head.seq`` of the segment before it: the sealed one, or for a
+       head the one it names.
    * - ``base.segment_manifest_digest``
      - Required when ``base.seq`` is above 0 and refused at 0. Digest of
-       the sealed publication manifest of the segment before this one.
+       the publication manifest of that segment.
    * - ``base.history_root``
      - Required when ``base.seq`` is above 0 and refused at 0. 64 hex
        digits: the ``history_root`` every node's ``outcomes`` record
        holds at ``base.seq``, see `Node records`_.
    * - ``base.snapshot``
      - Optional when ``base.seq`` is above 0 and refused at 0: the
-       tree's snapshot at ``base.seq``, the operations of the segments
-       before this one that are still in effect. ``manifest_digest`` is
+       tree's snapshot at ``base.seq``, the operations up to there that
+       are still in effect. ``manifest_digest`` is
        the digest of the snapshot's manifest and ``operations`` the
        number of operations it holds, from 0 to 4096; both are
        required. The CMS signature covers the key. A target reads it
        only to join the tree, see `Join through a snapshot`_.
    * - ``operations``
      - Required. At most 512. Each ``seq`` is one more than the previous
-       one, and the first is ``base.seq + 1``. May be empty. A segment
-       that a walk passes through holds at least one, see `Walk`_, so
-       past ``base.seq`` 0 only the publication ``<reference>`` names
-       can be empty.
+       one, and the first is ``base.seq + 1``. May be empty, as in a
+       head. A segment that a walk passes through holds at least one, see
+       `Walk`_, so past ``base.seq`` 0 only the publication
+       ``<reference>`` names can be empty.
    * - ``head.seq``
      - Required. The ``seq`` of the last operation, or ``base.seq`` when
        there is none. Below 2\ :sup:`63` - 1.
 
 Unknown keys are ignored.
 
+Head
+----
+
+``bpm tree append`` and ``bpm tree merge`` end every run with a head:
+the publication ``<reference>`` names, without operations, at the
+``seq`` where the open segment ends. It names that segment in both
+``base.segment_manifest_digest`` and ``parent_manifest_digest``, carries
+the history root there and the segment's ``accepts`` and ``merge``, and
+names in ``base.snapshot`` the tree's snapshot at its ``seq``, every
+operation still in effect. A tree whose segments name no snapshot gets
+a head without one.
+
+A node at the head's ``seq`` has nothing to apply. One behind it walks
+back to the open segment first (`Walk`_), and one that joins reads the
+head's snapshot alone (`Join through a snapshot`_). No segment names a
+head in ``base.segment_manifest_digest``, so a walk never passes
+through one.
+
+The head is two generations after the head before it, the open
+segment's generation lying between them, so a node that took the
+previous head never sees a direct successor at the tag and the parent
+check of `Target acceptance`_ does not apply to it. The base and prefix
+checks hold the segment a walk reaches to the history the node
+processed.
+
 Snapshot document
 -----------------
 
 The operations of a tree that are still in effect at one ``seq``, so
-that a reader of the segment that starts there need not read the
-segments before it. ``bpm tree append`` writes one each time it seals a
-segment, from the snapshot the sealed segment names and that segment's
-operations.
+that a reader of the head or the segment that starts there need not
+read the segments before it. ``bpm tree append`` writes one for each
+head, and one for the segment it starts when it seals one, each from
+the snapshot the open segment names and that segment's operations.
 
 .. code-block:: text
 
@@ -313,10 +360,10 @@ operations.
    * - ``tree_id``
      - The tree's ID. Required.
    * - ``seq``
-     - Required, above 0: the ``base.seq`` of the segment that names
-       the snapshot.
+     - Required, above 0: the ``base.seq`` of the head or the segment
+       that names the snapshot.
    * - ``history_root``
-     - Required: that segment's ``base.history_root``.
+     - Required: that publication's ``base.history_root``.
    * - ``operations``
      - Required. At most 4096 operations as their segments hold them,
        ``fixes`` included, each with its own ``seq`` and
@@ -335,8 +382,9 @@ Every other operation is left out.
 ``bpm tree append`` refuses a snapshot whose manifest is not the one
 the segment names or is not in the form above, or whose ``tree_id``,
 ``seq``, ``history_root`` or number of operations differs from the
-segment's ``base``. A tree whose current segment starts past ``seq`` 0
-and names no snapshot gets none from later seals either.
+segment's ``base``. A tree whose open segment starts past ``seq`` 0
+and names no snapshot gets none from later seals or in its heads
+either.
 
 Operation
 ---------
@@ -609,7 +657,7 @@ Target acceptance
    ``parent_manifest_digest`` names the recorded manifest.
 #. ``head.seq`` is not below the node's last applied ``seq``.
 #. When ``base.seq`` lies past the node's last applied ``seq``, 0 for a
-   node without a state, the node walks back to it through the sealed
+   node without a state, the node walks back to it through the
    segments, see `Walk`_.
 #. Base check: the ``history_root`` of the node's ``outcomes`` at
    ``base.seq``, 32 zero bytes at 0, equals ``base.history_root``. A
@@ -641,23 +689,27 @@ replaced, with a warning that names the file.
 Walk
 ----
 
-A node behind the segment that ``<reference>`` names walks back to the
-segment its last applied ``seq`` lies in and then applies the segments
-forward, as Figure 1 shows. It keeps the manifest digest, ``base.seq``,
-``head.seq`` and ``generation`` of each segment, not the documents.
+A node behind the publication that ``<reference>`` names walks back to
+the segment its last applied ``seq`` lies in and then applies the
+segments forward, as Figure 1 shows. It keeps the manifest digest,
+``base.seq``, ``head.seq`` and ``generation`` of each segment, not the
+documents.
 
-#. While the oldest segment so far starts past the node's last applied
-   ``seq``, the node refuses the sync when the distance between the two
-   exceeds the walk limit (``E2BIG``), see `Limits`_, then fetches
-   ``manifests/<base.segment_manifest_digest>``. The sealed segment must
-   pass checks 1 to 3 above, hash to that digest, have the same
-   ``tree_id``, end at its successor's ``base.seq``, start before it and
-   have a lower ``generation`` (``ERANGE``). A segment the registry does
-   not serve refuses the sync; the node never skips ahead.
-#. Oldest first, the node fetches each sealed segment again by its
-   digest and checks it as before, then runs checks 4 to 9 and applies
-   it as above. The segment ``<reference>`` names, which the walk holds,
-   comes last.
+#. While the oldest publication so far, the head first, starts past the
+   node's last applied ``seq``, the node refuses the sync when the
+   distance between the two exceeds the walk limit (``E2BIG``), see
+   `Limits`_, then fetches ``manifests/<base.segment_manifest_digest>``.
+   A head starts where its open segment ends, so the distance from it
+   counts the operations of the open segment too. The segment, sealed or
+   the open one a head names, must pass checks 1 to 3 above, hash to
+   that digest, have the same ``tree_id``, end at its successor's
+   ``base.seq``, start before it and have a lower ``generation``
+   (``ERANGE``). A segment the registry does not serve refuses the sync;
+   the node never skips ahead.
+#. Oldest first, the node fetches each segment again by its digest and
+   checks it as before, then runs checks 4 to 9 and applies it as above.
+   The publication ``<reference>`` names, which the walk holds, comes
+   last; a head has no operation to apply.
 
 An operation left in progress is completed against the oldest segment of
 the walk alone: the node records a segment before it processes it, so the
@@ -669,21 +721,22 @@ resumes with a shorter one. A reboot never walks: ``init`` reads
 Join through a snapshot
 -----------------------
 
-A node without a state that is served a segment with ``base.snapshot``
-does not walk. It joins at ``base.seq`` through the snapshot and fetches
-no sealed segment, whatever the length of the tree:
+A node without a state that is served a publication with
+``base.snapshot``, a head or a segment, does not walk. It joins at
+``base.seq`` through the snapshot and fetches no segment, whatever the
+length of the tree:
 
-#. After checks 1 to 3 of the segment, the node fetches
+#. After checks 1 to 3 of the publication, the node fetches
    ``manifests/<base.snapshot.manifest_digest>`` and the document it
    names. The manifest must hash to that digest and be in the form
    `Registry objects`_ gives, the document must match its descriptor and
    pass the checks of a `Snapshot document`_, and its ``tree_id``,
    ``seq``, ``history_root`` and number of operations must be those of
-   the segment's ``base`` (``EKEYREJECTED``). A snapshot the registry
+   the publication's ``base`` (``EKEYREJECTED``). A snapshot the registry
    does not serve refuses the sync (``ENOENT``). Nothing is recorded
    before this.
-#. The node records the segment and the snapshot in ``state.json``, with
-   ``last_seq`` 0.
+#. The node records the publication and the snapshot in ``state.json``,
+   with ``last_seq`` 0.
 #. In rising ``seq``, the node applies each operation of the snapshot
    whose selector matches, as it applies an operation of a segment: the
    artifact is fetched and verified, loaded or unloaded, measured as a
@@ -695,25 +748,26 @@ no sealed segment, whatever the length of the tree:
    the projection root it has and the snapshot's ``history_root``, and
    sets ``last_seq`` to ``join_seq``.
 #. The sync goes on from there as on any node: checks 4 to 9 and the
-   operations of the segment, after a walk when the tree has sealed a
-   segment since.
+   operations of the publication, none in a head, after a walk when
+   ``<reference>`` has moved on since.
 
 A join that stops before step 4 goes on at the next sync with the
 snapshot ``state.json`` names, fetched by its digest and held to the
 values recorded there, even when ``<reference>`` has moved to a later
-segment with another snapshot. An operation left in progress is
+publication with another snapshot. An operation left in progress is
 completed against the snapshot. A node that left another tree for this
 one goes on the same way: its leave checked the snapshot and wrote the
 state of step 2, see `Leaving a tree`_.
 
-The operator's signature on the segment is what vouches for a snapshot.
+The operator's signature on the publication that names a snapshot is
+what vouches for it.
 A node that joins through one never sees the operations the snapshot
 leaves out, so its projection root and its ``tree_op`` events differ
 from those of a node that processed every operation, with the same
 upatches loaded. No node compares a snapshot with the segments before
 it.
 
-A segment past ``seq`` 0 without ``base.snapshot`` is joined by the
+A publication past ``seq`` 0 without ``base.snapshot`` is joined by the
 walk above, within ``TREE_MAX_JOIN_OPS``.
 
 Outcomes
@@ -953,9 +1007,9 @@ these steps, in this order:
 #. It writes ``/var/lib/shirudo/bpm/tree-leaving.json``: the tree it
    leaves, the generation, cursor and projection root it leaves it at,
    the tree it leaves it for, and the generation, manifest digest and
-   ``head.seq`` of the segment its join of that tree starts at, as the
-   check read it. That is the tree's first segment, which the check
-   walked back to, or the segment that names a snapshot. The record's
+   ``head.seq`` of the publication its join of that tree starts at, as
+   the check read it. That is the tree's first segment, which the check
+   walked back to, or the publication that names a snapshot. The record's
    ``join_seq``, ``join_history_root`` and ``join_snapshot_digest`` are
    the snapshot's ``seq``, ``history_root`` and manifest digest, and 0
    and two empty strings for a join from the first segment. An
@@ -979,8 +1033,8 @@ these steps, in this order:
 #. It writes the ``state.json`` of the tree it joins: that tree's ID,
    the generation, manifest digest and ``head.seq`` the record of the
    leave holds, a cursor of 0 and, for a record that names a snapshot,
-   its ``join_seq`` as the segment's ``base.seq`` and the ``join_`` keys
-   of a join that has processed no operation. It then removes
+   its ``join_seq`` as the publication's ``base.seq`` and the ``join_``
+   keys of a join that has processed no operation. It then removes
    ``tree-leaving.json``.
 
 A node that left its tree is on the tree it joined from that step on,
@@ -1009,18 +1063,21 @@ once more. The repair reads the tree again at the ``endpoint`` and
 names back to where the node joined, each segment held to its signature
 and to the segment after it. For a node that joined at ``seq`` 1 that is
 the first segment. For a node that joined through a snapshot it is the
-segment that starts at the ``join_seq`` of ``state.json``, with the
-snapshot that segment names, held to it as a join holds it, in place of
-the segments before it, which the node never read. The walk is refused
-with ``E2BIG`` past 1,048,576 operations from where the node joined. A
-newer snapshot cannot shorten the walk, because the cache keeps the
-artifact of every operation the node applied and a snapshot leaves out
-the operations that are no longer in effect. For every operation whose
-artifact the cache holds damaged, the repair fetches the artifact from
-the operation's repository as a sync does and replaces the file with the
-bytes the layer digest addresses. A warning names the tree and where it
-is read. For a state without an ``endpoint``, which a node has before
-its first sync, the repair reads no tree and fetches no artifact, and a
+segment the ``join_seq`` of ``state.json`` lies in, with the snapshot
+that segment names, held to it as a join holds it, in place of the
+segments before it, which the node never read. What is in effect at
+``join_seq`` was in effect at that segment's base or is one of its
+operations, so the two hold every artifact the join applied. The walk
+is refused with ``E2BIG`` past 1,048,576 operations from where the node
+joined. A newer snapshot cannot shorten the walk, because the cache
+keeps the artifact of every operation the node applied and a snapshot
+leaves out the operations that are no longer in effect. For every
+operation whose artifact the cache holds damaged, the repair fetches the
+artifact from the operation's repository as a sync does and replaces the
+file with the bytes the layer digest addresses. A warning names the tree
+and where it is read. For a state without an ``endpoint``, which a node
+has before its first sync, the repair reads no tree and fetches no
+artifact, and a
 dry run does not repair the cache.
 
 A leave whose scan still cannot tell what the tree loaded fails under
@@ -1098,7 +1155,7 @@ Limits
      - 64 KiB (writer)
 
 A walk past its limit refuses the sync with ``E2BIG`` before it fetches
-a sealed segment, see `Walk`_. The bound is on the distance from the
+a segment, see `Walk`_. The bound is on the distance from the
 node's last applied ``seq``, not on the size of the tree. Every segment
 the walk fetches starts before the one after it, so the walk fetches at
 most one segment per ``seq`` of that distance, whatever the registry
@@ -1122,13 +1179,15 @@ sync of the tree.
 Example
 -------
 
-Generation 3 of a tree ``fleet-base``: three packages published, then
-``kernel-obs`` replaced by a new build, a ``delete`` of the old one and
-an ``add`` of the new. ``artifact`` objects and digests are left out.
+The segment of a tree ``fleet-base`` after five appends: three packages
+published, then ``kernel-obs`` replaced by a new build, a ``delete`` of
+the old one and an ``add`` of the new. The segment is generation 9, and
+the head at ``stable``, generation 10, names it. ``artifact`` objects
+and digests are left out.
 
 .. code-block:: text
 
-   {"schema": 1, "tree_id": "fleet-base", "generation": 3,
+   {"schema": 1, "tree_id": "fleet-base", "generation": 9,
     "parent_manifest_digest": "sha256:<hex>",
     "base": {"seq": 0},
     "operations": [

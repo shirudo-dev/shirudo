@@ -1405,13 +1405,17 @@ it against the active config's non-revoked BPF signer set. Every
 member must also be present in the sealed ``.bpf`` keyring. A publication
 carries a digest for each operation, is the one the target recorded or
 has a higher generation, and names its parent, which the target
-compares when the generation is exactly one higher. The target records
+compares when the generation is exactly one higher. That check never
+applies between two heads, the publications the tag names, which hold
+no operations and are two generations apart, because each append signs
+the open segment between them. The target records
 a publication when it accepts it, before it applies the first new
 operation, so one it stopped in the middle of is not followed by an
 older one. It refuses a publication whose operations up to its last
 applied one are not the ones it processed, by the history root its
 ``outcomes`` record holds, and a segment that does not start from that
-root at its base. A node that joined through a snapshot past a
+root at its base; these two checks hold the open segment a head names
+to the node's history. A node that joined through a snapshot past a
 segment's base has no root there, and the check of the operations alone
 holds that segment: its base root and its operations fold to the root
 the node joined with only when they are the tree's. It takes a
@@ -1420,23 +1424,24 @@ publication only under the manifest that
 manifest digest it records and a successor names follows from the signed
 layers: a registry that serves them under a different manifest, which
 would leave a node with one digest refusing the other for good, is
-refused before the node records anything. A node behind the segment the tag names walks back
-through the sealed segments by digest, each signed and naming the one
+refused before the node records anything. A node behind the head the
+tag names walks back through the open segment and the sealed segments
+by digest, each signed and naming the one
 before it, up to a limit of 65,536 operations, or 1,048,576 for a node
 that has processed none. Each segment it passes must start before the
 one after it, which a segment without operations cannot, so the walk
 fetches at most one segment per operation of that distance. A registry
 can neither splice another history in nor keep a node walking without
 end. A node that has
-processed no operation joins through the snapshot its segment names
-and fetches no sealed segment. The signed publication names the
+processed no operation joins through the snapshot the head names
+and fetches no segment. The signed publication names the
 snapshot's manifest by digest and its number of operations, and the
 node takes it only under the one canonical manifest, for the tree and
-``seq`` of the segment's base, with the base's ``history_root`` and with
-every operation carrying the digest of its canonical form, so a
+``seq`` of the publication's base, with the base's ``history_root``
+and with every operation carrying the digest of its canonical form, so a
 registry can serve no other snapshot than the one the operator signed
 for. Nothing the node holds says that those operations are the ones in
-effect in the sealed segments (:ref:`R30 <tm-r30>`). A delete applies
+effect in the segments before it (:ref:`R30 <tm-r30>`). A delete applies
 the signed unload directive whose name equals the operation's id. An
 operation's ``fixes``, which the backend reads and the operation digest
 does not cover, the target's parser skips: a malformed one cannot make
@@ -2175,7 +2180,7 @@ R8 Registry withholding and replay
    ``history_root`` the target holds, in a segment and at a segment's
    base alike; a target behind the point where the branches part takes
    either. A registry can still withhold the latest publication or a
-   sealed segment, which stops a walk, and keep serving a stale tag,
+   segment, which stops a walk, and keep serving a stale tag,
    which a target takes for current until a later one reaches it. A
    registry that answers slowly holds each transfer of a timer's
    command, and the config operation lock every other command waits for
@@ -2724,14 +2729,14 @@ R29 Tree sync takes an answer from the network with runtime authority
 .. _tm-r30:
 
 R30 No node checks a snapshot against the segments it stands for
-   A node that joins a tree loads the operations of the snapshot its
-   segment names. The publication's signature covers the snapshot's
+   A node that joins a tree loads the operations of the snapshot the
+   head names. The publication's signature covers the snapshot's
    digest, and the node checks its tree, ``seq``, ``history_root`` and
    operation digests, but ``history_root`` folds every operation up to
    the base and does not show which of them are still in effect.
-   The node fetches no sealed segment to compare. A snapshot that
+   The node fetches no segment to compare. A snapshot that
    leaves out an ``add``, or keeps one a ``delete`` withdrew, is
-   therefore taken by every node that joins at that segment, while the
+   therefore taken by every node that joins through it, while the
    nodes already on the tree, which never read a snapshot, are
    unaffected. Only a holder of the signing key can publish one, by a
    fault of ``bpm tree append`` or on purpose, and that holder can
@@ -2748,7 +2753,7 @@ R30 No node checks a snapshot against the segments it stands for
    once the snapshot leaves out an operation they applied, whether or
    not the snapshot is right. Mitigation, not built: a node already on
    the tree compares the snapshot with what it has loaded when it
-   crosses into the segment that names it.
+   reaches the head that names it.
 
 Threats to resolve
 ------------------

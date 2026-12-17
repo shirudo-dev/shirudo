@@ -184,18 +184,28 @@ def get(path, accept=None):
     return urllib.request.urlopen(request, context=ctx).read()
 
 
+def document(repo, reference):
+    manifest = json.loads(get(f"{repo}/manifests/{reference}",
+                              "application/vnd.oci.image.manifest.v1+json"))
+    for layer in manifest["layers"]:
+        try:
+            value = json.loads(get(f"{repo}/blobs/{layer['digest']}"))
+        except ValueError:
+            continue
+        if isinstance(value, dict) and "operations" in value:
+            return value
+    return None
+
+
+# The tag names a head, which holds no operations and names the segment
+# that holds the newest.
 repo = "shirudo/end2end-tree"
-manifest = json.loads(get(f"{repo}/manifests/stable",
-                          "application/vnd.oci.image.manifest.v1+json"))
-published = None
-for layer in manifest["layers"]:
-    try:
-        document = json.loads(get(f"{repo}/blobs/{layer['digest']}"))
-    except ValueError:
-        continue
-    if isinstance(document, dict) and "operations" in document:
-        published = document["operations"][-1]
-assert published, "no publication in the tree"
+head = document(repo, "stable")
+assert head, "no publication in the tree"
+segment = document(repo, head["base"]["segment_manifest_digest"])
+assert segment and segment["operations"], "no operation in the tree"
+published = segment["operations"][-1]
+assert published["seq"] == head["head"]["seq"], (published, head)
 records = json.load(open(evidence))["eventlog"]
 loads = [r["upatch"] for r in records if r["type"] == "upatch_load"]
 assert {"name": "kernel-obs", "payload_sha256": payload} in loads, loads

@@ -186,7 +186,7 @@ static int tree_show_walk_back(struct bpm_oci_client *c,
 
 	ret = tree_walk_within(tag->base_seq, 0);
 	if (ret)
-		pr_err("bpm tree show: the current segment starts after seq %lld, more than the %d operations a joining node walks",
+		pr_err("bpm tree show: the publication starts after seq %lld, more than the %d operations a joining node walks",
 		       (long long)tag->base_seq, TREE_MAX_JOIN_OPS);
 	while (!ret && succ->base_seq > 0) {
 		tree_publication_free(&fetched[next]);
@@ -194,7 +194,7 @@ static int tree_show_walk_back(struct bpm_oci_client *c,
 					      succ, &fetched[next], digest,
 					      sizeof(digest));
 		if (ret) {
-			pr_err("bpm tree show: the sealed segment %s, which ends at seq %lld, cannot be fetched or does not verify",
+			pr_err("bpm tree show: the segment %s, which ends at seq %lld, cannot be fetched or does not verify",
 			       succ->segment_manifest_digest,
 			       (long long)succ->base_seq);
 			break;
@@ -226,7 +226,7 @@ static int tree_show_sealed(struct bpm_oci_client *c, const char *repository,
 	if (!ret && strcmp(digest, reference))
 		ret = -EKEYREJECTED;
 	if (ret)
-		pr_err("bpm tree show: the sealed segment %s cannot be fetched again or changed",
+		pr_err("bpm tree show: the segment %s cannot be fetched again or changed",
 		       reference);
 	else
 		ret = tree_show_print(digest, &document);

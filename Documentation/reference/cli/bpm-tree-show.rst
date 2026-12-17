@@ -47,28 +47,28 @@ line.
 
 With ``--walk``, it prints every segment of the tree that way, one
 object and a newline per segment, oldest first: the segment at
-``base.seq`` 0 first and the publication ``<reference>`` names last. It
-walks back from that publication through the sealed segments by the
-``base.segment_manifest_digest`` each names, and checks each one as a
-target walking back does: fetched by its digest, verified, of the same
-tree, ending at its successor's ``base.seq`` and of a lower generation.
-It keeps only their digests and fetches each again, by digest, to print
-it, so it fetches every sealed segment twice. A tree never sealed prints
-the one object ``tree show`` prints without it. Like a joining target,
-it refuses a tree whose current segment starts more than 1,048,576
-operations in before it fetches a sealed segment, with ``bpm tree show:
-the current segment starts after seq <n>, more than the 1048576
+``base.seq`` 0 first and the publication ``<reference>`` names last,
+after the open segment it names. It walks back from that publication
+through the segments by the ``base.segment_manifest_digest`` each
+names, and checks each one as a target walking back does: fetched by
+its digest, verified, of the same tree, ending at its successor's
+``base.seq`` and of a lower generation. It keeps only their digests and
+fetches each again, by digest, to print it, so it fetches every segment
+twice. A tree never sealed prints its one segment and the head. Like a
+joining target, it refuses a tree whose publication starts more than
+1,048,576 operations in before it fetches a segment, with ``bpm tree
+show: the publication starts after seq <n>, more than the 1048576
 operations a joining node walks`` and ``Argument list too long``. A
-sealed segment it cannot fetch or that does not check is refused with
-``bpm tree show: the sealed segment <digest>, which ends at seq <n>,
-cannot be fetched or does not verify``, then the errno: ``No such file
-or directory`` for one the registry no longer holds, and ``Numerical
-result out of range`` for one that is not the segment before its
-successor. Nothing is printed before the whole walk back checks; a
-segment that the registry no longer serves, or serves with other bytes,
-when it is fetched again stops the output after the segments before it,
-with ``bpm tree show: the sealed segment <digest> cannot be fetched
-again or changed`` and the errno.
+segment it cannot fetch or that does not check is refused with ``bpm
+tree show: the segment <digest>, which ends at seq <n>, cannot be
+fetched or does not verify``, then the errno: ``No such file or
+directory`` for one the registry no longer holds, and ``Numerical result
+out of range`` for one that is not the segment before its successor.
+Nothing is printed before the whole walk back checks; a segment that the
+registry no longer serves, or serves with other bytes, when it is
+fetched again stops the output after the segments before it, with ``bpm
+tree show: the segment <digest> cannot be fetched again or changed`` and
+the errno.
 
 A refusal prints ``bpm tree show: <error>`` with the errno ``tree sync``
 reports for the same publication: ``Key was rejected by service`` for a
@@ -132,25 +132,32 @@ first 8 hex digits:
 
    operator$ export BPM_OCI_SCHEME=http
    operator$ shirudo bpm tree show oci://127.0.0.1:5000/shirudo/tree --cert ~/shirudo-keys/cert.der
-   {"schema":1,"manifest_digest":"sha256:3731d4e9...","document":{"schema":1,"tree_id":"local-tree","generation":1,"base":{"seq":0},"operations":[{"seq":1,"op":"add","id":"cve-2026-31431-alg-splice-block","selector":{"kconfig":{"CONFIG_CRYPTO_USER_API_AEAD":["m","y"]}},"artifact":{"repository":"oci://127.0.0.1:5000/shirudo/tree","manifest_digest":"sha256:87a8dde3...","layer_digest":"sha256:631150c0...","payload_sha256":"sha256:50ad4e82..."},"fixes":["CVE-2026-31431"],"operation_digest":"sha256:dcb9e8da..."}],"head":{"seq":1}}}
+   {"schema":1,"manifest_digest":"sha256:daabc6e8...","document":{"schema":1,"tree_id":"local-tree","generation":2,"parent_manifest_digest":"sha256:ec334a64...","base":{"seq":1,"segment_manifest_digest":"sha256:ec334a64...","history_root":"b6ab80be...","snapshot":{"manifest_digest":"sha256:386b42cf...","operations":1}},"operations":[],"head":{"seq":1}}}
 
-The document is the tree's first generation, from ``base.seq`` 0 to
-``head.seq`` 1, and its one operation carries the ``fixes`` of the
-package's Beefile. :doc:`/reference/formats/upatch-tree` describes each
-key.
+The document is the head the tree's first append signed, generation 2.
+It holds no operation, names the segment that holds the ``add``,
+generation 1, as its parent and its ``base.segment_manifest_digest``,
+and names the snapshot at ``seq`` 1, which holds the ``add`` as well.
+``--walk`` prints that segment, whose operation carries the ``fixes`` of
+the package's Beefile. :doc:`/reference/formats/upatch-tree` describes
+each key.
 
 A tree of an ``add`` and its ``delete``, each appended with
-``--segment-ops 1``, holds two segments:
+``--segment-ops 1``, holds two segments and the head:
 
 .. code-block:: console
 
    operator$ shirudo bpm tree show oci://127.0.0.1:5000/shirudo/segs --cert ~/shirudo-keys/cert.der --walk
-   {"schema":1,"manifest_digest":"sha256:41350005...","document":{"schema":1,"tree_id":"local-segs","generation":1,"base":{"seq":0},"operations":[{"seq":1,"op":"add","id":"cve-2026-31431-alg-splice-block","selector":{"kconfig":{"CONFIG_CRYPTO_USER_API_AEAD":["m","y"]}},"artifact":{"repository":"oci://127.0.0.1:5000/shirudo/segs","manifest_digest":"sha256:87a8dde3...","layer_digest":"sha256:631150c0...","payload_sha256":"sha256:50ad4e82..."},"fixes":["CVE-2026-31431"],"operation_digest":"sha256:ca46b424..."}],"head":{"seq":1}}}
-   {"schema":1,"manifest_digest":"sha256:7d917ac0...","document":{"schema":1,"tree_id":"local-segs","generation":2,"parent_manifest_digest":"sha256:41350005...","base":{"seq":1,"segment_manifest_digest":"sha256:41350005...","history_root":"14fd42fe...","snapshot":{"manifest_digest":"sha256:4e9bdbd6...","operations":1}},"operations":[{"seq":2,"op":"delete","id":"cve-2026-31431-alg-splice-block","selector":{"kconfig":{"CONFIG_CRYPTO_USER_API_AEAD":["m","y"]}},"artifact":{"repository":"oci://127.0.0.1:5000/shirudo/segs","manifest_digest":"sha256:e2f6791e...","layer_digest":"sha256:d6beec0e...","payload_sha256":"sha256:b0dd1b78..."},"operation_digest":"sha256:2fe5b38d..."}],"head":{"seq":2}}}
+   {"schema":1,"manifest_digest":"sha256:552ca1c0...","document":{"schema":1,"tree_id":"local-segs","generation":1,"base":{"seq":0},"operations":[{"seq":1,"op":"add","id":"cve-2026-31431-alg-splice-block","selector":{"kconfig":{"CONFIG_CRYPTO_USER_API_AEAD":["m","y"]}},"artifact":{"repository":"oci://127.0.0.1:5000/shirudo/segs","manifest_digest":"sha256:2c79ed90...","layer_digest":"sha256:6356a5d0...","payload_sha256":"sha256:79e070e3..."},"fixes":["CVE-2026-31431"],"operation_digest":"sha256:e1a67b3b..."}],"head":{"seq":1}}}
+   {"schema":1,"manifest_digest":"sha256:6cfbd1ff...","document":{"schema":1,"tree_id":"local-segs","generation":3,"parent_manifest_digest":"sha256:5e3e26d0...","base":{"seq":1,"segment_manifest_digest":"sha256:552ca1c0...","history_root":"f60d1c6f...","snapshot":{"manifest_digest":"sha256:d7ce8b90...","operations":1}},"operations":[{"seq":2,"op":"delete","id":"cve-2026-31431-alg-splice-block","selector":{"kconfig":{"CONFIG_CRYPTO_USER_API_AEAD":["m","y"]}},"artifact":{"repository":"oci://127.0.0.1:5000/shirudo/segs","manifest_digest":"sha256:424e8bbb...","layer_digest":"sha256:d7366049...","payload_sha256":"sha256:0a5d5697..."},"operation_digest":"sha256:e17a7fad..."}],"head":{"seq":2}}}
+   {"schema":1,"manifest_digest":"sha256:3e987dfa...","document":{"schema":1,"tree_id":"local-segs","generation":4,"parent_manifest_digest":"sha256:6cfbd1ff...","base":{"seq":2,"segment_manifest_digest":"sha256:6cfbd1ff...","history_root":"775a7478...","snapshot":{"manifest_digest":"sha256:00ca7194...","operations":0}},"operations":[],"head":{"seq":2}}}
 
-The second object is the publication ``stable`` names. Its
-``base.segment_manifest_digest`` is the ``manifest_digest`` of the first
-object, the sealed segment, which ends at ``base.seq`` 1.
+The third object is the head ``stable`` names, generation 4. Its
+``base.segment_manifest_digest`` and its parent are the
+``manifest_digest`` of the second object, the open segment, which holds
+the ``delete``. That segment names the first object, the sealed segment
+that ends at its ``base.seq`` 1, and has as its parent generation 2, the
+head the first append signed, which no tag names any more.
 
 Related
 -------

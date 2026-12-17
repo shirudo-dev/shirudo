@@ -16,7 +16,11 @@
 # is not the one its segment names. An append that would leave a
 # snapshot longer than a node reads is refused, and one that deletes
 # what fills it is taken. An append is never split; fixes and
-# selectors carry across a seal. The XDP class check reaches the adds of
+# selectors carry across a seal. Each append ends with a head after the
+# segment, without operations, that names it, under a segment-<hex> tag,
+# and the tree's snapshot at its seq, recomputed here as well, so an
+# append that seals nothing adds only that snapshot. The XDP class check
+# reaches the adds of
 # the sealed segments through the snapshot, an add a later segment
 # deleted no longer counts, and it fetches no sealed segment; on a tree
 # whose segments name no snapshot it fetches each by digest and verifies
@@ -129,6 +133,7 @@ export PYTHONPATH="$PWD/helper" PYTHONDONTWRITEBYTECODE=1
 cat >"$WORK/segments.py" <<\PY
 import hashlib, json, pathlib
 
+from tree_head import segment_at
 from tree_snapshot_rule import in_effect
 
 DOC = "application/vnd.shirudo.upatch.tree.v1+json"
@@ -190,8 +195,9 @@ def snapshot(repo, doc, ops):
 
 
 def walk(repo, ref="stable", snapshots=True):
-    """Every segment, oldest first, each checked against its successor."""
-    chain = [segment(repo, ref)]
+    """Every segment, oldest first, each checked against its successor,
+    and the head at ref against the last, whose "head" it is."""
+    chain = [segment_at(repo, ref)]
     while chain[0]["doc"]["base"]["seq"]:
         succ = chain[0]["doc"]
         pred = segment(repo, succ["base"]["segment_manifest_digest"])
@@ -223,6 +229,9 @@ def walk(repo, ref="stable", snapshots=True):
             tag = repo / "manifests" / f"segment-{k + 1}"
             assert tag.read_bytes() == seg["manifest"], k
     assert not (repo / "manifests" / f"segment-{len(chain)}").exists()
+    head = chain[-1]["head"]
+    if head and snapshots:
+        head["snapshot"] = snapshot(repo, head["doc"], ops)
     return chain
 PY
 
@@ -232,17 +241,22 @@ segments() {
 	python3 - "$WORK" "$REG/ns" "$@"
 }
 
+# The manifest of the segment the head at ns/$1:stable names.
+segment_manifest() {
+	python3 ./helper/tree_head.py "$REG/ns/$1"
+}
+
 test_expect_success 'appends fill a segment of --segment-ops operations' '
 	append t7009a seal --segment-ops 2 &&
 	append t7009a seal --segment-ops=2 &&
-	cp "$REG/ns/seal/manifests/stable" "$WORK/sealed.manifest" &&
+	cp "$(segment_manifest seal)" "$WORK/sealed.manifest" &&
 	segments <<-\PY
 	import sys; sys.path.insert(0, sys.argv[1])
 	import pathlib, segments as s
 	chain = s.walk(pathlib.Path(sys.argv[2]) / "seal")
 	assert len(chain) == 1, chain
 	doc = chain[0]["doc"]
-	assert doc["generation"] == 2 and doc["head"] == {"seq": 2}, doc
+	assert doc["generation"] == 3 and doc["head"] == {"seq": 2}, doc
 	PY
 '
 
@@ -261,7 +275,9 @@ test_expect_success 'appending to a full segment seals and tags it' '
 	old, new = chain[0], chain[1]["doc"]
 	assert old["manifest"] == sealed, "the sealed manifest moved"
 	assert (repo / "manifests" / old["digest"]).read_bytes() == sealed
-	assert new["generation"] == 3 and new["parent_manifest_digest"] == old["digest"], new
+	parent = s.segment(repo, new["parent_manifest_digest"])["doc"]
+	assert new["generation"] == 5 and parent["generation"] == 4, new
+	assert parent["base"]["segment_manifest_digest"] == old["digest"], parent
 	base = {k: v for k, v in new["base"].items() if k != "snapshot"}
 	assert base == {"seq": 2, "segment_manifest_digest": old["digest"],
 	                "history_root": s.history(old["doc"]["operations"])}, new
@@ -290,7 +306,7 @@ test_expect_success 'an append of several operations is not split' '
 test_expect_success '--segment-ops changed between appends is honoured' '
 	append t7009a seal --segment-ops 8 &&
 	test ! -e "$REG/ns/seal/manifests/segment-2" &&
-	cp "$REG/ns/seal/manifests/stable" "$WORK/sealed2.manifest" &&
+	cp "$(segment_manifest seal)" "$WORK/sealed2.manifest" &&
 	append t7009a seal --segment-ops=5 &&
 	cmp -s "$WORK/sealed2.manifest" "$REG/ns/seal/manifests/segment-2" &&
 	append t7009a seal &&
@@ -301,7 +317,7 @@ test_expect_success '--segment-ops changed between appends is honoured' '
 	chain = s.walk(pathlib.Path(sys.argv[2]) / "seal")
 	assert [(c["doc"]["base"]["seq"], c["doc"]["head"]["seq"]) for c in chain] == [
 	    (0, 2), (2, 7), (7, 9)], chain
-	assert chain[2]["doc"]["generation"] == 7, chain[2]["doc"]
+	assert chain[2]["doc"]["generation"] == 13, chain[2]["doc"]
 	PY
 '
 
@@ -322,7 +338,7 @@ test_expect_success 'fixes and selectors survive across a seal' '
 
 test_expect_success 'a seal an earlier run tagged keeps its tag' '
 	append t7009a retag --segment-ops 1 &&
-	cp "$REG/ns/retag/manifests/stable" "$REG/ns/retag/manifests/segment-1" &&
+	cp "$(segment_manifest retag)" "$REG/ns/retag/manifests/segment-1" &&
 	append t7009a retag --segment-ops 1 &&
 	test ! -e "$REG/ns/retag/manifests/segment-2" &&
 	append t7009a retag --segment-ops 1 &&
@@ -385,7 +401,14 @@ test_expect_success 'a generation that seals nothing names the snapshot of its s
 	ls "$REG/ns/part/manifests" | grep "^snapshot-" >"$WORK/tags" &&
 	append t7009a part --segment-ops 8 &&
 	test "$(snapshot_ops part)" = "$before" &&
-	ls "$REG/ns/part/manifests" | grep "^snapshot-" | cmp -s - "$WORK/tags"
+	ls "$REG/ns/part/manifests" | grep "^snapshot-" >"$WORK/tags-after" &&
+	segments >"$WORK/head-tag" <<-\PY &&
+	import sys; sys.path.insert(0, sys.argv[1])
+	import pathlib, segments as s
+	head = s.walk(pathlib.Path(sys.argv[2]) / "part")[-1]["head"]
+	print("snapshot-" + head["doc"]["base"]["snapshot"]["manifest_digest"][7:])
+	PY
+	comm -13 "$WORK/tags" "$WORK/tags-after" | cmp -s - "$WORK/head-tag"
 '
 
 test_expect_success 'an append stops at a snapshot that is not the one its segment names' '
@@ -423,14 +446,14 @@ test_expect_success 'two trees of one repository each keep the snapshot their se
 				exit 1
 		done
 	done &&
-	test "$(ls "$REG/ns/both/manifests" | grep -c "^snapshot-")" = 2 &&
+	test "$(ls "$REG/ns/both/manifests" | grep -c "^snapshot-")" = 4 &&
 	segments <<-\PY
 	import sys; sys.path.insert(0, sys.argv[1])
 	import pathlib, segments as s
 	repo = pathlib.Path(sys.argv[2]) / "both"
 	named = set()
 	for tree in ("one", "two"):
-	    doc = s.segment(repo, tree)["doc"]
+	    doc = s.segment_at(repo, tree)["doc"]
 	    assert doc["tree_id"] == tree and doc["base"]["seq"] == 1, doc
 	    sealed = s.segment(repo, doc["base"]["segment_manifest_digest"])
 	    s.snapshot(repo, doc, sealed["doc"]["operations"])
@@ -577,8 +600,8 @@ test_expect_success 'an append to a segment that does not verify is refused' '
 '
 
 # Every request of the last append for a segment before the one it had
-# in hand, the stable manifest $2 of ns/$1 before it: a manifest by
-# digest, or its document or signature.
+# in hand, the manifest $2 of the segment the head at ns/$1:stable named
+# before it: a manifest by digest, or its document or signature.
 sealed_requests() {
 	python3 - "$WORK" "$REG/ns" "$1" "$2" "$LOG" "${3:-}" <<-\PY
 	import sys; sys.path.insert(0, sys.argv[1])
@@ -627,24 +650,24 @@ test_expect_success 'an XDP add is taken once a later segment deleted the earlie
 '
 
 test_expect_success 'an add without XDP classes fetches no sealed segment' '
-	cp "$REG/ns/xdp/manifests/stable" "$WORK/hand.manifest" &&
+	cp "$(segment_manifest xdp)" "$WORK/hand.manifest" &&
 	: >"$LOG" &&
 	append t7009a xdp --segment-ops 1 &&
 	test -e "$REG/ns/xdp/manifests/segment-4" &&
 	sealed_requests xdp "$WORK/hand.manifest" >"$WORK/fetched" &&
 	test ! -s "$WORK/fetched" &&
-	cp "$REG/ns/xdp/manifests/stable" "$WORK/hand.manifest" &&
+	cp "$(segment_manifest xdp)" "$WORK/hand.manifest" &&
 	: >"$LOG" &&
 	append t7009a xdp --segment-ops 64 &&
 	test ! -e "$REG/ns/xdp/manifests/segment-5" &&
 	sealed_requests xdp "$WORK/hand.manifest" >"$WORK/fetched" &&
 	test ! -s "$WORK/fetched" &&
-	! grep -q "manifests/segment-" "$LOG"
+	! grep "/manifests/segment-" "$LOG" | grep -qv "^PUT	"
 '
 
-# Copy ns/xdp to ns/old as a publisher that wrote no snapshot left it:
-# every segment without its snapshot, naming the copy of the one before,
-# signed with the operator key.
+# Copy ns/xdp to ns/old as a publisher that wrote no snapshot and no head
+# left it: every segment without its snapshot, naming the copy of the one
+# before, signed with the operator key, and the last one at stable.
 without_snapshots() {
 	cp -R "$REG/ns/xdp" "$REG/ns/old" &&
 	python3 - "$WORK" "$REG/ns" <<-\PY
@@ -689,12 +712,12 @@ append_old() {
 
 test_expect_success 'an XDP add reads the snapshot and fetches no sealed segment' '
 	without_snapshots &&
-	cp "$REG/ns/xdp/manifests/stable" "$WORK/hand.manifest" &&
+	cp "$(segment_manifest xdp)" "$WORK/hand.manifest" &&
 	: >"$LOG" &&
 	append t7009xb xdp &&
 	sealed_requests xdp "$WORK/hand.manifest" >"$WORK/fetched" &&
 	test ! -s "$WORK/fetched" &&
-	! grep -q "manifests/segment-" "$LOG"
+	! grep "/manifests/segment-" "$LOG" | grep -qv "^PUT	"
 '
 
 test_expect_success 'on a tree without snapshots an XDP add fetches every sealed segment by digest' '

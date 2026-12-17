@@ -248,25 +248,32 @@ upatch name with other operations for a node both select.
 It refuses an `add` whose XDP programs select a device class another
 upatch of the tree selects on the same nodes, in any segment: give each
 class to one upatch, or the two entries selectors that exclude each
-other. A segment that holds `--segment-ops` operations (64 by default,
-1 to 512) is sealed and tagged `segment-<k>`, and the append starts the
-next one, which names a snapshot of the operations still in effect,
-tagged `snapshot-<hex>` for its digest; an `add` that would leave more
-than 4096 in effect, or a snapshot longer than 8 MiB, is refused. Keep
-the `segment-*` and `snapshot-*` tags in the registry: a target that
-joins loads the snapshot, and one that is behind walks back through the
-sealed segments by digest, up to 65,536 operations from where it is,
-past which `bpm tree sync` refuses with the `segment_walk` phase. A
-target refuses a segment that does not start from its own
-`history_root`, or whose operations up to its cursor differ from the
-ones it processed (`history_base`, `history_prefix`), so never
-republish a sealed segment or rewrite an operation a target may have
-taken. `tree show` prints the publication verified as a target
-verifies it, as `{"schema":1,"manifest_digest":...,"document":...}`
-with the signed document verbatim, `fixes` included: the check that an
-append published what was meant. `--walk` prints one such object per
-segment, oldest first, after checking the chain back to `base.seq` 0
-as a joining target does.
+other. The tag (`--reference`, `stable` by default) names the tree's
+head, a publication without operations that names the open segment,
+which holds the newest operations, and a snapshot of the operations
+still in effect where that segment ends. Each append signs two
+generations, the open segment's next one, tagged `segment-<hex>`, and a
+head after it, and tags the head's snapshot `snapshot-<hex>`, each
+`<hex>` the 64 hex digits of a manifest digest. An open segment that
+holds `--segment-ops` operations (64 by default, 1 to 512) is sealed
+and tagged `segment-<k>`, and the append starts the next one; an `add`
+that would leave more than 4096 in effect, or a snapshot longer than
+8 MiB, is refused. Keep the `segment-*` and `snapshot-*` tags in the
+registry: a target that joins loads the head's snapshot, and one that
+is behind walks back from the head through the open segment and the
+sealed segments by digest, up to 65,536 operations from where it is, past
+which `bpm tree sync` refuses with the `segment_walk` phase. A target
+refuses a segment that does not start from its own `history_root`, or
+whose operations up to its cursor differ from the ones it processed
+(`history_base`, `history_prefix`), so never republish a sealed segment
+or rewrite an operation a target may have taken. `tree show` prints the
+publication the tag names, verified as a target verifies it, as
+`{"schema":1,"manifest_digest":...,"document":...}` with the signed
+document verbatim; a head holds no operations. `--walk` prints one such
+object per segment, oldest first, and the head last, after checking the
+chain back to `base.seq` 0 as a joining target does. Its segments show each
+operation as signed, `fixes` included: the check that an append
+published what was meant.
 
 ## Load it on a target
 

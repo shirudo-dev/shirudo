@@ -1492,8 +1492,15 @@ struct tree_append {
 	size_t			entries;
 	struct bpm_oci_client	c;
 	char			repository[BPM_MAX_ENDPOINT];
+	/*
+	 * The publication the reference holds, with its digest and
+	 * generation. Where it is a head, previous and pub become the
+	 * segment it names, whose digest segment_digest holds.
+	 */
 	struct bpm_buffer	previous;
 	char			parent[BPM_MAX_DIGEST];
+	__s64			generation;
+	char			segment_digest[BPM_MAX_DIGEST];
 	struct tree_publication	pub;
 	struct tree_publication	*sealed;
 	/*
@@ -1518,8 +1525,10 @@ struct tree_append {
 	struct tree_upload	*uploads;
 	int			n_uploads;
 	int			appended;
-	/* pub, signed. */
+	/* pub, signed, and the head after it with its snapshot. */
 	struct tree_document	out;
+	struct tree_document	head_out;
+	struct tree_document	head_snapshot_out;
 };
 
 static bool package_digest_ok(const char *digest)
@@ -1724,6 +1733,7 @@ static int tree_append_fetch_head(struct tree_append *ta)
 	if (!ret)
 		ret = tree_parse((const char *)ta->previous.data,
 				 ta->previous.len, &ta->pub);
+	ta->generation = ta->pub.generation;
 	/*
 	 * A registry that serves the manifest and answers 404 for a layer
 	 * gives -ENOENT as well, with the manifest's digest in ta->parent:
@@ -1838,26 +1848,26 @@ static int tree_append_base_snapshot(struct tree_append *ta,
 	return 0;
 }
 
-/* The document and manifest of ta->snapshot, named in the new segment. */
-static int tree_append_describe_snapshot(struct tree_append *ta)
+/* The document and manifest of ta->snapshot, into out, named in pub. */
+static int tree_append_describe_snapshot(struct tree_append *ta,
+					 struct tree_document *out,
+					 struct tree_publication *pub)
 {
 	int ret;
 
 	ret = tree_snapshot_emit_fixes(&ta->snapshot, ta->snapshot_fixes,
-				       &ta->snapshot_out.doc,
-				       &ta->snapshot_out.doc_len);
+				       &out->doc, &out->doc_len);
 	if (ret == -E2BIG)
-		publish_err("%s: the snapshot of tree %s at seq %lld is longer than %u bytes, so the segment after it cannot name one",
+		publish_err("%s: the snapshot of tree %s at seq %lld is longer than %u bytes, so the publication after it cannot name one",
 			    ta->cmd, ta->snapshot.tree_id,
 			    (long long)ta->snapshot.base_seq, JSON_MAX_BYTES);
 	if (!ret)
-		ret = tree_document_snapshot(&ta->snapshot_out);
+		ret = tree_document_snapshot(out);
 	if (ret)
 		return ret;
-	ta->pub.snapshot_operations = ta->snapshot.n_operations;
-	bpm_copy_string(ta->pub.snapshot_manifest_digest,
-			sizeof(ta->pub.snapshot_manifest_digest),
-			ta->snapshot_out.digest);
+	pub->snapshot_operations = ta->snapshot.n_operations;
+	bpm_copy_string(pub->snapshot_manifest_digest,
+			sizeof(pub->snapshot_manifest_digest), out->digest);
 	return 0;
 }
 
@@ -1893,7 +1903,8 @@ static int tree_append_seal(struct tree_append *ta)
 	ta->pub = (struct tree_publication){};
 	ret = tree_append_base_snapshot(ta, ta->sealed);
 	if (!ret)
-		ret = tree_start_segment(ta->sealed, ta->parent, &ta->pub);
+		ret = tree_start_segment(ta->sealed, ta->segment_digest,
+					 &ta->pub);
 	if (ret || !ta->have_snapshot)
 		return ret;
 	ret = tree_append_advance_snapshot(ta);
@@ -1901,7 +1912,8 @@ static int tree_append_seal(struct tree_append *ta)
 		publish_err("%s: tree %s has more than %d operations in effect at seq %lld, so the segment after it cannot name a snapshot",
 			    ta->cmd, ta->sealed->tree_id, TREE_MAX_LIVE_OPS,
 			    (long long)ta->sealed->head_seq);
-	return ret ? ret : tree_append_describe_snapshot(ta);
+	return ret ? ret : tree_append_describe_snapshot(ta, &ta->snapshot_out,
+							 &ta->pub);
 }
 
 /*
@@ -1926,8 +1938,47 @@ static int tree_append_read_merge(struct tree_append *ta)
 }
 
 /*
+ * A head names the segment it ends, which holds the operations, fixes
+ * and merge copies the run extends or seals. A publication with
+ * operations, or the first one, is its own segment.
+ */
+static int tree_append_open_segment(struct tree_append *ta)
+{
+	struct tree_publication segment = {};
+	struct bpm_buffer document = {};
+	int ret;
+
+	bpm_copy_string(ta->segment_digest, sizeof(ta->segment_digest),
+			ta->parent);
+	if (ta->pub.n_operations || !ta->pub.base_seq)
+		return 0;
+	ret = build_tree_fetch_checked(&ta->c, ta->repository,
+				       ta->pub.segment_manifest_digest,
+				       ta->previous_cert, NULL, &document,
+				       &segment, ta->segment_digest,
+				       sizeof(ta->segment_digest));
+	if (!ret)
+		ret = tree_segment_precedes(&segment, ta->segment_digest,
+					    &ta->pub);
+	if (ret) {
+		publish_err("%s: the segment %s the publication at %s:%s names cannot be fetched or does not verify",
+			    ta->cmd, ta->pub.segment_manifest_digest,
+			    ta->repo_ref, ta->reference);
+		tree_publication_free(&segment);
+		bpm_buffer_free(&document);
+		return ret;
+	}
+	tree_publication_free(&ta->pub);
+	bpm_buffer_free(&ta->previous);
+	ta->pub = segment;
+	ta->previous = document;
+	return 0;
+}
+
+/*
  * The publication the reference holds is the tree the operator named and
- * verifies under the key about to extend it; its merge keys are read.
+ * verifies under the key about to extend it; the merge keys of its
+ * segment are read.
  */
 static int tree_append_own_head(struct tree_append *ta)
 {
@@ -1945,16 +1996,20 @@ static int tree_append_own_head(struct tree_append *ta)
 			    ta->cmd, ta->repo_ref, ta->reference);
 		return ret;
 	}
-	return tree_append_read_merge(ta);
+	ret = tree_append_open_segment(ta);
+	return ret ? ret : tree_append_read_merge(ta);
 }
 
+/* The generation after the one the reference holds; the head takes the next. */
 static int tree_append_next_generation(struct tree_append *ta)
 {
-	if (check_add_overflow(ta->pub.generation, 1, &ta->pub.generation) ||
-	    ta->pub.generation == INT64_MAX) {
+	__s64 head;
+
+	if (check_add_overflow(ta->generation, 2, &head) || head == INT64_MAX) {
 		publish_err("%s: the tree's generation is exhausted", ta->cmd);
 		return -EOVERFLOW;
 	}
+	ta->pub.generation = ta->generation + 1;
 	return 0;
 }
 
@@ -2093,6 +2148,8 @@ static int tree_append_head(struct tree_append *ta)
 						     .generation = 1 };
 		ret = tree_new_id(ta->tree_id, ta->info.name, ta->reference,
 				  ta->pub.tree_id, sizeof(ta->pub.tree_id));
+		if (!ret)
+			ret = tree_append_base_snapshot(ta, &ta->pub);
 	}
 	if (ret)
 		return ret;
@@ -2382,7 +2439,9 @@ static int tree_emit_publication_extra(struct json_emit *e, void *ctx)
 	return 0;
 }
 
-static int tree_append_sign(struct tree_append *ta)
+static int tree_sign_publication(struct tree_append *ta,
+				 const struct tree_publication *pub,
+				 struct tree_document *out)
 {
 	struct tree_emit_extra extra = {
 		.operation = tree_emit_operation_extra, .ctx = ta,
@@ -2390,21 +2449,58 @@ static int tree_append_sign(struct tree_append *ta)
 	};
 	int ret;
 
-	ret = tree_append_within_live(ta);
-	if (ret)
-		return ret;
 	/* What is signed reads back. */
-	if (ta->merge && tree_merge_check(&ta->pub, ta->merge, ta->from)) {
+	if (ta->merge && tree_merge_check(pub, ta->merge, ta->from)) {
 		publish_err("%s: the sources and copies of tree %s do not agree",
-			    ta->cmd, ta->pub.tree_id);
+			    ta->cmd, pub->tree_id);
 		return -EINVAL;
 	}
-	ret = tree_emit_publication(&ta->pub, &extra, &ta->out.doc,
-				    &ta->out.doc_len);
+	ret = tree_emit_publication(pub, &extra, &out->doc, &out->doc_len);
 	if (!ret)
-		ret = sign_detached(ta->out.doc, ta->out.doc_len, ta->key,
-				    ta->cert, &ta->out.sig, &ta->out.sig_len);
-	return ret ? ret : tree_document_publication(&ta->out);
+		ret = sign_detached(out->doc, out->doc_len, ta->key, ta->cert,
+				    &out->sig, &out->sig_len);
+	return ret ? ret : tree_document_publication(out);
+}
+
+static int tree_append_sign(struct tree_append *ta)
+{
+	int ret;
+
+	ret = tree_append_within_live(ta);
+	return ret ? ret : tree_sign_publication(ta, &ta->pub, &ta->out);
+}
+
+/*
+ * The head after the signed segment: no operations, at the seq where the
+ * segment ends, naming it as its segment and its parent, with the tree's
+ * snapshot there. A node joins from that snapshot alone.
+ * tree_append_within_live() checked that the snapshot fits.
+ */
+static int tree_append_sign_head(struct tree_append *ta)
+{
+	struct tree_publication head = {};
+	int ret;
+
+	ret = tree_start_segment(&ta->pub, ta->out.digest, &head);
+	if (ret)
+		goto out;
+	head.generation = ta->pub.generation + 1;
+	bpm_copy_string(head.parent_manifest_digest,
+			sizeof(head.parent_manifest_digest), ta->out.digest);
+	if (ta->have_snapshot) {
+		ret = tree_snapshot_advance(&ta->snapshot, ta->snapshot_fixes,
+					    &ta->pub, ta->fixes);
+		if (!ret)
+			ret = tree_append_describe_snapshot(ta,
+							    &ta->head_snapshot_out,
+							    &head);
+		if (ret)
+			goto out;
+	}
+	ret = tree_sign_publication(ta, &head, &ta->head_out);
+out:
+	tree_publication_free(&head);
+	return ret;
 }
 
 static int tree_upload_artifacts(struct tree_append *ta)
@@ -2421,36 +2517,64 @@ static int tree_upload_artifacts(struct tree_append *ta)
 }
 
 /*
- * Put the snapshot the new segment names, under a tag so that registry
- * garbage collection keeps it; nodes fetch it by digest. The tag names
- * the digest, as two trees of one repository reach the same seq and a
- * tag named for it would move from one tree's snapshot to the other's.
- * The manifest names the empty config, which tree_push_document()
- * pushes before it calls this.
+ * Put d under <prefix>-<hex>, the hex digits of its digest, so that
+ * registry garbage collection keeps it while no tag ever moves; nodes
+ * fetch it by digest. A tag named for a seq would move: two trees of one
+ * repository reach the same seq. The manifest names the empty config,
+ * which tree_push_document() pushes before it calls this.
  */
-static int tree_push_snapshot(struct tree_append *ta)
+static int tree_push_by_digest(struct tree_append *ta,
+			       const struct tree_document *d,
+			       const char *prefix)
 {
 	char tag[sizeof("snapshot-") + SHA256_DIGEST_STR_SIZE];
-	const char *hex = ta->snapshot_out.digest;
+	const char *hex = d->digest;
 	int ret;
 
-	if (!ta->snapshot_out.manifest)
-		return 0;
 	if (!str_skip_prefix(&hex, "sha256:"))
 		return -EINVAL;
-	ret = strsprintf(tag, sizeof(tag), "snapshot-%s", hex);
+	ret = strsprintf(tag, sizeof(tag), "%s-%s", prefix, hex);
 	if (ret < 0)
 		return ret;
-	ret = tree_document_push(&ta->c, ta->repository, &ta->snapshot_out,
-				 tag);
+	return tree_document_push(&ta->c, ta->repository, d, tag);
+}
+
+/* The snapshot at seq that the new segment or the head names. */
+static int tree_push_snapshot(struct tree_append *ta,
+			      const struct tree_document *snapshot, __s64 seq)
+{
+	int ret;
+
+	if (!snapshot->manifest)
+		return 0;
+	ret = tree_push_by_digest(ta, snapshot, "snapshot");
 	if (ret)
 		publish_err("%s: cannot put the snapshot of tree %s at seq %lld",
-			    ta->cmd, ta->pub.tree_id, (long long)ta->pub.base_seq);
+			    ta->cmd, ta->pub.tree_id, (long long)seq);
 	return ret;
 }
 
+/* The segment the head names, which only the head reaches. */
+static int tree_push_segment(struct tree_append *ta)
+{
+	int ret;
+
+	ret = tree_push_by_digest(ta, &ta->out, "segment");
+	if (ret)
+		publish_err("%s: cannot put the segment of tree %s that ends at seq %lld",
+			    ta->cmd, ta->pub.tree_id,
+			    (long long)ta->pub.head_seq);
+	return ret;
+}
+
+/*
+ * Everything the publication at the reference names is in the registry
+ * before the reference moves to it: a node never reads one that names
+ * what it cannot fetch.
+ */
 static int tree_push_document(struct tree_append *ta)
 {
+	const struct tree_document *head = &ta->out;
 	struct bpm_descriptor config;
 	char empty_config[] = "{}";
 	int ret;
@@ -2459,17 +2583,26 @@ static int tree_push_document(struct tree_append *ta)
 				strlen(empty_config), BPM_EMPTY_CONFIG_MEDIA,
 				&config);
 	if (!ret && ta->sealed)
-		ret = tree_tag_sealed(&ta->c, ta->repository, ta->parent);
+		ret = tree_tag_sealed(&ta->c, ta->repository,
+				      ta->segment_digest);
 	if (!ret)
-		ret = tree_push_snapshot(ta);
+		ret = tree_push_snapshot(ta, &ta->snapshot_out,
+					 ta->pub.base_seq);
+	if (!ret && ta->head_out.manifest) {
+		head = &ta->head_out;
+		ret = tree_push_segment(ta);
+		if (!ret)
+			ret = tree_push_snapshot(ta, &ta->head_snapshot_out,
+						 ta->pub.head_seq);
+	}
 	if (!ret)
-		ret = tree_document_push(&ta->c, ta->repository, &ta->out,
+		ret = tree_document_push(&ta->c, ta->repository, head,
 					 ta->reference);
 	if (ret)
 		return ret;
 	printf("oci://%s/%s:%s %s\n", ta->c.registry, ta->repository,
-	       ta->reference, ta->out.digest);
-	bpm_copy_string(ta->pushed, sizeof(ta->pushed), ta->out.digest);
+	       ta->reference, head->digest);
+	bpm_copy_string(ta->pushed, sizeof(ta->pushed), head->digest);
 	return 0;
 }
 
@@ -2478,6 +2611,8 @@ static int tree_append_publish(struct tree_append *ta)
 	int ret;
 
 	ret = tree_append_sign(ta);
+	if (!ret)
+		ret = tree_append_sign_head(ta);
 	if (ret)
 		return ret;
 	/* Nothing is uploaded before all of it is known to be publishable. */
@@ -2512,6 +2647,8 @@ static int tree_append_run(struct tree_append *ta)
 static void tree_append_free(struct tree_append *ta)
 {
 	tree_document_free(&ta->out);
+	tree_document_free(&ta->head_out);
+	tree_document_free(&ta->head_snapshot_out);
 	if (ta->op)
 		tree_selector_free(&ta->op->selector);
 	xfree(ta->op, sizeof(*ta->op));

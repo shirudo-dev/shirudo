@@ -9,14 +9,16 @@ Load a tree's publications
 ==========================
 
 The checks compare what a node reports with the tree it follows, so the
-backend needs every operation of that tree. A long tree is a chain of
-signed segments: the publication its tag names holds only the operations
-after its ``base.seq``, and names the sealed segment before it by manifest
-digest. :src:`tools/backend/jobs/tree-ingest` loads them all. It is POSIX shell around
-``clickhouse-client`` and ``shirudo bpm tree show --walk``, with
-:src:`tools/backend/jobs/tree-rows.py` to parse the JSON, so the host that runs it needs
-``python3``, ``clickhouse-client`` and, to fetch a publication, ``shirudo``
-from the operator package.
+backend needs every operation of that tree. A tree is a chain of signed
+segments, each of which holds only the operations after its ``base.seq``
+and names the segment before it by manifest digest. The publication its
+tag names is the head, which holds no operations and names the open
+segment the same way. :src:`tools/backend/jobs/tree-ingest` loads them
+all. It is POSIX shell around ``clickhouse-client`` and ``shirudo bpm
+tree show --walk``, with :src:`tools/backend/jobs/tree-rows.py` to parse
+the JSON, so the host that runs it needs ``python3``,
+``clickhouse-client`` and, to fetch a publication, ``shirudo`` from the
+operator package.
 
 .. code-block:: console
 
@@ -41,15 +43,15 @@ with exit status 1.
 What it reads
 -------------
 
-One JSON object per segment, oldest first, from the segment whose
-``base.seq`` is 0 to the publication the tag names, each
+One JSON object per publication of the walk, oldest first, from the
+segment whose ``base.seq`` is 0 to the head the tag names, each
 ``{"schema":1,"manifest_digest":"sha256:<hex>","document":<publication document>}``
 followed by a newline, as ``bpm tree show --walk`` prints them once it
 has fetched every segment and verified its signature against the
 certificate. A document may span lines, so the job reads a stream of
-JSON values, not lines. A tree that was never sealed is one segment, so
-the output of ``bpm tree show`` without ``--walk`` for it is read the
-same way.
+JSON values, not lines. ``bpm tree show`` without ``--walk`` prints the
+head alone, which does not reach ``base.seq`` 0 and is refused, unless
+the tree holds only the publication ``bpm tree create`` signed.
 
 The job checks no signature and trusts its input. Feed it only what
 ``bpm tree show`` printed, which checks the signatures, and keep a
@@ -75,7 +77,7 @@ What it writes
    * - Table
      - Rows, each with the ``tenant``, empty for none
    * - ``shirudo.tree_pubs``
-     - One per segment: ``tree_id``, ``generation``, ``manifest_digest``, ``parent_manifest_digest`` (empty for a first publication), ``head_seq``, ``segment_base_seq`` (its ``base.seq``), ``segment_manifest_digest`` (empty for the first segment) and ``history_root``, the tree's history root at ``segment_base_seq`` as the document carries it, 64 zeros for the first segment.
+     - One per segment and one for the head: ``tree_id``, ``generation``, ``manifest_digest``, ``parent_manifest_digest`` (empty for a first publication), ``head_seq``, ``segment_base_seq`` (its ``base.seq``), ``segment_manifest_digest`` (empty for the first segment) and ``history_root``, the tree's history root at ``segment_base_seq`` as the document carries it, 64 zeros for the first segment.
    * - ``shirudo.tree_ops``
      - One per operation: ``seq``, ``op``, ``id``, the ``selector``, and the artifact's ``repository``, ``manifest_digest``, ``layer_digest`` and ``payload_sha256`` with the ``operation_digest``.
    * - ``shirudo.upatch_fixes``
@@ -156,15 +158,15 @@ of these work, also together:
   forged notification can start a run but cannot make it load a segment
   that is not signed.
 
-A timer reads the newest publication and the sealed segments behind it,
-so a generation published and replaced within its segment between two
-runs is never loaded. The backend loses no operation with it, because
-the segments together carry every operation of the tree, and no check
-looks a generation up. The time a node is given to catch up then counts
-from the first publication beyond it that was loaded. Each run fetches
-every segment back to ``base.seq`` 0, one registry request per segment,
-and parses all of them, also those loaded already; on a long tree, run
-it from a webhook or a slower timer.
+A timer reads the head and the segments behind it, so a head, or a
+generation of the open segment, published and replaced between two runs
+is never loaded. The backend loses no operation with it, because the
+segments together carry every operation of the tree, and no check looks
+a generation up. The time a node is given to catch up then counts from
+the first publication beyond it that was loaded. Each run fetches every
+segment back to ``base.seq`` 0, one registry request per segment, and
+parses all of them, also those loaded already; on a long tree, run it
+from a webhook or a slower timer.
 
 Load a tree before a tree service assigns it to a target
 (:doc:`/operate/run/services`), or the checks read the target as

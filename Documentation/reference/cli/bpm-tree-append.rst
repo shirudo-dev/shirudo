@@ -48,9 +48,14 @@ layers is refused with ``bpm tree append: cannot read the publication at
 replace the tree under its own tag.
 
 A tree is a chain of segments, each one publication document of at most
-512 operations; :doc:`/reference/formats/upatch-tree` has the ``base``
-keys that link them. An append never splits its operations
-across segments. Before it adds its ``n`` operations to the current
+512 operations, and ``<reference>`` names its head, a publication that
+holds none; :doc:`/reference/formats/upatch-tree` has the ``base`` keys
+that link them. Each append signs two generations: the next one of the
+open segment, which holds the new operations, uploaded under the tag
+``segment-<hex>``, the 64 hex digits of its manifest's digest, and then
+the head that names it, which ``<reference>`` moves to. The digest the
+append prints is the head's. An append never splits its operations
+across segments. Before it adds its ``n`` operations to the open
 segment, which holds ``c``, it seals that segment when ``c`` is at least
 ``--segment-ops`` or ``c + n`` exceeds 512, so a segment can hold up to
 ``n - 1`` operations more than ``--segment-ops``. A package holds at most
@@ -58,23 +63,27 @@ segment, which holds ``c``, it seals that segment when ``c`` is at least
 both cases.
 
 .. figure:: /images/reference-tree-append.svg
-   :alt: Two cases of appending three operations. When the segment
-         tagged stable, seq 129 to 150, has room, the new generation
-         tagged stable holds seq 129 to 153, names the old generation,
-         now untagged, as its parent and keeps segment-2 as its base.
-         When the segment holds seq 129 to 192 and is full, its
-         manifest is tagged segment-3 unchanged, and the new generation
-         tagged stable holds only seq 193 to 195 and names segment-3 as
-         both its base and its parent.
+   :alt: Two cases of appending three operations to a tree whose head,
+         tagged stable at generation g+1, names the open segment of
+         generation g. When the open segment, seq 129 to 150, has room,
+         its new generation g+2 holds seq 129 to 153, names the old head
+         as its parent and keeps segment-2 as its base, and the new head
+         of generation g+3 at 153 names it. When the open segment holds
+         seq 129 to 192 and is full, its manifest is tagged segment-3
+         unchanged, a new segment of generation g+2 holds only seq 193
+         to 195, names segment-3 as its base and the old head as its
+         parent, and the new head of generation g+3 at 195 names it.
+         Each open segment is tagged segment-hex.
 
    Figure 1. What an append of three operations does to a segment with
    room and to a full one.
 
-Sealing leaves the current manifest and document unchanged and tags the
-manifest ``segment-<k>``, where ``k`` counts the sealed segments from 1.
-The tag only keeps registry garbage collection from deleting the
-segment: a target follows ``<reference>`` and reaches the sealed
-segments by digest. The append finds ``k`` by doubling it and then
+Sealing leaves the open segment's manifest and document unchanged and
+tags the manifest ``segment-<k>``, where ``k`` counts the sealed
+segments from 1. The ``segment-`` and ``snapshot-`` tags only keep
+registry garbage collection from deleting what they name: a target
+follows ``<reference>`` and reaches the segments and snapshots by
+digest. The append finds ``k`` by doubling it and then
 halving the gap, about 2 log\ :sub:`2` ``k`` manifest requests, never
 moves an existing tag, and adds none when the last tag already names the
 sealed manifest, left by an append that failed after tagging. The new
@@ -82,21 +91,21 @@ segment's ``base.seq`` is the sealed ``head.seq``, and its
 ``base.history_root`` is the sealed segment's ``base.history_root``, 64
 zeros for the first segment, folded over the sealed operations.
 
-The tag is written after every check has passed and just before
+Every tag is written after every check has passed and just before
 ``<reference>`` moves, so a refused append leaves no tag.
 
-A seal also writes the tree's snapshot at the sealed ``head.seq``, the
-operations still in effect there, and names it in the new segment's
-``base.snapshot``; :doc:`/reference/formats/upatch-tree` has the
-document and the rule. The append reads the snapshot the sealed segment
-names, one manifest and one blob by digest, adds the sealed operations
-and uploads the result under the tag ``snapshot-<hex>``, the 64 hex
-digits of the snapshot manifest's digest, before ``<reference>``
-moves. A snapshot that cannot be fetched, or that is not the one
-named, stops the append with ``bpm tree append: the
+Each head names the tree's snapshot at its ``seq``, the operations
+still in effect there; :doc:`/reference/formats/upatch-tree` has the
+document and the rule. The append reads the snapshot the open segment
+names, one manifest and one blob by digest, adds the segment's
+operations and uploads the result under the tag ``snapshot-<hex>``, the
+64 hex digits of the snapshot manifest's digest, before ``<reference>``
+moves. A seal names the snapshot of the previous head, the same bytes,
+in the new segment's ``base.snapshot``. A snapshot that cannot be
+fetched, or that is not the one named, stops the append with ``bpm tree append: the
 snapshot <digest> of tree <id> at seq <n> cannot be read or is not the
-one its segment names``. A tree whose current segment starts past
-``seq`` 0 and names no snapshot gets none from a seal.
+one its segment names``. A tree whose open segment starts past ``seq``
+0 and names no snapshot gets none, from a seal or in its heads.
 
 A tree holds at most 4096 operations in effect. An append that would
 leave more is refused with ``bpm tree append: tree <id> would have <n>
@@ -104,7 +113,7 @@ operations in effect, past the limit of 4096; delete upatches it no
 longer needs from every node they reach first``, and nothing is
 published. A ``delete`` whose selector is empty takes every ``add`` of
 its upatch, and the earlier deletes of it, out of the count. The count
-is that of the snapshot the current segment names and the segment's own
+is that of the snapshot the open segment names and the segment's own
 operations, so an append that seals no segment reads that snapshot too.
 
 The snapshot is one JSON document of at most 8 MiB, about 2 KiB for
@@ -150,17 +159,17 @@ shared classes, and nothing is published. A Java upatch selects no class.
   Two upatches of the package being appended are compared as well.
 - The earlier upatches are those of every segment back to ``seq`` 1.
   For an ``add`` whose XDP programs select a class, the append reads
-  those of the sealed segments from the snapshot the current segment
+  those of the sealed segments from the snapshot the open segment
   names (:doc:`/reference/formats/upatch-tree`), which holds every
   operation in effect at the segment's base, and fetches no sealed
-  segment. A ``delete`` in the current segment withdraws an ``add`` of
-  the snapshot as it does one of the current segment.
+  segment. A ``delete`` in the open segment withdraws an ``add`` of
+  the snapshot as it does one of the open segment.
 - A tree whose segments name no snapshot is walked instead: the append
   fetches each sealed segment by its digest, as a target that joins
   such a tree does, and checks that it verifies against
   ``--previous-cert``, that it is the segment its successor names, ends
   where the successor starts and has a lower generation, and it passes
-  the checks of the current publication above. A segment that fails is
+  the checks of the open segment above. A segment that fails is
   refused with ``bpm tree append: the sealed segment <digest>, which
   ends at seq <n>, does not verify``. The walk covers at most 1,048,576
   operations, the limit of a joining target; past it the append is
