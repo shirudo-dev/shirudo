@@ -335,7 +335,8 @@ static int strings_compare(const void *left, const void *right)
 
 void bpm_strings_sort(char strings[][TREE_STRING_MAX], int n)
 {
-	qsort(strings, (size_t)n, TREE_STRING_MAX, strings_compare);
+	if (n > 1)
+		qsort(strings, (size_t)n, TREE_STRING_MAX, strings_compare);
 }
 
 static int build_parse_fixes(const char *value, struct bpm_fixes *fixes)
