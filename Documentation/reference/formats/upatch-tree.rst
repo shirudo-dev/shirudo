@@ -391,10 +391,10 @@ node cannot load a second upatch under a name already loaded.
        generation unchanged, and refuses to append to a publication whose
        list breaks these rules.
    * - ``from``
-     - In a merged tree, on every operation: the operation of a source
-       this one is a copy of, see `Merged trees`_. The CMS signature
-       covers it, the operation digest does not, and the target never
-       reads it.
+     - In a merged tree, on every copy of a source's operation: the
+       operation it copies, see `Merged trees`_. A ``delete`` the merge
+       makes has none. The CMS signature covers it, the operation digest
+       does not, and the target never reads it.
    * - ``operation_digest``
      - ``sha256:`` and the SHA-256 of the canonical operation, see
        `Operation digest`_.
