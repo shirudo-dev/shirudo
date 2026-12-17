@@ -9,8 +9,9 @@ Deployment checklist
 ====================
 
 Everything a production target needs, in the order you set it up, and
-what a change takes on each target of a fleet. Each item names the page
-that does it.
+what a change takes on each target of a fleet, with the commands that
+check a change before it reaches targets. Each item names the page that
+does it.
 
 Plan
 ----
@@ -173,6 +174,220 @@ Run
      - Upgrade procedure for shirudo and the kernel tried on a canary
        target, with the previous UKI kept as a boot entry.
      - :doc:`/operate/maintain/upgrade`
+
+Check a change before it reaches targets
+----------------------------------------
+
+These commands check a change on the operator host or on one target
+before you roll it out to every target as :ref:`fleet-rollout`
+describes. None of them loads or unloads a upatch, activates a config or
+publishes to a registry. On a target where enforcement is up, run them
+as root with the runtime image's binary (:ref:`runtime-invocation`).
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 22 42 18
+
+   * - Change
+     - Command
+     - What it checks
+     - Page
+   * - A package built from its Beefile
+     - ``shirudo bpm build`` on the operator host
+     - It parses the Beefile, checks the version and the signing key, and
+       compiles each upatch. It refuses a section of an attach kind
+       shirudo does not accept, a uprobe function that the binary the
+       builder reads lacks, and a package whose members exceed the size a
+       target installs. It writes ``<name>-<version>.bee`` into the
+       current directory, over a file of that name. A refusal prints
+       ``bpm build: <reason>``, such as ``bpm build: <file> is not a
+       valid Beefile``, and exits 1.
+     - :doc:`/reference/cli/bpm`
+   * - New ``.rodata`` inputs of a package
+     - ``shirudo bpm config update`` on the operator host
+     - It checks that your key signed the base package, runs the
+       Beefile's ``update`` command for each input and signs the upatches
+       again. It writes ``<name>-<version>.bee`` into the current
+       directory. When an ``update`` command fails, as for a value that
+       does not fit its variable, it prints ``bpm config update:
+       converter failed for .rodata symbol <symbol>`` and exits 1.
+     - :doc:`/reference/cli/bpm`
+   * - A built package
+     - ``shirudo bpm info`` on any host
+     - ``bpm info`` prints the package's ``README.md``, ``bpm info
+       upatches`` its upatch members, and ``bpm info data`` the initial
+       ``.rodata`` of one member, decoded through its BTF types. None of
+       them checks the package signature. They read an ``oci://``
+       reference from the registry into memory.
+     - :doc:`/reference/cli/bpm`
+   * - A ``.upatch`` file
+     - ``shirudo upatch info`` on any host
+     - It parses the file and prints its name, type, payload digest,
+       signed sections and decoders. It checks no signature and reads no
+       kernel state. It exits 1 for a file that is not a valid
+       ``.upatch`` or that ``shirudo build --bpf`` wrote.
+     - :doc:`/reference/cli/upatch-info`
+   * - Operations appended to a upatch tree, or merged into it
+     - ``shirudo bpm tree show`` on the operator host
+     - It fetches the publication at the reference and verifies each
+       layer, the signature, the tree ID, the sequence numbers and each
+       operation's digest as ``bpm tree sync`` does, against the
+       certificate ``--cert`` names. With ``--walk`` it checks and prints
+       every sealed segment too. It writes no file and leaves the
+       registry as it was. A refusal prints ``bpm tree show: <error>``,
+       ``Key was rejected by service`` for a signature that does not
+       verify, and exits 1.
+     - :doc:`/reference/cli/bpm`
+   * - What a target's next tree sync would apply
+     - ``shirudo bpm tree sync --dry-run`` on that target
+     - It asks the tree service when the subscription names one, fetches
+       and checks the publication and each segment it walks back
+       through, and matches the selector of each new operation against
+       the target. Its report counts the operations whose selector
+       matches in ``selected`` and those whose selector does not in
+       ``skipped``, and names a leave it would make or finish under
+       ``leaving``. It applies no operation and makes no leave. After a
+       failed check, the report holds ``"result":"failed"`` and the
+       ``phase`` that failed, and the command exits 1.
+     - :doc:`/reference/cli/bpm`
+   * - A kernel, or a host before its first boot with enforcement
+     - ``shirudo init --check-only`` on that host
+     - It runs the pre-flight checks of ``init`` against the running
+       kernel, the certificates and the TPM. It changes no persistent or
+       enforcement state, but reads the TPM and adds each trusted
+       certificate to the thread keyring and clears it again. A failed
+       check prints ``FAIL`` and its reason, ``Verdict: FAIL`` and
+       ``init: pre-flight failed, <n> of <m> checks``, and exits 1.
+     - :doc:`/reference/cli/init`
+   * - An initrd for a shirudo build or a kernel
+     - ``shirudo-gen-initrd --check <file>`` on the target
+     - It lists the archive with ``lsinitrd`` and requires the shirudo
+       binary, ``etc/shirudo/keys/cert.der``,
+       ``etc/shirudo/shirudo.conf``, ``shirudo-initrd.service`` and its
+       enablement, ``systemd-pcrphase-initrd.service`` and
+       ``etc/initrd-release``. It checks the names of the members, not
+       that the bootstrap file names the runtime image's root hash. A
+       missing member prints ``shirudo-gen-initrd: missing from <file>:
+       <member>`` and ``shirudo-gen-initrd: <file> is not a shirudo
+       initrd; regenerate it``, and the script exits 1.
+     - :doc:`/reference/cli/gen-tools`
+   * - A config image
+     - ``shirudo image verify`` on the operator host
+     - It checks that the certificate ``--cert`` names signed the root
+       hash, and runs ``veritysetup verify`` on the file system and its
+       hash tree. It prints the root hash. It does not mount the image or
+       read the settings and certificates in it. A refusal prints
+       ``image verify: <prefix>.p7s does not sign <prefix>.roothash under
+       <cert>`` or ``image verify: the hash tree <prefix>.verity does not
+       match <prefix>.img``, and exits 1.
+     - :doc:`/reference/cli/image`
+   * - The config a target runs, before you change it
+     - ``shirudo image status`` on that target
+     - It prints the active root hash, the root staged for the next boot,
+       and whether the activation is pending and consistent with its
+       records. ``image update`` and ``image stage`` refuse while an
+       activation is pending, with ``image: activation is pending;
+       further changes are blocked``. An inconsistent activation prints
+       ``Consistent: no`` and exits 1.
+     - :doc:`/reference/cli/image`
+   * - The settings of a host without a config image
+     - ``shirudo config`` on that host
+     - It prints the settings of ``/etc/shirudo/shirudo.conf``, or the
+       defaults without the file, and exits 1 when a ``map_export``,
+       ``enroll``, ``tls.classical_hosts`` or ``tenant`` setting is
+       invalid. On a target with a config image it prints the settings
+       of the active image, so it shows those of a new image only after
+       the activation.
+     - :doc:`/reference/cli/config`
+   * - The register value a change leads to
+     - ``shirudo attest predict`` on the operator host
+     - It computes the register at boot from the certificates the target
+       enrolls, the upatches archived at boot and the tree's projection
+       root, and the register after each ``--event`` you give. It uses no
+       TPM and no target state, and does not compare the value with a
+       target. Pass it to ``attest verify --expect-chain``, or to
+       ``upatch load --expect-chain``, which refuses a load on a target
+       whose register differs. An unreadable file or an invalid event
+       exits 2.
+     - :doc:`/reference/cli/attest-predict`
+
+A dry run of ``bpm tree sync`` has these effects and limits:
+
+- It holds the BPM lock and the config operation lock for its whole
+  run, as a sync does.
+- With a tree service in the subscription, it sends the service the
+  name of the target's attestation key and the tenant token.
+- It drops the lines a stopped sync left in ``upatch-tree/outcomes``
+  past the recorded ``last_seq``, and completes the records of an
+  operation that a stopped sync measured but left in progress.
+- It prints its report on standard output, or writes it with mode
+  ``0600`` to the file ``--report`` names.
+- It fetches no artifact, so ``selected`` counts the operations whose
+  selector matches the target, not the upatches that would load.
+- For a move to another tree, it stops at the leave, and its report
+  counts no operation of the tree the target would join.
+- It runs while a package change is pending, where a sync refuses.
+- On a target that follows no tree and has no leave to finish, it exits
+  0 and prints no report.
+
+shirudo has no dry run or check mode for these commands and files,
+which change targets at once or at the next run of the targets' timers:
+
+- ``shirudo bpm push``. A version pushed to an index reaches every
+  target that has the package installed at the next run of
+  ``shirudo-bpm-repo-update.timer``.
+- ``shirudo bpm tree create``, ``bpm tree append`` and ``bpm tree
+  merge``. They check the publication at the reference and the
+  operations they add before their first upload, and a refusal leaves
+  the registry as it was. A run that passes publishes at once, and the
+  targets that follow the tree apply it within a minute, so ``bpm tree
+  show`` reads the result when targets may have applied it. ``bpm tree
+  merge`` publishes several generations when the operations do not fit
+  one segment, and a check that fails in a later generation leaves the
+  earlier generations published.
+- ``shirudo bpm install``, ``bpm upgrade`` and ``bpm uninstall``. They
+  load and unload upatches at once, each load and unload measured. No
+  option of ``bpm upgrade`` lists the versions it would install.
+- ``shirudo image update`` and ``image stage``. Each fetches and
+  verifies the image and checks its ``shirudo.conf``, its file tree and
+  its certificates as part of the change. ``update`` activates the image
+  at once, and ``stage`` selects it for the next boot. Neither reads the
+  repository definitions, the tree subscription or the node labels of
+  the image. ``bpm repo update`` and ``bpm tree sync`` read them after
+  the activation.
+- ``shirudo upatch load`` and ``upatch unload``. ``--expect-chain`` and
+  ``--expect-version-id`` refuse a load or an unload, before it starts,
+  on a target whose register or binary differs from the value you give.
+  Neither option tells whether the load or the unload would succeed.
+- A new ``/etc/shirudo/bpm/environment``, which
+  ``shirudo-bpm-repo-update.service`` and
+  ``shirudo-bpm-tree-sync.service`` read when they next start.
+
+The kernel verifier runs only when a upatch loads on a target.
+``shirudo build`` and ``bpm build`` compile the program and generate its
+loader without loading it. A program the verifier refuses, a kprobe
+symbol or uprobe binary that the target lacks, and a uprobe binary of
+another build show only at the load, as ``verifier_rejected``,
+``attach_target_missing`` and ``binary_mismatch``
+(:doc:`/reference/failure-categories`). No command checks, before a
+reboot, that the upatches archived on a target load on a new kernel.
+``init`` restores them at boot. When one of them does not load, ``init``
+stops the restore, and the target stays ``reboot-pending`` at every boot
+of that kernel (:ref:`boot-restore-lockout`).
+
+Where shirudo has no preview, try the change on a few targets first:
+
+- Before a upatch ships, load it on the test VM, which boots as a
+  production target does (:doc:`/upatches/test/testing`).
+- Push a package to a registry that only canary targets follow before
+  the registry the fleet follows (:doc:`/operate/plan/scalability`).
+- Append a new build to a canary tree at another ``--reference``
+  (:doc:`/upatches/publish/publishing`), or give it a selector on a
+  canary label (:doc:`/start/faq`), before the tree or the label most
+  targets follow. Run ``bpm tree sync --dry-run`` on a target of each
+  group.
+- Boot a new kernel on a canary target that carries the same packages as
+  the fleet (:doc:`/operate/maintain/upgrade`).
 
 .. _fleet-rollout:
 
