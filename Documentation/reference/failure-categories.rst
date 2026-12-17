@@ -520,7 +520,8 @@ link.
      - One of the categories above, ``ok`` or ``already_unloaded``.
    * - ``message``
      - string or null
-     - A short description, at most 255 bytes. Null on success.
+     - A short description, at most 255 bytes. Null on success, except
+       ``already unloaded`` for an unload that finds no pins.
    * - ``verifier_log``
      - string or null
      - The kernel's log from ``signed_loader_load`` or ``payload_load``,
