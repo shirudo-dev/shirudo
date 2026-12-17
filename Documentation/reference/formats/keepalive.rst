@@ -461,7 +461,7 @@ has no upatch loaded:
    }
 
 A backend reads these fields first, in the order of its checks
-(:doc:`/operate/backend/status`):
+(:doc:`/operate/backend/read/status`):
 
 .. list-table::
    :header-rows: 1

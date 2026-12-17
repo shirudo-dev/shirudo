@@ -56,7 +56,7 @@ operator package, :doc:`/reference/cli/quote-check` and
 :doc:`/reference/cli/bpm-tree-show` describe them. A pass of the quote
 check says that the body is what one key signed, not that the key lives
 in a genuine TPM, so every node reads ``untrusted`` until you enroll its
-key (:doc:`maintain`) and insert ``enrolled`` for its ``ak_name`` into
+key (:doc:`run/maintain`) and insert ``enrolled`` for its ``ak_name`` into
 ``shirudo.nodes``. Neither says that the body is true: root on a target
 can have its TPM quote a body it wrote, so ``healthy`` is the target's
 own account until ``shirudo attest verify`` confirms it (:ref:`R17
@@ -84,22 +84,22 @@ Files
      - Loads every segment of a upatch tree into the reference tables.
    * - :src:`tools/backend/jobs/labels-put`
      - Loads the labels the operator gives the nodes, out of band
-       (:doc:`labels-put`).
+       (:doc:`run/jobs/labels-put`).
    * - :src:`tools/put-shirudo-build`
      - Allows builds of shirudo, by ``version_id`` or binary, in
-       ``shirudo.expected_builds`` (:doc:`maintain`).
+       ``shirudo.expected_builds`` (:doc:`run/maintain`).
    * - :src:`tools/backend/jobs/tenants-put`
      - Adds the tenants the backend files rows under
-       (:doc:`tenants-put`).
+       (:doc:`run/jobs/tenants-put`).
    * - :src:`tools/backend/jobs/enroll-put`
      - Enrolls the attestation keys a builder created in TPMs, from its
-       records (:doc:`enroll-put`).
+       records (:doc:`run/jobs/enroll-put`).
    * - :src:`tools/backend/jobs/shields-put`
      - Loads the shields that :src:`tools/put-shields` pushed, as
-       available to append to a tree (:doc:`shields-put`).
+       available to append to a tree (:doc:`run/jobs/shields-put`).
    * - :src:`tools/backend/jobs/sbom-put`
      - Stores the CycloneDX SBOM of an image in the SBOM store, for an
-       image pipeline to call (:doc:`sbom-put`).
+       image pipeline to call (:doc:`run/jobs/sbom-put`).
    * - :src:`tools/backend/jobs/sbom-scan`
      - Scans the SBOM of every image in the SBOM store and loads the
        outcome into ``sbom_images`` and ``sbom_vulns``.
@@ -112,23 +112,12 @@ Files
    * - :src:`tools/xtop/`
      - A terminal view of the nodes, over ``node_status``,
        ``latest`` and ``node_vulns``, of the upatches of the trees and
-       their rollout, and of the SBOM findings and images (:doc:`xtop`).
+       their rollout, and of the SBOM findings and images
+       (:doc:`read/xtop`).
 
 .. toctree::
    :titlesonly:
 
-   overview
-   set-up
-   status
-   exposure
-   tree-ingest
-   sbom-scan
-   sbom-put
-   labels-put
-   tenants-put
-   enroll-put
-   shields-put
-   maintain
-   boot-baselines
-   xtop
+   run/index
+   read/index
    tables/index

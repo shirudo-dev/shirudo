@@ -56,7 +56,7 @@ created the TPM's keys, raise it:
 
    INSERT INTO shirudo.nodes (ak_name, trust) VALUES ('<ak_name>', 'enrolled');
 
-A builder's records go in with :doc:`enroll-put`, which does the same
+A builder's records go in with :doc:`jobs/enroll-put`, which does the same
 for each key, names its node and keeps the binding. The row may come
 before the node's first record, as it does when a builder hands you the
 name before the node boots. It changes only ``trust``, and no row
@@ -154,7 +154,8 @@ Clear a contradiction mark
 --------------------------
 
 A node whose record contradicted its history fails check 4 until its row
-in ``shirudo.history_contradictions`` is deleted (:doc:`status`):
+in ``shirudo.history_contradictions`` is deleted
+(:doc:`/operate/backend/read/status`):
 
 .. code-block:: sql
 
@@ -164,7 +165,8 @@ History retention
 -----------------
 
 ``shirudo.node_ops`` and ``shirudo.node_sets`` keep every row.
-:doc:`status` says why, how fast they grow and why no retention is chosen.
+:doc:`/operate/backend/read/status` says why, how fast they grow and why
+no retention is chosen.
 
 Boot baseline retention
 -----------------------

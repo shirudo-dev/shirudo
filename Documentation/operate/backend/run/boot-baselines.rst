@@ -43,7 +43,7 @@ How a row is written and read
   is an AggregatingMergeTree: the rows of one boot merge into one, which
   keeps the total of the earliest record. The same row keeps when the
   boot's newest record was first received, which check 2 reads for the
-  record's age (:doc:`status`).
+  record's age (:doc:`/operate/backend/read/status`).
 - The refresh of ``node_status`` joins a node's newest record to the row
   with the same ``ak_name`` and ``boot_id``, and check 3 compares the
   record's total with that baseline. A rise fails the check.

@@ -358,10 +358,11 @@ one QEMU's or libvirt's swtpm will use.
    the builder, never from the target.
 
 8. If you run the keepalive backend, enroll the key from the builder's
-   names with :doc:`/operate/backend/enroll-put`, which also names the
-   node, files it under its tenant and keeps the binding. The tenant is
-   one you added with :doc:`/operate/backend/tenants-put`. It can run
-   before the target first boots; its first keepalive joins it:
+   names with :doc:`/operate/backend/run/jobs/enroll-put`, which also
+   names the node, files it under its tenant and keeps the binding. The
+   tenant is one you added with
+   :doc:`/operate/backend/run/jobs/tenants-put`. It can run before the
+   target first boots; its first keepalive joins it:
 
    .. code-block:: console
 

@@ -234,7 +234,7 @@ Run the server in its sandbox
    Checks 4 to 6 say that the target is at the head of the tree and runs
    the one upatch it leaves loaded. Check 3 fails here because the
    target's tamper counters rose after its first record;
-   :doc:`/operate/backend/status` says how each check reads a record.
+   :doc:`/operate/backend/read/status` says how each check reads a record.
 
 Release the server
 ------------------

@@ -63,7 +63,7 @@ An ``add`` can carry ``fixes``, the IDs of the advisories its upatch
 addresses, from the package's Beefile. The signature covers the list and
 the operation digest does not, and the target never reads it. The
 keepalive backend reads it to report which nodes a upatch shields from
-which advisory (:doc:`/operate/backend/exposure`).
+which advisory (:doc:`/operate/backend/read/exposure`).
 
 Every ``bpm tree append``, and every run of ``bpm tree merge`` that
 appends, signs a new generation of the tree, numbered one above the
@@ -283,11 +283,11 @@ service answers by the token and the key's name, and a collector can
 route records by the token.
 
 In the example backend of :src:`tools/backend`, a tenant has a name,
-which :doc:`/operate/backend/tenants-put` adds, and the backend files
-each keepalive under the tenant its attestation key enrolled into. Label
-sets, trees and SBOMs are kept per tenant as well, so two tenants can
-each have a tree with the same tree ID, and the backend keeps them apart
-as two trees.
+which :doc:`/operate/backend/run/jobs/tenants-put` adds, and the backend
+files each keepalive under the tenant its attestation key enrolled into.
+Label sets, trees and SBOMs are kept per tenant as well, so two tenants
+can each have a tree with the same tree ID, and the backend keeps them
+apart as two trees.
 
 The token belongs to a tenant, not to a target. Every config image of
 the tenant holds the same token, and whoever can read one of those

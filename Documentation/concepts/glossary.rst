@@ -412,7 +412,7 @@ it.
       package to a tree, and the example backend reports for each node
       and advisory whether a upatch of its tree shields it. See
       :doc:`/start/guides/live-patching` and
-      :doc:`/operate/backend/exposure`.
+      :doc:`/operate/backend/read/exposure`.
 
    signed index
       The JSON document at ``<namespace>/bpm-index:stable`` in a registry that
@@ -605,7 +605,7 @@ explains one spells it out at its first use too.
      - :doc:`/concepts/background/tpm`
    * - SBOM
      - Software bill of materials
-     - :doc:`/operate/backend/sbom-scan`
+     - :doc:`/operate/backend/run/jobs/sbom-scan`
    * - SIEM
      - Security information and event management
      - :doc:`/concepts/background/siem-export`

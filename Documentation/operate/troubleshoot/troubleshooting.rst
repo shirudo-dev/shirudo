@@ -1230,10 +1230,10 @@ Meaning
    Check 5 of the example backend found the node behind the head of its
    tree longer than ``stuck_seconds`` after the backend loaded the
    oldest publication the node has not finished, see
-   :doc:`/operate/backend/status`. The line reads ``5 head: FAIL stuck,
-   seq <last_seq> of <head>, generation <generation>``. The node's
-   keepalives arrive, so the target runs, but its syncs fail or do not
-   run.
+   :doc:`/operate/backend/read/status`. The line reads ``5 head: FAIL
+   stuck, seq <last_seq> of <head>, generation <generation>``. The
+   node's keepalives arrive, so the target runs, but its syncs fail or
+   do not run.
 
 Causes
    - Every sync fails at the same step.
@@ -1258,7 +1258,7 @@ Action
          target# systemctl list-timers shirudo-bpm-tree-sync.timer
 
    3. For a rollout that takes longer than ``stuck_seconds``, raise it,
-      see :doc:`/operate/backend/maintain`.
+      see :doc:`/operate/backend/run/maintain`.
 
 .. _troubleshoot-telemetry:
 
@@ -1559,7 +1559,7 @@ Causes
 Action
    The record names the key in ``ak_name``. Before you trust records
    that key signs, check by credential activation that it lives in a
-   TPM, as "Enroll a node" in :doc:`/operate/backend/maintain`
+   TPM, as "Enroll a node" in :doc:`/operate/backend/run/maintain`
    describes.
 
 Status verdicts

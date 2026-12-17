@@ -77,10 +77,10 @@ two records is wrong. A key does not move between tenants.
 
 The ``node_id`` names the node in ``shirudo.nodes`` in place of the host
 name its first record claimed, and is the name ``labels-put`` and xtop
-use. A rename (:doc:`maintain`) still wins over it. Without one the node
-keeps the host name. The ``ek_name`` is kept for the inventory that
-``shirudo attest verify --ek-name`` reads; no check of the backend
-reads it.
+use. A rename (:doc:`/operate/backend/run/maintain`) still wins over it.
+Without one the node keeps the host name. The ``ek_name`` is kept for
+the inventory that ``shirudo attest verify --ek-name`` reads; no check
+of the backend reads it.
 
 What it refuses
 ---------------

@@ -239,7 +239,7 @@ collected with the nonce, which holds the credential its TPM recovered.
    conflict, because a target enrolls again when its token or
    ``enroll.url`` changes, or with ``--force``. Answer it with
    ``enrolled``. In the example backend, ``enroll-put`` records it from
-   standard input (:doc:`/operate/backend/enroll-put`), with your
+   standard input (:doc:`/operate/backend/run/jobs/enroll-put`), with your
    service as the ``source``. It refuses a binding that differs from the
    one loaded for the key, and ``--check`` finds that without loading
    anything.
@@ -336,8 +336,8 @@ Before you answer:
    names, except those an auth file gives for another host.
 
 6. In the example backend, load the tree with ``tree-ingest`` before
-   you assign it (:doc:`/operate/backend/tree-ingest`), or the backend
-   reads the targets that follow it as ``publication unknown``.
+   you assign it (:doc:`/operate/backend/run/jobs/tree-ingest`), or the
+   backend reads the targets that follow it as ``publication unknown``.
 
 A target names the tree it follows in its keepalive, and its evidence
 carries a ``tree_leave`` event for each tree it left in the boot, so

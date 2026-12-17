@@ -312,7 +312,7 @@ Run the JVMs under the policy
    the one upatch it leaves loaded. Check 3 fails here because the
    target's tamper counters rose after its first record: a user manager
    tries ``bpf()`` as it starts, which shirudo refuses and counts.
-   :doc:`/operate/backend/status` says how each check reads a record.
+   :doc:`/operate/backend/read/status` says how each check reads a record.
 
 Take the agent back
 -------------------

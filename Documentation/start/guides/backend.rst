@@ -80,7 +80,8 @@ Start the services and the target
    CA the ``OCI:`` line names. A VM that the quickstart booted before works
    as well: run ``make stack-up`` alone. :ref:`local-dev-stack`
    describes each ``make`` target of this stack, and
-   :doc:`/operate/backend/set-up` sets the backend up on a host you run.
+   :doc:`/operate/backend/run/set-up` sets the backend up on a host you
+   run.
 
 2. Open a root shell on the target, in which ``shirudo`` runs the
    runtime binary:
@@ -136,9 +137,9 @@ Enroll the target
    signed its quote is enrolled. ``make vm`` recorded the names of the
    attestation and endorsement keys when it created the VM's TPM, as the
    builder of a real target does, and ``make vm-enroll`` loads that
-   record with :doc:`/operate/backend/enroll-put`, after adding the
-   record's tenant, ``acme`` for every test VM, with
-   :doc:`/operate/backend/tenants-put`. It also tells the
+   record with :doc:`/operate/backend/run/jobs/enroll-put`, after adding
+   the record's tenant, ``acme`` for every test VM, with
+   :doc:`/operate/backend/run/jobs/tenants-put`. It also tells the
    backend which build of shirudo to expect. Your names and build
    differ. :doc:`attest-target` enrolls a key from the target itself,
    through credential activation.
@@ -173,13 +174,13 @@ Enroll the target
 
    Checks 4 to 7 compare what the target applied with the upatch tree,
    and the backend knows no tree yet. The guides append to the tree and
-   read these lines again. :doc:`/operate/backend/status` describes each
-   check.
+   read these lines again. :doc:`/operate/backend/read/status` describes
+   each check.
 
 Watch the target
 ----------------
 
-1. Start :doc:`xtop </operate/backend/xtop>` in a second terminal:
+1. Start :doc:`xtop </operate/backend/read/xtop>` in a second terminal:
 
    .. code-block:: console
 

@@ -69,10 +69,11 @@ takes no set.
 
 A node's labels are the union of the sets put under its ``ak_name``, its
 ``node_id`` and the ``config_root`` its newest keepalive reports, as the
-view ``shirudo.node_labels`` reads them (:doc:`tables/status`). Where two
-of them give one key different values, the node takes the value of the
-more specific name, ``ak_name`` over ``node_id`` over ``config_root``,
-and the key is a conflict:
+view ``shirudo.node_labels`` reads them
+(:doc:`/operate/backend/tables/status`). Where two of them give one key
+different values, the node takes the value of the more specific name,
+``ak_name`` over ``node_id`` over ``config_root``, and the key is a
+conflict:
 
 .. code-block:: none
 
@@ -98,10 +99,10 @@ Name the sets by ``config_root`` where you can. A config image holds
 load the same labels under its root, and they are then the ones the
 node's tree sync matches for as long as the node runs that image. A node
 that boots another image takes that image's set, or none. Name a node by
-its ``node_id``, the name :doc:`maintain` gives it, to add labels its
-image does not have, and so that they stay with it when it gets a new
-key; name it by its ``ak_name`` to give labels to one key alone. A name
-no node has yet keeps its set until one has it.
+its ``node_id``, the name :doc:`/operate/backend/run/maintain` gives it,
+to add labels its image does not have, and so that they stay with it
+when it gets a new key; name it by its ``ak_name`` to give labels to one
+key alone. A name no node has yet keeps its set until one has it.
 
 What it refuses
 ---------------

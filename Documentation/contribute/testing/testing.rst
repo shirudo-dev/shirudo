@@ -897,7 +897,7 @@ the checker as ``tpm_quote_check`` and load the schema of
 :src:`testing/vm/otelcol-stack.yaml`, which writes every log record into
 ``otel.otel_logs`` as well, where the backend reads the keepalives. The
 VM then shows in ``shirudo.node_status``, and
-:doc:`/operate/backend/xtop` reads them:
+:doc:`/operate/backend/read/xtop` reads them:
 
 .. code-block:: console
 
@@ -963,11 +963,11 @@ view lists what they install and the advisories against it.
 image with ``guestfish``, without booting it, has ``trivy rootfs`` write
 a CycloneDX SBOM of it, and keeps it beside the image, so that every run
 stores the same bytes. The target then stores each SBOM with
-:doc:`/operate/backend/sbom-put` in ``build/test-vm/stack/sbom/``, loads
-the store with :doc:`/operate/backend/sbom-scan`, and refreshes
+:doc:`/operate/backend/run/jobs/sbom-put` in
+``build/test-vm/stack/sbom/``, loads the store with
+:doc:`/operate/backend/run/jobs/sbom-scan`, and refreshes
 ``node_vulns``, which would otherwise show the findings only at its next
-refresh, up to 5 minutes later, printing each command before it runs
-it:
+refresh, up to 5 minutes later, printing each command before it runs it:
 
 .. code-block:: console
 
@@ -992,7 +992,7 @@ whose Beefile has an ``[upatches.tree]`` entry, to the stack's registry
 under ``oci://127.0.0.1:15444/shields``, so that xtop's shields view
 lists them as available. It runs :src:`tools/put-shields` with the VM
 bundle's operator key and the ``shirudo`` and ``shirudo-build`` of the
-checkout, then :doc:`/operate/backend/shields-put`, printing each
+checkout, then :doc:`/operate/backend/run/jobs/shields-put`, printing each
 command before it runs it:
 
 .. code-block:: console
@@ -1250,16 +1250,16 @@ node mode acts as the builder of :doc:`/operate/run/attest`:
 :src:`testing/vm/tpm-builder.sh` creates the attestation key and the
 endorsement key in the node's fresh vTPM state, with the tpm2-tools
 commands that page gives, and writes their names to ``tpm-names`` and to
-``enroll.json``, the file :doc:`/operate/backend/enroll-put` loads, in the
-VM's state directory. As the vTPM's maker, it also writes an
-endorsement certificate for the endorsement key to the P-384 index of
+``enroll.json``, the file :doc:`/operate/backend/run/jobs/enroll-put`
+loads, in the VM's state directory. As the vTPM's maker, it also writes
+an endorsement certificate for the endorsement key to the P-384 index of
 the TCG profile, ``0x01C00016``, signed with SHA-384 by a CA it creates
 on P-384, whose key it throws away, and leaves the CA's certificate in
 ``ek-ca.pem`` beside the names. ``host.sh`` copies both files beside the
 node's SSH key and verifies node B's evidence against those names with
-``--require-p384-ek``, never against the names the evidence carries,
-and checks that node A's key fails. Each takes its role from a signed
-config image, as ``t9105`` configures node A:
+``--require-p384-ek``, never against the names the evidence carries, and
+checks that node A's key fails. Each takes its role from a signed config
+image, as ``t9105`` configures node A:
 
 .. list-table::
    :header-rows: 1
@@ -1397,8 +1397,8 @@ and the nodes' directory in its environment; its output is
    stub ``trivy`` of the fixtures, which prints one ``openssl`` finding;
 #. checks that node B's records carry the attestation key its builder
    recorded, and enrolls that key from the builder's ``enroll.json`` with
-   :doc:`/operate/backend/enroll-put`, as an operator does, and checks
-   the endorsement key's name it recorded;
+   :doc:`/operate/backend/run/jobs/enroll-put`, as an operator does, and
+   checks the endorsement key's name it recorded;
 #. seeds the kernel advisory of the fixtures, whose range holds every test
    kernel, and the nodes' build, and refreshes ``node_status`` and
    ``node_vulns``.
@@ -1794,7 +1794,7 @@ Central or its mirror unless the checkout holds them, and ``badDecoder.jar``,
 #. publishes the shield with :src:`tools/put-shields`, from a copy of
    the package without its ``build.sh``, so that the jar of the operator
    VM is the one signed, loads the catalog with
-   :doc:`/operate/backend/shields-put`, and checks its row in
+   :doc:`/operate/backend/run/jobs/shields-put`, and checks its row in
    ``shield_catalog``;
 #. creates ``shirudo/pipeline-tree`` with ``bpm tree append`` of the
    shield by the reference and manifest digest ``put-shields`` printed,
@@ -1865,7 +1865,7 @@ and prints which of them the kernel denied. The test:
    fails for rules that name a sandbox the Beefile has no policy for;
 #. publishes the package with :src:`tools/put-shields`, which builds it
    and pushes it to the ``sandboxes`` namespace, and loads the catalog
-   with :doc:`/operate/backend/shields-put`;
+   with :doc:`/operate/backend/run/jobs/shields-put`;
 #. creates ``shirudo/pipeline-tree`` with ``bpm tree append`` of the
    package by the reference and manifest digest ``put-shields`` printed,
    reads it back with ``bpm tree show`` and loads it with the ingest

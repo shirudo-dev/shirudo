@@ -41,15 +41,16 @@ backend knows the rest. In :src:`tools/backend/sql/50-vulns.sql`:
 
 ``shirudo.upatch_fixes``, which links an operation's upatch to the
 advisories it shields against, is among the reference tables
-(:doc:`tables/reference`).
+(:doc:`/operate/backend/tables/reference`).
 
 Inputs
 ------
 
 :src:`tools/backend/jobs/sbom-scan` writes ``sbom_images`` and
-``sbom_vulns`` from the SBOM store, see :doc:`sbom-scan`, which an image
-pipeline fills itself or with :doc:`sbom-put`. Nothing in the backend fills
-``kernel_vulns``: the operator writes it.
+``sbom_vulns`` from the SBOM store, see
+:doc:`/operate/backend/run/jobs/sbom-scan`, which an image pipeline
+fills itself or with :doc:`/operate/backend/run/jobs/sbom-put`. Nothing
+in the backend fills ``kernel_vulns``: the operator writes it.
 
 ``shirudo.sbom_images``:
 

@@ -150,9 +150,9 @@ Publish the shields
 
    ``--catalog`` had ``put-shields`` write what it pushed, with the
    advisories each shield mitigates, and
-   :doc:`/operate/backend/shields-put` loads that file. xtop lists the
-   two in its shields view. Nothing runs on the target yet: a published
-   package reaches a target only through the tree.
+   :doc:`/operate/backend/run/jobs/shields-put` loads that file. xtop
+   lists the two in its shields view. Nothing runs on the target yet: a
+   published package reaches a target only through the tree.
 
 Block the kernel flaw
 ---------------------
@@ -211,12 +211,13 @@ Block the kernel flaw
       6 set: pass, 1 loaded
       7 peers: no peers, 1 in group
 
-   :doc:`/operate/backend/tree-ingest` reads the tree as a target does.
-   Checks 4 to 6 then hold the target's keepalive against it: the target
-   is at operation 1 of 1 and runs the one upatch that operation leaves
-   loaded. Check 3 fails here because the target's tamper counters rose
-   after its first record; :doc:`/operate/backend/status` says how each
-   check reads a record.
+   :doc:`/operate/backend/run/jobs/tree-ingest` reads the tree as a
+   target does. Checks 4 to 6 then hold the target's keepalive against
+   it: the target is at operation 1 of 1 and runs the one upatch that
+   operation leaves loaded. Check 3 fails here because the target's
+   tamper counters rose after its first record;
+   :doc:`/operate/backend/read/status` says how each check reads a
+   record.
 
 Guard the JVM
 -------------
@@ -337,7 +338,7 @@ Next steps
   JVMs load them.
 - :doc:`/upatches/publish/publishing` describes the tree, its selectors
   and its segments.
-- :doc:`/operate/backend/exposure` shows which nodes run a vulnerable
+- :doc:`/operate/backend/read/exposure` shows which nodes run a vulnerable
   package or kernel and which shield covers them.
 - :doc:`system-hardening` and :doc:`runtime-observability` use the same
   tree for a sandbox and for observability.

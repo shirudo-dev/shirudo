@@ -101,9 +101,9 @@ key the operator has recorded as a TPM's.
      - ``node_id``.
    * - ``LABELS``
      - The labels from ``shirudo.node_labels``, as ``key=value`` in key
-       order: what :doc:`labels-put` loaded, not the node's own
-       ``node.labels``; ``—`` when none was put. ``!N`` before them
-       counts the keys whose sets disagree, from
+       order: what :doc:`/operate/backend/run/jobs/labels-put` loaded,
+       not the node's own ``node.labels``; ``—`` when none was put.
+       ``!N`` before them counts the keys whose sets disagree, from
        ``shirudo.label_conflicts``.
    * - ``CHECK``
      - The first check that failed, as its line names it, for example
@@ -138,9 +138,9 @@ is. A stale node counts against it like an unhealthy one.
 
 Enter on a node shows its host name, key, the builder that enrolled the
 key, when, and the endorsement key's name it gave, from
-``shirudo.enrollments`` (:doc:`enroll-put`), or ``by hand`` for a key
-enrolled without one, labels with the name each was
-put under, ``ak_name``, ``node_id`` or ``config_root``, a line per
+``shirudo.enrollments`` (:doc:`/operate/backend/run/jobs/enroll-put`),
+or ``by hand`` for a key enrolled without one, labels with the name each
+was put under, ``ak_name``, ``node_id`` or ``config_root``, a line per
 conflict with the values it overrode, what its record says it runs, and
 the seven lines of its ``log``, a failed one in red; Esc returns. ``/``
 searches the node, host and key names, status, trust, image, kernel,
@@ -171,8 +171,8 @@ In trees
 ~~~~~~~~
 
 ``in trees`` has one row per upatch of every tree the tree ingest job
-loaded (:doc:`tree-ingest`), from its newest operation in
-``shirudo.tree_ops``.
+loaded (:doc:`/operate/backend/run/jobs/tree-ingest`), from its newest
+operation in ``shirudo.tree_ops``.
 
 .. list-table::
    :header-rows: 1
@@ -221,9 +221,9 @@ registry of the shields such as ``shirudo/fleet-base``, and Enter; then
 ``j`` and ``k`` move over the available shields and Space picks one, in
 the order the tree is to take them. ``n`` returns to the repository, Esc
 to the table. Below the shields are the commands that create it: one
-``bpm tree append`` per shield picked and the :doc:`tree-ingest` that
-loads the tree into the backend. The tree's id is the last name of the
-repository:
+``bpm tree append`` per shield picked and the
+:doc:`/operate/backend/run/jobs/tree-ingest` that loads the tree into
+the backend. The tree's id is the last name of the repository:
 
 .. code-block:: none
 
@@ -319,8 +319,8 @@ Read the SBOM findings
 
 SBOM has one row per finding, an advisory in a package, that
 ``node_vulns`` has on any node: from the SBOM of a node's image, as
-:doc:`sbom-scan` matched it, or from ``kernel_vulns`` by the node's
-kernel release (:doc:`exposure`).
+:doc:`/operate/backend/run/jobs/sbom-scan` matched it, or from
+``kernel_vulns`` by the node's kernel release (:doc:`exposure`).
 
 .. list-table::
    :header-rows: 1
@@ -353,13 +353,14 @@ searches the advisory, package, severity, source, shield, status, the
 installed versions, and the names and images of the nodes it affects.
 
 ``t`` switches to the images: every image of ``sbom_images`` at its
-newest scan, with its state (:doc:`sbom-scan`), ``stale`` when that scan
+newest scan, with its state
+(:doc:`/operate/backend/run/jobs/sbom-scan`), ``stale`` when that scan
 is older than ``sbom_stale_seconds``, the nodes that run it, its
 findings with how many are critical and high, how long ago it was
 scanned and the version of the matcher's database. An image a node runs
 that has no SBOM in the store reads ``no_sbom``: store one with
-:doc:`sbom-put`. So does a build a node runs whose root the store does
-not have for that id and version, on another row with that root:
-``node_vulns`` binds such a node ``root_mismatch``. An image two tenants
-stored is two rows, each counting only the nodes of its tenant. Enter
-on an image shows its findings.
+:doc:`/operate/backend/run/jobs/sbom-put`. So does a build a node runs
+whose root the store does not have for that id and version, on another
+row with that root: ``node_vulns`` binds such a node ``root_mismatch``.
+An image two tenants stored is two rows, each counting only the nodes of
+its tenant. Enter on an image shows its findings.

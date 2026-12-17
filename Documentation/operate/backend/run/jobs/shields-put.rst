@@ -11,12 +11,12 @@ List the shields available to append
 The backend learns which upatches a tree carries from the tree itself
 (:doc:`tree-ingest`), but not which shields you have published and could
 append. :src:`tools/backend/jobs/shields-put` loads them into
-``shirudo.shield_catalog`` (:doc:`tables/reference`), where
-:doc:`xtop` lists them as available, with the advisories they fix and the
-nodes those leave exposed. It is POSIX shell around
-``clickhouse-client``, with :src:`tools/backend/jobs/shields-rows.py` to
-read the file, so the host that runs it needs ``python3`` and
-``clickhouse-client``.
+``shirudo.shield_catalog`` (:doc:`/operate/backend/tables/reference`),
+where :doc:`/operate/backend/read/xtop` lists them as available, with
+the advisories they fix and the nodes those leave exposed. It is POSIX
+shell around ``clickhouse-client``, with
+:src:`tools/backend/jobs/shields-rows.py` to read the file, so the host
+that runs it needs ``python3`` and ``clickhouse-client``.
 
 1. Push the shields and write their catalog with
    :src:`tools/put-shields` (:doc:`/upatches/publish/publishing`):

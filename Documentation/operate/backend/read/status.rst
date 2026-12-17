@@ -11,7 +11,7 @@ Node status
 Once a minute the backend decides, for every node, whether it is
 healthy, from the node's newest record, its history and the tree it
 follows. The objects that do it are in :src:`tools/backend/sql/40-status.sql`, and
-:doc:`tables/status` gives their columns and cost:
+:doc:`/operate/backend/tables/status` gives their columns and cost:
 
 .. list-table::
    :header-rows: 1
@@ -30,7 +30,7 @@ follows. The objects that do it are in :src:`tools/backend/sql/40-status.sql`, a
      - Every node with its ``node_id``, its tenant and the ``config_root`` of its newest record. The tenant is the one its key enrolled into, or for a key that has not, the one its newest record was filed under.
    * - ``shirudo.node_label_items``
      - view
-     - Every label of every node, one row per set its tenant put, see :doc:`labels-put`.
+     - Every label of every node, one row per set its tenant put, see :doc:`/operate/backend/run/jobs/labels-put`.
    * - ``shirudo.node_labels``
      - view
      - The labels of every node: the union of its sets, the most specific name's value where they disagree.
@@ -83,7 +83,7 @@ A UI reads ``node_status`` as often as it likes, as :doc:`xtop` does:
    * - ``status``
      - ``stale``, ``unhealthy`` or ``healthy``, see below.
    * - ``trust``
-     - The node's ``trust`` from ``shirudo.nodes``: ``untrusted``, or ``enrolled`` once the operator has recorded its key as a TPM's (:doc:`maintain`). A node's own ``trust`` never decides its ``status``: a healthy node is one whose records are consistent and match the tree, an enrolled one is one whose key is known to live in a TPM. Show both. Check 7 reads it only to choose whom a node is compared with.
+     - The node's ``trust`` from ``shirudo.nodes``: ``untrusted``, or ``enrolled`` once the operator has recorded its key as a TPM's (:doc:`/operate/backend/run/maintain`). A node's own ``trust`` never decides its ``status``: a healthy node is one whose records are consistent and match the tree, an enrolled one is one whose key is known to live in a TPM. Show both. Check 7 reads it only to choose whom a node is compared with.
    * - ``failed_check``
      - The first check that failed: 2 for ``stale``, 3 to 7 for ``unhealthy``, 0 for ``healthy``.
    * - ``log``
@@ -182,8 +182,9 @@ Whoever can post to the collector can make keys, as many as it takes to
 be the most common pair of a group. Untrusted keys therefore have no
 say about an enrolled node: they can neither make it an outlier nor
 hide one among them. Among untrusted nodes they can do both, so enroll
-the nodes whose check 7 you rely on (:doc:`maintain`). The line's count
-is that of the nodes the node was compared with, itself included.
+the nodes whose check 7 you rely on
+(:doc:`/operate/backend/run/maintain`). The line's count is that of the
+nodes the node was compared with, itself included.
 
 Three kinds of node are not held against the tree. Checks 4 to 7 pass
 for them and their lines say why:
@@ -526,10 +527,12 @@ Its history then grows again from where it stopped. A record that
 still contradicts it is marked again at the next refresh; one whose
 window has moved past it starts a gap, as for a node not heard from.
 To hold the node's next records against nothing it said before, delete
-its history with the mark, as for a node that is gone, see :doc:`maintain`.
-:src:`tools/backend/test/history-base.sql` shows both rules with ``edge-liar``, which lies
-about its base, and ``edge-swap``, which lies inside its window. Watch
-for gaps on nodes the backend heard from all along.
+its history with the mark, as for a node that is gone, see
+:doc:`/operate/backend/run/maintain`.
+:src:`tools/backend/test/history-base.sql` shows both rules with
+``edge-liar``, which lies about its base, and ``edge-swap``, which lies
+inside its window. Watch for gaps on nodes the backend heard from all
+along.
 
 Size
 ~~~~
