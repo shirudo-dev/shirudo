@@ -21,9 +21,9 @@ Views, functions and jobs
 ``kver(release)``
    SQL function (global).
 
-   Leading numbers of a kernel release: '7.4.2-shirudo' → [7, 4, 2]. Arrays
-   compare element-wise, so ranges work. A release with no leading number is
-   [].
+   Leading numbers of a kernel release: '7.4.2-shirudo' gives [7, 4, 2].
+   Arrays compare element-wise, so ranges work. A release with no
+   leading number is [].
 
 ``shirudo.node_vulns_mv``
    refreshable MV, every 5 minutes.
@@ -45,8 +45,8 @@ shirudo.sbom_images
    :kind: ref
    :written-by: :src:`tools/backend/jobs/sbom-scan` (``file://`` or ``s3://`` store, Trivy as
       matcher)
-   :row-size: ~300 B (estimate).
-   :scale: Images × versions × builds in the SBOM store.
+   :row-size: About 300 B (estimate).
+   :scale: Each image, version and build in the SBOM store.
    :reference: negligible
    :bytes: 100000
 
@@ -76,9 +76,12 @@ shirudo.sbom_vulns
 .. clickhouse-table:: shirudo.sbom_vulns
    :kind: ref
    :written-by: :src:`tools/backend/jobs/sbom-scan`
-   :row-size: ~80 B (estimate: sorted by SBOM, repeated strings compress).
-   :scale: Distinct SBOMs × findings × scans in the last 7 days.
-   :reference: 50 × 500 × 7 daily scans: 175k rows ≈ 15 MB
+   :row-size: About 80 B (estimate: sorted by SBOM, repeated strings
+      compress).
+   :scale: The findings of each distinct SBOM in each scan of the last 7
+      days.
+   :reference: 50 SBOMs of 500 findings, scanned daily for 7 days: 175,000
+      rows, about 15 MB
    :bytes: 1.5e+07
 
    Findings of every scan of an SBOM. An image's current findings are the
@@ -104,7 +107,7 @@ shirudo.kernel_vulns
 .. clickhouse-table:: shirudo.kernel_vulns
    :kind: ref
    :written-by: the operator
-   :row-size: ~60 B (estimate).
+   :row-size: About 60 B (estimate).
    :scale: Affected release ranges of kernel advisories.
    :reference: thousands of rows, negligible
    :bytes: 200000
@@ -123,10 +126,12 @@ shirudo.node_vulns
 .. clickhouse-table:: shirudo.node_vulns
    :kind: ui
    :queried-by: the UI
-   :row-size: ~60 B (estimate: sorted by node; repeated strings compress well).
-   :scale: Nodes × (findings on their image and kernel + 1). The whole table is
-      rewritten every 5 minutes.
-   :reference: 10,000 × 500: 5M rows ≈ 300 MB, rewritten every 5 minutes
+   :row-size: About 60 B (estimate: sorted by node; repeated strings
+      compress well).
+   :scale: Per node, the findings on its image and kernel, plus one. The
+      whole table is rewritten every 5 minutes.
+   :reference: 10,000 nodes with 500 findings each: 5 million rows, about
+      300 MB, rewritten every 5 minutes
    :bytes: 3e+08
 
    One row per node and finding, plus one row with an empty vuln_id for a

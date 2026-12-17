@@ -31,12 +31,12 @@ Views, functions and jobs
 ``shirudo.keepalive_mv``
    materialized view, on insert.
 
-   checked → keepalive for accepted rows.
+   Writes the accepted rows of checked to keepalive.
 
 ``shirudo.rejected_mv``
    materialized view, on insert.
 
-   checked → rejected for refused rows, with reject as reason.
+   Writes the refused rows of checked to rejected, with reject as reason.
 
 ``tpm_quote_check()``
    executable_pool UDF, clickhouse/tpm_quote_check_function.xml.
@@ -50,10 +50,10 @@ otel.otel_logs
 .. clickhouse-table:: otel.otel_logs
    :kind: null
    :written-by: otelcol-contrib, configured by :src:`tools/backend/otelcol.yaml`
-   :row-size: 0 B stored. About 2 KB per record on the wire (body ~0.9 KB plus
-      quote).
-   :scale: Nodes × 1 record per minute, passing through: 10,000 nodes ≈ 170
-      inserts/s.
+   :row-size: 0 B stored. About 2 KB per record on the wire (body about 0.9
+      KB plus quote).
+   :scale: One record per node per minute, passing through: 10,000 nodes
+      make about 170 inserts per second.
    :reference: 0 B
    :bytes: 0
 
@@ -74,7 +74,8 @@ otel.otel_logs
    :ResourceSchemaUrl, ScopeSchemaUrl, ScopeName, ScopeVersion: Unused.
    :ResourceAttributes: host.name is taken from here.
    :ScopeAttributes: Unused.
-   :LogAttributes: shirudo.quote: attest=…;sig=…;ak=… (base64 TPM structures).
+   :LogAttributes: shirudo.quote: attest=...;sig=...;ak=... (base64 TPM
+      structures).
    :EventName: Must be shirudo.keepalive.
 
 OTLP metric samples
@@ -95,8 +96,9 @@ otel.otel_metrics_sum
 .. clickhouse-table:: otel.otel_metrics_sum
    :written-by: otelcol-contrib, configured by :src:`tools/backend/otelcol.yaml`
    :ttl: One hour.
-   :row-size: ~100 B per data point (estimate).
-   :scale: One row per OTLP sum data point. At 10,000 nodes, one point per node every 5 seconds is 7.2M rows per hour.
+   :row-size: About 100 B per data point (estimate).
+   :scale: One row per OTLP sum data point. At 10,000 nodes, one point per
+      node every 5 seconds is 7.2 million rows per hour.
    :reference: About 720 MB for that reference fleet (estimate).
    :bytes: 720000000
 
@@ -289,13 +291,13 @@ shirudo.checked
    :verdict: The node's own overall verdict. Check 3 requires ok.
    :cond: Condition pairs, two bits each. Check 3 requires the low eight pairs
       to read 0x5555 (all OK).
-   :flags: Bits 0–3 are faults and fail check 3 (bit 2: outcomes file damaged,
-      bit 3: tamper counters unreadable). Bit 4: sync in progress. Bit 5:
-      snapshot unsettled.
+   :flags: Bits 0 to 3 are faults and fail check 3 (bit 2: outcomes file
+      damaged, bit 3: tamper counters unreadable). Bit 4: sync in progress.
+      Bit 5: snapshot unsettled.
    :tamper: Tamper counters. Their sum must not rise within a boot (check 3).
       Empty when unreadable.
-   :tree_id: The upatch tree the node follows. NULL means no tree, and checks 4–7
-      are skipped.
+   :tree_id: The upatch tree the node follows. NULL means no tree, and
+      checks 4 to 7 are skipped.
    :generation: Publication generation of the tree the node has seen.
    :base_seq: The record's window starts after this operation seq (exclusive).
    :last_seq: Last operation the node has applied (inclusive end of the window).
@@ -321,10 +323,10 @@ shirudo.keepalive
    :queried-by: audit and ad-hoc queries only
    :ttl: The default of ``keepalive_retention_seconds`` in :table:`settings`;
       :src:`tools/backend/sql/apply-retention.sh` rewrites it from the setting
-   :row-size: ~200 B per record compressed (README).
-   :scale: Nodes × 1,440 records per day × retention. 30 days of retention is
-      432M rows ≈ 86 GB.
-   :reference: 600k rows ≈ 120 MB at the default 1 hour
+   :row-size: About 200 B per record compressed (README).
+   :scale: Nodes times 1440 records per day times the retention. A
+      retention of 30 days holds 432 million rows, about 86 GB.
+   :reference: 600,000 rows, about 120 MB, at the default of 1 hour
    :bytes: 1.2e+08
 
    Every accepted record with its quote and body, kept for audit. No check
@@ -366,13 +368,13 @@ shirudo.keepalive
    :verdict: The node's own overall verdict. Check 3 requires ok.
    :cond: Condition pairs, two bits each. Check 3 requires the low eight pairs
       to read 0x5555 (all OK).
-   :flags: Bits 0–3 are faults and fail check 3 (bit 2: outcomes file damaged,
-      bit 3: tamper counters unreadable). Bit 4: sync in progress. Bit 5:
-      snapshot unsettled.
+   :flags: Bits 0 to 3 are faults and fail check 3 (bit 2: outcomes file
+      damaged, bit 3: tamper counters unreadable). Bit 4: sync in progress.
+      Bit 5: snapshot unsettled.
    :tamper: Tamper counters. Their sum must not rise within a boot (check 3).
       Empty when unreadable.
-   :tree_id: The upatch tree the node follows. NULL means no tree, and checks 4–7
-      are skipped.
+   :tree_id: The upatch tree the node follows. NULL means no tree, and
+      checks 4 to 7 are skipped.
    :generation: Publication generation of the tree the node has seen.
    :base_seq: The record's window starts after this operation seq (exclusive).
    :last_seq: Last operation the node has applied (inclusive end of the window).
@@ -391,11 +393,11 @@ shirudo.rejected
 
 .. clickhouse-table:: shirudo.rejected
    :kind: store
-   :row-size: ~1 KB (estimate: raw quote and body, sorted by time so little
-      cross-row compression).
-   :scale: Refused records × 7 days. Near zero normally; one bad node at 1 per
-      minute adds ~10,000 rows a week.
-   :reference: ≈ 10 MB per misbehaving node
+   :row-size: About 1 KB (estimate: raw quote and body, sorted by time so
+      little cross-row compression).
+   :scale: Refused records per day times 7 days. Near zero normally; one
+      bad node at 1 per minute adds about 10,000 rows a week.
+   :reference: About 10 MB per misbehaving node
    :bytes: 1e+07
 
    Every refused record and why. Check 1 counts a node's rejections in the

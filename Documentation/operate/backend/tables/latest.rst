@@ -20,12 +20,12 @@ Views, functions and jobs
 ``shirudo.keepalive_latest_mv``
    materialized view, on insert.
 
-   checked → keepalive_latest for accepted rows.
+   Writes the accepted rows of checked to keepalive_latest.
 
 ``shirudo.boot_first_mv``
    materialized view, on insert.
 
-   checked → boot_first, aggregating per (ak_name, boot_id).
+   Writes checked to boot_first, aggregated per (ak_name, boot_id).
 
 ``shirudo.boot_first_keep_mv``
    refreshable MV, every hour, APPEND.
@@ -38,11 +38,11 @@ shirudo.keepalive_latest
 
 .. clickhouse-table:: shirudo.keepalive_latest
    :kind: store
-   :row-size: ~1.5 KB per node (estimate: body plus its parsed columns; one row per
-      node, so little cross-row compression).
+   :row-size: About 1.5 KB per node (estimate: body plus its parsed
+      columns; one row per node, so little cross-row compression).
    :scale: Nodes after a merge. Before one, up to one row per record received
       since the last merge.
-   :reference: ≈ 15 MB
+   :reference: About 15 MB
    :bytes: 1.5e+07
 
    The newest record of each node by the TPM's own counters. A late
@@ -84,13 +84,13 @@ shirudo.keepalive_latest
    :verdict: The node's own overall verdict. Check 3 requires ok.
    :cond: Condition pairs, two bits each. Check 3 requires the low eight pairs
       to read 0x5555 (all OK).
-   :flags: Bits 0–3 are faults and fail check 3 (bit 2: outcomes file damaged,
-      bit 3: tamper counters unreadable). Bit 4: sync in progress. Bit 5:
-      snapshot unsettled.
+   :flags: Bits 0 to 3 are faults and fail check 3 (bit 2: outcomes file
+      damaged, bit 3: tamper counters unreadable). Bit 4: sync in progress.
+      Bit 5: snapshot unsettled.
    :tamper: Tamper counters. Their sum must not rise within a boot (check 3).
       Empty when unreadable.
-   :tree_id: The upatch tree the node follows. NULL means no tree, and checks 4–7
-      are skipped.
+   :tree_id: The upatch tree the node follows. NULL means no tree, and
+      checks 4 to 7 are skipped.
    :generation: Publication generation of the tree the node has seen.
    :base_seq: The record's window starts after this operation seq (exclusive).
    :last_seq: Last operation the node has applied (inclusive end of the window).
@@ -111,17 +111,17 @@ shirudo.boot_first
    :kind: store
    :ttl: The default of ``boot_first_retention_seconds`` in :table:`settings`,
       set by :src:`tools/backend/sql/apply-retention.sh`
-   :row-size: ~150 B (estimate).
-   :scale: Nodes × boots with a record in the last 30 days, plus each node's
-      current boot, which is kept indefinitely.
-   :reference: ~3 boots each: 30k rows ≈ 5 MB
+   :row-size: About 150 B (estimate).
+   :scale: The boots of each node with a record in the last 30 days, plus
+      each node's current boot, which is kept indefinitely.
+   :reference: With about 3 boots each, 30,000 rows and about 5 MB
    :bytes: 5e+06
 
    Per node and boot, the tamper total of the first record that could read
    the counters. Check 3 fails if the current total is higher.
 
-   - A record with empty tamper does not set the baseline (argMinStateIf …
-     notEmpty(tamper)).
+   - A record with empty tamper does not set the baseline
+     (argMinStateIf ... notEmpty(tamper)).
    - A TTL drops a row from its part regardless of newer parts. Without the
      hourly rewrite, a boot longer than the retention would lose its oldest
      row and its baseline would move later, hiding a rise.

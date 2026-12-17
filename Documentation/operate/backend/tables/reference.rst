@@ -22,7 +22,7 @@ Views, functions and jobs
 ``shirudo.nodes_mv``
    materialized view, on insert.
 
-   checked → nodes for accepted rows, grouped by ak_name.
+   Writes the accepted rows of checked to nodes, grouped by ak_name.
 
 ``jobs/tree-ingest``
    external job.
@@ -56,10 +56,10 @@ shirudo.nodes
 .. clickhouse-table:: shirudo.nodes
    :kind: ref
    :written-by: the operator, to relabel a node
-   :row-size: ~0.5 KB (estimate: ak_public dominates).
+   :row-size: About 0.5 KB (estimate: ak_public dominates).
    :scale: Every key ever seen. No TTL: a reprovisioned TPM adds a row and the
       old one stays.
-   :reference: 10,000 rows ≈ 5 MB
+   :reference: 10,000 rows, about 5 MB
    :bytes: 5e+06
 
    One row per attestation key: its public area, a human label, when it was
@@ -89,7 +89,7 @@ shirudo.expected_builds
 .. clickhouse-table:: shirudo.expected_builds
    :kind: ref
    :written-by: the operator, or tools/put-shirudo-build
-   :row-size: ~100 B (estimate).
+   :row-size: About 100 B (estimate).
    :scale: Builds you allow.
    :reference: tens of rows, negligible
    :bytes: 1000
@@ -109,7 +109,7 @@ shirudo.tree_pubs
    :written-by: :src:`tools/backend/jobs/tree-ingest`, from the verified output of ``shirudo bpm
       tree show --walk``: the newest publication and every sealed segment
       before it, back to seq 0
-   :row-size: ~450 B (estimate: six 64-hex digests and roots).
+   :row-size: About 450 B (estimate: six 64-hex digests and roots).
    :scale: Publications (segments) per tree. Not per node.
    :reference: hundreds of rows, negligible
    :bytes: 100000
@@ -148,9 +148,9 @@ shirudo.tree_ops
 .. clickhouse-table:: shirudo.tree_ops
    :kind: ref
    :written-by: :src:`tools/backend/jobs/tree-ingest`, from every segment of the tree
-   :row-size: ~350 B (estimate: four 64-hex digests, selector JSON).
+   :row-size: About 350 B (estimate: four 64-hex digests, selector JSON).
    :scale: Operations across all trees. Not per node.
-   :reference: 65,000 rows ≈ 23 MB
+   :reference: 65,000 rows, about 23 MB
    :bytes: 2.3e+07
 
    One row per operation of a tree. Operations never change once published,
@@ -178,7 +178,7 @@ shirudo.upatch_fixes
    :kind: ref
    :written-by: :src:`tools/backend/jobs/tree-ingest` (source ``fixes``, from the operation's fixes
       key); the operator (source ``manual``)
-   :row-size: ~60 B (estimate).
+   :row-size: About 60 B (estimate).
    :scale: Advisory links across all operations.
    :reference: negligible
    :bytes: 100000
@@ -205,7 +205,7 @@ shirudo.settings
    :kind: ref
    :written-by: the operator; seeded once by :src:`tools/backend/sql/20-reference.sql` if empty
    :queried-by: :src:`tools/backend/sql/apply-retention.sh`
-   :row-size: ~50 B.
+   :row-size: About 50 B.
    :scale: Always one row (more until a merge).
    :reference: negligible
    :bytes: 50
@@ -236,9 +236,9 @@ shirudo.label_sets
 .. clickhouse-table:: shirudo.label_sets
    :kind: ref
    :written-by: jobs/labels-put
-   :row-size: ~200 B (estimate: a few short labels).
+   :row-size: About 200 B (estimate: a few short labels).
    :scale: Every node and key ever labeled, each put once more until a merge.
-   :reference: 10,000 rows ≈ 2 MB
+   :reference: 10,000 rows, about 2 MB
    :bytes: 2e+06
 
    The labels the operator gives a node out of band, one set per tenant
@@ -264,7 +264,8 @@ shirudo.shield_catalog
 .. clickhouse-table:: shirudo.shield_catalog
    :kind: ref
    :written-by: jobs/shields-put, from what tools/put-shields --catalog wrote
-   :row-size: ~500 B (estimate: a reference, a 64-hex digest, selector JSON).
+   :row-size: About 500 B (estimate: a reference, a 64-hex digest, selector
+      JSON).
    :scale: Every version of every shield pushed. Not per node.
    :reference: thousands of rows, negligible
    :bytes: 1000000
@@ -292,9 +293,9 @@ shirudo.tenants
 .. clickhouse-table:: shirudo.tenants
    :kind: ref
    :written-by: jobs/tenants-put
-   :row-size: ~40 B (estimate: a tenant's name).
+   :row-size: About 40 B (estimate: a tenant's name).
    :scale: One row per tenant. No TTL.
-   :reference: 1,000 rows ≈ 40 kB
+   :reference: 1000 rows, about 40 KB
    :bytes: 4.0e+04
 
    The tenants the backend knows. enroll-put, labels-put, tree-ingest
@@ -311,9 +312,10 @@ shirudo.enrollments
 .. clickhouse-table:: shirudo.enrollments
    :kind: ref
    :written-by: jobs/enroll-put
-   :row-size: ~250 B (estimate: two TPM names, a node_id and a source).
+   :row-size: About 250 B (estimate: two TPM names, a node_id and a
+      source).
    :scale: Every key a builder enrolled. No TTL.
-   :reference: 10,000 rows ≈ 2.5 MB
+   :reference: 10,000 rows, about 2.5 MB
    :bytes: 2.5e+06
 
    The attestation keys a builder created in a TPM, as it recorded them:

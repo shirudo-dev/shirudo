@@ -10,9 +10,9 @@
 #      :kind: store
 #      :written-by: tests insert here directly
 #      :ttl: how the TTL is set, or why there is none
-#      :row-size: ~200 B per record
-#      :scale: nodes x 1,440 records per day x retention
-#      :reference: 600k rows, about 120 MB
+#      :row-size: About 200 B per record
+#      :scale: Nodes times 1440 records per day times the retention
+#      :reference: 600,000 rows, about 120 MB
 #      :bytes: 120e6
 #
 #      What the table is for, then notes as a bullet list.

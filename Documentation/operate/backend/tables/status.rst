@@ -9,7 +9,7 @@ Status
 ======
 
 Once a minute: extend each node's operation history, mark nodes whose
-records contradict it, then run checks 1–7 for every node and replace
+records contradict it, then run checks 1 to 7 for every node and replace
 node_status in one step. Nothing here reads shirudo.keepalive.
 
 Schema: :src:`tools/backend/sql/40-status.sql`
@@ -85,12 +85,12 @@ Views, functions and jobs
 ``shirudo.node_sets_mv``
    materialized view, on insert.
 
-   node_ops (code 1) joined to tree_ops → node_sets.
+   Writes node_ops (code 1) joined to tree_ops to node_sets.
 
 ``shirudo.node_status_mv``
    refreshable MV, every minute.
 
-   Runs checks 1–7 for all nodes and replaces node_status.
+   Runs checks 1 to 7 for all nodes and replaces node_status.
 
 shirudo.node_ops
 ----------------
@@ -98,11 +98,12 @@ shirudo.node_ops
 .. clickhouse-table:: shirudo.node_ops
    :kind: derived
    :ttl: None: rows are never removed (README.md, History, explains the cost)
-   :row-size: ~34 B (README), mostly the 32-byte root, which does not compress.
-   :scale: Nodes × operations each node reaches, every outcome counted, including
-      selector misses. No TTL. Grows with publishing, not with keepalive
-      rate.
-   :reference: 650M rows ≈ 22 GB (README)
+   :row-size: About 34 B (README), mostly the 32-byte root, which does not
+      compress.
+   :scale: The operations each node reaches, every outcome counted,
+      including selector misses. No TTL. Grows with publishing, not with
+      keepalive rate.
+   :reference: 650 million rows, about 22 GB (README)
    :bytes: 2.2e+10
 
    Each node's history: what it did at every tree operation the backend has
@@ -138,9 +139,9 @@ shirudo.node_sets
 .. clickhouse-table:: shirudo.node_sets
    :kind: derived
    :ttl: None
-   :row-size: ~70 B (README).
-   :scale: Nodes × upatches each node ever applied. No TTL.
-   :reference: 1,000 upatches each: 10M rows ≈ 700 MB
+   :row-size: About 70 B (README).
+   :scale: The upatches each node ever applied. No TTL.
+   :reference: 1000 upatches each: 10 million rows, about 700 MB
    :bytes: 7e+08
 
    Per node, the newest operation of every upatch it applied, from node_ops
@@ -162,9 +163,9 @@ shirudo.history_contradictions
 .. clickhouse-table:: shirudo.history_contradictions
    :kind: derived
    :ttl: None: cleared only by an operator's ``DELETE``
-   :row-size: ~80 B (estimate).
-   :scale: Marked nodes × trees. Grows only when nodes lie; cleared by the
-      operator.
+   :row-size: About 80 B (estimate).
+   :scale: Each marked node and tree. Grows only when nodes lie; cleared by
+      the operator.
    :reference: negligible
    :bytes: 1000
 
@@ -199,9 +200,9 @@ shirudo.node_status
 .. clickhouse-table:: shirudo.node_status
    :kind: ui
    :queried-by: the UI
-   :row-size: ~0.7 KB (estimate: seven log lines dominate).
+   :row-size: About 0.7 KB (estimate: seven log lines dominate).
    :scale: Nodes. The whole table is rewritten every minute.
-   :reference: 10,000 rows ≈ 7 MB, rewritten every minute
+   :reference: 10,000 rows, about 7 MB, rewritten every minute
    :bytes: 7e+06
 
    One row per node with the outcome of all seven checks. This is what a UI
@@ -212,8 +213,9 @@ shirudo.node_status
    - Check 7 compares an enrolled node with enrolled nodes only: untrusted
      keys cost nothing to make. It compares a node with the nodes of its
      own tenant only.
-   - Checks 4–7 pass with a reason when the node cannot be held against a
-     tree: no tree, no mask, or publication unknown (ingest is behind).
+   - Checks 4 to 7 pass with a reason when the node cannot be held
+     against a tree: no tree, no mask, or publication unknown (ingest is
+     behind).
    - A node behind the head is healthy until stuck_seconds after the
      earliest publication it has not finished was loaded; line 5 reads
      behind.
@@ -227,9 +229,11 @@ shirudo.node_status
    :node_id: Label from nodes.
    :ak_name: Identity.
    :host_name: Host name the newest record claimed.
-   :status: stale wins over everything; unhealthy if any of checks 3–7 fails.
+   :status: stale wins over everything; unhealthy if any of checks 3 to 7
+      fails.
    :trust: From nodes. Never part of status.
-   :failed_check: First failing check: 2 for stale, 3–7 for unhealthy, 0 for healthy.
+   :failed_check: First failing check: 2 for stale, 3 to 7 for unhealthy, 0
+      for healthy.
    :log: Seven lines, one per check, e.g. '5 head: pass, seq 3 of 3, generation
       3'.
    :last_seen: received of the newest record.
