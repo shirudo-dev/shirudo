@@ -829,8 +829,8 @@ Package tree
      - ``tree_leave_point()``
      - Every state, in a join through a snapshot that is not finished
        or not; a pending record at any ``seq``, none or one that cannot
-       be read; a tree eventlog that replays to the state's root, to
-       the root after the pending operation or to another, or that is
+       be read; a tree eventlog that replays to the state's root, to the
+       root after the pending operation or to another root, or that is
        absent or unreadable; either answer of this boot's eventlog or
        its failure. The state's root has 32 symbolic bytes.
      - The leave is at the state's generation, cursor and root unless
@@ -2121,9 +2121,10 @@ Package tree
        ``union_classes_take()`` and ``union_of_name()`` of
        :src:`tools/shirudo-build/tree-merge.c`
      - ``apartB_iff``, ``sameB_iff``: whether no node is reached by an
-       operation of one part and one of another, and whether two parts
-       reach the same nodes and leave each the same, are decided on one
-       node of each class the selectors of a name tell apart;
+       operation of one part and an operation of another part, and
+       whether two parts reach the same nodes and leave each the same,
+       are decided on one node of each class the selectors of a name
+       tell apart;
        ``holds_dropB``: a delete that finds nothing to unload on any
        class it reaches changes nothing a node holds;
        ``holds_unionOfNameB``: a node holds of the union of a name

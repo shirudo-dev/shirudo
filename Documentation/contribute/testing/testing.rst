@@ -319,10 +319,10 @@ A shell test is named ``t<F><K><NN>-<what>.sh``:
        starts without a tree, for the walk through a tree's segments
        and the keepalive window over them, ``bpm-pending`` one for
        a pending operation a later segment no longer holds, and
-       ``bpm-migrate`` one for a node that leaves its tree for another,
-       and ``bpm-limit`` one that fills a target with upatches, which
-       ``make -C testing functional/bpm-limit`` runs and no other goal
-       or CI shard does
+       ``bpm-migrate`` one for a node that leaves its tree for another
+       tree, and ``bpm-limit`` one that fills a target with upatches,
+       which ``make -C testing functional/bpm-limit`` runs and no other
+       goal or CI shard does
    * - 8
      - ``functional/otel/``
      - Map export, the status keepalive, OTLP transport and TLS policy
@@ -1481,7 +1481,7 @@ after ``t9110``, against the same nodes and backend, and its output is
 #. has the edge node answer it with a second nonce, and verifies the
    answer with both names, ``--require-p384-ek`` and
    ``--expect-credential``, which passes with the credential and fails
-   with another;
+   with another credential;
 #. inserts the key into ``shirudo.nodes`` as ``enrolled``, and checks
    that ``node_status`` then reads the edge node ``enrolled`` and node B,
    whose enrollment of ``t9109`` went with the schema ``t9110`` loaded
@@ -1595,14 +1595,14 @@ A join and a leave through the newest snapshot
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``t9122`` shows a node taking a tree through its newest snapshot, when
-it joins one and when it leaves one for another, and refusing both
-while the registry does not serve that snapshot as the publication
-names it. The node then goes back to the tree it left, not for a
-publication from before it left and then for the one it left at, and
-follows that tree on. ``host.sh`` runs it after ``t9114``, against a fifth fresh
-edge node, a registry that holds no tree and a tree service the test
-starts on the host as ``t9121`` does, without the backend, and its
-output is ``build/test-vm/end2end/t9122.log``. It:
+it joins a tree and when it leaves its tree for another tree, and
+refusing both while the registry does not serve that snapshot as the
+publication names it. The node then goes back to the tree it left, not
+for a publication from before it left and then for the one it left at,
+and follows that tree on. ``host.sh`` runs it after ``t9114``, against a
+fifth fresh edge node, a registry that holds no tree and a tree service
+the test starts on the host as ``t9121`` does, without the backend, and
+its output is ``build/test-vm/end2end/t9122.log``. It:
 
 #. builds ``xfs-fix`` 1.0.0 and 1.1.0 and ``net-guard`` on the host and
    appends five operations to ``shirudo/pipeline-tree`` as the tree

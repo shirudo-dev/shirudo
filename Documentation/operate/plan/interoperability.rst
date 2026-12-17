@@ -469,7 +469,7 @@ Debuggers, tracing and /proc
      - The exec fails with ``EACCES``
      - ``ExecTraced``
    * - Starting shirudo from a process that shares its root and working
-       directory with another, made with ``clone(CLONE_FS)``
+       directory with another process, made with ``clone(CLONE_FS)``
      - The exec fails with ``EACCES``
      - ``ExecShared``
    * - Reading ``/proc/<pid>/mem`` of a shirudo command
