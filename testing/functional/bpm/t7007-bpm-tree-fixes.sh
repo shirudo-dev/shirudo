@@ -194,7 +194,7 @@ manifest = {"schemaVersion": 2,
                        "size": 2},
             "layers": layers}
 (repo / "manifests" / "stable").write_bytes(
-    json.dumps(manifest, separators=(",", ":")).encode())
+    json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode())
 PY
 }
 

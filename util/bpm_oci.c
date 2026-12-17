@@ -1395,14 +1395,14 @@ void bpm_oci_emit_descriptor(struct json_emit *e, const char *key,
 		json_obj_open_key(e, key);
 	else
 		json_obj_open(e);
-	json_kv_string(e, "mediaType", d->media);
-	json_kv_string(e, "digest", d->digest);
-	json_kv_int(e, "size", d->size);
 	if (title) {
 		json_obj_open_key(e, "annotations");
 		json_kv_string(e, "org.opencontainers.image.title", title);
 		json_obj_close(e);
 	}
+	json_kv_string(e, "digest", d->digest);
+	json_kv_string(e, "mediaType", d->media);
+	json_kv_int(e, "size", d->size);
 	json_obj_close(e);
 }
 

@@ -124,10 +124,11 @@ Registry objects
        ``schemaVersion`` 2, ``artifactType``
        ``application/vnd.shirudo.upatch.tree.v1``, the empty config, and
        exactly one document layer and one signature layer, in that order.
-       Its bytes are exactly those ``bpm tree append`` writes: compact
-       JSON with the keys ``schemaVersion``, ``mediaType``,
-       ``artifactType``, ``config`` and ``layers`` in this order, and each
-       descriptor's ``mediaType``, ``digest`` and ``size``. A target and
+       Its bytes are its JSON Canonicalization Scheme form, RFC 8785,
+       which ``bpm tree append`` writes and any implementation of the RFC
+       reproduces: the keys ``artifactType``, ``config``, ``layers``,
+       ``mediaType`` and ``schemaVersion``, and each descriptor's
+       ``digest``, ``mediaType`` and ``size``, with no space. A target and
        ``bpm tree append`` refuse a manifest in any other form, so that the
        manifest digest a target records and a successor names as its
        parent or segment follows from the two signed layers.

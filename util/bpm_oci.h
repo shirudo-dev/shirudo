@@ -171,6 +171,7 @@ int bpm_oci_get_signed(struct bpm_oci_client *c, const char *repository,
 		       const struct bpm_descriptor *layers, int n_layers,
 		       const char *payload_media, const char *sig_media,
 		       struct bpm_buffer *payload, struct bpm_buffer *sig);
+/* A descriptor with its keys in the order of RFC 8785. */
 void bpm_oci_emit_descriptor(struct json_emit *e, const char *key,
 			     const struct bpm_descriptor *d, const char *title);
 

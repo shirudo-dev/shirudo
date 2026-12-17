@@ -198,18 +198,15 @@ static void upatch_member_goes_by_suffix(void)
 }
 
 #define MANIFEST \
-	"{\"schemaVersion\":2," \
+	"{\"artifactType\":\"application/vnd.shirudo.upatch.tree.v1\"," \
+	"\"config\":{\"digest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\"," \
+	"\"mediaType\":\"application/vnd.oci.empty.v1+json\",\"size\":2}," \
+	"\"layers\":[{\"digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"," \
+	"\"mediaType\":\"application/vnd.shirudo.upatch.tree.v1+json\",\"size\":123}," \
+	"{\"digest\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\"," \
+	"\"mediaType\":\"application/vnd.shirudo.upatch.tree.signature.v1\",\"size\":45}]," \
 	"\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\"," \
-	"\"artifactType\":\"application/vnd.shirudo.upatch.tree.v1\"," \
-	"\"config\":{\"mediaType\":\"application/vnd.oci.empty.v1+json\"," \
-	"\"digest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\"," \
-	"\"size\":2}," \
-	"\"layers\":[{\"mediaType\":\"application/vnd.shirudo.upatch.tree.v1+json\"," \
-	"\"digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"," \
-	"\"size\":123}," \
-	"{\"mediaType\":\"application/vnd.shirudo.upatch.tree.signature.v1\"," \
-	"\"digest\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\"," \
-	"\"size\":45}]}"
+	"\"schemaVersion\":2}"
 
 static void tree_manifest_is_the_publisher_form(void)
 {
@@ -235,15 +232,13 @@ static void tree_manifest_is_the_publisher_form(void)
 }
 
 #define SNAPSHOT_MANIFEST \
-	"{\"schemaVersion\":2," \
+	"{\"artifactType\":\"application/vnd.shirudo.upatch.tree.snapshot.v1\"," \
+	"\"config\":{\"digest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\"," \
+	"\"mediaType\":\"application/vnd.oci.empty.v1+json\",\"size\":2}," \
+	"\"layers\":[{\"digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"," \
+	"\"mediaType\":\"application/vnd.shirudo.upatch.tree.snapshot.v1+json\",\"size\":123}]," \
 	"\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\"," \
-	"\"artifactType\":\"application/vnd.shirudo.upatch.tree.snapshot.v1\"," \
-	"\"config\":{\"mediaType\":\"application/vnd.oci.empty.v1+json\"," \
-	"\"digest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\"," \
-	"\"size\":2}," \
-	"\"layers\":[{\"mediaType\":\"application/vnd.shirudo.upatch.tree.snapshot.v1+json\"," \
-	"\"digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"," \
-	"\"size\":123}]}"
+	"\"schemaVersion\":2}"
 
 static void snapshot_manifest_is_the_publisher_form(void)
 {

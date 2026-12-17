@@ -992,7 +992,11 @@ out:
 	return ret;
 }
 
-/* An artifact manifest with the empty config and these layers, in order. */
+/*
+ * An artifact manifest with the empty config and these layers, in order,
+ * in the form of RFC 8785, which a publisher other than shirudo writes
+ * with any implementation of the RFC.
+ */
 static int tree_manifest_emit(const char *artifact,
 			      const struct bpm_descriptor *const *layers, int n,
 			      char *out, size_t cap, size_t *len)
@@ -1011,14 +1015,14 @@ static int tree_manifest_emit(const char *artifact,
 	if (ret)
 		return ret;
 	json_obj_open(&e);
-	json_kv_int(&e, "schemaVersion", 2);
-	json_kv_string(&e, "mediaType", BPM_MANIFEST_MEDIA);
 	json_kv_string(&e, "artifactType", artifact);
 	bpm_oci_emit_descriptor(&e, "config", &config, NULL);
 	json_arr_open(&e, "layers");
 	for (int i = 0; i < n; i++)
 		bpm_oci_emit_descriptor(&e, NULL, layers[i], NULL);
 	json_arr_close(&e);
+	json_kv_string(&e, "mediaType", BPM_MANIFEST_MEDIA);
+	json_kv_int(&e, "schemaVersion", 2);
 	json_obj_close(&e);
 	if (e.err)
 		return e.err;

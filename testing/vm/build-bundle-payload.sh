@@ -495,7 +495,7 @@ for reference in ("stable", "updated", "deleted", "restored", "kconfig",
         ],
     }
     write(repo / "manifests" / tag,
-          json.dumps(manifest, separators=(",", ":")).encode())
+          json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode())
 PY
 }
 # build_tree_limit <work> <port> <builder> <bpm tree command...>: one
@@ -861,7 +861,7 @@ manifest = json.dumps({
         {"mediaType": "application/vnd.shirudo.upatch.tree.signature.v1",
          "digest": digest(signature), "size": len(signature)},
     ],
-}, separators=(",", ":")).encode()
+}, sort_keys=True, separators=(",", ":")).encode()
 for ref in (name, digest(manifest)):
     (repo / "manifests" / ref).write_bytes(manifest)
 PY
