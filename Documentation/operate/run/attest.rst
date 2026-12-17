@@ -507,6 +507,10 @@ records, never from the target's eventlog.
    test target in the example enrolled two certificates, ``cert.der`` and
    ``own.der``, restored no upatch at boot and loaded one after.
 
+A target that follows a upatch tree extends its register at every sync
+that applies an operation. `Attest a target that follows a upatch
+tree`_ says where its values come from.
+
 Collect evidence
 ----------------
 
@@ -692,6 +696,227 @@ that some TPM signed a consistent document for this nonce. A consistent
 document from any TPM passes, whatever the target runs. Treat a
 verification without ``--ak-name`` and without an expected state as no
 verification.
+
+Attest a target that follows a upatch tree
+------------------------------------------
+
+A target that follows a upatch tree extends its register at every
+``bpm tree sync`` that applies an operation, so its expected state
+depends on the tree and on what the target did with each operation.
+No operator command computes a projection root. ``attest predict`` and
+``attest verify`` take it as ``--tree-root`` and in ``tree-leave:``
+events, and the example backend folds it in ``shirudo.node_ops``, from
+the operation digests of ``shirudo.tree_ops`` over the outcome of each
+operation the node reports. The backend keeps a node's rows only where
+the fold ends at the root the node reported
+(:doc:`/operate/backend/tables/status`).
+
+What the register holds
+~~~~~~~~~~~~~~~~~~~~~~~
+
+- The init event covers the projection root the target held at boot,
+  64 zeros without tree state, beside the certificates and the boot
+  set. The boot set includes the upatches the tree loaded before the
+  boot.
+- An ``add`` the target applies is a ``upatch_load`` event, or
+  ``java_load`` for a Java upatch, followed by a ``tree_op`` event with
+  the operation's ``seq`` and ``operation_digest``. A ``delete`` is a
+  ``upatch_unload`` or ``java_unload`` event followed by ``tree_op``.
+- An ``add`` whose attach target is in a kernel module that is not
+  loaded, an ``add`` whose upatch is loaded with its payload already
+  and a ``delete`` of a upatch that is not loaded give the ``tree_op``
+  event alone. An operation whose selector does not match the target
+  gives no event.
+- A leave is an unload with the reason ``tree_leave`` for each upatch
+  the tree loaded, in name order, then a ``tree_leave`` event with the
+  tree's ID and the ``seq`` and projection root the target left it at.
+  The tree the target joins starts from a root of 32 zero bytes.
+
+Order of the events
+~~~~~~~~~~~~~~~~~~~
+
+The tree's events interleave with the loads and unloads of ``bpm
+upgrade``, which ``shirudo-bpm-repo-update.timer`` runs, and with those
+an administrator makes. Every ``shirudo`` command holds the config
+operation lock for its whole run, so the events of one run follow each
+other with no event of another run between them. Which run came first
+depends on when each timer fired, which your records do not hold. Take
+the order of the events from the evidence and their values from your
+records.
+
+Predict and verify
+~~~~~~~~~~~~~~~~~~
+
+Each value you pass comes from your records, and the evidence tells you
+only which of them to pass:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 34 44
+
+   * - Value
+     - Option
+     - Where it comes from
+   * - Projection root at boot
+     - ``--tree-root=<root>``
+     - ``root`` of the node's row in ``shirudo.node_ops`` at the
+       ``seq`` it had reached at boot, in hex. 64 zeros for a node
+       without tree state.
+   * - Boot set
+     - ``--expect=<id>=<payload>``, ``java:`` before the name of a Java
+       upatch
+     - The ``add`` operations the node applied (``code`` 1) up to that
+       ``seq``, the newest of each ``id`` and none that an applied
+       ``delete`` follows, with the ``payload_sha256`` of
+       ``shirudo.tree_ops``. Add the upatches the node loaded outside
+       the tree.
+   * - An applied operation
+     - ``--event=tree:<seq>=<digest>``
+     - ``operation_digest`` of ``shirudo.tree_ops``, or of ``bpm tree
+       show`` without its ``sha256:``.
+   * - A load by the tree
+     - ``--event=load:<id>=<payload>``, or ``java-load:``
+     - ``payload_sha256`` of the ``add``.
+   * - An unload by the tree, for a ``delete`` or a leave
+     - ``--event=unload:<id>=<payload>``, or ``java-unload:``
+     - ``payload_sha256`` of the ``add`` that loaded the upatch. The
+       ``payload_sha256`` of a ``delete`` is the digest of its unload
+       directive, not of the payload it unloads.
+   * - A leave
+     - ``--event=tree-leave:<tree-id>@<seq>=<root>``
+     - ``root`` of the node's row in ``shirudo.node_ops`` for the tree
+       it left, at that ``seq``.
+
+1. Collect evidence as in `Collect evidence`_.
+
+2. List the events after boot. Verify the evidence with the key names
+   and the binding values pinned, as in `Verify evidence`_, but without
+   ``--expect-chain``. The eventlog lines check that the records replay
+   to the register the TPM certified, and the notes list the events in
+   order: ``event after boot: upatch_load <name>``, ``event after boot:
+   tree_op seq <seq> operation <digest>`` with the first 12 hex digits
+   of the digest, and ``event after boot: tree_leave tree <tree-id> at
+   seq <seq>``.
+
+3. Read the projection root and the boot set the init record covers:
+
+   .. code-block:: console
+
+      operator$ jq -r '.eventlog[] | select(.type == "init") | .tree_root' \
+          ev.json
+      operator$ jq -c '.eventlog[] | select(.type == "init") | .set' \
+          ev.json
+
+4. Look the root up in the node's rows of the tree it followed at boot,
+   which is the tree the first ``tree_leave`` note names when the node
+   left a tree in this boot:
+
+   .. code-block:: sql
+
+      SELECT seq, code
+      FROM shirudo.node_ops FINAL
+      WHERE ak_name = '<ak-name>' AND tree_id = '<tree-id>'
+        AND root = unhex('<tree-root>')
+      ORDER BY seq;
+
+   A row gives the ``seq`` the node had reached at boot. Rows with the
+   same root differ by operations the node passed over, which change
+   nothing it loaded. When no row holds the root, your records do not
+   have the node in that state. Stop there and compare the node's
+   history with the tree.
+
+5. Compute the boot set at that ``seq`` and compare it with the init
+   record's set:
+
+   .. code-block:: sql
+
+      SELECT o.id AS id, argMax(o.payload_sha256, o.seq) AS payload
+      FROM shirudo.node_ops AS h FINAL
+      INNER JOIN shirudo.tree_ops AS o FINAL
+          ON o.tenant = h.tenant AND o.tree_id = h.tree_id
+          AND o.seq = h.seq
+      WHERE h.ak_name = '<ak-name>' AND h.tree_id = '<tree-id>'
+        AND h.code = 1 AND h.seq <= <seq>
+      GROUP BY o.id
+      HAVING argMax(o.op, o.seq) = 'add'
+      ORDER BY id;
+
+   A upatch whose uprobe target is missing at boot is left out of the
+   restore and of the set, and ``shirudo status`` on the target reports
+   it until the next boot.
+
+6. Predict the register with one ``--event`` for each note of step 2,
+   in the order of the notes, its value taken from your records as the
+   table above says:
+
+   .. code-block:: console
+
+      operator$ shirudo attest predict --cert=cert.der \
+          --expect=<id>=<payload> --tree-root=<tree-root> \
+          --event=load:<id>=<payload> --event=tree:<seq>=<digest>
+
+   Compare each ``tree_op`` note with your records first. Its 12 hex
+   digits begin the ``operation_digest`` your records give for its
+   ``seq`` when the target applied the operation you published there.
+
+7. Verify the evidence with ``--expect-chain=<register>``, the
+   ``Register after events:`` of step 6, as in `Verify evidence`_.
+
+A target that reboots after a sync appended an operation's line to
+``tree-eventlog`` and before ``state.json`` moved to the operation
+boots with the root from before that operation in its init record,
+and with the operation's upatch in the boot set when it is an ``add``.
+The next sync completes the operation without measuring it again
+("Order of the writes" in :doc:`/reference/formats/upatch-tree`), so
+that boot has no ``tree_op`` event for it. Leave the operation out of
+the events.
+
+To check the state at boot alone, pass ``--cert``, ``--expect`` and
+``--tree-root`` to ``attest verify`` with ``--allow-runtime-events``.
+The report then checks the init event and accepts the events after
+boot without comparing them to anything.
+
+A target that joined its tree through a snapshot
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A target that joins a tree through a snapshot applies the snapshot's
+operations that select it, each measured with its own ``seq`` and
+digest, and folds its root from 32 zero bytes over them alone. Its root
+and its ``tree_op`` events therefore differ from those of a target that
+walked every operation of the tree, with the same upatches loaded.
+Each snapshot operation is an operation of the tree, so
+``shirudo.tree_ops`` holds its values for the ``tree:`` events of the
+boot of the join.
+
+In ``shirudo.node_ops`` the node's rows start with a gap row, ``code``
+0, which holds the root the node reported at the first ``seq`` the
+backend knows, and the rows after it fold on from that root. The
+backend checked no root before the gap, so a ``--tree-root`` from these
+rows rests on the node's own report. "Join through a snapshot" in
+:doc:`/reference/formats/upatch-tree` describes the join.
+
+What a verifier cannot check
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- Which operations should have selected the target. The register holds
+  an event for each operation the target applied and none for one it
+  passed over, and the target decided that from its labels, kernel and
+  kernel configuration. Compare the ``code`` of each of its rows in
+  ``shirudo.node_ops`` with what you know of the machine.
+- Why an ``add`` left no load event. Either the module of its attach
+  target was not loaded or the upatch was loaded with that payload
+  already, and the evidence does not say which.
+- What a snapshot left out. A target that joined through a snapshot
+  that leaves out an operation still in effect never sees that
+  operation, and its evidence has no event for it (R30 of
+  :doc:`/security/threat-model`). ``bpm tree show --walk`` prints every
+  segment to compare the snapshot with.
+- Which tree a tree service named. A ``tree_op`` event covers the
+  operation's ``seq`` and digest, not the tree's ID. The evidence names
+  a tree only in a ``tree_leave`` event and through operation digests
+  that match the tree you predicted from.
+- A root that rests on a gap row, which the backend could not fold and
+  no shirudo command computes.
 
 Next steps
 ----------
