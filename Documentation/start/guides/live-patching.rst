@@ -330,6 +330,8 @@ Next steps
 
 - :doc:`/upatches/learn/kernel-fix-tutorial` writes a upatch for a
   kernel CVE, from the fix to the published package.
+- :doc:`/upatches/learn/block-tutorial` writes a upatch like the Copy
+  Fail shield, from the fix to a refused splice.
 - :doc:`/upatches/write/java-agents` explains Java upatches and which
   JVMs load them.
 - :doc:`/upatches/publish/publishing` describes the tree, its selectors

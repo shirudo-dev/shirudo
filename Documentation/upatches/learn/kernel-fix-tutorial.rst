@@ -444,3 +444,5 @@ Next steps
 - :doc:`/upatches/write/maps-arenas-serializers` and
   :doc:`/upatches/write/decoders` to export what the upatch records
 - :doc:`/upatches/write/attach-kinds` for the other places a upatch can attach
+- :doc:`block-tutorial` to refuse the operation a kernel bug needs with
+  an ``lsm`` program

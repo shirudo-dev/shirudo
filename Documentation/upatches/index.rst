@@ -12,12 +12,14 @@ writes a small one that counts the calls of a kernel function, and loads
 and unloads it on the quickstart's test VM. Then read
 :doc:`/upatches/learn/concepts`, and follow
 :doc:`/upatches/learn/kernel-fix-tutorial` from a real kernel fix to a
-published package. :doc:`/upatches/write/attach-kinds` and
+published package. :doc:`/upatches/learn/block-tutorial` refuses the
+operation a kernel bug needs with an ``lsm`` program.
+:doc:`/upatches/write/attach-kinds` and
 :doc:`/reference/formats/beefile` are the references to keep at hand, and
 :doc:`/upatches/test/debugging` explains each way a load can fail.
 
-- :doc:`learn/index`: concepts, the kernel-fix tutorial and the example
-  packages
+- :doc:`learn/index`: concepts, the kernel-fix and blocking tutorials
+  and the example packages
 - :doc:`write/index`: attach kinds, maps, arenas and serializers, Lua
   decoders, and memory consistency
 - :doc:`test/index`: test a upatch on a target, debug a failed load and
