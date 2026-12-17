@@ -279,7 +279,8 @@ test_expect_success 'the package of upatches/ci-sandbox builds with the rules it
 	mkdir "$WORK/shipped" &&
 	cp "$PACKAGE/Beefile" "$PACKAGE/sandbox.toml" "$GEN" \
 		"$PACKAGE/ci-sandbox.bpf.c" "$PACKAGE/gitlab-run-exec.sh" \
-		"$PACKAGE/gitlab-cleanup-exec.sh" "$WORK/shipped/" &&
+		"$PACKAGE/gitlab-cleanup-exec.sh" "$PACKAGE/github-job-gate.sh" \
+		"$WORK/shipped/" &&
 	ln -s "$REPO/vendor" "$REPO/bpf" "$WORK/shipped/" &&
 	( cd "$WORK" && "$S" bpm build shipped --version 1.0.0 \
 		--keys-dir "$WORK/keys" \

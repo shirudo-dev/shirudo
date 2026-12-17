@@ -303,7 +303,9 @@ still print a secret of its own environment to the job log, which goes
 to the CI service, the jobs of a Gitea runner read the runner's token,
 and a variable bound to an interpreter reaches every script it runs.
 ``t3015-ci-sandbox-policy`` checks the generator and builds the package
-as it ships. ``t3121-ci-sandbox`` runs a job whose steps try each way
+as it ships, and ``t3016-ci-sandbox-job-gate`` checks
+``github-job-gate.sh``, which keeps the jobs of workflows not listed off
+a GitHub runner. ``t3121-ci-sandbox`` runs a job whose steps try each way
 out, without the upatch, in the sandbox and after the unload, as a
 GitHub Actions job, as a stage of a GitLab job that
 ``gitlab-run-exec.sh`` starts and as a job of a Gitea runner, and a job

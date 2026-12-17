@@ -237,6 +237,8 @@ around them:
    `--ephemeral`, so that it takes one job, and start the next runner
    on a new machine, VM or container. Give the jobs that sign releases
    runners that no other workflow can ask for.
+8. On a GitHub runner, let only the workflows you list run, with the
+   gate that "Gate jobs on your runner by workflow" sets up.
 
 ## Set up a GitLab runner
 
@@ -686,6 +688,7 @@ the environments below are where a review fits in.
 | Tie cloud identities to a reviewed environment | cloud credentials, from code nobody reviewed | GitHub and the cloud |
 | Limit where a cloud credential works | the use of a leaked credential away from the runner | the cloud, and a runner with this upatch |
 | Limit a runner group to selected workflows | your runners, from workflows not listed | GitHub, documented for Enterprise Cloud |
+| Gate jobs on your runner by workflow | your runner, from workflows not listed | a GitHub runner of yours, every plan |
 | Block pushes of workflow files | the repository, from a branch with a new workflow | GitHub, private and internal repositories |
 | Protect runners and variables on GitLab | protected variables and runners, from unprotected refs | GitLab |
 | Keep the release key on the runner | the release key, from every job | a runner with this upatch |
@@ -821,7 +824,73 @@ define themselves:
 3. Save, and move the release runners into the group.
 
 The sandbox holds for the jobs that the group's runners take, whichever
-workflow they come from.
+workflow they come from. The gate of the next section does the same as
+the group on the runner itself.
+
+### Gate jobs on your runner by workflow
+
+A GitHub runner runs the script that `ACTIONS_RUNNER_HOOK_JOB_STARTED`
+names before the first step of every job, and runs no step of a job
+when the script fails. `github-job-gate.sh` of this package fails every
+job whose workflow is not in a list you keep, so a workflow that an
+attacker pushes to a branch, or brings in a pull request, runs no step
+on this runner. It does on every plan what a runner group limited to
+selected workflows does.
+
+1. Install the script, owned by root, outside the runner's directory,
+   where GitHub asks such a script to be:
+
+   ```sh
+   install -d -m 0755 /opt/ci-sandbox
+   install -m 0755 github-job-gate.sh /opt/ci-sandbox/
+   ```
+
+2. List the workflows that may run on this runner in
+   `/etc/ci-sandbox/workflows`, owned by root, one per line: the path of
+   the workflow with its owner and repository, `@` and the ref, as
+   GitHub sets `GITHUB_WORKFLOW_REF`, then the events that may start it.
+   A `*` matches any text, `/` included, and a line without events
+   allows every event:
+
+   ```
+   # owner/repository/.github/workflows/file@ref  events
+   my-org/my-repo/.github/workflows/release.yml@refs/heads/main  push workflow_dispatch
+   my-org/my-repo/.github/workflows/release.yml@refs/tags/v*  push
+   ```
+
+3. Name the script in the `.env` file of the runner's directory, which
+   belongs to root like the rest of it, and restart the runner's
+   service:
+
+   ```sh
+   echo ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/ci-sandbox/github-job-gate.sh >>/opt/actions-runner/.env
+   ```
+
+4. Start a workflow that is not in the list. Its job fails in "Set up
+   runner" with a line such as:
+
+   ```
+   github-job-gate: my-org/my-repo/.github/workflows/ci.yml@refs/heads/x on push is not in /etc/ci-sandbox/workflows
+   ```
+
+List only workflows that run code someone reviewed, on the events that
+start them for such code. `pull_request_target` and `workflow_run`
+start a workflow from your own branch for a pull request or another
+run, whose code the workflow may then run, so leave those events out of
+its line unless it runs none of that code. GitHub ignores a `GITHUB_*`
+variable that a workflow sets, so a job cannot take the name of another
+workflow.
+
+The worker runs the gate, so the gate runs in the job's sandbox, as the
+job's user, before any of the job's code. The job's user cannot change
+the script, the list or `.env`, which root owns. The gate keeps an
+attacker's workflow off this runner, not the secrets out of the
+attacker's job: such a workflow that asks for a runner of GitHub's gets
+its secrets there, so the gate goes with the environments above. When
+the gate runs, the worker holds the job's secrets already, but no step
+of the job runs to read them. The gate has not run under a GitHub
+runner. `t3016-ci-sandbox-job-gate` runs it with the variables that a
+runner sets for a job.
 
 ### Block pushes of workflow files
 

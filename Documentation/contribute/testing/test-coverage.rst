@@ -289,6 +289,13 @@ signed config image.
        a variable name it cannot read, a loader variable in an
        ``environment`` table, and more rules than the upatch holds. The
        package builds with the Beefile and the rules it ships
+   * - ``t3016-ci-sandbox-job-gate``
+     - ``github-job-gate.sh`` of ``upatches/ci-sandbox``, under ``sh``
+       and ``bash -e``, lets a job run when a line of its list matches
+       the job's workflow ref, and its event where the line names
+       events. It fails a job of another branch, ref, repository or
+       event, a job without a workflow ref, and every job when it cannot
+       read its list
    * - ``t3101-target-fixtures``
      - Prebuilt fixtures load and unload, foreign and own-keyring
        fixtures are refused, a map fixture exports

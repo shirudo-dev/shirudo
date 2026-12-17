@@ -16,6 +16,9 @@ source = "gitlab-run-exec.sh"
 [[files]]
 source = "gitlab-cleanup-exec.sh"
 
+[[files]]
+source = "github-job-gate.sh"
+
 [[upatches]]
 source = "ci-sandbox.bpf.c"
 
