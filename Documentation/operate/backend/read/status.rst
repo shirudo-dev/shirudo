@@ -59,7 +59,7 @@ follows. The objects that do it are in :src:`tools/backend/sql/40-status.sql`, a
      - materialized view
      - Writes a row of ``node_sets`` for every row of ``node_ops`` with code 1.
    * - ``shirudo.node_status``
-     - MergeTree, ``ORDER BY (node_id, ak_name)``
+     - MergeTree, ``ORDER BY (tenant, node_id, ak_name)``
      - One row per node: the outcome of the checks.
    * - ``shirudo.node_status_mv``
      - refreshable materialized view, every minute
