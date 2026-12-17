@@ -118,8 +118,8 @@ Kernel source
        and ``verdict``, the ``.bpf`` keyring reachable as
        ``KEY_SPEC_BPF_KEYRING`` with the ``bpf.keyring_unsealed``
        parameter, and the kfuncs ``bpf_inode_init_xattr`` and
-       ``bpf_real_data_inode``. The test suite runs bpf-next commit
-       ``57fae4059380``.
+       ``bpf_real_data_inode``. The test suite runs the bpf-next commit
+       that :src:`kernel/bpf-next.commit` names.
    * - Upstream commit ``1041fca2ee8a``
      - ``keys: add KEY_SPEC_DM_VERITY_KEYRING``. ``shirudo init``
        enrolls and seals the config certificate in the ``.dm-verity``
