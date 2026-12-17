@@ -57,7 +57,7 @@ or runs. Every request opens a new connection with its own TLS 1.3
 handshake.
 
 N targets that follow R repositories and a tree therefore send a registry
-about N × (3R + 3) requests per minute, three times that with token
+about N(3R + 3) requests per minute, three times that with token
 authentication, and download the indexes, the tree payload and their
 signatures N times a minute. An index holds at most 512 entries and has
 to parse within 8 MiB.
@@ -119,10 +119,9 @@ Collectors
 With an endpoint configured, every target sends one keepalive a minute
 after the previous one ends, and one request per map of every loaded
 upatch 5 seconds after the previous export ends, about 12 a minute. A
-collector serves N targets with M exported maps each about
-N × (12 × M + 1) requests a minute. A request
-waits 10 seconds by default and is retried 3 times. See
-:doc:`/operate/run/telemetry`.
+collector serves N targets with M exported maps each about N(12M + 1)
+requests a minute. A request waits 10 seconds by default and is retried
+3 times. See :doc:`/operate/run/telemetry`.
 
 One target
 ----------

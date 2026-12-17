@@ -33,7 +33,7 @@ The symbol and the name, for wherever there is room.
 For light backgrounds:
 :download:`SVG </logos/shirudo-horizontal-for-light-back.svg>`,
 :download:`PNG </logos/shirudo-horizontal-for-light-back.png>`
-(1803 × 392 pixels)
+(1803 by 392 pixels)
 
 .. container:: logo-tile logo-dark
 
@@ -44,7 +44,7 @@ For light backgrounds:
 For dark backgrounds:
 :download:`SVG </logos/shirudo-horizontal-for-dark-back.svg>`,
 :download:`PNG </logos/shirudo-horizontal-for-dark-back.png>`
-(1803 × 392 pixels)
+(1803 by 392 pixels)
 
 Inline
 ~~~~~~
@@ -61,7 +61,7 @@ text.
 For light backgrounds:
 :download:`SVG </logos/shirudo-horizontal-for-light-back-inline.svg>`,
 :download:`PNG </logos/shirudo-horizontal-for-light-back-inline.png>`
-(1474 × 255 pixels)
+(1474 by 255 pixels)
 
 .. container:: logo-tile logo-dark
 
@@ -72,7 +72,7 @@ For light backgrounds:
 For dark backgrounds:
 :download:`SVG </logos/shirudo-horizontal-for-dark-back-inline.svg>`,
 :download:`PNG </logos/shirudo-horizontal-for-dark-back-inline.png>`
-(1474 × 255 pixels)
+(1474 by 255 pixels)
 
 Symbol
 ~~~~~~
@@ -89,7 +89,7 @@ avatar.
 For light backgrounds:
 :download:`SVG </logos/shirudo-symbol-mono-for-light-back.svg>`,
 :download:`PNG </logos/shirudo-symbol-mono-for-light-back.png>`
-(840 × 896 pixels)
+(840 by 896 pixels)
 
 .. container:: logo-tile logo-dark
 
@@ -100,7 +100,7 @@ For light backgrounds:
 For dark backgrounds:
 :download:`SVG </logos/shirudo-symbol-mono-for-dark-back.svg>`,
 :download:`PNG </logos/shirudo-symbol-mono-for-dark-back.png>`
-(420 × 448 pixels)
+(420 by 448 pixels)
 
 Use of the name and logos
 -------------------------
