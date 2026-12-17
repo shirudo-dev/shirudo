@@ -2431,14 +2431,16 @@ U3 The environment reaches authorized processes
       ``BPM_OCI_CA_FILE`` adds a trust anchor, proxy variables redirect
       the traffic, and credentials come from the environment and auth
       files. The bpm units' environment file is writable by root, and a
-      drop-in can add variables to any unit. ``TSS2_LOGFILE`` (tpm2-tss)
-      and ``SSLKEYLOGFILE`` (libcurl), which open a file root names with
-      the process's authority, are refused on a target like shirudo's
-      own overrides (``t6136``): with the first set, ``shirudo status``
-      wrote the library's log into a sealed file. The personality the
-      caller sets is dropped at start (``t6151``): under ``UNAME26``,
-      ``uname()`` reported a 2.6 release to the tree selector, and an
-      operation it skipped for that release stayed skipped.
+      drop-in can add variables to any unit. ``TSS2_LOGFILE``
+      (tpm2-tss), ``SSLKEYLOGFILE`` (libcurl) and
+      ``SYSTEMD_MEASURE_LOG_USERSPACE`` (the anchor record of ``init``),
+      which open a file root names with the process's authority, are
+      refused on a target like shirudo's own overrides (``t6136``): with
+      the first set, ``shirudo status`` wrote the library's log into a
+      sealed file. The personality the caller sets is dropped at start
+      (``t6151``): under ``UNAME26``, ``uname()`` reported a 2.6 release
+      to the tree selector, and an operation it skipped for that release
+      stayed skipped.
    :Status: Confirmed in code for shirudo's own variables; the library
       log file was reproduced on a test VM and is refused now.
    :Meanwhile: Keep ``/etc/shirudo/bpm/environment`` absent or empty

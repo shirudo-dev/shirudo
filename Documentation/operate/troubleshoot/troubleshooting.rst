@@ -125,14 +125,15 @@ Action
 Meaning
    The environment sets a variable that a production target refuses:
    a setting it takes only from its authenticated images, or a file
-   that a library would write with the command's authority.
+   that a library or ``init`` would write with the command's authority.
 
 Causes
    - The message follows ``bootstrap override <name> is forbidden``: the
      environment sets one of ``SHIRUDO_KEYS_DIR``, ``SHIRUDO_TPM_TCTI``,
      ``SHIRUDO_TPM_OWNER_AUTH``, ``SHIRUDO_EVENTLOG_PATH``,
      ``SHIRUDO_EVENTLOG_PENDING_PATH``, ``SHIRUDO_INITRD_RELEASE``,
-     ``TSS2_LOGFILE`` or ``SSLKEYLOGFILE``.
+     ``TSS2_LOGFILE``, ``SSLKEYLOGFILE`` or
+     ``SYSTEMD_MEASURE_LOG_USERSPACE``.
      ``init`` refuses the same variables with
      ``init: authenticated image settings: Operation not permitted``.
 

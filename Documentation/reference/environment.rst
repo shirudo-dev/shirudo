@@ -50,9 +50,16 @@ forbidden`` and fails with ``EPERM`` and exit status 1.
 ``SHIRUDO_KEYS_DIR`` also serves operator hosts. The others serve
 development and tests.
 
-``TSS2_LOGFILE`` and ``SSLKEYLOGFILE`` are refused on a target the same
-way. tpm2-tss and libcurl open the file they name with the process's
-authority, sealed state included, and neither has a use on a target.
+Three variables that name a file are refused on a target the same way.
+The file is opened with the process's authority, sealed state
+included, and none of them has a use on a target:
+
+- ``TSS2_LOGFILE``, where tpm2-tss writes its log;
+- ``SSLKEYLOGFILE``, where libcurl writes the TLS session secrets;
+- ``SYSTEMD_MEASURE_LOG_USERSPACE``, where ``init`` appends the record
+  of the register's PCR 9 anchor in place of systemd's
+  ``/run/log/systemd/tpm2-measure.log``, and whose mode it changes.
+  systemd reads the same variable.
 
 shirudo and shirudo-build
 -------------------------

@@ -110,6 +110,7 @@ static int reject_overrides(void)
 		"SHIRUDO_INITRD_RELEASE",
 		"TSS2_LOGFILE",
 		"SSLKEYLOGFILE",
+		"SYSTEMD_MEASURE_LOG_USERSPACE",
 	};
 	size_t i;
 
