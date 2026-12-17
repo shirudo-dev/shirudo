@@ -9,104 +9,71 @@
 <a href="https://shirudo.zulipchat.com">chat</a>
 </p>
 
-shirudo is a BPF-based security platform for Linux. After boot-time
-initialization, it restricts BPF program loads from userspace to signed
-loaders. Operators ship signed micropatches, called
-[upatches](https://docs.shirudo.dev/upatches/learn/concepts.html),
-and verify a target's measured upatch state with TPM-signed evidence.
+shirudo is a BPF-based security platform for Linux. Operators ship
+signed micropatches, called [upatches](https://docs.shirudo.dev/upatches/learn/concepts.html),
+and verify a target node's measured upatch state where they got deployed
+with TPM-signed evidence.
 
-shirudo (Japanese シールド, pronounced “shee-roo-doh”) means “shield”.
+upatches contain BPF programs which are deployed on the target nodes,
+but they are not limited to just BPF. For example, they can contain
+kernel Livepatches or various userspace runtime patching code as well.
+After boot-time initialization of shirudo, the latter locks down the
+target node for integrity, enforces signed BPF, and protects its
+deployed upatch assets.
 
-Read the announcements of shirudo on the blogs of
-[OpenAI](https://openai.com/index/introducing-shirudo/) and
-[Cisco](https://isovalent.com/blog/post/cisco-openai-shirudo/).
+shirudo (Japanese シールド, pronounced "shee-roo-doh") means "shield".
 
-## Quickstart
+upatches have various use cases:
 
-- [Try shirudo in a local VM](https://docs.shirudo.dev/start/quickstart.html).
-  The VM uses a software TPM.
-- [Read the documentation](https://docs.shirudo.dev/).
+- Blocking or replacing a vulnerable path inside the Linux kernel, or\
+  userspace runtime (e.g. C/C++, Go, Java, and other application code)
+- Enforcing policies and building custom sandboxes for containers,\
+  Kubernetes Pods, LLM agents, and other applications
+- Locking down and hardening the Linux kernel
+- Observing process executions, network activity, privilege changes, etc
+- Delivering mitigations to embedded and edge devices with long update cycles
 
-shirudo is pre-release. Production targets require a Linux kernel with
-the signed-loader ABI and shirudo's kernel patches, plus a TPM 2.0. See the
-[system requirements](https://docs.shirudo.dev/operate/plan/system-requirements.html).
-
-CI runs all test tiers on x86-64 and host tests on arm64. The test VM
-also boots locally on arm64. Target validation for riscv64 is pending.
-The operator and target may use different architectures. See
-[architecture support](https://docs.shirudo.dev/contribute/arch-support.html).
-
-## Use cases
-
-- **Runtime security and observability.** Observe process executions,
-  network activity, and privilege changes with the included
-  [`kernel-obs` package](upatches/kernel-obs/README.md).
-- **Live mitigations.** Use BPF upatches to block vulnerable paths at kernel
-  hooks or Java upatches to guard application code.
-- **System hardening.** Use BPF upatches to enforce policies for
-  containers, Kubernetes Pods, and LLM agents.
-- **Embedded and edge devices.** Deliver signed mitigations to devices
-  with long update cycles.
-
-## Properties
-
-- **Boot-time enforcement.** On production targets, enforcement starts
-  when `shirudo init` attaches its guards from the initrd. The guards
-  protect shirudo's runtime and state from root on the target without
-  the operator's signing key.
-- **Signed and sealed BPF.** BPF upatch loads and unloads go through
-  loaders that the kernel verifies against the sealed `.bpf` keyring.
-- **Signed Java agents.** shirudo verifies Java upatches in userspace.
-  Configured JVMs load the agents at startup. See
-  [Java agent upatches](https://docs.shirudo.dev/upatches/write/java-agents.html).
-- **TPM measurement.** Changes to the loaded upatch set extend a
-  per-boot TPM register. `shirudo attest` returns evidence that
-  operators can verify offline.
-- **upatches** are small logically contained programs that engineers and
-  agents can read, generate and maintain. Commands take and produce
-  structured data.
-- **Pull-based delivery.** Targets use one-shot commands to pull packages
-  from OCI registries and export telemetry to configured OpenTelemetry
-  collectors.
-
-The [threat model](https://docs.shirudo.dev/security/threat-model.html)
-states where each of these mechanisms stops.
-
-## How it works
+shirudo is suppported for x86-64, arm64, and riscv64. The operator and
+target may use different architectures. See [architecture support](https://docs.shirudo.dev/contribute/arch-support.html).
 
 [![The operator host builds, signs and pushes to an OCI registry. The target pulls, its kernel checks the signature and runs the loader, its TPM extends the register and signs evidence, which the operator verifies.](Documentation/images/start-how-it-works.svg)](https://docs.shirudo.dev/start/how-it-works.html)
 
-BPF upatch lifecycle, from signing through offline verification.
-[Follow the numbered steps](https://docs.shirudo.dev/start/how-it-works.html).
+The operator builds and signs upatches and pushes them to an OCI
+registry. Each target node pulls them with one-shot commands without
+a daemon or a listening socket. The target's kernel verifies each
+Livepatch, or BPF loader against the sealed BPF keyring before the
+loader runs. shirudo itself verifies userspace-only upatches.
 
-## By role
+Every change to the loaded upatches extends a per-boot TPM register,
+and shirudo attest returns evidence that the operator can verify
+offline. From the initrd on, shirudo's guards protect its runtime and
+state from root on the target node. The latter never holds the
+operator's signing key. [How it works](https://docs.shirudo.dev/start/how-it-works.html)
+follows the figure step by step, and the
+[threat model](https://docs.shirudo.dev/security/threat-model.html)
+states how to manage attacker-related risks.
 
-- New to shirudo:
-  [FAQ](https://docs.shirudo.dev/start/faq.html)
-- Operators, who deploy and run targets:
-  [Deployment checklist](https://docs.shirudo.dev/operate/deploy/deployment-checklist.html),
-  then [Read shirudo status](https://docs.shirudo.dev/operate/run/read-status.html)
-- upatch authors:
-  [Your first upatch](https://docs.shirudo.dev/start/guides/first-upatch.html),
-  then [From a kernel fix to a upatch](https://docs.shirudo.dev/upatches/learn/kernel-fix-tutorial.html)
-- Security reviewers:
-  [Security model](https://docs.shirudo.dev/security/security-model.html),
-  then [Threat model](https://docs.shirudo.dev/security/threat-model.html)
-- Contributors:
-  [Develop locally](https://docs.shirudo.dev/contribute/code/develop-locally.html)
+## Getting started
 
-## Specifications
+The [documentation](https://docs.shirudo.dev/) covers deployment,
+operation, writing upatches and the security design.
 
-- [Beefile](https://docs.shirudo.dev/reference/formats/beefile.html):
-  the Beefile that describes a package
-- [.upatch format](https://docs.shirudo.dev/reference/formats/upatch-format.html):
-  the little-endian container with an architecture-neutral signature
-- [upatch tree](https://docs.shirudo.dev/reference/formats/upatch-tree.html):
-  the operations, segments and publication document of a upatch tree
-- [Keepalive](https://docs.shirudo.dev/reference/formats/keepalive.html):
-  the record a target sends its collector, its
-  [body](https://docs.shirudo.dev/reference/formats/keepalive.html#keepalive-body-format)
-  and its TPM quote
+As a quickstart [try shirudo in a local VM](https://docs.shirudo.dev/start/quickstart.html)
+or try shirudo in a browser by open the [online getting-started lab](https://labs.isovalent.com/#/lab/shirudo-getting-started).
+
+## Join the community
+
+Ask questions in the
+[#help channel](https://shirudo.zulipchat.com/#narrow/channel/659552-help)
+of [shirudo's Zulip](https://shirudo.zulipchat.com), and discuss ideas
+and design changes in
+[#ideas-design](https://shirudo.zulipchat.com/#narrow/channel/659583-ideas-design).
+Everyone who takes part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+There are [rules](CONTRIBUTING.md) for contributing, plus a
+[contribution guide](https://docs.shirudo.dev/contribute/code/contributing.html)
+for writing, testing and submiting changes.
+
 
 ## Releases
 
