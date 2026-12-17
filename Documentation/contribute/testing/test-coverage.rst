@@ -1262,7 +1262,8 @@ signed config image.
      - Map export and enroll settings
    * - ``t8003-systemd-map-export``
      - Exporter units and timers, runtime image paths across every
-       shipped rootfs service, and package scriptlets, as text
+       shipped rootfs service, the random delay of the timers that reach
+       a server, and package scriptlets, as text
    * - ``t8004-status-otel``
      - ``status --keepalive``, ``status --otel`` without a TPM or an
        endpoint, and the keepalive log record: its string body, its one
@@ -1467,7 +1468,7 @@ signed config image.
        ``shirudo-bpm-tree-sync.timer`` starts fails under
        ``assignment_fetch`` after 30 seconds and leaves the node at its
        seq with its upatch loaded; the timer, and only the timer, starting
-       the sync again a minute after that run, the
+       the sync again 60 to 75 seconds after that run, the
        service answering, and the node applying the operation and
        loading its upatch
    * - ``t9122-tree-snapshots``

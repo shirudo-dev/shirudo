@@ -82,7 +82,8 @@ test_expect_success 'map-export timer does not overlap a running export' '
 	systemctl stop shirudo-map-export.timer >/dev/null 2>&1 || true
 	systemctl stop shirudo-map-export.service >/dev/null 2>&1 || true
 	mkdir -p "$(dirname "$TIMER_OVERRIDE")" &&
-	printf "%s\n" "[Timer]" "OnUnitInactiveSec=" "OnUnitInactiveSec=5s" >"$TIMER_OVERRIDE" &&
+	printf "%s\n" "[Timer]" "OnUnitInactiveSec=" "OnUnitInactiveSec=5s" \
+		"RandomizedDelaySec=0" >"$TIMER_OVERRIDE" &&
 	systemctl daemon-reload &&
 	cat >"$WORK/slow-otel.py" <<'PY'
 import http.server, json, os, pathlib, sys, threading, time

@@ -67,10 +67,11 @@ Timing and failures
 
 - ``shirudo-bpm-repo-update.timer`` starts the update at boot and 60
   seconds after each run ends. ``shirudo-bpm-tree-sync.timer`` starts
-  the sync 60 seconds after boot and every 60 seconds after that.
-  Neither timer sets a random delay, so targets spread over the minute
-  only as far as their boot times and run times differ. Targets that
-  boot together, after a power cut for example, poll together.
+  the sync 60 seconds after boot and every 60 seconds after that. Both
+  add a random delay of 0 to 15 seconds to every run, the first after
+  boot included, so targets that boot together, after a power cut for
+  example, spread their polls over 15 seconds instead of polling in the
+  same second.
 - A version pushed to an index reaches every target that follows the
   repository within about a minute, and every target that has the
   package installed downloads the whole archive, up to 256 MiB, in that

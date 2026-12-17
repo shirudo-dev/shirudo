@@ -8,6 +8,7 @@ Description=shirudo: periodically export target status keepalive
 OnBootSec=5s
 OnUnitInactiveSec=60s
 AccuracySec=1s
+RandomizedDelaySec=15s
 Unit=shirudo-keepalive.service
 
 [Install]

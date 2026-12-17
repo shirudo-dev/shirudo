@@ -8,6 +8,7 @@ Description=shirudo: periodically refresh BPM OCI repositories
 OnBootSec=0s
 OnUnitInactiveSec=60s
 AccuracySec=1s
+RandomizedDelaySec=15s
 Unit=shirudo-bpm-repo-update.service
 
 [Install]

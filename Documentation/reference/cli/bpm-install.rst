@@ -104,8 +104,8 @@ It writes each completed upgrade to ``state.json`` before starting the
 next package. Interrupting a later download preserves the recorded
 versions of those already upgraded.
 ``upgrade`` fetches no index itself. ``shirudo-bpm-repo-update.timer`` runs
-``repo update`` and then ``upgrade`` at boot and 60 seconds after each
-run, so a new version in a registered index reaches every target that
+``repo update`` and then ``upgrade`` at boot and 60 to 75 seconds after
+each run, so a new version in a registered index reaches every target that
 runs the timer.
 
 ``uninstall <name>`` applies the package's shipped unload directives in

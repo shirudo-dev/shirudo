@@ -332,8 +332,8 @@ is damaged and the registry no longer serves it, fails every sync until
 it can, and the target applies no operation of either tree meanwhile.
 
 A sync that fails is not retried before the next run of
-``shirudo-bpm-tree-sync.timer``, 60 seconds after the run that failed
-started.
+``shirudo-bpm-tree-sync.timer``, 60 to 75 seconds after the run that
+failed started.
 
 The Lean model and the CBMC harnesses of the sync leave out the join
 through a snapshot and the syncs after such a join, whose ``outcomes``

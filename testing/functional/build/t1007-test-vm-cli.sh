@@ -758,6 +758,8 @@ test_expect_success 'VM bundle installs target units and interactive mode activa
 	grep -q "shirudo-bpm-tree-sync.timer" vm/guest.sh &&
 	grep -q "OnUnitActiveSec=60s" ../systemd/shirudo-bpm-tree-sync.timer &&
 	grep -q "Persistent=true" ../systemd/shirudo-bpm-tree-sync.timer &&
+	grep -q "^RandomizedDelaySec=15s$" \
+		../systemd/shirudo-bpm-tree-sync.timer &&
 	grep -q "systemctl enable shirudo.service" vm/guest.sh &&
 	grep -q "systemctl enable --now shirudo-map-export.timer" \
 		vm/guest.sh &&

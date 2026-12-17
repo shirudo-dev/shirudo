@@ -8,6 +8,7 @@ Description=shirudo: periodically export loaded upatch maps
 OnBootSec=5s
 OnUnitInactiveSec=60s
 AccuracySec=1s
+RandomizedDelaySec=15s
 Unit=shirudo-map-export.service
 
 [Install]

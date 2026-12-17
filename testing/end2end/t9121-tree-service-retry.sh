@@ -11,8 +11,8 @@
 # shirudo-bpm-tree-sync.timer starts gives the query up after 30 seconds
 # and fails under assignment_fetch, with the node at the operation it had
 # applied and xfs-fix loaded. Nobody starts the sync again. The timer
-# does, a minute after the run that failed, the service answers, and the
-# node applies the tree to its head and loads net-guard.
+# does, 60 to 75 seconds after the run that failed, the service answers,
+# and the node applies the tree to its head and loads net-guard.
 #
 # end2end/host.sh runs it on the host after t9111, against the edge node
 # of the second pair and the tree that test leaves in the registry.
@@ -182,7 +182,8 @@ test_expect_success 'the node stays on its tree at seq 5 and keeps xfs-fix loade
 '
 
 # Nothing here starts the unit: the second query is the timer's, which
-# counts OnUnitActiveSec, a minute, from the start of the run that failed.
+# counts OnUnitActiveSec, a minute, from the start of the run that failed,
+# plus a RandomizedDelaySec of up to 15 seconds.
 test_expect_success 'the timer starts the sync again a minute after, the service answers and the node applies seq 6' '
 	mock_wait "POST /v1/tree: no answer
 POST /v1/tree: 200" 120 &&

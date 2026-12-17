@@ -44,6 +44,8 @@ test_expect_success 'BPM repository refresh timer runs at boot and every minute'
 		../systemd/shirudo-bpm-repo-update.timer &&
 	grep -q "^AccuracySec=1s$" \
 		../systemd/shirudo-bpm-repo-update.timer &&
+	grep -q "^RandomizedDelaySec=15s$" \
+		../systemd/shirudo-bpm-repo-update.timer &&
 	grep -q "^Unit=shirudo-bpm-repo-update.service$" \
 		../systemd/shirudo-bpm-repo-update.timer &&
 	grep -q "^WantedBy=timers.target$" \

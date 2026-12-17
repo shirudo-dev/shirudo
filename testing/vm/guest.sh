@@ -301,6 +301,7 @@ quicken_local_stack_timers()
 	OnUnitActiveSec=
 	OnBootSec=10s
 	OnUnitActiveSec=10s
+	RandomizedDelaySec=0
 	EOF
 	cat >/etc/systemd/system/shirudo-keepalive.timer.d/local-stack.conf <<-'EOF'
 	[Timer]
@@ -308,6 +309,7 @@ quicken_local_stack_timers()
 	OnUnitInactiveSec=
 	OnBootSec=5s
 	OnUnitInactiveSec=10s
+	RandomizedDelaySec=0
 	EOF
 	systemctl daemon-reload
 }

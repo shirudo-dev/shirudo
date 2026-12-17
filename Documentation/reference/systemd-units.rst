@@ -391,23 +391,31 @@ Timers
    * - Timer
      - Schedule
    * - ``shirudo-keepalive.timer``
-     - ``OnBootSec=5s``, ``OnUnitInactiveSec=60s``, ``AccuracySec=1s``
+     - ``OnBootSec=5s``, ``OnUnitInactiveSec=60s``, ``AccuracySec=1s``,
+       ``RandomizedDelaySec=15s``
    * - ``shirudo-xdp-reconcile.timer``
      - ``OnBootSec=5s``, ``OnUnitInactiveSec=60s``, ``AccuracySec=1s``
    * - ``shirudo-map-export.timer``
-     - ``OnBootSec=5s``, ``OnUnitInactiveSec=60s``, ``AccuracySec=1s``
+     - ``OnBootSec=5s``, ``OnUnitInactiveSec=60s``, ``AccuracySec=1s``,
+       ``RandomizedDelaySec=15s``
    * - ``shirudo-bpm-repo-update.timer``
-     - ``OnBootSec=0s``, ``OnUnitInactiveSec=60s``, ``AccuracySec=1s``
+     - ``OnBootSec=0s``, ``OnUnitInactiveSec=60s``, ``AccuracySec=1s``,
+       ``RandomizedDelaySec=15s``
    * - ``shirudo-bpm-tree-sync.timer``
      - ``OnBootSec=60s``, ``OnUnitActiveSec=60s``, ``Persistent=true``,
-       ``AccuracySec=1s``
+       ``AccuracySec=1s``, ``RandomizedDelaySec=15s``
 
 Each timer starts the service of the same name and is
 ``WantedBy=timers.target``. ``OnUnitInactiveSec=`` counts from the end of
 the previous run, ``OnUnitActiveSec=`` from its start.
+``RandomizedDelaySec=`` adds a delay of 0 to 15 seconds that systemd
+draws again for each run, the first after boot included, so targets that
+boot together do not reach the registry, the tree service or the OTLP
+endpoint together. ``shirudo-xdp-reconcile.timer`` reaches no server and
+has no delay.
 
-``shirudo-bpm-tree-sync.timer`` starts the next sync a minute after the
-start of the last one, whether that one failed or not. A sync that fails
+``shirudo-bpm-tree-sync.timer`` starts the next sync 60 to 75 seconds
+after the start of the last one, whether that one failed or not. A sync that fails
 because the tree service gives no answer applies no operation and leaves
 the target on its tree with what that tree loaded, and the next one asks
 again (``t9121``).

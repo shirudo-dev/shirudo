@@ -43,9 +43,9 @@ What a target sends
        JSON lines, OTLP, or both. With no destination, the dump goes to
        the journal.
 
-Both timers start their service 5 seconds after boot. The keepalive
-timer starts it again 60 seconds after each run ends, the map-export
-timer 60 seconds after. ``shirudo-map-export.service`` runs only while
+Both timers start their service 5 seconds after boot and again 60
+seconds after each run ends, each time with a random delay of up to 15
+seconds. ``shirudo-map-export.service`` runs only while
 ``/run/shirudo/bpffs/lsm_link`` exists.
 
 Figure 1 shows the path of each from the target to the collector.
@@ -512,8 +512,8 @@ Limits
   ``map-export.env``. systemd reads it from whichever config image is
   mounted at ``/run/shirudo/config``.
   The map export is refused in those states.
-- The keepalive interval is 60 seconds after the previous run ends, not
-  a fixed schedule. Size the alert for a missing keepalive to several
+- The keepalive interval is 60 to 75 seconds after the previous run
+  ends, not a fixed schedule. Size the alert for a missing keepalive to several
   intervals plus the 30-second lock wait, and to the longest tree sync
   your targets run.
 

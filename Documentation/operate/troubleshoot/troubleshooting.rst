@@ -894,7 +894,7 @@ after a line that says what it refused, and exits 1.
 :doc:`/reference/failure-categories` says what each phase covers. The
 sync applies no operation past the failure, and the target keeps loaded
 what the tree loaded before it. ``shirudo-bpm-tree-sync.timer`` starts
-the next sync a minute after the failed sync started, so a sync that
+the next sync 60 to 75 seconds after the failed sync started, so a sync that
 fails the same way at every run holds the node at its ``last_seq``. The
 entries below group the phases by what to do.
 

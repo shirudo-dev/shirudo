@@ -96,6 +96,15 @@ test_expect_success 'every shipped rootfs service runs from the runtime image' '
 	done
 '
 
+test_expect_success 'timers that reach a server start after a random delay' '
+	for unit in shirudo-keepalive shirudo-map-export \
+		shirudo-bpm-repo-update shirudo-bpm-tree-sync; do
+		grep -q "^RandomizedDelaySec=15s$" "../systemd/$unit.timer" ||
+			return 1
+	done
+	! grep -q "^RandomizedDelaySec=" ../systemd/shirudo-xdp-reconcile.timer
+'
+
 test_expect_success 'operator install excludes exporter units' '
 	(
 		cd .. &&

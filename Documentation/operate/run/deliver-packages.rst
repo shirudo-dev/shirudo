@@ -39,7 +39,7 @@ the upatch tree:
 
 ``shirudo-bpm-repo-update.service`` runs ``bpm repo update`` and then
 ``bpm upgrade``. Its timer starts it at boot and again 60 seconds after
-each run ends. A version you push to a repository index therefore
+each run ends, each time with a random delay of up to 15 seconds. A version you push to a repository index therefore
 reaches every target that follows the repository about a minute later,
 with nobody logged in. Treat every push to an index as a fleet-wide
 rollout.
@@ -520,7 +520,8 @@ labels, so one publication serves a mixed fleet.
    operation.
 
 ``shirudo-bpm-tree-sync.timer`` runs ``bpm tree sync`` 60 seconds after
-boot and every 60 seconds after that. Without a tree configuration the
+boot and every 60 seconds after that, each time with a random delay of up
+to 15 seconds. Without a tree configuration the
 command exits 0 without fetching a publication. Each applied operation
 is measured.
 

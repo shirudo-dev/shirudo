@@ -171,9 +171,9 @@ Two more timers send telemetry while upatches run.
 ``shirudo-map-export.timer`` runs ``shirudo upatch map --all``, which reads
 the maps of every loaded upatch, runs their serializers and signed Lua
 decoders, and sends the records to the destinations the config image's
-``map_export`` settings name. It runs 60 seconds after the previous run
-ends. ``shirudo-keepalive.timer`` runs ``shirudo status --otel`` a minute
-after the previous run ends, which sends the target's status record and
+``map_export`` settings name. It runs 60 to 75 seconds after the previous
+run ends. ``shirudo-keepalive.timer`` runs ``shirudo status --otel`` 60 to
+75 seconds after the previous run ends, which sends the target's status record and
 the TPM's quote of it as an OpenTelemetry Protocol (OTLP) log record
 when an endpoint is configured.
 

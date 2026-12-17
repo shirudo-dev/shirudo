@@ -116,9 +116,9 @@ Figure 1 shows the two paths from a target to a collector.
 
 ``shirudo-keepalive.timer`` runs ``shirudo status --otel``, and
 ``shirudo-map-export.timer`` runs ``shirudo upatch map --all``. Each
-timer starts its service 5 seconds after boot. The keepalive timer
-starts it again a minute after the previous run finished, the map-export
-timer 60 seconds after.
+timer starts its service 5 seconds after boot and again 60 seconds after
+the previous run finished, each time with a random delay of up to 15
+seconds more.
 
 shirudo speaks OTLP over HTTP with the JSON encoding only and refuses an
 ``OTEL_EXPORTER_OTLP_PROTOCOL`` other than ``http/json``. Every request
