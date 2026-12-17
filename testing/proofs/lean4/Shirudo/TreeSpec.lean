@@ -244,30 +244,25 @@ theorem specOn_flat (ss rest : List Tree) (m : Tree) (hm : Realizes ss m)
 
 /-! ### `Tree.union` realizes the union it makes -/
 
+/-- A tree realizes the union exactly when its payloads are those a
+source gives it. -/
+theorem realizes_iff_on (ss : List Tree) (u : Tree) :
+    Realizes ss u ↔ ∀ n id p, u.on n id = some p ↔ ∃ s, s ∈ ss ∧ s.on n id = some p := by
+  constructor
+  · intro h n id p
+    rw [h.2 n id, specOn_iff ss h.1]
+  · intro h
+    have hd : Defined ss := by
+      intro n id p q s t hs ht hp hq
+      exact Option.some.inj (((h n id p).2 ⟨s, hs, hp⟩).symm.trans
+        ((h n id q).2 ⟨t, ht, hq⟩))
+    exact ⟨hd, fun n id => Option.ext fun p =>
+      (h n id p).trans (specOn_iff ss hd n id p).symm⟩
+
 /-- A tree `Tree.union` makes loads the union of its sources. -/
 theorem union_realizes (ss : List Tree) (u : Tree)
-    (h : Tree.union ss = some u) : Realizes ss u := by
-  have hd : Defined ss := by
-    intro n id p q s t hs ht hsp htq
-    have hp := (union_on ss u n id p h).2 ⟨s, hs, hsp⟩
-    have hq := (union_on ss u n id q h).2 ⟨t, ht, htq⟩
-    rw [hp] at hq
-    exact Option.some.inj hq
-  refine ⟨hd, fun n id => ?_⟩
-  cases hu : u.on n id with
-  | none =>
-    symm
-    rw [specOn_none]
-    intro s hs
-    cases hsp : s.on n id with
-    | none => rfl
-    | some p =>
-      have := (union_on ss u n id p h).2 ⟨s, hs, hsp⟩
-      rw [hu] at this
-      cases this
-  | some p =>
-    symm
-    exact (specOn_iff ss hd n id p).2 ((union_on ss u n id p h).1 hu)
+    (h : Tree.union ss = some u) : Realizes ss u :=
+  (realizes_iff_on ss u).2 fun n id p => union_on ss u n id p h
 
 /-! ### The classes of nodes -/
 

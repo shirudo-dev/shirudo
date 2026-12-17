@@ -709,135 +709,6 @@ theorem unionOfNameBy_id (byClass : Str → Bool) (id : Str) (ss : List Tree)
   · exact unionOfNameB_id id ss u o h ho
   · exact unionOfName_id id ss u o h ho
 
-/-- `union_of_sources()`: the lists `f` gives each name, one after the
-other. -/
-def gather (f : Str → Option (List Op)) : List Str → Option (List Op)
-  | [] => some []
-  | id :: rest =>
-    match f id, gather f rest with
-    | some u, some v => some (u ++ v)
-    | _, _ => none
-
-theorem gather_cons (f : Str → Option (List Op)) (id : Str) (rest : List Str)
-    (w : List Op) (h : gather f (id :: rest) = some w) :
-    ∃ u v, f id = some u ∧ gather f rest = some v ∧ w = u ++ v := by
-  simp only [gather] at h
-  cases hu : f id with
-  | none => simp [hu] at h
-  | some u =>
-    cases hv : gather f rest with
-    | none => simp [hu, hv] at h
-    | some v =>
-      simp only [hu, hv, Option.some.injEq] at h
-      exact ⟨u, v, rfl, rfl, h.symm⟩
-
-theorem gather_of (f : Str → Option (List Op)) (ids : List Str) (w : List Op)
-    (h : gather f ids = some w) (id : Str) (hid : id ∈ ids) : ∃ u, f id = some u := by
-  induction ids generalizing w with
-  | nil => cases hid
-  | cons x rest ih =>
-    obtain ⟨u, v, hu, hv, _⟩ := gather_cons f x rest w h
-    rcases List.mem_cons.1 hid with rfl | hid
-    · exact ⟨u, hu⟩
-    · exact ih v hv hid
-
-theorem gather_mem (f : Str → Option (List Op))
-    (hf : ∀ x u o, f x = some u → o ∈ u → o.id = x) (ids : List Str) (w : List Op)
-    (h : gather f ids = some w) (o : Op) (ho : o ∈ w) : o.id ∈ ids := by
-  induction ids generalizing w with
-  | nil =>
-    simp only [gather, Option.some.injEq] at h
-    subst h
-    cases ho
-  | cons x rest ih =>
-    obtain ⟨u, v, hu, hv, rfl⟩ := gather_cons f x rest w h
-    rcases List.mem_append.1 ho with ho | ho
-    · rw [hf x u o hu ho]
-      exact List.mem_cons_self
-    · exact List.mem_cons_of_mem _ (ih v hv ho)
-
-theorem gather_last (f : Str → Option (List Op))
-    (hf : ∀ x u o, f x = some u → o ∈ u → o.id = x) (n : Node) (id : Str)
-    (ids : List Str) (w : List Op) (o : Op)
-    (h : gather f ids = some w) (hl : last n id w = some o) :
-    ∃ u, f id = some u ∧ last n id u = some o := by
-  induction ids generalizing w with
-  | nil =>
-    simp only [gather, Option.some.injEq] at h
-    subst h
-    simp [last] at hl
-  | cons x rest ih =>
-    obtain ⟨u, v, hu, hv, rfl⟩ := gather_cons f x rest w h
-    cases hr : last n id v with
-    | some o' =>
-      rw [last_append_some n id u v o' hr] at hl
-      exact ih v hv (hr.trans hl)
-    | none =>
-      rw [last_append_none n id u v hr] at hl
-      have ⟨ho, hreach⟩ := last_some n id u o hl
-      have hid : o.id = id := by
-        simp only [reaches, Bool.and_eq_true, beq_iff_eq] at hreach
-        exact hreach.1
-      have hx : x = id := (hf x u o hu ho).symm.trans hid
-      exact ⟨u, hx ▸ hu, hl⟩
-
-theorem gather_last_of (f : Str → Option (List Op))
-    (hf : ∀ x u o, f x = some u → o ∈ u → o.id = x) (n : Node) (id : Str)
-    (ids : List Str) (w u : List Op) (o : Op)
-    (h : gather f ids = some w) (hid : id ∈ ids)
-    (hu : f id = some u) (hl : last n id u = some o) :
-    last n id w = some o := by
-  induction ids generalizing w with
-  | nil => cases hid
-  | cons x rest ih =>
-    obtain ⟨u', v, hu', hv, rfl⟩ := gather_cons f x rest w h
-    cases hr : last n id v with
-    | some o' =>
-      obtain ⟨u'', hu'', hl''⟩ := gather_last f hf n id rest v o' hv hr
-      rw [hu] at hu''
-      cases hu''
-      rw [last_append_some n id u' v o' hr, ← hl, hl'']
-    | none =>
-      rw [last_append_none n id u' v hr]
-      rcases List.mem_cons.1 hid with rfl | hid
-      · rw [hu] at hu'
-        cases hu'
-        exact hl
-      · rw [ih v hv hid] at hr
-        cases hr
-
-/-- A node holds of a name in the lists gathered what it holds of the
-name's own list, when each list is of its own name. -/
-theorem holds_gather (f : Str → Option (List Op))
-    (hf : ∀ x u o, f x = some u → o ∈ u → o.id = x) (n : Node) (id : Str)
-    (ids : List Str) (w u : List Op) (h : gather f ids = some w) (hid : id ∈ ids)
-    (hu : f id = some u) : holds n id w = holds n id u := by
-  unfold holds
-  cases hl : last n id u with
-  | some o => rw [gather_last_of f hf n id ids w u o h hid hu hl]
-  | none =>
-    cases hw : last n id w with
-    | none => rfl
-    | some o =>
-      obtain ⟨u', hu', hl'⟩ := gather_last f hf n id ids w o h hw
-      rw [hu] at hu'
-      cases hu'
-      rw [hl] at hl'
-      cases hl'
-
-/-- A node holds nothing of a name the lists gathered are not of. -/
-theorem holds_gather_none (f : Str → Option (List Op))
-    (hf : ∀ x u o, f x = some u → o ∈ u → o.id = x) (n : Node) (id : Str)
-    (ids : List Str) (w : List Op) (h : gather f ids = some w) (hid : id ∉ ids) :
-    holds n id w = none := by
-  unfold holds
-  cases hl : last n id w with
-  | none => rfl
-  | some o =>
-    have ⟨ho, hreach⟩ := last_some n id w o hl
-    simp only [reaches, Bool.and_eq_true, beq_iff_eq] at hreach
-    exact absurd (hreach.1 ▸ gather_mem f hf ids w h o ho) hid
-
 /-- `union_of_sources()` with each name taken by its classes where
 `byClass` says so: the tree that holds what the sources hold, or
 nothing, a refusal. -/
@@ -846,17 +717,7 @@ def Tree.unionBy (byClass : Str → Bool) (ss : List Tree) : Option Tree :=
 
 /-- With no name by its classes, `Tree.unionBy` is `Tree.union`. -/
 theorem unionBy_selectors (ss : List Tree) :
-    Tree.unionBy (fun _ => false) ss = Tree.union ss := by
-  have : ∀ ids, gather (fun id => unionOfNameBy (fun _ => false) id ss) ids =
-      unionNames ss ids := by
-    intro ids
-    induction ids with
-    | nil => rfl
-    | cons x rest ih =>
-      rw [unionNames, ← ih]
-      simp only [gather, unionOfNameBy, Bool.false_eq_true, ite_false]
-      cases unionOfName x ss <;> cases gather (fun id => unionOfName id ss) rest <;> rfl
-  simp only [Tree.unionBy, Tree.union, this]
+    Tree.unionBy (fun _ => false) ss = Tree.union ss := rfl
 
 /-- A union holds on a node what its sources hold there, whichever way
 each name is taken. -/
@@ -885,28 +746,8 @@ theorem unionBy_on (byClass : Str → Bool) (ss : List Tree) (u : Tree) (n : Nod
 
 /-- `Tree.unionBy` realizes the union it makes. -/
 theorem unionBy_realizes (byClass : Str → Bool) (ss : List Tree) (u : Tree)
-    (h : Tree.unionBy byClass ss = some u) : Realizes ss u := by
-  have hd : Defined ss := by
-    intro n id p q s t hs ht hsp htq
-    have hp := (unionBy_on byClass ss u n id p h).2 ⟨s, hs, hsp⟩
-    have hq := (unionBy_on byClass ss u n id q h).2 ⟨t, ht, htq⟩
-    rw [hp] at hq
-    exact Option.some.inj hq
-  refine ⟨hd, fun n id => ?_⟩
-  cases hu : u.on n id with
-  | none =>
-    symm
-    rw [specOn_none]
-    intro s hs
-    cases hsp : s.on n id with
-    | none => rfl
-    | some p =>
-      have := (unionBy_on byClass ss u n id p h).2 ⟨s, hs, hsp⟩
-      rw [hu] at this
-      cases this
-  | some p =>
-    symm
-    exact (specOn_iff ss hd n id p).2 ((unionBy_on byClass ss u n id p h).1 hu)
+    (h : Tree.unionBy byClass ss = some u) : Realizes ss u :=
+  (realizes_iff_on ss u).2 fun n id p => unionBy_on byClass ss u n id p h
 
 /-! ### What the classes take and what they refuse -/
 

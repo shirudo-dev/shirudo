@@ -2143,7 +2143,11 @@ Package tree
        refused, though one tree of each pair is their union
      - A node as ``Shirudo.TreeOverlap`` takes one, trees as
        ``Shirudo.TreeUnion`` reads them, and the classes of
-       ``Shirudo.TreeSpec``. Whether a name is taken by its classes is
+       ``Shirudo.TreeSpec``. Lean visits sources in the supplied order
+       and names in first occurrence order. The C orders sources by
+       tree ID and names by byte order. Use that order when comparing
+       the chosen operations and conflict witnesses. Whether a name
+       is taken by its classes is
        any choice, where the C takes by its classes a name whose
        selectors tell at most ``TREE_CLASSES_MAX`` classes apart; no
        limit on the work, past which the C refuses a union that the
