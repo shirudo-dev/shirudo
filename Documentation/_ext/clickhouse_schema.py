@@ -36,6 +36,15 @@
 #
 #   box  <key> <x> <y> <width> <table>... [| <label>]
 #   edge <from> <r|l|t|b> <to> <r|l|t|b> [<label>]
+#
+# The TikZ figure of the same flow, FLOW_FIGURE, has a line
+#
+#   % flow: <table> -> <table> via <view> on-insert|refreshed
+#
+# for each table whose rows an arrow carries. Each build reads them and
+# warns of a line whose view does not write the second table from the
+# first or does not run as the line says, and of a view that writes a
+# table of the figure from another one of the figure without a line.
 
 import glob
 import os
@@ -521,15 +530,19 @@ def reads(schema, view, seen=()):
     return out
 
 
-# The views that write a table of dst from a table of src: an insert
-# view only from the table it fires on, a refreshed one from any it reads.
+# The tables a view writes its table from: an insert view only the table
+# it fires on, a refreshed one every table it reads.
+def view_inputs(schema, view):
+    return reads(schema, view) if view["refresh"] else {triggered_by(view)}
+
+
+# The views that write a table of dst from a table of src.
 def edge_views(schema, src, dst):
     found = []
     for v in schema.values():
         if v["what"] != "mv" or v["to"] not in dst:
             continue
-        inputs = reads(schema, v) if v["refresh"] else {triggered_by(v)}
-        if inputs & set(src):
+        if view_inputs(schema, v) & set(src):
             found.append(v)
     return found
 
@@ -606,6 +619,80 @@ class TableRole(SphinxRole):
         return [ref(name)], []
 
 
+# -- the flow figure ---------------------------------------------------
+
+# The figure's source, relative to the root of the checkout.
+FLOW_FIGURE = os.path.join("Documentation", "figures",
+                           "operate-backend-flow.tex")
+FLOW_LINE = re.compile(r"%\s*flow:\s*(\S+)\s+->\s+(\S+)\s+via\s+(\S+)"
+                       r"\s+(on-insert|refreshed)$")
+
+
+def qualified(name):
+    return name if "." in name else "shirudo." + name
+
+
+def check_flow_figure(env):
+    schema = schema_of(env)
+    root = os.path.dirname(os.path.abspath(env.srcdir))
+    try:
+        with open(os.path.join(root, FLOW_FIGURE), encoding="utf-8") as stream:
+            source = stream.read().splitlines()
+    except OSError as e:
+        logger.warning("flow figure: cannot read %s: %s", FLOW_FIGURE,
+                       e.strerror)
+        return
+
+    lines, tables = {}, set()
+    for n, text in enumerate(source, 1):
+        text = text.strip()
+        if not re.match(r"%\s*flow:", text):
+            continue
+        where = "%s:%d" % (FLOW_FIGURE, n)
+        m = FLOW_LINE.match(text)
+        if not m:
+            logger.warning("flow figure: cannot read %r", text,
+                           location=where)
+            continue
+        src, dst, name = (qualified(m.group(i)) for i in (1, 2, 3))
+        known = True
+        for t in (src, dst):
+            if schema.get(t, {}).get("what") != "table":
+                logger.warning("flow figure: %s is not a table of the "
+                               "schema", short(t), location=where)
+                known = False
+        view = schema.get(name)
+        if view is None or view["what"] != "mv":
+            logger.warning("flow figure: %s is not a materialized view of "
+                           "the schema", short(name), location=where)
+            known = False
+        if not known:
+            continue
+        tables |= {src, dst}
+        if (src, dst, name) in lines:
+            logger.warning("flow figure: %s -> %s via %s is there twice",
+                           short(src), short(dst), short(name),
+                           location=where)
+        lines[(src, dst, name)] = where
+        if view["to"] != dst or src not in view_inputs(schema, view):
+            logger.warning("flow figure: %s does not write %s from %s",
+                           short(name), short(dst), short(src),
+                           location=where)
+        elif (m.group(4) == "refreshed") != bool(view["refresh"]):
+            logger.warning("flow figure: %s is %s, not %s", short(name),
+                           "refreshed" if view["refresh"] else "on-insert",
+                           m.group(4), location=where)
+
+    for name, view in schema.items():
+        if view["what"] != "mv" or view["to"] not in tables:
+            continue
+        for src in sorted(view_inputs(schema, view) & tables - {view["to"]}):
+            if (src, view["to"], name) not in lines:
+                logger.warning("flow figure: %s has no line for %s -> %s "
+                               "via %s", FLOW_FIGURE, short(src),
+                               short(view["to"]), short(name))
+
+
 # -- resolving ---------------------------------------------------------
 
 def link(app, fromdoc, name, inner):
@@ -666,6 +753,7 @@ def check(app, env):
         if spec["what"] == "table" and name not in tables:
             logger.warning("clickhouse-table: %s (%s) is not documented",
                            name, spec["file"])
+    check_flow_figure(env)
 
 
 def purge(app, env, docname):
