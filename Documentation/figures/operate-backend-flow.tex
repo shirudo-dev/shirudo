@@ -1,0 +1,158 @@
+% SPDX-License-Identifier: BSD-2-Clause
+% Copyright (c) 2026 Authors of shirudo
+%
+% How a keepalive moves between the tables of the backend: the views
+% that run on insert, solid, and the refreshed ones, dashed, each box in
+% the color of the kind of its tables. Lines that join carry the rows of
+% every table before the join into every table after it
+% (operate/backend/overview.rst).
+%
+% Every arrow has a line of the form
+%
+%   % flow: <table> -> <table> via <view> on-insert|refreshed
+%
+% for each table whose rows it carries, which
+% Documentation/_ext/clickhouse_schema.py checks against
+% tools/backend/sql/: the view must write the second table from the
+% first and run as the line says, and every view that writes one table
+% of the figure from another needs a line.
+\documentclass[tikz,dvisvgm]{standalone}
+\usepackage{shirudo-figure}
+
+\begin{document}
+\begin{tikzpicture}[
+    tbl/.style={rounded corners=3bp, fill opacity=0.12, text opacity=1},
+    null/.style={box, rounded corners=3bp},
+    store/.style={tbl, draw=fig-s3, fill=fig-s3},
+    ref/.style={tbl, draw=fig-s1, fill=fig-s1},
+    derived/.style={tbl, draw=fig-s4, fill=fig-s4},
+    ui/.style={tbl, draw=fig-s2, fill=fig-s2},
+    insert/.style={flow},
+    refresh/.style={flow, dash pattern=on 3.75bp off 3bp},
+    joined/.style={draw=fig-line, dash pattern=on 3.75bp off 3bp}]
+  \useasboundingbox (0,0) rectangle (840,492);
+
+  % The tables, by the kind of each.
+  \draw[null] (10,30) rectangle (130,56);
+  \draw[null] (10,82) rectangle (130,116);
+  \draw[ref] (215,30) rectangle (355,56);
+  \draw[store] (215,86) rectangle (355,112);
+  \draw[store] (215,142) rectangle (355,168);
+  \draw[store] (215,198) rectangle (355,224);
+  \draw[store] (215,270) rectangle (355,296);
+  \draw[ref] (215,322) rectangle (355,362);
+  \draw[ref] (215,392) rectangle (355,446);
+  \draw[derived] (405,236) rectangle (610,276);
+  \draw[derived] (405,306) rectangle (500,370);
+  \draw[derived] (522,330) rectangle (610,356);
+  \draw[ui] (650,70) rectangle (765,358);
+  \draw[ui] (650,378) rectangle (765,436);
+
+  % On insert.
+  % flow: otel.otel_logs -> checked via checked_mv on-insert
+  \draw[insert] (70,56) -- (70,80);
+  % flow: checked -> nodes via nodes_mv on-insert
+  \draw[insert] (130,88) -- (165,88) -- (165,43) -- (213,43);
+  % flow: checked -> rejected via rejected_mv on-insert
+  \draw[insert] (130,99) -- (213,99);
+  % flow: checked -> keepalive_latest via keepalive_latest_mv on-insert
+  \draw[insert] (130,110) -- (165,110) -- (165,283) -- (213,283);
+  % flow: checked -> keepalive via keepalive_mv on-insert
+  \draw[insert] (165,155) -- (213,155);
+  % flow: checked -> boot_first via boot_first_mv on-insert
+  \draw[insert] (165,211) -- (213,211);
+  % flow: node_ops -> node_sets via node_sets_mv on-insert
+  \draw[insert] (500,343) -- (520,343);
+
+  % Refreshed.
+  % flow: keepalive_latest -> boot_first via boot_first_keep_mv refreshed
+  \draw[refresh] (285,270) -- (285,226);
+  % flow: rejected -> node_status via node_status_mv refreshed
+  \draw[refresh] (355,99) -- (648,99);
+  % flow: boot_first -> node_status via node_status_mv refreshed
+  \draw[refresh] (355,211) -- (648,211);
+  % flow: nodes -> node_status via node_status_mv refreshed
+  \draw[refresh] (355,43) -- (705,43) -- (705,68);
+  % flow: nodes -> node_vulns via node_vulns_mv refreshed
+  \draw[refresh] (705,43) -- (805,43) -- (805,407) -- (767,407);
+
+  % keepalive_latest and the tree tables join, then the rows of both go
+  % to the four tables after the join.
+  \draw[joined] (355,283) -- (368,283) -- (368,342) -- (355,342);
+  \draw[joined] (368,312) -- (388,312);
+  \draw[joined] (388,226) -- (388,402);
+  \foreach \x in {368, 388}
+    \fill[fig-line] (\x,312) circle (2.25bp);
+  % flow: keepalive_latest -> node_status via node_status_mv refreshed
+  % flow: tree_ops -> node_status via node_status_mv refreshed
+  % flow: tree_pubs -> node_status via node_status_mv refreshed
+  \draw[refresh] (388,226) -- (648,226);
+  % flow: keepalive_latest -> history_contradictions via history_contradictions_mv refreshed
+  % flow: tree_ops -> history_contradictions via history_contradictions_mv refreshed
+  \draw[refresh] (388,256) -- (403,256);
+  % flow: keepalive_latest -> node_ops via node_ops_mv refreshed
+  % flow: tree_ops -> node_ops via node_ops_mv refreshed
+  \draw[refresh] (388,345) -- (403,345);
+  % flow: keepalive_latest -> node_vulns via node_vulns_mv refreshed
+  % flow: tree_ops -> node_vulns via node_vulns_mv refreshed
+  \draw[refresh] (388,402) -- (648,402);
+
+  % flow: history_contradictions -> node_ops via node_ops_mv refreshed
+  \draw[refresh] (430,276) -- (430,304);
+  % flow: node_ops -> history_contradictions via history_contradictions_mv refreshed
+  \draw[refresh] (465,306) -- (465,278);
+  % flow: history_contradictions -> node_status via node_status_mv refreshed
+  \draw[refresh] (610,256) -- (648,256);
+  % flow: node_ops -> node_status via node_status_mv refreshed
+  \draw[refresh] (500,316) -- (648,316);
+  % flow: node_sets -> node_status via node_status_mv refreshed
+  \draw[refresh] (610,343) -- (648,343);
+  % flow: node_ops -> node_vulns via node_vulns_mv refreshed
+  \draw[refresh] (480,370) -- (480,388) -- (648,388);
+  % flow: sbom_images -> node_vulns via node_vulns_mv refreshed
+  % flow: sbom_vulns -> node_vulns via node_vulns_mv refreshed
+  % flow: kernel_vulns -> node_vulns via node_vulns_mv refreshed
+  \draw[refresh] (355,419) -- (648,419);
+  % flow: node_status -> node_vulns via node_vulns_mv refreshed
+  \draw[refresh] (705,358) -- (705,376);
+
+  \begin{scope}[every node/.append style={anchor=base west}]
+    \foreach \x/\y/\t in {20/47/otel.otel\_logs, 20/103/checked,
+        225/47/nodes, 225/103/rejected, 225/159/keepalive,
+        225/215/boot\_first, 225/287/keepalive\_latest,
+        225/339/tree\_pubs, 225/354/tree\_ops,
+        225/409/sbom\_images, 225/424/sbom\_vulns, 225/439/kernel\_vulns,
+        415/253/history\_contradictions, 415/323/node\_ops,
+        532/347/node\_sets, 660/87/node\_status, 660/395/node\_vulns}
+      \node[mono] at (\x,\y) {\t};
+    \begin{scope}[small, note]
+      \node at (415,268) {every minute};
+      \node at (415,338) {every minute};
+      \node at (660,102) {every minute};
+      \node at (660,410) {every 5 minutes};
+      \node at (78,73) {quote check};
+      \node at (293,252) {every hour};
+      \node[anchor=base] at (190,92) {refused};
+      \node[anchor=base east] at (160,138) {accepted};
+    \end{scope}
+  \end{scope}
+
+  % Legend.
+  \draw[null] (10,468) rectangle ++(18,14);
+  \draw[store] (124,468) rectangle ++(18,14);
+  \draw[ref] (210,468) rectangle ++(18,14);
+  \draw[derived] (314,468) rectangle ++(18,14);
+  \draw[ui] (406,468) rectangle ++(18,14);
+  \draw[insert] (540,475) -- (570,475);
+  \draw[refresh] (654,475) -- (684,475);
+  \begin{scope}[every node/.append style={anchor=base west, note, small}]
+    \node at (36,480) {Null engine};
+    \node at (150,480) {stored};
+    \node at (236,480) {reference};
+    \node at (340,480) {derived};
+    \node at (432,480) {read by the UI};
+    \node at (578,480) {on insert};
+    \node at (692,480) {refreshed};
+  \end{scope}
+\end{tikzpicture}
+\end{document}
