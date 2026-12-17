@@ -288,6 +288,44 @@ Summary
      - Complements: acts where the vulnerable code runs, and filters
        traffic on the host
 
+Three of these change what a running kernel does. The second table sets
+them side by side on the points the sections above compare.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 19 27 27 27
+
+   * -
+     - Kernel live patch
+     - BPF LSM policy engine
+     - shirudo upatch
+   * - What it changes
+     - Redirects calls of a kernel function to a replacement
+     - Refuses or allows at a hook, overrides a return value or sends a
+       signal
+     - Refuses a call before the function runs, observes or filters
+   * - Checked before it runs
+     - No, it is native code in a module
+     - By the BPF verifier
+     - By the BPF verifier, except a Java agent upatch
+   * - What stops root
+     - Module signature enforcement and lockdown, where the kernel
+       enforces them
+     - Nothing on a stock kernel; root detaches it or loads a program
+       that undoes it
+     - ``lsm/bpf`` admits only signed loaders, and the guards keep its
+       links, maps and state
+   * - How a change arrives
+     - A module that the vendor's client fetches and loads
+     - Policy from flags at startup, or at run time through Kubernetes
+       or a command-line client
+     - A signed artifact that a one-shot command loads
+   * - Record a verifier can trust
+     - None from the livepatch subsystem; IMA can measure the module
+       load
+     - None
+     - Every load and unload, in the measurement register
+
 Related
 -------
 
