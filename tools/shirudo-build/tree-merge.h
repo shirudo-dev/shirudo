@@ -1,5 +1,12 @@
 /* SPDX-License-Identifier: BSD-2-Clause */
-/* Copyright (c) 2026 Authors of shirudo */
+/*
+ * Copyright (c) 2026 Authors of shirudo
+ *
+ * The "merge" and "from" keys of a merged tree's publication, and the
+ * steps that bring the tree to the union of its sources. Only the
+ * publisher reads the keys: tree_parse() skips both, so a node takes a
+ * merged tree as any other.
+ */
 
 #ifndef SHIRUDO_BUILD_TREE_MERGE_H
 #define SHIRUDO_BUILD_TREE_MERGE_H
@@ -10,11 +17,6 @@
 
 #include "util/bpm_tree.h"
 
-/*
- * What a merged tree's publication says of the trees it copies, which
- * the publisher writes and reads and no node does: tree_parse() skips
- * both keys, so a node takes a merged tree as any other.
- */
 /* A proof sets it lower: CBMC's cost grows with the table. */
 #ifndef TREE_MERGE_MAX_SOURCES
 #define TREE_MERGE_MAX_SOURCES	TREE_MAX_ACCEPTS
@@ -155,9 +157,9 @@ struct tree_union_clash {
  *
  * The steps run by name. A name whose wanted block starts with the held
  * one gets the rest of it; any other gets a delete of each add held,
- * the newest first, then the whole wanted block. A tree that holds the union gets no
- * step. Shirudo.TreeClass and Shirudo.TreeUnion prove which sources
- * have a union and what a node holds of it.
+ * the newest first, then the whole wanted block. A tree that holds the
+ * union gets no step. Shirudo.TreeClass and Shirudo.TreeUnion prove
+ * which sources have a union and what a node holds of it.
  *
  * A name taken by its classes counts toward TREE_UNION_MAX_WORK each
  * value its selectors compare with the values of the classes and each

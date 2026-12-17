@@ -633,10 +633,10 @@ static void tree_selector_canonicalize(struct tree_selector *s)
 		bpm_strings_sort(s->labels[i].values, s->labels[i].n_values);
 }
 
-/* An artifact that is described for its operation and not uploaded yet. */
 /* An add uploads its load artifact and its unload directive. */
 #define TREE_APPEND_MAX_UPLOADS (2 * BPM_BUILD_MAX_ENTRIES)
 
+/* An artifact that is described for its operation and not uploaded yet. */
 struct tree_upload {
 	__u8	*body;
 	size_t	body_len;
