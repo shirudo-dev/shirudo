@@ -845,7 +845,11 @@ void harness(void)
 	ret = build_prog_metadata(&obj, nr_maps, NR_PROGS, NULL, &md, &len);
 	__CPROVER_assert(verdict != TAKEN || !ret, "taken");
 	__CPROVER_assert(verdict != REFUSED || ret, "refused");
-	if (ret) {
+	/*
+	 * A refusal that was due ends here. CBMC does not take ret for set,
+	 * and would encode the reader for a table the writer never returns.
+	 */
+	if (ret || verdict == REFUSED) {
 		__CPROVER_assert(ret < 0 && !md && !len,
 				 "an error and no metadata");
 		return;
