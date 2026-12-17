@@ -5,8 +5,8 @@
 :page-type: Reference
 :audience: Operators
 
-Exposure
-========
+Vulnerabilities
+===============
 
 Every 5 minutes: which nodes run a vulnerable package or kernel, and
 whether a upatch from their tree shields them. Packages come from the SBOM

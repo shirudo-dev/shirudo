@@ -27,12 +27,13 @@ How a keepalive moves through the schema
 ----------------------------------------
 
 A keepalive that a target sends enters the backend at
-:table:`otel.otel_logs`, is checked once on its way into :table:`checked`, and from there fans out on insert to
+:table:`otel.otel_logs`, is checked once on its way into
+:table:`checked`, and from there fans out on insert to
 :table:`keepalive`, :table:`rejected`, :table:`nodes`,
 :table:`keepalive_latest` and :table:`boot_first`. Refreshed views then
 build :table:`node_ops`, :table:`history_contradictions` and
-:table:`node_status` every minute and :table:`node_vulns` every five.
-Each box links to its table.
+:table:`node_status` every minute and :table:`node_vulns` every 5
+minutes. Each box links to its table.
 
 Metrics bypass quote checking and land directly in
 ``otel.otel_metrics_sum``, ``otel.otel_metrics_gauge``,
@@ -82,10 +83,11 @@ Metrics bypass quote checking and land directly in
 Where the bytes go
 ------------------
 
-At a reference fleet of 10,000 nodes sending one keepalive a minute,
-following one tree of 65,000 operations, with 50 SBOMs of 500 findings
-each. :table:`keepalive` is counted at its default retention of one
-hour; it grows by about 2.9 GB a day of retention at this fleet.
+The table below is for a reference fleet of 10,000 nodes that send one
+keepalive a minute and follow one tree of 65,000 operations, with 50
+SBOMs of 500 findings each. :table:`keepalive` is counted at its default
+retention of one hour; it grows by about 2.9 GB a day of retention at
+this fleet.
 
 At the default map-export interval of 60 seconds, one metric data point
 per node per export adds about 600,000 rows per hour at that fleet size.
@@ -93,17 +95,18 @@ per node per export adds about 600,000 rows per hour at that fleet size.
 .. clickhouse-sizes::
 
 :table:`node_ops` has no TTL and keeps a row for every tree operation
-each node reaches, so it grows with every operation published. The
-figure above is for 65,000 operations.
+each node reaches, so it grows with every operation published. Its row
+in the table above is for 65,000 operations.
 
 Tables
 ------
 
-Every table of :src:`tools/backend/sql/`, one page per file. The
-engine, key, TTL and columns of each table, and the views that write, fire on and read it,
-are read from the schema when the documentation is built; the pages add
-only what the schema cannot say. A table the schema has and these pages
-do not document, or a column either side lacks, fails the build.
+Every table of :src:`tools/backend/sql/`, one page per file. The engine,
+key, TTL and columns of each table, and the views that write, fire on
+and read it, are read from the schema when the documentation is built;
+the pages add only what the schema cannot say. A table the schema has
+and these pages do not document, or a column either side lacks, fails
+the build.
 
 .. toctree::
    :maxdepth: 1
