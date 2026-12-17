@@ -508,9 +508,9 @@ ADV-C, root with mount-namespace and device control
    that remain.
 
 ADV-D, network and registry
-   Towards the target: observes, drops, delays and replays traffic, and
+   Toward the target: observes, drops, delays and replays traffic, and
    serves any content a registry holds, old signed content included
-   (T7, R8). Towards the operator: it serves what ``bpm tree append``
+   (T7, R8). Toward the operator: it serves what ``bpm tree append``
    and ``bpm config update`` build on, which the operator pins by
    ``--tree-id`` and ``--base-digest``.
 
@@ -1819,7 +1819,7 @@ R4 Config PCR writers are not authenticated
    D1. ``config.nvpcr``
    narrows it: the config NvPCR is extended only by the full role and
    starts at a known value, which the verifier requires; that an
-   activation completed is still not proven.
+   activation completed is still not proved.
 
 R5 The boot chain and process memory stay trusted
    dm-verity verifies runtime blocks as they are read. It does not
@@ -2323,11 +2323,11 @@ R28 A tree service is trusted with the choice of a tree
    the service's choosing; credentials given for one host in an auth
    file go to that host alone. A target's query carries its tenant's
    token and proves no key, so a service that answers by the token
-   still tells whoever reaches it, holds the token from any config
-   image of the tenant and knows the name of an attestation key of the
-   tenant which tree that target follows. Detection: a target's
-   keepalive names the tree it follows, and its evidence carries a
-   ``tree_leave`` event for every tree it left.
+   tells which tree that target follows to anyone who can reach it, with
+   the token from any config image of the tenant and the name of an
+   attestation key of the tenant. Detection: a target's keepalive names
+   the tree it follows, and its evidence carries a ``tree_leave`` event
+   for every tree it left.
 
 R29 Tree sync takes an answer from the network with runtime authority
    ``bpm tree sync`` runs from the runtime image, so it holds the task

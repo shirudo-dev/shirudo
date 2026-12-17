@@ -8,7 +8,7 @@
 Getting support
 ===============
 
-shirudo is an open source community project, developed in the open at
+shirudo is an open-source community project, developed in the open at
 https://github.com/shirudo-dev/shirudo.
 
 .. list-table::

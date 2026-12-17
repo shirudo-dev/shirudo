@@ -1496,7 +1496,7 @@ The backward walk
 sealed segment on real data: the publisher seals the segment, a node
 without tree state loads the snapshot the next segment names, a node
 behind inside the sealed segment follows its signed digest back, both
-apply forwards, and the backend sees one tree. ``host.sh`` runs it
+apply forward, and the backend sees one tree. ``host.sh`` runs it
 last, after ``t9112``, against the second pair, a fresh edge node and a
 fresh node B, and the same backend, and its output is ``build/test-vm/end2end/t9111.log``. The
 tree's five operations fit in the walk, join and keepalive window of the
@@ -1516,7 +1516,7 @@ bundle's targets. It:
    one after the other. Each fetches ``stable``, segment 2. The edge
    node then fetches the snapshot at seq 2 by its digest, applies its
    two adds and goes on to seq 4; node B fetches segment 1 by its
-   digest and applies forwards to seq 4;
+   digest and applies forward to seq 4;
 #. loads the tree with the ingest job and sends a keepalive from each
    node;
 #. appends delete ``net-guard``, which seals segment 2 as ``segment-2``,

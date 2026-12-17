@@ -83,8 +83,8 @@ Digests are stored as 64 hex digits, without ``sha256:``. A selector is
 stored as compact JSON text with its keys in the document's order, and
 is not interpreted: read a key with ``JSONExtract``. ``published_at`` is
 when the job loaded the publication, not when the operator published it,
-because the document carries no time: run the job soon after a
-publication, since the time a node is given to catch up counts from
+because the document carries no time. Run the job soon after a
+publication, because the time a node is given to catch up counts from
 there.
 
 ``fixes`` is a convention between the operator and this backend, which

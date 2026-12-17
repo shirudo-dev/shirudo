@@ -102,14 +102,14 @@ Write the test
    other access in the test uses, such as a statistics counter, orders
    like ``smp_mb()``, which blitmus provides.
 
-   blitmus has no ``smp_rmb()`` or ``smp_wmb()``, as BPF has no
+   blitmus has no ``smp_rmb()`` or ``smp_wmb()``, because BPF has no
    instruction for a read or a write barrier alone, and no RCU or lock
    helpers. A section under ``bpf_spin_lock()`` cannot be tested. A lock
    built from atomics can, by writing its acquire and release as the
    atomics it uses.
 
-   Write each process body without braces, as blitmus reads a body up to
-   its first ``}``, and declare each register as ``int r<n>;``.
+   Write each process body without braces, because blitmus reads a body
+   up to its first ``}``, and declare each register as ``int r<n>;``.
 
 2. Write the pattern as a litmus test. Each process, ``P0``, ``P1`` and
    so on, is the code of one CPU, and the variables are shared. ``exists``

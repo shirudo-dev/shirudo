@@ -234,12 +234,12 @@ checks it, and what the measurement register records.
    * - Load artifact
      - CMS signature over the loader instructions and data
      - The kernel at ``BPF_PROG_LOAD``, against the ``.bpf`` keyring
-     - An ``upatch_load`` event
+     - A ``upatch_load`` event
    * - Unload directive
      - The same
      - The kernel at ``BPF_PROG_LOAD``, then the payload digest against
        the pin's attribute
-     - An ``upatch_unload`` event
+     - A ``upatch_unload`` event
    * - Package
      - Not signed as a whole
      - Its digests against the signed index, then each upatch as above

@@ -267,7 +267,7 @@ records a segment nor writes a line for a new operation, and reports
 the recorded ``last_seq``. It still drops the leftovers in ``outcomes``
 and completes an operation left in progress. A leave it would make or
 finish it reports in a message and under ``leaving`` of the report, and
-makes none of it: that report counts no operation, as the dry run does
+makes none of it: that report counts no operation, because the dry run does
 not go on to the tree the target would join.
 An ``add`` whose kprobe target
 module is not loaded is skipped and recorded as ``skipped: module not

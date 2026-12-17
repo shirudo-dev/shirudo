@@ -290,14 +290,14 @@ Boot restore is one event however many upatches it restores, and the
 root file system's ``init`` adds none. Every operation after that is its
 own event. A live revocation extends ``key_revoke`` after it unlinks the
 key and before it purges what the key signed; each loaded upatch it
-purges follows as an ``upatch_unload`` with the reason ``key_revoke``.
+purges follows as a ``upatch_unload`` with the reason ``key_revoke``.
 Revocations a config carries at boot are not individual events; the
 ``init`` event's trust set reflects them. A upatch boot restore leaves
 out, because its uprobe target is missing or another build, is no event
 either: the ``init`` event's set is without it.
 
 A node that leaves its upatch tree for another one unloads what the
-tree loaded, each unload an ``upatch_unload`` or a ``java_unload`` with
+tree loaded, each unload a ``upatch_unload`` or a ``java_unload`` with
 the reason ``tree_leave``, and then extends ``tree_leave`` with the
 cursor and the projection root it left the tree at. The ``tree_op``
 events after it are the new tree's, numbered from its first operation,
@@ -739,10 +739,10 @@ The policy is frozen during authenticated initialization:
   configured config PCR.
 * systemd defines its NvPCRs in the UAPI.19 Linux range
   (``0x01D10200`` to ``0x01D105FF``) from the initrd, before the guards attach,
-  and anchors each in PCR 9. Afterwards it only extends them. Extensions stay
-  available; every other mutation of an index in that range needs the full
-  role, so no root process can delete and recreate an NvPCR that its anchor
-  names.
+  and anchors each in PCR 9. Afterwards it only extends them. Extensions
+  stay available; every other mutation of an index in that range needs
+  the full role, so no root process can delete and recreate an NvPCR
+  that its anchor names.
 * Every other PCR stays the platform's. systemd's ``systemd-pcrmachine`` and
   ``systemd-pcrfs`` extend PCR 15 as root, for example.
 * The config NvPCR ``0x01818E04`` is shirudo's: every mutation, extensions

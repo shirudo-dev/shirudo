@@ -99,9 +99,9 @@ Continue with the quickstart
 ----------------------------
 
 In the VM shell, start the quickstart at :ref:`quickstart-kernel-artifact`.
-Every ``operator$`` command runs in the Lima VM. The quick guides and
-:doc:`/contribute/code/develop-locally` work the same way; the VM has
-Docker for the registry and the collector of the latter.
+Every ``operator$`` command runs in the Lima VM. The quick guides work
+the same way, and so does :doc:`/contribute/code/develop-locally`, whose
+registry and collector run in the VM's Docker.
 
 Delete the VM
 -------------

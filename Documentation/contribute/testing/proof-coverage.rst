@@ -714,7 +714,7 @@ Package tree
    * - ``bpm-tree-sync-model``
      - ``cmd_bpm_tree_sync()``, ``tree_recover_pending()``,
        ``tree_publication_check()``, ``tree_publication_follows()``,
-       the walk back and forwards, the base and prefix checks,
+       the walk back and forward, the base and prefix checks,
        ``tree_history_at()``
      - The full command with 0 or 1 operation at any base, every pending
        state, selector answer, install answer and first failing I/O
@@ -1935,7 +1935,7 @@ Package tree
        pending record an earlier segment passed, which stays to the next
        sync rather than the next segment, and the cut a sync makes before
        a walk back that refuses; the base and prefix checks are left out
-       of the model, as they only refuse more. A manifest digest names
+       of the model, because they only refuse more. A manifest digest names
        one publication; the hash is injective on every (root, digest)
        pair, an idealized hash, which no hash onto 32 bytes is, and
        never 64 zeros; only sync writes the tree files,
@@ -1947,7 +1947,7 @@ Package tree
        five files at once and bounds this boot's ``tree_op`` records,
        with no sync between its measurement and its rename; the refusals
        of a publication of another tree than the subscription names and
-       of one from before a leave are left out, as they only refuse
+       of one from before a leave are left out, because they only refuse
        more. A join through a snapshot is left out, with the syncs of a
        node after one, whose outcomes record starts at the snapshot's
        seq, and with the state a leave writes for such a join
@@ -2373,20 +2373,19 @@ upatch format, metadata, and writers
      - The lock excludes and a kill releases it; a kill keeps pins and
        files; pin directory removals, archive renames and appends are
        whole; a reboot clears pins and register and ``init`` runs as one
-       step; no TPM Restart without a reboot, as hibernation is refused
-       (A9 of :doc:`/security/threat-model`); root changes only unlabeled
-       archive files and brings files back; an archive file a boot
-       removes without a record, for a revoked key before the restore or
-       for a uprobe target that is missing or another build during it,
-       goes in a step of its own, at any time. For
+       step; no TPM Restart without a reboot, because hibernation is
+       refused (A9 of :doc:`/security/threat-model`); root changes only
+       unlabeled archive files and brings files back; an archive file a
+       boot removes without a record, for a revoked key before the
+       restore or for a uprobe target that is missing or another build
+       during it, goes in a step of its own, at any time. For
        ``replay_differs`` the idealized hash of ``register_injective``;
        for the undo pass, which reads the set only when this boot's
        records fold to the register's value, those records taken as the
        register's events. Left out: the boot in which enforcement never
        came up, where ``image_enter()`` admits commands without an init
-       record; a
-       restore that fails, which is ``rebootFail``; key revocations and
-       tree operations, which extend the same register
+       record; a restore that fails, which is ``rebootFail``; key
+       revocations and tree operations, which extend the same register
      - CBMC, ``measured-fold-model``, for ``measured_event()`` and
        ``measured_holds()`` up to six records; review for the rest
 
@@ -2399,7 +2398,7 @@ every ``builtin-*.c`` and :src:`shirudo.c` is read by a harness or
 listed here with the reason,
 and ``.github/scripts/check-docs.sh`` fails when a file is neither or
 when a harness reads a file this list still names. A file a harness
-reads is not proven whole: the tables above say which of its functions
+reads is not proved whole: the tables above say which of its functions
 a proof covers.
 
 .. list-table::
@@ -2541,7 +2540,7 @@ functions the table names. ``key_paths()``, which calls
 go to the environment or the kernel, have none, and neither has the loop
 of :src:`util/upatch_maps.c` that puts a page together from the chunks
 ``serial_chunk_validate()`` accepted. ``edit_distance()`` of
-:src:`util/similar.c` is proven on strings of up to 3 bytes: at its
+:src:`util/similar.c` is proved on strings of up to 3 bytes: at its
 limit of 64 CBMC ends a run on the code as it is and none on the code
 broken, so no proof of the limit is kept. ``options-next`` takes
 ``parse_u64()`` by the contract ``string-number`` proves and leaves out
@@ -2580,7 +2579,7 @@ signed config and ``tree_query_emit()`` writes through the emitter the
 
 Of the other files the proofs read in part, these functions have no
 proof: ``dns_name_valid()`` of :src:`util/string.c` at its limits of a
-63-byte label and a 253-byte name, as names that long take CBMC past
+63-byte label and a 253-byte name, because names that long take CBMC past
 8 GB; ``tpm_public_marshal()`` and ``tpm_writer_public()`` of
 :src:`util/tpm_wire.c`, the first of which the ``tpm-wire`` fuzz target
 round-trips; ``upatch_rodata_symbol_range()`` of
@@ -2592,11 +2591,11 @@ the eventlog behind boot restore in :src:`util/measured.c`,
 ``init_of_live()``, ``record_event()`` and the walk of
 ``verified_upatches()``, and that ``upatches_line()`` of
 :src:`util/eventlog.c` hands init the names and payloads whose events
-``record_event()`` hashes, as no fuzz target reaches them and a proof
+``record_event()`` hashes, because no fuzz target reaches them and a proof
 over one record of the two readers, ``json_parse()`` modelled, runs out
 of 8 GB; ``check_table()`` of
 :src:`util/dm_verity.c`, which takes or refuses the kernel's table of a
-config image's mapping, as CBMC 5.95 keeps the parameters of the
+config image's mapping, because CBMC 5.95 keeps the parameters of the
 4096-byte reply symbolic even where a harness writes them and runs out
 of 8 GB on a whole table, and no fuzz target reaches it either; the
 refusal of
@@ -2612,7 +2611,7 @@ it calls, against a model of ``Esys_PCR_Read()``, on the masks the table
 names rather than on every mask. The rest of the file
 calls into tpm2-tss, which a harness would have to model whole, and has
 no proof, ``rc_is()``, ``public_from_tss()`` and ``marshal_signature()``
-included, which sit between those calls and could be proven.
+included, which sit between those calls and could be proved.
 Nor have the loaders of a trusted set in :src:`util/keys.c`,
 ``load_set()`` and ``load_set_at()`` with ``scan_trusted()``,
 ``scan_trusted_at()``, ``admit_vouched()``, ``select_der()``,
@@ -2622,7 +2621,7 @@ the proofs of that file cover the vouch alone. ``read_root()`` of
 :src:`util/config_image.c`, which takes the root of a config image from
 the 64 lowercase hex digits of its root file, has none either.
 Logic of the files without a proof that sits between their calls and
-could be proven, as neither a proof nor a fuzz target reads it:
+could be proved, because neither a proof nor a fuzz target reads it:
 ``split_describe()`` and the match of ``keyring_holds_exactly()`` in
 :src:`util/keyring.c`; ``guard_map_check()`` of :src:`util/identity.c`
 and the guard link and program checks of :src:`util/image_guards.c`; the
@@ -2667,7 +2666,7 @@ out bytes, each with the reader of its part, but not what joins them:
 header's offsets around the loader libbpf generates and the signature
 OpenSSL makes, ``build_package_load()`` writes the header of the policy
 labels between its libbpf calls, and ``collect_decoder_manifests()``
-picks the manifests out of ``.rodata``. The attach metadata is proven
+picks the manifests out of ``.rodata``. The attach metadata is proved
 for the sections of a table, not for every section name: a kprobe or
 uprobe target of any bytes makes the reader's side of the proof too
 large, and no proof reaches a uprobe path at its 4095-byte limit.

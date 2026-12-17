@@ -205,7 +205,7 @@ Read the verifier log
 4. For ``verifier_rejected``, read the report's ``verifier_log``, which
    keeps up to 16 MiB of the kernel's log. In phase
    ``signed_loader_load`` it is the log of the loader's own load. In phase
-   ``payload_load`` it is the log of the last load the loader made, since
+   ``payload_load`` it is the log of the last load the loader made, because
    the loader passes the same buffer to each map, BTF and program load,
    so its end is about the step that failed. The log on standard error is
    cut at 4096 bytes when the loader returned an error. The report has

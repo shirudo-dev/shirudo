@@ -354,7 +354,7 @@ and it stays unloaded until someone loads it again. Unload a upatch
 before you upgrade a binary it probes, and load one built for the new
 binary afterwards. A upatch for a binary on a file system the initrd
 does not mount does not survive a reboot: keep such a binary on the
-root file system. A tree sync does not load the upatch again, since it
+root file system. A tree sync does not load the upatch again, because it
 applies an operation once.
 
 ``uprobe.multi.s`` and ``uretprobe.multi.s`` declare sleepable programs,
@@ -417,7 +417,7 @@ Every usdt program of a upatch shares libbpf's ``__bpf_usdt_specs`` map.
 The builder gives each distinct spec of the upatch an id, refuses more
 specs than the map holds, which ``BPF_USDT_MAX_SPEC_CNT`` sets before
 ``usdt.bpf.h`` is included, and creates the map and
-``__bpf_usdt_ip_to_spec_id`` with ``BPF_F_RDONLY_PROG``, as no program
+``__bpf_usdt_ip_to_spec_id`` with ``BPF_F_RDONLY_PROG``, because no program
 writes them.
 
 On the target, shirudo checks the binary as it does for
@@ -621,7 +621,7 @@ device runs, and checks each link before it pins it. `Outcomes`_ gives
 what each condition does; this section adds what the table cannot.
 
 Links use ``XDP_FLAGS_DRV_MODE``. Generic XDP, which runs in the stack
-after the socket buffer is built, is not supported, as it filters too
+after the socket buffer is built, is not supported, because it filters too
 late to be of use, so a driver without native XDP is not covered. A
 device that runs a generic or offloaded program, which shirudo never
 attaches, holds its XDP slot: it is occupied like one running another

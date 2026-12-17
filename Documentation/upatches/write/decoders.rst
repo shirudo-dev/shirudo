@@ -96,8 +96,8 @@ Declare the decoder
 Write the function
 ------------------
 
-3. Create the Lua file. The chunk either defines a global function with
-   the entrypoint's name, returns a function, or returns a table that has
+3. Create the Lua file. The chunk defines a global function with the
+   entrypoint's name, returns a function, or returns a table that has
    one under that name. shirudo calls it with one argument, the input
    table:
 

@@ -59,9 +59,9 @@ changes one bound in ``ipv6_rpl_srh_rcv()`` from ``(n + 1) > 255`` to
 ``(n + 1) > 127``.
 
 Two facts from the source shape the upatch. The dangerous call is a call
-of ``ipv6_rpl_srh_decompress()`` with ``n + 1 > 127``. And the kernel only
-reaches it when ``net.ipv6.conf.all.rpl_seg_enabled`` and the receiving
-interface's ``rpl_seg_enabled`` are both set.
+of ``ipv6_rpl_srh_decompress()`` with ``n + 1 > 127``. And the kernel
+reaches it only when ``net.ipv6.conf.all.rpl_seg_enabled`` and the
+receiving interface's ``rpl_seg_enabled`` are both set.
 
 Choose the attach point
 -----------------------

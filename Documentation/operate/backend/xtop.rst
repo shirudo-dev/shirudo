@@ -110,7 +110,7 @@ key the operator has recorded as a TPM's.
    * - ``TREE``
      - ``✓ #<head>`` at the head of its tree, ``#<last>/#<head>``
        behind it, ``#<last>`` when the head of its tree is not known,
-       as the backend has no publication of the tree or the node names
+       because the backend has no publication of the tree or the node names
        a generation later than those it has, ``no tree`` when it
        follows none.
    * - ``SHIELDS``

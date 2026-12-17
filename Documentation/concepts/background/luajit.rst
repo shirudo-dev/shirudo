@@ -152,11 +152,11 @@ How shirudo uses it
 
 shirudo runs decoders in ``shirudo upatch map`` when it exports a map
 over OTLP or as JSON, which is what the map export timer does with
-``shirudo upatch map --all``. Reading shirudo's maps and
-running a serializer require runtime authority, so the decoder runs
-inside a process that holds it. ``--all`` decodes the maps one after the
-other in that one process. :doc:`opentelemetry` explains what happens to
-the records afterwards, and :doc:`/operate/run/telemetry` sets up the export.
+``shirudo upatch map --all``. Reading shirudo's maps and running a
+serializer require runtime authority, so the decoder runs inside a
+process that holds it. ``--all`` decodes the maps one after the other in
+that one process. :doc:`opentelemetry` explains what happens to the
+records afterwards, and :doc:`/operate/run/telemetry` sets up the export.
 
 Limits
 ------

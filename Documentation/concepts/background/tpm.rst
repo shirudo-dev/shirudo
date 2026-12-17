@@ -225,7 +225,7 @@ flag at every TPM reset and restart, so the next permitted extension
 starts from a zero digest.
 ``TPMA_NV_ORDERLY`` lets extensions update the value in TPM RAM without
 requiring a nonvolatile data write after every operation. This reduces
-persistent-storage writes for a history that only needs to last for the
+persistent-storage writes for a history that needs to last only for the
 current boot.
 
 An index's Name is the hash of its public area: handle, hash algorithm
@@ -237,8 +237,8 @@ index starts empty. This is why shirudo extends PCR 9 with the
 :term:`anchor`, which incorporates the :term:`measurement register`'s
 Name after its first write. Deleting the NV index does not remove
 that anchor from PCR 9. A deletion and recreation of the NV index
-with the same policy cannot be initialized since the policy requires
-the old PCR 9 value which shirudo extended with the anchor.
+with the same policy cannot be initialized, because the policy requires
+the old PCR 9 value, which shirudo extended with the anchor.
 
 shirudo's register is the index ``0x01818E00``, which a build can
 change with ``NV_INDEX`` in :src:`util/paths.h`. It holds one SHA-256

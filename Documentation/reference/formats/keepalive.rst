@@ -375,7 +375,7 @@ upatch or a thousand.
      - SHA-256 over a ``<payload_sha256> <name>`` line for every loaded
        upatch, sorted by name: the ``set_digest`` form of the ``init``
        event (:doc:`/reference/eventlog`), without the ``java`` prefix
-       that event gives a Java upatch, as a tree operation names no
+       that event gives a Java upatch, because a tree operation names no
        payload type. upatches loaded outside the tree are included.
    * - ``count``
      - integer

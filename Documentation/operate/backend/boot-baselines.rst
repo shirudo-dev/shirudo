@@ -152,7 +152,7 @@ One row per node, replaced when the node reboots, would bound the table
 by the number of nodes and need neither a TTL nor a setting nor the keep
 view. To replace a row the backend has to know which of two boots is the
 newer, and ``boot_id`` is a random value with no order: the row would have
-to be ordered by the TPM's ``reset_count``. That is only right when every
+to be ordered by the TPM's ``reset_count``. That is right only when every
 new ``boot_id`` comes with a higher ``reset_count``. Where a node could
 start a new boot without a TPM reset, the earlier baseline would stay
 while the counters start again from zero, and a rise would go unseen

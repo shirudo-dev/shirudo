@@ -128,10 +128,11 @@ Publish it
    The push tags the package with its version. With ``--keys-dir``, it
    also adds the package to the registry's signed index,
    ``<namespace>/bpm-index:stable``, which targets read when they install from
-   a registered repository. ``--new-index`` starts that index, as this is
-   the namespace's first package; later pushes leave it out. ``BPM_OCI_SCHEME=http`` drops TLS, which suits
-   only a registry on your own host. Without it, shirudo speaks HTTPS with
-   TLS 1.3 and a hybrid ML-KEM key exchange.
+   a registered repository. ``--new-index`` starts that index, because
+   this is the namespace's first package; later pushes leave it out.
+   ``BPM_OCI_SCHEME=http`` drops TLS, which suits only a registry on
+   your own host. Without it, shirudo speaks HTTPS with TLS 1.3 and a
+   hybrid ML-KEM key exchange.
 
 Install it on the target
 ------------------------

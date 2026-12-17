@@ -286,7 +286,7 @@ this boot's records the same way:
 - They parse every line. One line that is not valid JSON fails the
   replay, whatever boot it belongs to, and so does a NUL anywhere in
   either file, which would end the walk early. A last line without
-  ``\n`` is skipped, as it is no record yet. The register then runs
+  ``\n`` is skipped, because it is no record yet. The register then runs
   ahead of the log, as after an append that failed.
 - They skip lines without a ``boot_id`` or with another boot's
   ``boot_id``.
@@ -312,7 +312,7 @@ namespace of its own, so they select the boot by the TPM instead:
 
 A refusal is ``tampered`` for a load or an unload and an ``ALERT`` of
 ``UpatchesMeasured`` in ``status``. An ``init`` record starts the set
-over with its ``set``, and an ``upatch_load`` or ``upatch_unload``
+over with its ``set``, and a ``upatch_load`` or ``upatch_unload``
 record adds or removes its upatch.
 Only an ``init`` record's ``set`` counts. Lean 4 proves the fold holds a
 upatch exactly when the last record that bears on it, an ``init`` record

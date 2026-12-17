@@ -275,7 +275,7 @@ shirudo-xdp-reconcile.service
    * - ``ConditionPathExists``
      - ``/run/shirudo/bpffs/lsm_link``
    * - ``StartLimitIntervalSec``
-     - ``0``, as a burst of new veths would otherwise disable it
+     - ``0``, because a burst of new veths would otherwise disable it
    * - ``TimeoutStartSec``
      - ``2min``
    * - ``LimitMEMLOCK``

@@ -60,13 +60,13 @@ it.
 
    BPF keyring
       The kernel's ``.bpf`` keyring, which the kernel uses for a signed
-      BPF program whose load names ``KEY_SPEC_BPF_KEYRING``. Booted with
-      ``bpf.keyring_unsealed=1``, it starts open; ``init`` enrolls the
-      trusted set and seals it, and ``lsm/key_permission`` keeps tasks
-      without runtime authority from removing keys. ``lsm/bpf_prog_load``
-      admits a load from userspace only when the kernel verified its
-      signature against this keyring. See
-      :doc:`/concepts/background/keyrings`.
+      BPF program whose load names ``KEY_SPEC_BPF_KEYRING``. When the
+      kernel boots with ``bpf.keyring_unsealed=1``, the keyring starts
+      open; ``init`` enrolls the trusted set and seals it, and
+      ``lsm/key_permission`` keeps tasks without runtime authority from
+      removing keys. ``lsm/bpf_prog_load`` admits a load from userspace
+      only when the kernel verified its signature against this keyring.
+      See :doc:`/concepts/background/keyrings`.
 
    bootstrap settings
       The settings ``init`` needs before it trusts a config image. The

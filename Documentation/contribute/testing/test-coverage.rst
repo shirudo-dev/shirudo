@@ -47,7 +47,7 @@ signed config image.
        compare, token and search rules and the string functions nothing
        calls, the same findings with a diff prefix, color or an external
        diff set in the git config, and a fetch of ``checkpatch.pl`` that
-       asks a host which does not answer only once
+       gives a host that does not answer one try, then turns to the mirror
    * - ``t0004-ci-commit-range``
      - ``ci-commit-range.sh``: the ranges for a pull request, a push and
        a force push
@@ -1356,7 +1356,7 @@ signed config image.
        segments, a node without tree state joining through the snapshot
        at seq 2 without a request for a sealed segment and a node behind
        inside a sealed segment fetching it by its digest, as the
-       registry's access log shows, then applying forwards with the
+       registry's access log shows, then applying forward with the
        masks ``UA==`` and ``mg==``, no walk once both are at the new
        segment's base, keepalives that start at seq 0 and at the join
        the body names, and both nodes ``healthy`` without being peers,

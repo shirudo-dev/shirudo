@@ -91,10 +91,11 @@ Run the proofs
    :src:`testing/proofs/cbmc/unreached.list` names, each with why; an
    entry of that list that is reached after all fails the run too. A
    proof you name brings along every proof that compiles one of its
-   harness files, as an assertion of such a file counts as reached when
-   one of them reaches it. ``proofs: <n> assertions reached, <m>
+   harness files, because an assertion of such a file counts as reached
+   when one of them reaches it. ``proofs: <n> assertions reached, <m>
    unreachable as stated`` ends a run that found none. Without a name
-   ``-r`` runs every proof, which takes hours of CPU; CI does not run it.
+   ``-r`` runs every proof, which takes hours of CPU; CI does not run
+   it.
 
 Run the proofs as CI does
 -------------------------

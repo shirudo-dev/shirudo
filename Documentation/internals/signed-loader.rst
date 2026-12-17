@@ -35,7 +35,7 @@ The obvious design puts a privileged service in front of ``bpf()``: the
 service checks a signature and then makes the system call. The check and
 the load are then two steps in two places. Root does not have to ask the
 service; it calls ``bpf()`` itself, and the kernel cannot tell the vetted
-call from the other one. A userspace check also checks a file, while the
+call from the other one. A userspace check also checks a file, whereas the
 kernel loads bytes that root can change between the two.
 
 We need the kernel to verify the signature on the same call that loads

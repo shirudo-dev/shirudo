@@ -223,7 +223,7 @@ When init fails
 ---------------
 
 A failed initrd run does not stop the boot. ``shirudo-initrd.service`` is
-only wanted by ``initrd.target``, and nothing acts on its failure. The
+wanted only by ``initrd.target``, and nothing acts on its failure. The
 host boots, and what it runs depends on the band of Figure 1 where init
 stopped.
 When the initrd lacks the shirudo module or its certificate, init does

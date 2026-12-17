@@ -203,7 +203,7 @@ A failed ``init`` does not stop the boot. ``initrd.target`` only wants
 never halts or reboots a node. What the target runs afterwards depends on
 where ``init`` stopped, the brackets of Figure 1:
 
-- Up to the attach: nothing is attached, since a failure inside the
+- Up to the attach: nothing is attached, because a failure inside the
   attach sequence unpins what was attached, and ``shirudo.service``,
   which runs only when ``/run/shirudo/runtime`` is a mount point, is
   skipped. The target runs without enforcement.

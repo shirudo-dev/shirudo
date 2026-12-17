@@ -49,7 +49,7 @@ from it. A key reachable through a nested keyring is therefore trusted
 like one linked directly. Reading a keyring with ``keyctl(2)``, however,
 returns only its direct links. A nested keyring shows up as one link
 with its own serial and type, not as the keys behind it. To know what a
-keyring trusts, every link has to be followed, whatever its type;
+keyring trusts, one has to follow every link, whatever its type;
 counting the asymmetric keys at the top level is not enough.
 
 The description is the only identity the kernel shows for a public key,

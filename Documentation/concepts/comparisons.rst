@@ -60,9 +60,9 @@ process whatever its runtime, and Java agent upatches.
 A target can run both when every livepatch module is signed with a key
 the kernel trusts, since shirudo refuses unsigned modules
 (:doc:`/operate/plan/interoperability`). Such a module runs outside
-shirudo's checks, and its register does not record it. Used together, a
-upatch blocks a vulnerable path until a live patch or a fixed kernel is
-in place, and a signed unload directive removes it then. Kernel live
+shirudo's checks, and its register does not record it. On such a target,
+a upatch blocks a vulnerable path until a live patch or a fixed kernel
+is in place, and a signed unload directive removes it then. Kernel live
 patches are planned as a upatch payload too, signed, delivered and
 measured as BPF and Java agent upatches are, tracked in `issue 83
 <https://github.com/shirudo-dev/shirudo/issues/83>`__.

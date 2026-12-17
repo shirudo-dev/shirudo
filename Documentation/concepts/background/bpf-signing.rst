@@ -55,7 +55,7 @@ Two map properties keep the metadata map trustworthy between the check
 and the run:
 
 Exclusive maps
-    A map created with ``excl_prog_hash`` may only be used by a program
+    A map created with ``excl_prog_hash`` may be used only by a program
     whose SHA-256 digest matches that hash. The metadata map is bound to
     exactly one loader.
 

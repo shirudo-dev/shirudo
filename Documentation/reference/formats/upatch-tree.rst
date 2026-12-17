@@ -628,7 +628,7 @@ Walk
 
 A node behind the segment that ``<reference>`` names walks back to the
 segment its last applied ``seq`` lies in and then applies the segments
-forwards, as Figure 1 shows. It keeps the manifest digest, ``base.seq``,
+forward, as Figure 1 shows. It keeps the manifest digest, ``base.seq``,
 ``head.seq`` and ``generation`` of each segment, not the documents.
 
 #. While the oldest segment so far starts past the node's last applied

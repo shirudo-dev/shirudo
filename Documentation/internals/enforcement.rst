@@ -212,8 +212,8 @@ Lockdown
     lockdown in integrity mode refuses, the ways root has to change the
     running kernel, and ``/proc/kcore``, which that mode leaves
     readable, an unsigned module among them. The hibernation check is
-    refused without a count, as every read of ``/sys/power/state`` makes
-    one, and ``lsm/file_open`` refuses a write of the
+    refused without a count, because every read of ``/sys/power/state``
+    makes one, and ``lsm/file_open`` refuses a write of the
     ``HibernateLocation`` EFI variable, from which the next boot's
     initrd would resume. The kernel's lockdown LSM, where it runs,
     decides first, and covers the boot before ``init``.

@@ -130,7 +130,7 @@ Checks
   until ``stuck_seconds`` have passed since the oldest publication it has
   not finished was loaded: that is a rollout, and line 5 says ``behind``.
 
-The checks, in order. Each only means something if those before it
+The checks, in order. Each means something only if those before it
 passed. Checks 3 to 6 have a section each below.
 
 .. list-table::

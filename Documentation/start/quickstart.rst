@@ -638,7 +638,7 @@ Change to your checkout inside the guest:
 
    The register did not return to its boot value. It moved forward to a
    third value, and the eventlog records the boot, the load and the
-   unload. The register only starts over when the TPM resets, at the next
+   unload. The register starts over only when the TPM resets, at the next
    boot. To predict it now, give ``attest predict`` both events:
    ``--event=load:basic="$PAYLOAD" --event=unload:basic="$PAYLOAD"``.
 

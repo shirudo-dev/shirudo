@@ -19,7 +19,7 @@ Enrollment records the names of the TPM's attestation key and
 endorsement key, and there are three ways to trust them:
 
 - `Enroll from a target activation`_: the target answers a credential
-  challenge, which the TPM can only answer when the attestation key is in
+  challenge, which the TPM can answer only when the attestation key is in
   the TPM that holds an endorsement key you vouch for. Use it when the
   TPM has a manufacturer's endorsement certificate or you hold its
   endorsement key name.
@@ -31,9 +31,9 @@ endorsement key, and there are three ways to trust them:
   endorsement key from the EC2 API or from your inventory. Use it for
   more targets than you want to enroll by hand.
 
-Either way, every later verification pins those names. The checks only
-mean something when you pin the values the target reports about itself,
-so the verification step lists the options you must pass.
+Either way, every later verification pins those names. The checks
+mean something only when you pin the values the target reports about
+itself, so the verification step lists the options you must pass.
 
 Before you begin
 ----------------

@@ -112,7 +112,7 @@ shirudo.node_ops
    - code 0 is a gap: the node's record started past the stored history, so
      nothing below that seq is known. The gap row holds the unverified
      base_root of that record.
-   - Rows are only appended when every operation is in tree_ops, none up to
+   - Rows are appended only when every operation is in tree_ops, none up to
      last_seq is unreached, and the fold ends at the record's
      projection_root. An inconsistent record adds nothing.
    - A record that contradicts the stored rows (history_conflicts) adds
@@ -208,7 +208,7 @@ shirudo.node_status
    reads, as often as it likes.
 
    - Checks: 1 signed, 2 fresh, 3 reported, 4 chain, 5 head, 6 set, 7 peers.
-     Each only means something if the ones before it passed.
+     Each means something only if the ones before it passed.
    - Check 7 compares an enrolled node with enrolled nodes only: untrusted
      keys cost nothing to make. It compares a node with the nodes of its
      own tenant only.

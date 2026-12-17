@@ -82,7 +82,7 @@ by writing its own, and the TTL removes what no row points to any more.
 
 A scan older than ``sbom_stale_seconds`` of ``shirudo.settings``, two
 days by default, is stale: the rows of the nodes on that image say so in
-``sbom_stale``, see below. Its findings are still shown, since they are
+``sbom_stale``, see below. Its findings are still shown, because they are
 the newest known, and a node without findings reads ``unknown``, not
 ``none``, so an image whose scans stopped never reads as clean, also
 once the TTL has removed its findings after seven days. Keep the setting
