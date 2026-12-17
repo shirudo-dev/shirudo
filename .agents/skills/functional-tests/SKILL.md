@@ -47,7 +47,7 @@ Nothing registers a test. `testing/run-tests.sh` runs every
 `t?0??-*.sh` of the family in name order on the host,
 `testing/run-target-tests.sh` every `t?1??-*.sh` in its VM, and
 `testing/Makefile` makes a family of each directory that holds either.
-A directory added is a family of its own: add it, where `make -C
+A directory added is a new family: add it, where `make -C
 testing help` lists it, to the families the case `the runners split
 the tests by number` of `testing/functional/build/t1007-test-vm-cli.sh`
 compares, and to the family tables of `testing.rst` and

@@ -37,7 +37,7 @@ Cut it where the work already divides:
 - A loop body that does more than a few lines becomes a function on one
   item, and the loop stays where it was.
 - Each case of a `switch` that does more than a line or two becomes a
-  handler of its own.
+  separate handler.
 - Around a resource, the wrapper takes and releases it and an inner
   function does the work, as "Resources and errors" shows.
 
@@ -55,8 +55,8 @@ behavior does not change and how to read the diff (`git show
 (`--unwindset <function>.<n>:<bound>` in `proofs.list`), so the
 harnesses that include the file follow in the same commit, and the
 proofs that reach the code run again. Split the functions a change
-writes or touches; a long function the change leaves alone is split in
-a series of its own, not along the way.
+writes or touches; a long function the change leaves alone is split in a
+separate series, not along the way.
 
 ## Interfaces
 
@@ -258,7 +258,7 @@ BPF programs and upatches run in the kernel's hot paths, where these
 matter. The userspace commands rarely do.
 
 - Keep the common path straight-line and cheap, and never make it
-  slower for a rare case. Move the rare case into a function of its own
+  slower for a rare case. Move the rare case into a separate function
   marked `noinline`, keep a critical section minimal, and test before
   writing memory other CPUs read rather than writing it every time.
 - Distrust an optimization until it is measured, and remove the ones
@@ -266,9 +266,10 @@ matter. The userspace commands rarely do.
 
 ## Refactors
 
-- Keep a refactor apart from a behavior change, each in a commit of its
-  own, and say in the refactor's message that behavior does not change.
+- Keep a refactor apart from a behavior change, each in a separate
+  commit, and say in the refactor's message that behavior does not
+  change.
 - To untangle code, first rewrite it to a clean base, then add each
-  special case back as a helper of its own in the next commit.
-- A mechanical change, a rename or a converted call, goes in a commit
-  of its own.
+  special case back as a separate helper in the next commit.
+- A mechanical change, a rename or a converted call, goes in a separate
+  commit.

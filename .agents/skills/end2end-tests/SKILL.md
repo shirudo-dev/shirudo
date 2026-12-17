@@ -147,8 +147,8 @@ the registry and the backend, and reaches every node.
    to `$E2E/shield/`.
 7. Wire it into the run, all in the same commit:
    - `host_test t91<NN>-<what>` in `host.sh`, in the round whose nodes it
-     needs. A test that needs nodes that ran nothing gets a round of its
-     own, `lone_node -<n> <ordinal>` before it and `node_down edge ""`
+     needs. A test that needs nodes that ran nothing gets a separate
+     round, `lone_node -<n> <ordinal>` before it and `node_down edge ""`
      and `node_clean edge` after, as `t9114`'s round has. Update the
      header comment of `host.sh`, which lists the rounds.
    - The file in the `case` of `testing/run-target-tests.sh` that
@@ -180,7 +180,7 @@ checks. A test there:
   `/mnt/shirudo-out/end2end/`, `result/end2end/` of node A's VM;
 - uses `end2end/kernel-obs-lib.sh` for a `kernel-obs` scenario, as
   `t9101` does;
-- gets a package of its own from `operator.sh`: a `publish_<x>`
+- gets a dedicated package from `operator.sh`: a `publish_<x>`
   function called from `publish()`, which pushes to
   `registry.test:15443` and appends to `shirudo/end2end-tree` with
   `role=edge`, and a check in `verify()` that the evidence names it.

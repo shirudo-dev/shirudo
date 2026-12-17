@@ -27,7 +27,7 @@ workflow `container:` fields and `docker run` commands.
 1. One logical change per commit, and each commit builds and passes on
    its own, so the history bisects. A refactor, a mechanical change and
    a behavior change are separate commits, the refactor first. A copy
-   or a bug found along the way is fixed in a commit of its own before
+   or a bug found along the way is fixed in a separate commit before
    the change that needed it.
 2. The same commit updates the pages, the skills and the proofs that
    describe what it changes (AGENTS.md), and nothing else.
@@ -109,7 +109,7 @@ Leave out what the diff, the pages and the tags already say:
   each edge case and its value.
 - History past the commit that brought the bug, which `Fixes:` names.
 - A second change. A paragraph about another fix, or one that starts
-  with "Also", is a commit of its own.
+  with "Also", is a separate commit.
 
 Add only what the reviewer needs and the diff does not show:
 

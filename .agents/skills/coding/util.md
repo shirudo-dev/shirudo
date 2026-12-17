@@ -9,7 +9,7 @@ from the start when a second caller is in sight, rather than waiting
 for the copy. Copies drift apart, and the difference between them is
 usually a bug in one: the `sha256:` digest of a manifest was checked
 and decoded by hand in six places, one with a length check the others
-lacked, and written in ten, each its own way, until
+lacked, and written in ten, each differently, until
 `sha256_digest_decode()` and `sha256_digest_encode()` in `util/hex.c`
 took the place of them all.
 
@@ -20,7 +20,7 @@ in `util/`, `include/shirudo/` and the builtins alike: `git grep -n
 message is still a copy: make one helper, with a parameter or with the
 extra check left to the caller, and move one found in a builtin into
 `util/` for both. A copy found while working on something else is
-consolidated in a commit of its own, before the change that needed it.
+consolidated in a separate commit, before the change that needed it.
 A review asks of every new block of code whether `util/` has it
 already, or should. The basics:
 
@@ -31,7 +31,7 @@ already, or should. The basics:
 | A upatch's pin directory or a pin in it | `upatch_pin_path()` (`util/paths.h`) |
 | A string's prefix, or a span that must be one string | `str_has_prefix()` to test a literal prefix and `str_skip_prefix()` to step past it, `str_after_prefix()` for the rest after a prefix known only at run time, each with a `_nocase` form for a letter in either case; `span_equals()` for a span of known length against a literal, `span_equals_str()` against a string, `span_has_prefix_nocase()` for a span's start; `str_equals_nocase()` for two whole strings in either case (`<shirudo/string.h>`); `strncmp()` and `strncasecmp()`, whose length a caller counts by hand, and `strcasecmp()` are poisoned |
 | A byte of a set, or a string, in the bytes you hold | `span_until()` for the length up to the first byte of a set, `span_find()` for where a string lies in a span, `str_contains()` for whether a string holds another (`<shirudo/string.h>`); `strcspn()`, `strpbrk()` and `strstr()`, which search to a terminator, are poisoned |
-| The lines of a buffer, the words of a line, the entries of a list | `for_each_token()` (`<shirudo/string.h>`), which gives each token as pointer and length and writes nothing; a caller that needs a terminated token ends it in a buffer of its own; `strtok_r()`, `strtok()` and `strsep()` are poisoned |
+| The lines of a buffer, the words of a line, the entries of a list | `for_each_token()` (`<shirudo/string.h>`), which gives each token as pointer and length and writes nothing; a caller that needs a terminated token copies it into a buffer and ends it there; `strtok_r()`, `strtok()` and `strsep()` are poisoned |
 | A file name's extension | `name_has_suffix()` (`<shirudo/string.h>`), `upatch_select()` for a scandir of upatches |
 | Text from outside on a terminal | `text_sanitize()`; UTF-8 with `utf8_width()` |
 | Bytes from outside as a string | `span_to_str()` (`<shirudo/string.h>`), which takes their length and refuses a NUL among them; `read_text_line()` for a line of a settings file (`util/io.h`) |

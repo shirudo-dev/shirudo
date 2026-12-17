@@ -214,7 +214,7 @@ For each finding give the five things above, the threat-model IDs, the
 reproduction, and the smallest fix at the last trusted decision point,
 in `util/` when other callers need it too, with a regression test that
 fails without it. An audit reports: it changes nothing in the tree
-unless asked to, and a fix is a change of its own, made as the
+unless asked to, and a fix is a separate change, made as the
 `coding`, `testing`, `docs`, `proofs` and `pre-submit` skills say. A
 fix updates the threat model: a closed R or U entry leaves it, and a
 new gap that stays open gets an entry. What is worth doing but breaks

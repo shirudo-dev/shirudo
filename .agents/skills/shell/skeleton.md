@@ -55,8 +55,8 @@ fi
 printf 'example: %d files checked\n' "$#"
 ```
 
-A script with several failures of its own, rather than findings, puts
-them through one `die()`:
+A script that can fail in several places, apart from the findings it
+reports, puts those failures through one `die()`:
 
 ```sh
 die() {

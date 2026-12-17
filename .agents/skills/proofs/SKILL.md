@@ -96,5 +96,5 @@ why, and it runs with a proof every other one that compiles the same
 harness files. Run it on a proof you add or change; CI does not, and
 without a name it takes hours of CPU.
 
-A real bug is fixed in a commit of its own, with the proof that found it
+A real bug is fixed in a separate commit, with the proof that found it
 or a unit test, and the proof commit follows.

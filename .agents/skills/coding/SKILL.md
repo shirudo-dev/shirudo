@@ -84,7 +84,7 @@ navigate. A new file goes where the tree already keeps its kind:
   `include/shirudo/`.
 - The BPF shirudo loads itself is in `bpf/`, and what its programs
   share in `bpf/lib/`. A upatch is a package under `upatches/<name>/`.
-- A program of its own is `tools/<tool>/`, or a single script
+- A standalone program is `tools/<tool>/`, or a single script
   `tools/<tool>`. Operator-only code stays out of the core binary: the
   package builder in `tools/shirudo-build/`, signing in `util/sign.c`,
   which only `shirudo-build` links.
@@ -129,8 +129,9 @@ follows the `writing` skill.
 - Where a reader once misread code that was right, a comment goes
   exactly there, and names any other code that must stay in step with
   it.
-- Block comments open with `/*` and close with `*/` on lines of their
-  own, every line between starting with ` *`; `//` is for SPDX alone.
+- Block comments open with `/*` and close with `*/` on lines by
+  themselves, every line between starting with ` *`; `//` is for SPDX
+  alone.
 
 Clutter, to leave out:
 
@@ -220,7 +221,7 @@ Worth writing:
   scrubbed the same way, member filled by a parser and all.
 - All JSON goes through `util/json.c`; text from outside is written
   with its lossy writers. All logging goes through `pr_*()` to syslog;
-  shirudo writes no log file of its own.
+  shirudo writes no log file.
 - Multi-byte integers in formats and network protocols use the
   little-endian and big-endian types `__le16`, `__le32`, `__le64`,
   `__be16`, `__be32`, `__be64` from `<shirudo/types.h>`, converted to

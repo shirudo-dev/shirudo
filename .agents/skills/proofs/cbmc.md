@@ -121,10 +121,10 @@
   few symbolic copies slow: prove the logic that reads its fields on a
   smaller harness, or leave it to the unit cases. CBMC reads a member
   through a pointer at an index it does not know as bytes at that offset
-  of the whole array: give each array a pointer may be into an object of
-  its own, as `bpm-tree-sync-model.c` does each publication's
-  operations, and let a stub fill what it returns on every path, so
-  that the offset into each is known where the code reads it.
+  of the whole array: give each array a pointer may be into a separate
+  object, as `bpm-tree-sync-model.c` does each publication's operations,
+  and let a stub fill what it returns on every path, so that the offset
+  into each is known where the code reads it.
 - A proof over a few hundred symbolic bytes with long string scans can
   take minutes: split it, proving the parts the caller composes, as the
   `.upatch` header, sections and decoders are proven apart.

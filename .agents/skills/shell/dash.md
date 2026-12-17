@@ -58,10 +58,10 @@ option dash lacks, an assignment to a readonly name, `export 1x=2`, an
 `eval` of a syntax error, and a function whose body does any of these.
 Inside `( ... )` or `$( ... )` only that subshell ends, so in a test
 body, which `test_expect_success` runs as `(eval "$body")`, the case
-fails with no message of its own. `command` in front makes the builtin
-an ordinary command: `command . ./f || ...` returns instead of ending.
-A `trap` naming a signal dash does not know prints `bad trap` and goes
-on.
+fails, and an `|| ...` after the builtin never runs. `command` in front
+makes the builtin an ordinary command: `command . ./f || ...` returns
+instead of ending. A `trap` naming a signal dash does not know prints
+`bad trap` and goes on.
 
 ## Where set -e does not reach
 

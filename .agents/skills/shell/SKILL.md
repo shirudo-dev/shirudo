@@ -111,7 +111,7 @@ its traps, messages and exit status: start a script from it.
 - Tabs eight wide, lines near 80 columns, a message whole on one line so
   that it can be grepped. `case` labels align with `case`, as nearly all
   do. Functions open `name() {` in `.github/scripts/` and the tests, and
-  put the brace on a line of its own in `testing/vm/` and `tools/`:
+  put the brace on the next line in `testing/vm/` and `tools/`:
   follow the directory.
 - Lowercase variables are the script's own. A setting from the
   environment is read once, with its default,
