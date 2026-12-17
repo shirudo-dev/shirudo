@@ -100,29 +100,41 @@ shirudo-gen-runtime
 
 .. code-block:: none
 
-   shirudo-gen-runtime --binary <shirudo> --bootstrap-conf <file>
+   shirudo-gen-runtime --binary <shirudo-runtime>
+                       --bootstrap-binary <shirudo> --bootstrap-conf <file>
                        --cert <certificate> --config-cert <certificate>
                        --output <prefix> --keys-dir <dir>
                        [--size <mib>] [--builder <helper>]
-                       [--unit-output <file>] [--extra-binary <file>]...
+                       [--unit-output <file>] [--closure-output <file>]
+                       [--extra-binary <file>]...
                        [--config-cert <additional-certificate>]...
 
 Builds the runtime image, the image whose root hash the bootstrap
 settings pin. It holds these files:
 
-- ``usr/bin/shirudo``: ``--binary``, the target binary without its
-  symbols and debug sections, as ``llvm-strip`` writes it
+- ``usr/bin/shirudo``: ``--binary``, the runtime entry. When
+  ``--bootstrap-binary`` is static, the image holds it without its
+  symbols and debug sections, as ``llvm-strip`` writes it; otherwise it
+  holds the file unchanged
 - ``etc/shirudo/shirudo.conf``: ``--bootstrap-conf``
 - ``keys/cert.der``: ``--cert``, the initial BPF signing certificate
 - ``etc/shirudo/config-cert.der``: the first ``--config-cert``;
   additional certificates are ``config-cert-2.der``, ``config-cert-3.der``
   and on. Any of them may sign a config image
-- for a dynamically linked binary, its ELF interpreter and libraries
-  under their own paths, found with ``ldd``
-- each ``--extra-binary`` under ``usr/bin/`` with its libraries
+- for a dynamically linked ``--bootstrap-binary``, its ELF interpreter
+  and the libraries ``ldd`` lists for it, under their own paths
+- each ``--extra-binary`` under ``usr/bin/``
 
 It refuses a ``--cert`` or a ``--config-cert`` whose key is not
-ML-DSA-87, as ``shirudo-gen-image`` does, before it stages a file.
+ML-DSA-87, as ``shirudo-gen-image`` does, before it stages a file. It
+also refuses a ``--binary`` that does not match ``--bootstrap-binary``.
+When the bootstrap binary is static, the runtime entry must be static
+too, as the target package's two binaries are. When it is dynamically
+linked, the runtime entry must name the image's copy of its ELF
+interpreter under ``/run/shirudo/runtime``, carry a ``DT_RPATH`` of
+exactly the image's library directories, no ``DT_RUNPATH`` and
+``DF_1_NODEFLIB``, and need no library outside the bootstrap binary's
+set. A dynamically linked ``--extra-binary`` is held to the same rules.
 
 It prints the runtime invocation on standard error,
 ``/run/shirudo/runtime/usr/bin/shirudo init``. With
@@ -130,8 +142,9 @@ It prints the runtime invocation on standard error,
 that clears ``EnvironmentFile=`` and ``ExecStart=`` and runs the runtime
 binary with ``init``. No drop-in is written for the other units.
 
-``ldd`` runs the inputs' dynamic loader on the operator host: pass only
-trusted binaries. Requires ``readelf``, ``ldd`` and ``llvm-strip``.
+``ldd`` runs the dynamic loader of ``--bootstrap-binary`` on the
+operator host: pass only a trusted binary. Requires Python 3,
+``readelf``, ``ldd`` and ``llvm-strip``.
 
 .. list-table::
    :header-rows: 1
@@ -142,7 +155,13 @@ trusted binaries. Requires ``readelf``, ``ldd`` and ``llvm-strip``.
      - Description
    * - ``--binary``
      - required
-     - The ``shirudo`` binary for the target.
+     - The runtime entry: ``/usr/libexec/shirudo/shirudo-runtime`` of the
+       target package, or the ``shirudo-runtime`` that ``make runtime``
+       links.
+   * - ``--bootstrap-binary``
+     - required
+     - The target binary that the initrd runs: ``shirudo`` of the target
+       package.
    * - ``--bootstrap-conf``
      - required
      - The bootstrap ``shirudo.conf``
@@ -163,7 +182,7 @@ trusted binaries. Requires ``readelf``, ``ldd`` and ``llvm-strip``.
      - required
      - Operator keys directory that signs the image.
    * - ``--size``
-     - 15
+     - 128
      - File system size in MiB, 1 to 1048576. The default holds the
        stripped static target binary and its certificates. A dynamic
        binary with its libraries or an ``--extra-binary`` may need more.
@@ -173,6 +192,10 @@ trusted binaries. Requires ``readelf``, ``ldd`` and ``llvm-strip``.
    * - ``--unit-output``
      - none
      - Write the ``shirudo.service`` drop-in to this new file.
+   * - ``--closure-output``
+     - none
+     - Write the list of the files the image holds, with the SHA-256,
+       size and mode of each, as JSON to this new file.
    * - ``--extra-binary``
      - none
      - A further trusted executable for the image. Repeatable.
@@ -322,9 +345,10 @@ Build the runtime image and its drop-in:
 
 .. code-block:: console
 
-   operator$ /usr/libexec/shirudo/gen-image/shirudo-gen-runtime --binary <target-binary> --bootstrap-conf bootstrap.conf --cert cert.der --config-cert config-cert.der --output ./runtime --keys-dir ~/shirudo-keys --unit-output ./runtime.conf
+   operator$ /usr/libexec/shirudo/gen-image/shirudo-gen-runtime --binary <runtime-binary> --bootstrap-binary <target-binary> --bootstrap-conf bootstrap.conf --cert cert.der --config-cert config-cert.der --output ./runtime --keys-dir ~/shirudo-keys --unit-output ./runtime.conf
 
-``<target-binary>`` is the static ``shirudo`` of the target package.
+``<runtime-binary>`` is ``/usr/libexec/shirudo/shirudo-runtime`` of the
+target package and ``<target-binary>`` its static ``shirudo``.
 
 Build the initrd for the running kernel and print the kernel parameters it
 needs:
