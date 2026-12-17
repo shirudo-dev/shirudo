@@ -23,8 +23,8 @@
   \draw[flow] (149,102) -- (112,102);
   \draw[seg] (0,186) rectangle ++(110,56);
   \draw[gone] (150,186) rectangle ++(112,56);
-  \draw[seg] (312,186) rectangle ++(96,56);
-  \draw[flow] (311,214) -- (264,214);
+  \draw[seg] (302,186) rectangle ++(106,56);
+  \draw[flow] (301,214) -- (264,214);
   \draw[flow] (360,242) -- (360,262) -- (55,262) -- (55,244);
 
   % A full segment: sealed, and a new one started.
@@ -33,10 +33,10 @@
   \draw[flow] (581,102) -- (540,102);
   \draw[seg] (432,186) rectangle ++(106,56);
   \draw[seg] (582,186) rectangle ++(106,56);
-  \draw[seg] (738,186) rectangle ++(100,56);
+  \draw[seg] (730,186) rectangle ++(108,56);
   \draw[flow] (581,214) -- (540,214);
-  \draw[flow] (737,206) -- (690,206);
-  \draw[flow] (737,226) -- (690,226);
+  \draw[flow] (729,206) -- (690,206);
+  \draw[flow] (729,226) -- (690,226);
 
   \begin{scope}[every node/.append style={anchor=base west}]
     \node[title] at (0,20) {The segment has room};
@@ -51,16 +51,16 @@
     \node[note, small] at (432,176) {after appending n = 3 operations};
 
     \foreach \x/\y/\t/\s/\g in {
-        0/74/:segment-2/65\textendash 128/,
-        150/74/:stable/129\textendash 150/generation g,
-        0/186/:segment-2/65\textendash 128/,
-        150/186//129\textendash 150/generation g,
-        312/186/:stable/129\textendash 153/generation g+1,
-        432/74/:segment-2/65\textendash 128/,
-        582/74/:stable/129\textendash 192/generation g,
-        432/186/:segment-2/65\textendash 128/,
-        582/186/:segment-3/129\textendash 192/generation g,
-        738/186/:stable/193\textendash 195/generation g+1} {
+        0/74/:segment-2/65 to 128/,
+        150/74/:stable/129 to 150/generation g,
+        0/186/:segment-2/65 to 128/,
+        150/186//129 to 150/generation g,
+        302/186/:stable/129 to 153/generation g+1,
+        432/74/:segment-2/65 to 128/,
+        582/74/:stable/129 to 192/generation g,
+        432/186/:segment-2/65 to 128/,
+        582/186/:segment-3/129 to 192/generation g,
+        730/186/:stable/193 to 195/generation g+1} {
       \node[code] at (\x+8,\y+19) {\t};
       \node at (\x+8,\y+36) {seq \s};
       \node[note, small] at (\x+8,\y+51) {\g};
@@ -75,11 +75,11 @@
   \begin{scope}[every node/.append style={anchor=base, note, small}]
     \node at (130,96) {base};
     \node at (130,257) {base};
-    \node at (287,208) {parent};
+    \node at (282,208) {parent};
     \node at (560,96) {base};
     \node at (560,208) {base};
-    \node at (713,200) {base};
-    \node at (713,220) {parent};
+    \node at (709,200) {base};
+    \node at (709,220) {parent};
   \end{scope}
 \end{tikzpicture}
 \end{document}

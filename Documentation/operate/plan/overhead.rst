@@ -82,7 +82,7 @@ Files and images
      - 15 MiB by default, plus a 128 KiB hash tree
      - ``shirudo-gen-runtime --size``. It holds the stripped binary, its
        certificates and its settings, and leaves 1.3 MiB free with the
-       x86-64 binary.
+       x86-64 binary, as Figure 1 shows.
    * - Config image
      - 1 MiB by default, plus a 16 KiB hash tree
      - ``shirudo-gen-image --size``. The test VM's boot config leaves

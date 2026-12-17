@@ -77,15 +77,15 @@
     {each segment names the sealed one before it by
      base.segment\_manifest\_digest};
   \begin{scope}[every node/.append style={anchor=base west}]
-    \foreach \x/\t/\s/\b in {290/:segment-1/1\textendash 64/0,
-        474/:segment-2/65\textendash 128/64,
-        658/:stable/129\textendash 150/128} {
+    \foreach \x/\t/\s/\b in {290/:segment-1/1 to 64/0,
+        474/:segment-2/65 to 128/64,
+        658/:stable/129 to 150/128} {
       \node[code] at (\x+10,112) {\t};
       \node at (\x+10,130) {seq \s};
       \node[note, small] at (\x+10,146) {base.seq \b};
     }
-    \node[small, color=fig-accent] at (484,206) {1: applies 71\textendash 128};
-    \node[small, color=fig-accent] at (668,206) {2: applies 129\textendash 150};
+    \node[small, color=fig-accent] at (484,206) {1: applies 71 to 128};
+    \node[small, color=fig-accent] at (668,206) {2: applies 129 to 150};
     \node at (300,260)
       {artifact manifests and their .upatch layers, one per operation,};
     \node at (300,279) {pinned by its artifact.manifest\_digest, tagged};

@@ -1,4 +1,4 @@
-<svg xmlns='http://www.w3.org/2000/svg' width='840.0' height='292.0' viewBox='-72 -72 629.996 218.999' class='fig fig-f-ink' role='img'><!-- Documentation/figures/reference-tree-append.tex, sha256 676e73f380044bbd775224abf989e09614f0931c116ab0ef056cccd883cce6be --><style>.fig-f-ink{fill:var(--fig-ink,#171b22)}.fig-s-ink{stroke:var(--fig-ink,#171b22)}.fig-f-muted{fill:var(--fig-muted,#5d6675)}.fig-s-muted{stroke:var(--fig-muted,#5d6675)}.fig-f-line{fill:var(--fig-line,#8a93a0)}.fig-s-line{stroke:var(--fig-line,#8a93a0)}.fig-f-grid{fill:var(--fig-grid,#e2e6eb)}.fig-s-grid{stroke:var(--fig-grid,#e2e6eb)}.fig-f-axis{fill:var(--fig-axis,#c3c9d1)}.fig-s-axis{stroke:var(--fig-axis,#c3c9d1)}.fig-f-accent{fill:var(--fig-accent,#8b1e3f)}.fig-s-accent{stroke:var(--fig-accent,#8b1e3f)}.fig-f-s1{fill:var(--fig-s1,#2a78d6)}.fig-s-s1{stroke:var(--fig-s1,#2a78d6)}.fig-f-s2{fill:var(--fig-s2,#eb6834)}.fig-s-s2{stroke:var(--fig-s2,#eb6834)}.fig-f-s3{fill:var(--fig-s3,#1baf7a)}.fig-s-s3{stroke:var(--fig-s3,#1baf7a)}.fig-f-s4{fill:var(--fig-s4,#eda100)}.fig-s-s4{stroke:var(--fig-s4,#eda100)}.fig-f-free{fill:var(--fig-free,#dde2e8)}.fig-s-free{stroke:var(--fig-free,#dde2e8)}.fig-f-on{fill:var(--fig-on,#ffffff)}.fig-s-on{stroke:var(--fig-on,#ffffff)}@media (prefers-color-scheme:dark){.fig-f-ink{fill:var(--fig-ink,#e4e8ee)}.fig-s-ink{stroke:var(--fig-ink,#e4e8ee)}.fig-f-muted{fill:var(--fig-muted,#9ba5b3)}.fig-s-muted{stroke:var(--fig-muted,#9ba5b3)}.fig-f-line{fill:var(--fig-line,#8a93a0)}.fig-s-line{stroke:var(--fig-line,#8a93a0)}.fig-f-grid{fill:var(--fig-grid,#262d37)}.fig-s-grid{stroke:var(--fig-grid,#262d37)}.fig-f-axis{fill:var(--fig-axis,#39414c)}.fig-s-axis{stroke:var(--fig-axis,#39414c)}.fig-f-accent{fill:var(--fig-accent,#e8899f)}.fig-s-accent{stroke:var(--fig-accent,#e8899f)}.fig-f-s1{fill:var(--fig-s1,#3987e5)}.fig-s-s1{stroke:var(--fig-s1,#3987e5)}.fig-f-s2{fill:var(--fig-s2,#d95926)}.fig-s-s2{stroke:var(--fig-s2,#d95926)}.fig-f-s3{fill:var(--fig-s3,#199e70)}.fig-s-s3{stroke:var(--fig-s3,#199e70)}.fig-f-s4{fill:var(--fig-s4,#c98500)}.fig-s-s4{stroke:var(--fig-s4,#c98500)}.fig-f-free{fill:var(--fig-free,#2f3640)}.fig-s-free{stroke:var(--fig-free,#2f3640)}.fig-f-on{fill:var(--fig-on,#ffffff)}.fig-s-on{stroke:var(--fig-on,#ffffff)}}</style>
+<svg xmlns='http://www.w3.org/2000/svg' width='840.0' height='292.0' viewBox='-72 -72 629.996 218.999' class='fig fig-f-ink' role='img'><!-- Documentation/figures/reference-tree-append.tex, sha256 04574ce3d5105323a714b2a7cdfdb20ee4d637bdb595f0a0b0bc4f15cc73d3c8 --><style>.fig-f-ink{fill:var(--fig-ink,#171b22)}.fig-s-ink{stroke:var(--fig-ink,#171b22)}.fig-f-muted{fill:var(--fig-muted,#5d6675)}.fig-s-muted{stroke:var(--fig-muted,#5d6675)}.fig-f-line{fill:var(--fig-line,#8a93a0)}.fig-s-line{stroke:var(--fig-line,#8a93a0)}.fig-f-grid{fill:var(--fig-grid,#e2e6eb)}.fig-s-grid{stroke:var(--fig-grid,#e2e6eb)}.fig-f-axis{fill:var(--fig-axis,#c3c9d1)}.fig-s-axis{stroke:var(--fig-axis,#c3c9d1)}.fig-f-accent{fill:var(--fig-accent,#8b1e3f)}.fig-s-accent{stroke:var(--fig-accent,#8b1e3f)}.fig-f-s1{fill:var(--fig-s1,#2a78d6)}.fig-s-s1{stroke:var(--fig-s1,#2a78d6)}.fig-f-s2{fill:var(--fig-s2,#eb6834)}.fig-s-s2{stroke:var(--fig-s2,#eb6834)}.fig-f-s3{fill:var(--fig-s3,#1baf7a)}.fig-s-s3{stroke:var(--fig-s3,#1baf7a)}.fig-f-s4{fill:var(--fig-s4,#eda100)}.fig-s-s4{stroke:var(--fig-s4,#eda100)}.fig-f-free{fill:var(--fig-free,#dde2e8)}.fig-s-free{stroke:var(--fig-free,#dde2e8)}.fig-f-on{fill:var(--fig-on,#ffffff)}.fig-s-on{stroke:var(--fig-on,#ffffff)}@media (prefers-color-scheme:dark){.fig-f-ink{fill:var(--fig-ink,#e4e8ee)}.fig-s-ink{stroke:var(--fig-ink,#e4e8ee)}.fig-f-muted{fill:var(--fig-muted,#9ba5b3)}.fig-s-muted{stroke:var(--fig-muted,#9ba5b3)}.fig-f-line{fill:var(--fig-line,#8a93a0)}.fig-s-line{stroke:var(--fig-line,#8a93a0)}.fig-f-grid{fill:var(--fig-grid,#262d37)}.fig-s-grid{stroke:var(--fig-grid,#262d37)}.fig-f-axis{fill:var(--fig-axis,#39414c)}.fig-s-axis{stroke:var(--fig-axis,#39414c)}.fig-f-accent{fill:var(--fig-accent,#e8899f)}.fig-s-accent{stroke:var(--fig-accent,#e8899f)}.fig-f-s1{fill:var(--fig-s1,#3987e5)}.fig-s-s1{stroke:var(--fig-s1,#3987e5)}.fig-f-s2{fill:var(--fig-s2,#d95926)}.fig-s-s2{stroke:var(--fig-s2,#d95926)}.fig-f-s3{fill:var(--fig-s3,#199e70)}.fig-s-s3{stroke:var(--fig-s3,#199e70)}.fig-f-s4{fill:var(--fig-s4,#c98500)}.fig-s-s4{stroke:var(--fig-s4,#c98500)}.fig-f-free{fill:var(--fig-free,#2f3640)}.fig-s-free{stroke:var(--fig-free,#2f3640)}.fig-f-on{fill:var(--fig-on,#ffffff)}.fig-s-on{stroke:var(--fig-on,#ffffff)}}</style>
 <defs>
 <path id='reference-tree-append-g1-45' d='M4.433-2.61V-3.447H1.544V-2.61H4.433Z'/>
 <path id='reference-tree-append-g1-50' d='M5.35-.727H1.574L3.517-2.421C4.443-3.228 5.071-4.005 5.071-5.061C5.071-6.237 4.294-7.073 2.909-7.073C1.544-7.073 .917-6.257 .648-5.44L1.395-5.161C1.614-5.878 2.042-6.346 2.889-6.346C3.746-6.346 4.194-5.868 4.194-5.031V-4.912C4.194-4.204 3.706-3.557 3.029-2.949L.707-.857V0H5.35V-.727Z'/>
@@ -41,7 +41,6 @@
 <use id='reference-tree-append-g5-118' href='#reference-tree-append-g3-118' transform='scale(.925)'/>
 <use id='reference-tree-append-g5-119' href='#reference-tree-append-g3-119' transform='scale(.925)'/>
 <use id='reference-tree-append-g5-121' href='#reference-tree-append-g3-121' transform='scale(.925)'/>
-<path id='reference-tree-append-g3-21' d='M5.499-2.65V-3.407H.359V-2.65H5.499Z'/>
 <path id='reference-tree-append-g3-43' d='M3.367-.618V-2.7H5.31V-3.377H3.367V-5.46H2.61V-3.377H.667V-2.7H2.61V-.618H3.367Z'/>
 <path id='reference-tree-append-g3-44' d='M1.355-1.166C.936-1.166 .747-.927 .747-.578V-.438C.747-.169 .867 .03 1.136 .09C1.026 .558 .787 .907 .389 1.325H1.056C1.624 .837 1.963 .1 1.963-.438V-.578C1.963-.927 1.773-1.166 1.355-1.166Z'/>
 <path id='reference-tree-append-g3-45' d='M3.288-2.6V-3.457H.687V-2.6H3.288Z'/>
@@ -116,10 +115,10 @@
 <path d='M112.921-143.033V-179.168C112.921-180.831 114.269-182.179 115.932-182.179H194.224C195.887-182.179 197.236-180.831 197.236-179.168V-143.033C197.236-141.37 195.887-140.022 194.224-140.022H115.932C114.269-140.022 112.921-141.37 112.921-143.033ZM197.236-182.179' fill='none'/>
 </g>
 <g fill-opacity='0.08' class='fig-s-line fig-f-line'>
-<path d='M234.876-143.033V-179.168C234.876-180.831 236.224-182.179 237.887-182.179H304.134C305.797-182.179 307.146-180.831 307.146-179.168V-143.033C307.146-141.37 305.797-140.022 304.134-140.022H237.887C236.224-140.022 234.876-141.37 234.876-143.033ZM307.146-182.179'/>
+<path d='M227.348-143.033V-179.168C227.348-180.831 228.696-182.179 230.359-182.179H304.134C305.797-182.179 307.146-180.831 307.146-179.168V-143.033C307.146-141.37 305.797-140.022 304.134-140.022H230.359C228.696-140.022 227.348-141.37 227.348-143.033ZM307.146-182.179'/>
 </g>
 <g class='fig-s-line'>
-<path d='M234.123-161.101H206.363' fill='none'/>
+<path d='M226.595-161.101H206.363' fill='none'/>
 <g transform='matrix(-1 0 0 -1 206.646 -161.101)' stroke-dasharray='none' stroke-dashoffset='0.0' stroke-linejoin='miter' class='fig-f-line'>
  <path d='M6.642 0L.565 3.175V0V-3.175Z'/>
  </g>
@@ -149,7 +148,7 @@
 <path d='M438.134-143.033V-179.168C438.134-180.831 439.482-182.179 441.145-182.179H514.92C516.583-182.179 517.932-180.831 517.932-179.168V-143.033C517.932-141.37 516.583-140.022 514.92-140.022H441.145C439.482-140.022 438.134-141.37 438.134-143.033ZM517.932-182.179'/>
 </g>
 <g fill-opacity='0.08' class='fig-s-line fig-f-line'>
-<path d='M555.572-143.033V-179.168C555.572-180.831 556.92-182.179 558.583-182.179H627.842C629.505-182.179 630.853-180.831 630.853-179.168V-143.033C630.853-141.37 629.505-140.022 627.842-140.022H558.583C556.92-140.022 555.572-141.37 555.572-143.033ZM630.853-182.179'/>
+<path d='M549.55-143.033V-179.168C549.55-180.831 550.898-182.179 552.561-182.179H627.842C629.505-182.179 630.853-180.831 630.853-179.168V-143.033C630.853-141.37 629.505-140.022 627.842-140.022H552.561C550.898-140.022 549.55-141.37 549.55-143.033ZM630.853-182.179'/>
 </g>
 <g class='fig-s-line'>
 <path d='M437.381-161.101H414.138' fill='none'/>
@@ -158,13 +157,13 @@
  </g>
 </g>
 <g class='fig-s-line'>
-<path d='M554.819-155.078H527.059' fill='none'/>
+<path d='M548.797-155.078H527.059' fill='none'/>
 <g transform='matrix(-1 0 0 -1 527.342 -155.078)' stroke-dasharray='none' stroke-dashoffset='0.0' stroke-linejoin='miter' class='fig-f-line'>
  <path d='M6.642 0L.565 3.175V0V-3.175Z'/>
  </g>
 </g>
 <g class='fig-s-line'>
-<path d='M554.819-170.135H527.059' fill='none'/>
+<path d='M548.797-170.135H527.059' fill='none'/>
 <g transform='matrix(-1 0 0 -1 527.342 -170.135)' stroke-dasharray='none' stroke-dashoffset='0.0' stroke-linejoin='miter' class='fig-f-line'>
  <path d='M6.642 0L.565 3.175V0V-3.175Z'/>
  </g>
@@ -388,10 +387,11 @@
 <use x='-61.64' y='-72' href='#reference-tree-append-g3-113'/>
 <use x='-53.48' y='-72' href='#reference-tree-append-g3-54'/>
 <use x='-47.48' y='-72' href='#reference-tree-append-g3-53'/>
-<use x='-41.48' y='-72' href='#reference-tree-append-g3-21'/>
-<use x='-35.6' y='-72' href='#reference-tree-append-g3-49'/>
-<use x='-29.6' y='-72' href='#reference-tree-append-g3-50'/>
-<use x='-23.6' y='-72' href='#reference-tree-append-g3-56'/>
+<use x='-39.12' y='-72' href='#reference-tree-append-g3-116'/>
+<use x='-35.65' y='-72' href='#reference-tree-append-g3-111'/>
+<use x='-27.69' y='-72' href='#reference-tree-append-g3-49'/>
+<use x='-21.69' y='-72' href='#reference-tree-append-g3-50'/>
+<use x='-15.69' y='-72' href='#reference-tree-append-g3-56'/>
 </g>
 
 <g transform='matrix(1.004 0 0 -1.004 191.214 -142.281)' stroke='none' class='fig-f-ink'>
@@ -410,10 +410,11 @@
 <use x='-53.48' y='-72' href='#reference-tree-append-g3-49'/>
 <use x='-47.48' y='-72' href='#reference-tree-append-g3-50'/>
 <use x='-41.48' y='-72' href='#reference-tree-append-g3-57'/>
-<use x='-35.48' y='-72' href='#reference-tree-append-g3-21'/>
-<use x='-29.6' y='-72' href='#reference-tree-append-g3-49'/>
-<use x='-23.6' y='-72' href='#reference-tree-append-g3-53'/>
-<use x='-17.6' y='-72' href='#reference-tree-append-g3-48'/>
+<use x='-33.12' y='-72' href='#reference-tree-append-g3-116'/>
+<use x='-29.65' y='-72' href='#reference-tree-append-g3-111'/>
+<use x='-21.69' y='-72' href='#reference-tree-append-g3-49'/>
+<use x='-15.69' y='-72' href='#reference-tree-append-g3-53'/>
+<use x='-9.69' y='-72' href='#reference-tree-append-g3-48'/>
 </g>
 <g stroke='none' transform='matrix(1.004 0 0 -1.004 191.214 -166.371)' class='fig-f-muted'>
 <use x='-72' y='-72' href='#reference-tree-append-g5-103'/>
@@ -446,10 +447,11 @@
 <use x='-61.64' y='-72' href='#reference-tree-append-g3-113'/>
 <use x='-53.48' y='-72' href='#reference-tree-append-g3-54'/>
 <use x='-47.48' y='-72' href='#reference-tree-append-g3-53'/>
-<use x='-41.48' y='-72' href='#reference-tree-append-g3-21'/>
-<use x='-35.6' y='-72' href='#reference-tree-append-g3-49'/>
-<use x='-29.6' y='-72' href='#reference-tree-append-g3-50'/>
-<use x='-23.6' y='-72' href='#reference-tree-append-g3-56'/>
+<use x='-39.12' y='-72' href='#reference-tree-append-g3-116'/>
+<use x='-35.65' y='-72' href='#reference-tree-append-g3-111'/>
+<use x='-27.69' y='-72' href='#reference-tree-append-g3-49'/>
+<use x='-21.69' y='-72' href='#reference-tree-append-g3-50'/>
+<use x='-15.69' y='-72' href='#reference-tree-append-g3-56'/>
 </g>
 
 
@@ -460,10 +462,11 @@
 <use x='-53.48' y='-72' href='#reference-tree-append-g3-49'/>
 <use x='-47.48' y='-72' href='#reference-tree-append-g3-50'/>
 <use x='-41.48' y='-72' href='#reference-tree-append-g3-57'/>
-<use x='-35.48' y='-72' href='#reference-tree-append-g3-21'/>
-<use x='-29.6' y='-72' href='#reference-tree-append-g3-49'/>
-<use x='-23.6' y='-72' href='#reference-tree-append-g3-53'/>
-<use x='-17.6' y='-72' href='#reference-tree-append-g3-48'/>
+<use x='-33.12' y='-72' href='#reference-tree-append-g3-116'/>
+<use x='-29.65' y='-72' href='#reference-tree-append-g3-111'/>
+<use x='-21.69' y='-72' href='#reference-tree-append-g3-49'/>
+<use x='-15.69' y='-72' href='#reference-tree-append-g3-53'/>
+<use x='-9.69' y='-72' href='#reference-tree-append-g3-48'/>
 </g>
 <g stroke='none' transform='matrix(1.004 0 0 -1.004 191.214 -250.685)' class='fig-f-muted'>
 <use x='-72' y='-72' href='#reference-tree-append-g5-103'/>
@@ -478,7 +481,7 @@
 <use x='-32.725' y='-72' href='#reference-tree-append-g5-110'/>
 <use x='-25.288' y='-72' href='#reference-tree-append-g5-103'/>
 </g>
-<g transform='matrix(1.004 0 0 -1.004 313.168 -226.596)' stroke='none' class='fig-f-ink'>
+<g transform='matrix(1.004 0 0 -1.004 305.64 -226.596)' stroke='none' class='fig-f-ink'>
 <use x='-72' y='-72' href='#reference-tree-append-g1-58'/>
 <use x='-66' y='-72' href='#reference-tree-append-g1-115'/>
 <use x='-60' y='-72' href='#reference-tree-append-g1-116'/>
@@ -487,19 +490,20 @@
 <use x='-42' y='-72' href='#reference-tree-append-g1-108'/>
 <use x='-36' y='-72' href='#reference-tree-append-g1-101'/>
 </g>
-<g transform='matrix(1.004 0 0 -1.004 313.168 -239.393)' stroke='none' class='fig-f-ink'>
+<g transform='matrix(1.004 0 0 -1.004 305.64 -239.393)' stroke='none' class='fig-f-ink'>
 <use x='-72' y='-72' href='#reference-tree-append-g3-115'/>
 <use x='-67.13' y='-72' href='#reference-tree-append-g3-101'/>
 <use x='-61.64' y='-72' href='#reference-tree-append-g3-113'/>
 <use x='-53.48' y='-72' href='#reference-tree-append-g3-49'/>
 <use x='-47.48' y='-72' href='#reference-tree-append-g3-50'/>
 <use x='-41.48' y='-72' href='#reference-tree-append-g3-57'/>
-<use x='-35.48' y='-72' href='#reference-tree-append-g3-21'/>
-<use x='-29.6' y='-72' href='#reference-tree-append-g3-49'/>
-<use x='-23.6' y='-72' href='#reference-tree-append-g3-53'/>
-<use x='-17.6' y='-72' href='#reference-tree-append-g3-51'/>
+<use x='-33.12' y='-72' href='#reference-tree-append-g3-116'/>
+<use x='-29.65' y='-72' href='#reference-tree-append-g3-111'/>
+<use x='-21.69' y='-72' href='#reference-tree-append-g3-49'/>
+<use x='-15.69' y='-72' href='#reference-tree-append-g3-53'/>
+<use x='-9.69' y='-72' href='#reference-tree-append-g3-51'/>
 </g>
-<g stroke='none' transform='matrix(1.004 0 0 -1.004 313.168 -250.685)' class='fig-f-muted'>
+<g stroke='none' transform='matrix(1.004 0 0 -1.004 305.64 -250.685)' class='fig-f-muted'>
 <use x='-72' y='-72' href='#reference-tree-append-g5-103'/>
 <use x='-67.172' y='-72' href='#reference-tree-append-g5-101'/>
 <use x='-62.093' y='-72' href='#reference-tree-append-g5-110'/>
@@ -532,10 +536,11 @@
 <use x='-61.64' y='-72' href='#reference-tree-append-g3-113'/>
 <use x='-53.48' y='-72' href='#reference-tree-append-g3-54'/>
 <use x='-47.48' y='-72' href='#reference-tree-append-g3-53'/>
-<use x='-41.48' y='-72' href='#reference-tree-append-g3-21'/>
-<use x='-35.6' y='-72' href='#reference-tree-append-g3-49'/>
-<use x='-29.6' y='-72' href='#reference-tree-append-g3-50'/>
-<use x='-23.6' y='-72' href='#reference-tree-append-g3-56'/>
+<use x='-39.12' y='-72' href='#reference-tree-append-g3-116'/>
+<use x='-35.65' y='-72' href='#reference-tree-append-g3-111'/>
+<use x='-27.69' y='-72' href='#reference-tree-append-g3-49'/>
+<use x='-21.69' y='-72' href='#reference-tree-append-g3-50'/>
+<use x='-15.69' y='-72' href='#reference-tree-append-g3-56'/>
 </g>
 
 <g transform='matrix(1.004 0 0 -1.004 516.427 -142.281)' stroke='none' class='fig-f-ink'>
@@ -554,10 +559,11 @@
 <use x='-53.48' y='-72' href='#reference-tree-append-g3-49'/>
 <use x='-47.48' y='-72' href='#reference-tree-append-g3-50'/>
 <use x='-41.48' y='-72' href='#reference-tree-append-g3-57'/>
-<use x='-35.48' y='-72' href='#reference-tree-append-g3-21'/>
-<use x='-29.6' y='-72' href='#reference-tree-append-g3-49'/>
-<use x='-23.6' y='-72' href='#reference-tree-append-g3-57'/>
-<use x='-17.6' y='-72' href='#reference-tree-append-g3-50'/>
+<use x='-33.12' y='-72' href='#reference-tree-append-g3-116'/>
+<use x='-29.65' y='-72' href='#reference-tree-append-g3-111'/>
+<use x='-21.69' y='-72' href='#reference-tree-append-g3-49'/>
+<use x='-15.69' y='-72' href='#reference-tree-append-g3-57'/>
+<use x='-9.69' y='-72' href='#reference-tree-append-g3-50'/>
 </g>
 <g stroke='none' transform='matrix(1.004 0 0 -1.004 516.427 -166.371)' class='fig-f-muted'>
 <use x='-72' y='-72' href='#reference-tree-append-g5-103'/>
@@ -590,10 +596,11 @@
 <use x='-61.64' y='-72' href='#reference-tree-append-g3-113'/>
 <use x='-53.48' y='-72' href='#reference-tree-append-g3-54'/>
 <use x='-47.48' y='-72' href='#reference-tree-append-g3-53'/>
-<use x='-41.48' y='-72' href='#reference-tree-append-g3-21'/>
-<use x='-35.6' y='-72' href='#reference-tree-append-g3-49'/>
-<use x='-29.6' y='-72' href='#reference-tree-append-g3-50'/>
-<use x='-23.6' y='-72' href='#reference-tree-append-g3-56'/>
+<use x='-39.12' y='-72' href='#reference-tree-append-g3-116'/>
+<use x='-35.65' y='-72' href='#reference-tree-append-g3-111'/>
+<use x='-27.69' y='-72' href='#reference-tree-append-g3-49'/>
+<use x='-21.69' y='-72' href='#reference-tree-append-g3-50'/>
+<use x='-15.69' y='-72' href='#reference-tree-append-g3-56'/>
 </g>
 
 <g transform='matrix(1.004 0 0 -1.004 516.427 -226.596)' stroke='none' class='fig-f-ink'>
@@ -615,10 +622,11 @@
 <use x='-53.48' y='-72' href='#reference-tree-append-g3-49'/>
 <use x='-47.48' y='-72' href='#reference-tree-append-g3-50'/>
 <use x='-41.48' y='-72' href='#reference-tree-append-g3-57'/>
-<use x='-35.48' y='-72' href='#reference-tree-append-g3-21'/>
-<use x='-29.6' y='-72' href='#reference-tree-append-g3-49'/>
-<use x='-23.6' y='-72' href='#reference-tree-append-g3-57'/>
-<use x='-17.6' y='-72' href='#reference-tree-append-g3-50'/>
+<use x='-33.12' y='-72' href='#reference-tree-append-g3-116'/>
+<use x='-29.65' y='-72' href='#reference-tree-append-g3-111'/>
+<use x='-21.69' y='-72' href='#reference-tree-append-g3-49'/>
+<use x='-15.69' y='-72' href='#reference-tree-append-g3-57'/>
+<use x='-9.69' y='-72' href='#reference-tree-append-g3-50'/>
 </g>
 <g stroke='none' transform='matrix(1.004 0 0 -1.004 516.427 -250.685)' class='fig-f-muted'>
 <use x='-72' y='-72' href='#reference-tree-append-g5-103'/>
@@ -633,7 +641,7 @@
 <use x='-32.725' y='-72' href='#reference-tree-append-g5-110'/>
 <use x='-25.288' y='-72' href='#reference-tree-append-g5-103'/>
 </g>
-<g transform='matrix(1.004 0 0 -1.004 633.864 -226.596)' stroke='none' class='fig-f-ink'>
+<g transform='matrix(1.004 0 0 -1.004 627.842 -226.596)' stroke='none' class='fig-f-ink'>
 <use x='-72' y='-72' href='#reference-tree-append-g1-58'/>
 <use x='-66' y='-72' href='#reference-tree-append-g1-115'/>
 <use x='-60' y='-72' href='#reference-tree-append-g1-116'/>
@@ -642,19 +650,20 @@
 <use x='-42' y='-72' href='#reference-tree-append-g1-108'/>
 <use x='-36' y='-72' href='#reference-tree-append-g1-101'/>
 </g>
-<g transform='matrix(1.004 0 0 -1.004 633.864 -239.393)' stroke='none' class='fig-f-ink'>
+<g transform='matrix(1.004 0 0 -1.004 627.842 -239.393)' stroke='none' class='fig-f-ink'>
 <use x='-72' y='-72' href='#reference-tree-append-g3-115'/>
 <use x='-67.13' y='-72' href='#reference-tree-append-g3-101'/>
 <use x='-61.64' y='-72' href='#reference-tree-append-g3-113'/>
 <use x='-53.48' y='-72' href='#reference-tree-append-g3-49'/>
 <use x='-47.48' y='-72' href='#reference-tree-append-g3-57'/>
 <use x='-41.48' y='-72' href='#reference-tree-append-g3-51'/>
-<use x='-35.48' y='-72' href='#reference-tree-append-g3-21'/>
-<use x='-29.6' y='-72' href='#reference-tree-append-g3-49'/>
-<use x='-23.6' y='-72' href='#reference-tree-append-g3-57'/>
-<use x='-17.6' y='-72' href='#reference-tree-append-g3-53'/>
+<use x='-33.12' y='-72' href='#reference-tree-append-g3-116'/>
+<use x='-29.65' y='-72' href='#reference-tree-append-g3-111'/>
+<use x='-21.69' y='-72' href='#reference-tree-append-g3-49'/>
+<use x='-15.69' y='-72' href='#reference-tree-append-g3-57'/>
+<use x='-9.69' y='-72' href='#reference-tree-append-g3-53'/>
 </g>
-<g stroke='none' transform='matrix(1.004 0 0 -1.004 633.864 -250.685)' class='fig-f-muted'>
+<g stroke='none' transform='matrix(1.004 0 0 -1.004 627.842 -250.685)' class='fig-f-muted'>
 <use x='-72' y='-72' href='#reference-tree-append-g5-103'/>
 <use x='-67.172' y='-72' href='#reference-tree-append-g5-101'/>
 <use x='-62.093' y='-72' href='#reference-tree-append-g5-110'/>
@@ -781,7 +790,7 @@
 <use x='-61.696' y='-72' href='#reference-tree-append-g5-115'/>
 <use x='-57.191' y='-72' href='#reference-tree-append-g5-101'/>
 </g>
-<g stroke='none' transform='matrix(1.004 0 0 -1.004 274.659 -228.854)' class='fig-f-muted'>
+<g stroke='none' transform='matrix(1.004 0 0 -1.004 270.895 -228.854)' class='fig-f-muted'>
 <use x='-72' y='-72' href='#reference-tree-append-g5-112'/>
 <use x='-66.635' y='-72' href='#reference-tree-append-g5-97'/>
 <use x='-61.696' y='-72' href='#reference-tree-append-g5-114'/>
@@ -801,13 +810,13 @@
 <use x='-61.696' y='-72' href='#reference-tree-append-g5-115'/>
 <use x='-57.191' y='-72' href='#reference-tree-append-g5-101'/>
 </g>
-<g stroke='none' transform='matrix(1.004 0 0 -1.004 599.041 -222.832)' class='fig-f-muted'>
+<g stroke='none' transform='matrix(1.004 0 0 -1.004 596.03 -222.832)' class='fig-f-muted'>
 <use x='-72' y='-72' href='#reference-tree-append-g5-98'/>
 <use x='-66.635' y='-72' href='#reference-tree-append-g5-97'/>
 <use x='-61.696' y='-72' href='#reference-tree-append-g5-115'/>
 <use x='-57.191' y='-72' href='#reference-tree-append-g5-101'/>
 </g>
-<g stroke='none' transform='matrix(1.004 0 0 -1.004 595.355 -237.888)' class='fig-f-muted'>
+<g stroke='none' transform='matrix(1.004 0 0 -1.004 592.344 -237.888)' class='fig-f-muted'>
 <use x='-72' y='-72' href='#reference-tree-append-g5-112'/>
 <use x='-66.635' y='-72' href='#reference-tree-append-g5-97'/>
 <use x='-61.696' y='-72' href='#reference-tree-append-g5-114'/>
