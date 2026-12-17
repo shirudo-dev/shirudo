@@ -400,10 +400,10 @@ shirudo.rejected
    :reference: About 10 MB per misbehaving node
    :bytes: 1e+07
 
-   Every refused record and why. Check 1 counts a node's rejections in the
-   last hour. See :ref:`Backend ingest in Troubleshoot by symptom
-   <troubleshoot-backend-ingest>` for what each reason means and what to
-   do.
+   Every refused record and why. Check 1 counts the rejections of the
+   last hour that carry a node's key. See :ref:`Backend ingest in
+   Troubleshoot by symptom <troubleshoot-backend-ingest>` for what each
+   reason means and what to do.
 
    :received: When it arrived.
    :reason: malformed: quote missing or unparseable. bad_signature: does not
@@ -411,9 +411,11 @@ shirudo.rejected
       schema: unknown major version. clock_range: counters too large for
       order_key.
    :host_name: Claimed host name.
-   :ak_name: Key name, when the checker got far enough to read one.
+   :ak_name: Key name, for schema and clock_range. Empty for the three
+      reasons of the quote checker, which emits the key only for a quote
+      it accepts.
    :tenant: The tenant the key enrolled into, empty when it has none.
-   :reset_count: From the quote, if parsed.
-   :clock: From the quote, if parsed.
+   :reset_count: From the quote, for schema and clock_range, else 0.
+   :clock: From the quote, for schema and clock_range, else 0.
    :quote: As sent, ZSTD(1).
    :body: As sent, ZSTD(1).
