@@ -40,9 +40,11 @@ Target kernel
 -------------
 
 The target runs a bpf-next kernel with the signed-loader ABI. A release
-number does not identify such a kernel: development trees report the
-release they follow (the test kernel reports ``7.4.0-rc1-bpf-next+``), and
-the ABI and the patches below decide whether shirudo works on it.
+number does not identify such a kernel: a development tree reports the
+release it follows, and the kernels :src:`kernel/` builds drop its
+``.0`` sublevel and ``-rc`` suffix and add the day of the build (the
+test kernel reports ``7.4-shirudo-ci-20261123``). The ABI and the
+patches below decide whether shirudo works on it.
 
 Kernel source
 ~~~~~~~~~~~~~
@@ -134,8 +136,12 @@ kernels from the pinned bpf-next commit with them:
 Identify the kernel
 ~~~~~~~~~~~~~~~~~~~
 
-- Record the source commit and patches from the kernel build artifact's
-  ``<name>-kernel-build`` metadata file.
+- Record the source commit and patches from the ``BUILD-INFO`` file
+  beside the packages of a build of :src:`kernel/`: ``commit=`` is the
+  bpf-next commit, ``patches=`` the carried patches and
+  ``fragments_sha256=`` the SHA-256 of the configuration files of
+  :src:`kernel/` it read, one after the other. The package version ends
+  in ``.g`` and the first 12 hex digits of the commit.
 - ``shirudo init --check-only`` checks the ABI of the running kernel
   from its BTF (``signed_loader_kernel_abi``). A load on a kernel
   without it fails with ``kernel_abi_unsupported``. It also checks that
