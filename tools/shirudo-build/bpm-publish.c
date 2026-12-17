@@ -3397,6 +3397,9 @@ static int tree_merge_read_all(const struct tree_append *ta,
 			      &clash);
 	if (ret == -EEXIST || ret == -E2BIG)
 		tree_merge_report_clash(ta, rd, &clash);
+	if (!ret && rd->plan.limit_at)
+		pr_warn("bpm tree merge: finding the parts of the union that tree %s holds in place reaches the limit of %llu comparisons at %s; every part still to compare is deleted and taken again, and its nodes unload the upatch and load the same build",
+			ta->tree_id, TREE_UNION_MAX_WORK, rd->plan.limit_at->id);
 	return ret;
 }
 

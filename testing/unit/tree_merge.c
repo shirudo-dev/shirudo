@@ -1319,7 +1319,7 @@ static void the_deletes_of_a_block_start_from_its_newest_add(void)
  * apart from them, each compared with each of the 50 at 1089 * 1089
  * strings a comparison. 60 more stay below the limit and are deleted
  * alone. 80 more pass it at the 73rd, and every add is deleted and the
- * union's taken again.
+ * union's taken again. plan.limit_at is then an add of x.
  */
 static void parts_compared_past_the_limit_are_taken_again(void)
 {
@@ -1336,6 +1336,7 @@ static void parts_compared_past_the_limit_are_taken_again(void)
 	ASSERT_EQ(tree_union_plan(&s->merge, s->states, &s->held, &plan,
 				  &clash), 0);
 	ASSERT_EQ(plan.n_steps, 60);
+	EXPECT_FALSE(plan.limit_at);
 	EXPECT_EQ(plan.steps[0].source, MADE);
 	EXPECT_EQ(plan.steps[0].index, 109);
 	EXPECT_EQ(plan.steps[59].index, 50);
@@ -1345,6 +1346,9 @@ static void parts_compared_past_the_limit_are_taken_again(void)
 	ASSERT_EQ(tree_union_plan(&s->merge, s->states, &s->held, &plan,
 				  &clash), 0);
 	ASSERT_EQ(plan.n_steps, 130 + 50);
+	ASSERT_TRUE(plan.limit_at >= s->held.operations &&
+		    plan.limit_at < s->held.operations + s->held.n_operations);
+	EXPECT_STREQ(plan.limit_at->id, "x");
 	EXPECT_EQ(plan.steps[129].source, MADE);
 	EXPECT_EQ(plan.steps[129].index, 0);
 	EXPECT_EQ(plan.steps[130].source, SOURCE_A);

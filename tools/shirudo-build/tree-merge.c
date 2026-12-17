@@ -897,6 +897,8 @@ static void union_steps(struct tree_union_plan *plan,
 		else if (order > 0)
 			lh = 0;
 		union_mark_held(&work, &held[h], lh, &want[w], lw);
+		if (lh && work.out && !plan->limit_at)
+			plan->limit_at = held[h].op;
 		union_steps_of_name(plan, &held[h], lh, &want[w], lw);
 		h += lh;
 		w += lw;

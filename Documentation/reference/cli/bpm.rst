@@ -713,10 +713,14 @@ it from a node the two select, and the ``delete`` of an unclaimed
 
 A comparison of an unclaimed operation with a claimed one counts the
 product of their selectors' sizes, as above, toward a limit of
-4,294,967,296 that the run keeps apart from the union's. Past it no
-part the run still has to compare is in place: the run deletes and
-takes it again, and its nodes unload the upatch and load the same
-build.
+4,294,967,296 that the run keeps apart from the union's. Past it no part
+the run still has to compare is in place: the run deletes and takes it
+again, and its nodes unload the upatch and load the same build. The run
+then warns ``bpm tree merge: finding the parts of the union that tree
+<tree-id> holds in place reaches the limit of 4294967296 comparisons at
+<name>; every part still to compare is deleted and taken again, and its
+nodes unload the upatch and load the same build`` and publishes the
+generation.
 
 A copy has the same ``op``, ``id``, ``selector``, ``artifact`` and
 ``fixes`` as the source's operation, the merged tree's next ``seq``, a

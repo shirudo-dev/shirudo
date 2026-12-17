@@ -110,6 +110,11 @@ struct tree_union_plan {
 	size_t			n_steps;
 	size_t			cap;
 	int			n_names;
+	/*
+	 * The operation of held whose name the steps reached their
+	 * TREE_UNION_MAX_WORK at, NULL while they stay below it.
+	 */
+	const struct tree_operation	*limit_at;
 };
 
 /*
@@ -177,7 +182,8 @@ struct tree_union_clash {
  * key and value, 2 for each release prefix. A union that would pass the
  * limit is refused with -E2BIG. The comparisons of the steps count
  * toward a TREE_UNION_MAX_WORK of their own, and past it no part still
- * compared is in place: its nodes unload it and load it again.
+ * compared is in place: its nodes unload it and load it again, and
+ * plan->limit_at names where the steps reached it.
  *
  * 0 with a plan to free with tree_union_plan_free(), -EEXIST, -E2BIG or
  * -ENOMEM.
