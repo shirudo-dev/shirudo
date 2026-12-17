@@ -18,7 +18,8 @@ covers and changes with every test added or removed.
 
 Build the Rust fixtures with `make -C testing rust-upatches`. On the
 operator, `t3015-rust-build` checks the CLI and signs a real Rust crate
-when `TEST_BPF_RUSTC` and `TEST_BPF_SYSROOT` are set. In the upatch VM,
+when `TEST_BPF_SYSROOT` names a sysroot or `TEST_BPF_RELEASE_SYSROOT=1`
+selects the installed release. In the upatch VM,
 `t3121-rust-upatches` checks behavior across signed loads and unloads
 and compares the payload digests with the TPM event log. Follow
 “Test the Rust BPF examples” in `Documentation/upatches/test/testing.rst`

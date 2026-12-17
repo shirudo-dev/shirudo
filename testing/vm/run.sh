@@ -474,13 +474,20 @@ validate_kernel_artifact()
 
 validate_host_bundle()
 {
-	local runtime_key runtime_image policy_fixture
+	local runtime_key runtime_image policy_fixture name
 	[[ -x "$TEST_VM_HOST_BUNDLE/root/usr/local/bin/shirudo" ]] ||
 		die "host VM bundle is missing; run 'make -C testing test-vm-bundle' first: $TEST_VM_HOST_BUNDLE"
 	[[ -s "$TEST_VM_HOST_BUNDLE/fixtures/cert.der" ]] ||
 		die "host VM bundle has no target-test certificate: $TEST_VM_HOST_BUNDLE"
 	[[ -s "$TEST_VM_HOST_BUNDLE/fixtures/shirudo-test-basic.upatch" ]] ||
 		die "host VM bundle has no target-test fixtures: $TEST_VM_HOST_BUNDLE"
+	if [[ "$VM_SUITE" == upatch && -n "${TEST_VM_RUST_OBJECTS:-}" ]]; then
+		for name in af-alg rust-noatime rust-userns-unshare-counter rust-fentry-fexit; do
+			[[ -s "$TEST_VM_HOST_BUNDLE/fixtures/rust/$name.upatch" &&
+			   -s "$TEST_VM_HOST_BUNDLE/fixtures/rust/$name.unload.upatch" ]] ||
+				die "host VM bundle has no signed Rust fixture: $name"
+		done
+	fi
 	if [[ "$VM_SUITE" == end2end ]]; then
 		[[ -s "$TEST_VM_HOST_BUNDLE/fixtures/kernel-obs.upatch" ]] ||
 			die "host VM bundle has no kernel-obs fixture: $TEST_VM_HOST_BUNDLE"
