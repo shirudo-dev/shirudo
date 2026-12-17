@@ -176,3 +176,4 @@ Related
 - :doc:`build`
 - :doc:`upatch-list`
 - :doc:`/reference/failure-categories`
+- :doc:`/reference/json-output`

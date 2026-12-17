@@ -149,3 +149,4 @@ Related
 - :doc:`build`
 - :doc:`upatch-get`
 - :doc:`/reference/formats/upatch-format`
+- :doc:`/reference/json-output`

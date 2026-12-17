@@ -479,6 +479,8 @@ every verdict, ``tampered`` included. Parse ``.status`` of
    * - ``version``
      - 0; 2 for a usage error, ``--version-id`` with ``--json`` included.
 
+.. _operation-report:
+
 Operation report
 ----------------
 
@@ -625,6 +627,8 @@ An unload directive that expects another payload than the loaded one:
     "kernel":{"release":"7.3.0-bpf-next+"},"tpm":null}
 
 shirudo prints each report on one line. The examples are wrapped.
+
+.. _tree-sync-report:
 
 Tree sync report
 ----------------
@@ -886,3 +890,4 @@ Related
 - :doc:`/operate/troubleshoot/troubleshooting`
 - :doc:`/operate/troubleshoot/incident-tampered`
 - :doc:`/security/tamper-counters`
+- :doc:`/reference/json-output`

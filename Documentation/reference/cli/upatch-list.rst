@@ -117,3 +117,4 @@ Related
 - :doc:`upatch-get`
 - :doc:`upatch-load`
 - :doc:`status`
+- :doc:`/reference/json-output`

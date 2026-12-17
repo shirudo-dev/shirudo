@@ -269,6 +269,10 @@ The `docs` skill lists the pages; for output they are:
 - The format page of a JSON form: `reference/formats/status-json.rst`,
   `keepalive.rst`, `map-export.rst`, `otlp.rst`, `bpm-formats.rst`,
   `upatch-tree.rst`.
+- `Documentation/reference/json-output.rst` for a JSON form or a report
+  that a command gains or loses, a change to where a document goes or to
+  its `schema`, and an exit status that a script cannot read the outcome
+  from, as `status` exits 0 for every verdict.
 - `completion/shirudo.bash` for an option it lists by hand or a
   placeholder that is not a file.
 - Transcripts on a page are captured from a run in the test VM (the

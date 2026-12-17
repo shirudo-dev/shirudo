@@ -409,3 +409,4 @@ Related
 - :doc:`/security/tamper-counters`
 - :doc:`/operate/troubleshoot/incident-tampered`
 - :doc:`/operate/run/telemetry`
+- :doc:`/reference/json-output`

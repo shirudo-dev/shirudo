@@ -96,3 +96,4 @@ Related
 
 - :doc:`upatch-load`
 - :doc:`/operate/maintain/upgrade`
+- :doc:`/reference/json-output`

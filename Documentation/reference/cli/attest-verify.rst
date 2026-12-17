@@ -280,3 +280,4 @@ Related
 - :doc:`quote-check`
 - :doc:`/operate/run/attest`
 - :doc:`/security/threat-model`
+- :doc:`/reference/json-output`

@@ -192,6 +192,9 @@ Documents the target writes for operators, collectors and scripts:
      - 1
      - For consumers.
 
+:doc:`/reference/json-output` lists every JSON document a command writes
+for scripts, with its ``schema``.
+
 State the target keeps for itself:
 
 .. list-table::
@@ -274,3 +277,4 @@ Related
 - :doc:`/reference/cli/version`
 - :doc:`/reference/formats/index`
 - :doc:`/operate/plan/system-requirements`
+- :doc:`/reference/json-output`

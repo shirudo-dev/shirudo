@@ -1169,3 +1169,4 @@ Related
 - :doc:`/reference/eventlog`
 - :doc:`otlp`
 - :doc:`keepalive`
+- :doc:`/reference/json-output`

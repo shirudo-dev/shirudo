@@ -147,3 +147,4 @@ Related
 - :doc:`upatch-map`
 - :doc:`upatch-info`
 - :doc:`/upatches/test/debugging`
+- :doc:`/reference/json-output`

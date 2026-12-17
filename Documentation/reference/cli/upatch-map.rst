@@ -207,3 +207,4 @@ Related
 - :doc:`/upatches/write/maps-arenas-serializers`
 - :doc:`/upatches/write/decoders`
 - :doc:`upatch-get`
+- :doc:`/reference/json-output`

@@ -280,3 +280,4 @@ Related
 - :doc:`/reference/failure-categories`
 - :doc:`/internals/signed-loader`
 - :doc:`/upatches/test/debugging`
+- :doc:`/reference/json-output`

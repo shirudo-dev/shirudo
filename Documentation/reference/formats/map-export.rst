@@ -210,6 +210,8 @@ the decoder declares, and is not subject to
        ``shirudo.map.snapshot.uncompressed_size_bytes`` and
        ``shirudo.map.snapshot.sha256``.
 
+.. _map-export-json-lines:
+
 JSON lines
 ----------
 

@@ -34,6 +34,7 @@ Then go through the pages each kind of change has:
 | Setting | `reference/configuration.rst` |
 | Eventlog event | `reference/eventlog.rst` |
 | `.upatch`, Beefile, upatch tree, package and index, status JSON, OTLP, keepalive or map export format | `reference/formats/<format>.rst` |
+| JSON form or report of a command | `reference/json-output.rst`, the command's page |
 | Beefile key | `reference/formats/beefile.rst` |
 | Threat closed or opened, residual risk | `security/threat-model.rst` |
 | Test or fuzz target | `contribute/testing/test-coverage.rst` |
