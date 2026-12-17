@@ -75,8 +75,18 @@ prose they share.
   sounds final but leaves the reader to work out what it rules out. Say
   what the reader cannot rely on, or what the thing does not show:
   "a keepalive that reports `ok` does not show that the target is
-  healthy". A plain statement of scope stays: "without an endpoint it
-  sends nothing".
+  healthy". A plain statement of scope stays, with its object named:
+  "without an endpoint it sends no telemetry".
+- A clause that ends on a verb with "nothing" as its object ("signs
+  nothing", "changes nothing", "fails and writes nothing") reads as
+  generated, and "nothing" leaves the reader to work out what is not
+  done, and whether the thing cannot do it or did not do it this time.
+  Name the object, or say "cannot" with the reason: "the EK vouches for
+  the AK and signs nothing" becomes "the EK cannot sign, because it is a
+  decryption key"; "the run fails and writes nothing" becomes "the run
+  fails and writes no file"; "a key that is no point of the curve
+  verifies nothing" becomes "with a key that is not a point on the
+  curve, no signature verifies".
 - An answer to an objection nobody raised, often left over from an
   earlier draft, goes.
 - Two thoughts joined by a colon reveal ("the fix arrives only when a
@@ -284,7 +294,7 @@ added() { git diff -U0 "$@" | grep '^+[^+]'; }
 added | grep -n -i -E \
 	"\b(delve|underscor|showcas|intricate|meticulous|commendable|notably|additionally|enhanc|insights?\b|nuanced|leverag|robust|seamless|comprehensive|crucial|pivotal|vital|landscape|ecosystem|testament|foster|empower|streamlin|elevat|holistic|journey|realm)|serves as|acts as|functions as|performs the|worth noting|importantly|note that|in order to|\b(simply|just|easily|obviously|please)\b|, (ensuring|highlighting|reflecting|underscoring)| -- | — |\bnot (just|only)\b|in short|overall,|all tests pass|unexpected behavior|\ban ``?upatch"
 added | grep -n -i -E \
-	"(proves?|says|shows|tells|gains|worth) nothing|only (as good|as useful|worth as much) as|[a-z]'s to [a-z]+\b|\b(rides|launder|papers? over|on the word of|earns? its|keeps the moment)|\bof (its|their|your) own\b|\b(for|with|to|of|than) (another|the other)[.,:;)]|, in an? (fixed|given|set|certain|specific|defined|known) (order|way|manner),|\b(refusal|failure|error|mismatch|denial|miss) (ends|stops|decides|settles|aborts|wins)\b"
+	"(proves?|says|shows|tells|gains|worth) nothing|only (as good|as useful|worth as much) as|[a-z]'s to [a-z]+\b|\b(rides|launder|papers? over|on the word of|earns? its|keeps the moment)|\bof (its|their|your) own\b|\b(for|with|to|of|than) (another|the other)[.,:;)]|, in an? (fixed|given|set|certain|specific|defined|known) (order|way|manner),|\b(refusal|failure|error|mismatch|denial|miss) (ends|stops|decides|settles|aborts|wins)\b|\b[a-z]{2,}(s|ed) nothing\b|\bdo(es)? nothing\b"
 added | grep -n -i -E \
 	"\bonly [a-z]+s? (when|if|by|for)\b|, (since|as (it|they|the|a|an|no|this|that)) |\b(towards|labelled|modelled|signalled|nonzero|nonempty|preflight|rerun|keypair|hostnames|filenames|user space|at runtime)\b|\b(is|are|was|be) proven\b|[0-9] ?(KB|MB|GB|kB)\b|\b[0-9]+[kM] |~ ?[0-9]|[0-9] %|\bevery 1 [a-z]"
 added | awk '/^\+(=+|-+|~+)$/ && p ~ / [A-Z][a-z]/ {print p} {p = $0}'
@@ -294,7 +304,8 @@ added | grep -n -P '[^\x00-\x7F]'
 
 The second grep finds verdicts, sayings, figures, possession in place of
 an actor, "of its own", a bare "another", an aside that leaves its
-meaning open and an event that acts, the third the grammar,
+meaning open, an event that acts and a verb with "nothing" as its
+object, the third the grammar,
 spelling and units of the sections above; a manner "as" or a decimal
 size is a fair hit. The `awk` line prints a page heading in title case;
 a proper name such as Linux trips it too. The last grep finds every byte
