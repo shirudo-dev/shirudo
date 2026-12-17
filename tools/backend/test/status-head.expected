@@ -18,7 +18,7 @@ at-1-of-generation-1	5 head: FAIL stuck, seq 1 of 4, generation 1
 at-2-of-generation-2	5 head: FAIL stuck, seq 2 of 4, generation 2
 at-3	5 head: behind, seq 3 of 4, generation 3
 at-4	5 head: pass, seq 4 of 4, generation 4
-generation-1-wrong-root	4 chain: FAIL, root 04f93540
+generation-1-wrong-root	4 chain: FAIL, root c45e4e1a
 generation-1-wrong-root	5 head: FAIL stuck, seq 1 of 4, generation 1
 generation-1-wrong-root	6 set: pass, 1 loaded
 generation-1-wrong-root	7 peers: pass, 2 in group

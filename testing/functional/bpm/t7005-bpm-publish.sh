@@ -430,7 +430,8 @@ blob = (repo / "blobs" / layer["digest"]).read_bytes()
 assert hashlib.sha256(blob).hexdigest() == layer["digest"][7:], layer
 canonical = json.dumps({"seq": op["seq"], "op": op["op"], "id": op["id"],
                         "selector": op["selector"], "artifact": art},
-                       separators=(",", ":")).encode()
+                       sort_keys=True, separators=(",", ":"),
+                       ensure_ascii=False).encode()
 assert op["operation_digest"] == "sha256:" + hashlib.sha256(canonical).hexdigest(), op
 PY
 '

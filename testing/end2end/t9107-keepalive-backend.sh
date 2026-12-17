@@ -192,7 +192,7 @@ test_expect_success 'node_status shows node A and node B as the example has them
 	edge-01	1 signed: pass, untrusted, 0 rejected in the last hour
 	edge-01	2 fresh: pass, last record N s ago
 	edge-01	3 reported: pass, verdict ok, cond 0x5555, flags 0, tamper +0, build d6d918ad
-	edge-01	4 chain: pass, root 15452248
+	edge-01	4 chain: pass, root b90f96d0
 	edge-01	5 head: pass, seq 3 of 3, generation 3
 	edge-01	6 set: pass, 1 loaded
 	edge-01	7 peers: no peers, 1 in group

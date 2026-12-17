@@ -155,7 +155,8 @@ def segment(repo, ref):
 def op_digest(op):
     canonical = {k: v for k, v in op.items()
                  if k not in ("operation_digest", "fixes")}
-    return sha(json.dumps(canonical, separators=(",", ":")).encode())
+    return sha(json.dumps(canonical, sort_keys=True, separators=(",", ":"),
+                          ensure_ascii=False).encode())
 
 
 def history(ops):

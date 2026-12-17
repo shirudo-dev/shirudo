@@ -74,7 +74,8 @@ assert ops[15]["op"] == "delete" and isinstance(ops[15]["fixes"], dict), ops[15]
 assert len(ops[16]["fixes"]) > 16 and "" in ops[16]["fixes"], ops[16]
 for op in pub["operations"]:
     canonical = {k: op[k] for k in ("seq", "op", "id", "selector", "artifact")}
-    text = json.dumps(canonical, separators=(",", ":")).encode()
+    text = json.dumps(canonical, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False).encode()
     assert op["operation_digest"] == "sha256:" + hashlib.sha256(text).hexdigest(), op
 PY
 '

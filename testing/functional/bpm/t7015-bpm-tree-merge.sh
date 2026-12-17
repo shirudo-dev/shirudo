@@ -756,10 +756,11 @@ wide_work_source() {
 	for i in range(86):
 	    labels = {f"k{k}": [str(v if k else i * 100 + v) for v in range(16)]
 	              for k in range(64)}
-	    op = {"seq": i + 1, "op": "add", "id": old["id"],
+	    op = {"artifact": old["artifact"], "id": old["id"], "op": "add",
 	          "selector": {"labels": dict(sorted(labels.items()))},
-	          "artifact": old["artifact"]}
-	    canonical = json.dumps(op, separators=(",", ":")).encode()
+	          "seq": i + 1}
+	    canonical = json.dumps(op, sort_keys=True, separators=(",", ":"),
+	                           ensure_ascii=False).encode()
 	    op["operation_digest"] = "sha256:" + hashlib.sha256(canonical).hexdigest()
 	    ops.append(op)
 	source["operations"] = ops

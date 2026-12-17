@@ -23,20 +23,20 @@ BODY_KEYS = [
     "tamper", "integrity", "tree_id", "generation", "base_seq", "last_seq",
     "base_root", "projection_root", "mask", "set_sha256", "count", "not_ok",
 ]
-CANONICAL_KEYS = ["seq", "op", "id", "selector", "artifact"]
+CANONICAL_KEYS = ["artifact", "id", "op", "selector", "seq"]
 TAMPER_COUNTERS = 43
 INTEGRITY_COUNTERS = 22
 ALL_OK = 0x5555
 
 OPERATION_DIGESTS = [
-    "13b248d4a85d91150717e3e96dc9c2d7a8a43633e3b58f8f6168d408aed26c43",
-    "5ce215313f29f87bfb87aa0cc65c237bf21bdc7702606e9cc29be187f950074b",
-    "bd98b27dd5cfc9deeb0e4f49a7d4bd0f991762ec784be9ea838a59966d9dd0dc",
+    "5841b2ec2276047733dee56bcb0d8794537e72097691ab7be51d4cfe5a55c574",
+    "4aa4b0976163f7756c45caa47882c61ac772fd4a62855a38aaa0a8e6af689be0",
+    "2c6a7bd4cd6c21a0eee4a2ce727f982001d294cda5ed5c6366180d7fd7bc7a78",
 ]
 PROJECTION_ROOTS = [
-    "04f83540c1727aefcf3c53449a99594c8fd1cc15e1466dbdbf3168cc8f9dc136",
-    "a042a582b3a3d8c1b633b8ed0356e0b52f1f5aa25af85b06cc3f481562dcda93",
-    "154522480ff8884daa95589e80f26f20248bbf9c192dfbb3cee04e03b4f136a1",
+    "c45f4e1a5e948ce3e2e3a81add3c9f50ebb5c25c580b29785b8d2df403ea9dbb",
+    "f5bb09a5a074b3d928b28ad18fe879783456c068d294d537cd847a78fa8a11c4",
+    "b90f96d03ebc2149e51273ac354f32defc039d78402edead0745a9f54cc811ec",
 ]
 SET_1_0_0 = "6c9e113d02cd14646f617d7bba4a092b91bc3802dfdaae50e2fef7a01e0580aa"
 SET_1_1_0 = "74e5bd2c665109f6d8f926af5476c266ad70ab07293ff13b1a13d0b89aa5c1bf"
@@ -54,7 +54,7 @@ MASKS = [
 # conditions and no image keys.
 PAGE_BODY_LEN = 802
 PAGE_BODY_SHA256 = \
-    "2e2a4ae6919b10ab71ac0f11857dadca0eb1dcc2f6c280c0c70f1a72fbf5ce59"
+    "2ae15c6db4476ab7077b56f4984723a3a1edc123bc8845e490069687cbc3905d"
 PAGE_COND = 0x555
 
 VERSION_ID = "d6d918ad22ff597579e6678bef75adca84d30f9661e0b7bbdbf534eebc138c1f"
@@ -124,8 +124,20 @@ def load(name):
     return value, raw
 
 
+def jcs(value):
+    """RFC 8785 of the values a tree holds: no float among them."""
+    if isinstance(value, dict):
+        members = sorted(value.items(),
+                         key=lambda member: member[0].encode("utf-16-be"))
+        return "{" + ",".join(jcs(key) + ":" + jcs(item)
+                              for key, item in members) + "}"
+    if isinstance(value, list):
+        return "[" + ",".join(jcs(item) for item in value) + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
 def canonical(op):
-    return compact({key: op[key] for key in CANONICAL_KEYS})
+    return jcs({key: op[key] for key in CANONICAL_KEYS}).encode()
 
 
 def projection_step(prev, digest):

@@ -299,18 +299,19 @@ def artifact(repository, path, title, payload_sha256):
         "payload_sha256": "sha256:" + payload_sha256,
     }
 
-# fixes, when given, goes where a publisher writes it: after the artifact,
-# outside the digest.
+# The digest is of the RFC 8785 form, keys sorted; fixes, when given, goes
+# where a publisher writes it: after seq, outside the digest.
 def operation(seq, name, selector, artifact_info, op="add", fixes=None):
     unsigned = {
-        "seq": seq,
-        "op": op,
-        "id": name,
-        "selector": selector,
         "artifact": artifact_info,
+        "id": name,
+        "op": op,
+        "selector": selector,
+        "seq": seq,
     }
-    operation_digest = digest(json.dumps(unsigned, separators=(",", ":"))
-                              .encode())
+    operation_digest = digest(json.dumps(unsigned, sort_keys=True,
+                                         separators=(",", ":"),
+                                         ensure_ascii=False).encode())
     published = dict(unsigned)
     if fixes is not None:
         published["fixes"] = fixes
@@ -699,7 +700,8 @@ def document(ref):
 def with_digest(op):
     canonical = {k: v for k, v in op.items()
                  if k not in ("operation_digest", "fixes")}
-    body = json.dumps(canonical, separators=(",", ":")).encode()
+    body = json.dumps(canonical, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False).encode()
     return dict(canonical, operation_digest=digest(body))
 
 

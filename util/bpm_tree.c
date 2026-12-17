@@ -525,14 +525,9 @@ static int tree_selector_kv_compare(const void *left, const void *right)
 		*(const struct tree_selector_kv * const *)left;
 	const struct tree_selector_kv *b =
 		*(const struct tree_selector_kv * const *)right;
-	return strcmp(a->key, b->key);
+	return json_key_compare(a->key, b->key);
 }
 
-/*
- * Canonical selector object: keys in lexicographic order, each list in
- * the publisher's order. Targets recompute operation digests from this
- * form, so publisher and consumer share one emitter.
- */
 /*
  * A tree string holds no control character: the node cannot compute the
  * digest of an operation with one and refuses it, so a publication that
@@ -644,28 +639,34 @@ static void tree_emit_artifact(struct json_emit *e,
 			       const struct tree_artifact *a)
 {
 	json_obj_open_key(e, "artifact");
-	json_kv_string(e, "repository", a->repository);
-	json_kv_string(e, "manifest_digest", a->manifest_digest);
 	json_kv_string(e, "layer_digest", a->layer_digest);
+	json_kv_string(e, "manifest_digest", a->manifest_digest);
 	json_kv_string(e, "payload_sha256", a->payload_sha256);
+	json_kv_string(e, "repository", a->repository);
 	json_obj_close(e);
 }
 
-/* The five keys the operation digest covers, into an open object. */
+/*
+ * The five keys the operation digest covers, into an open object, in the
+ * form of RFC 8785: every object's keys in its order and seq a number a
+ * double holds. Targets recompute the digest from this form, so publisher
+ * and consumer share one emitter, and a backend recomputes it with any
+ * implementation of the RFC.
+ */
 static int tree_emit_operation_keys(struct json_emit *e,
 				    const struct tree_operation *op)
 {
 	int ret;
 
-	if (!tree_operation_text(op))
+	if (!tree_operation_text(op) || op->seq > JSON_MAX_SAFE_INTEGER)
 		return -EINVAL;
-	json_kv_int(e, "seq", op->seq);
-	json_kv_string(e, "op", op->op);
+	tree_emit_artifact(e, &op->artifact);
 	json_kv_string(e, "id", op->id);
+	json_kv_string(e, "op", op->op);
 	ret = tree_emit_selector(e, &op->selector);
 	if (ret)
 		return ret;
-	tree_emit_artifact(e, &op->artifact);
+	json_kv_int(e, "seq", op->seq);
 	return 0;
 }
 
@@ -727,7 +728,7 @@ static size_t tree_operation_bound(const struct tree_operation *op)
 
 /*
  * The operation digest covers the canonical operation without the digest
- * field itself: seq, op, id, selector and artifact.
+ * field itself: artifact, id, op, selector and seq.
  */
 int tree_operation_digest(const struct tree_operation *op,
 			  char out[72])

@@ -109,7 +109,8 @@ body = open(sys.argv[1], "rb").read()
 pub = json.loads(body)
 def digest(op):
     canonical = {k: op[k] for k in ("seq", "op", "id", "selector", "artifact")}
-    text = json.dumps(canonical, separators=(",", ":")).encode()
+    text = json.dumps(canonical, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False).encode()
     return "sha256:" + hashlib.sha256(text).hexdigest()
 for op in pub["operations"]:
     assert op["operation_digest"] == digest(op), op
@@ -117,15 +118,15 @@ exec(sys.argv[2])
 ' "$WORK/gen$1.json" "$2"
 }
 
-test_expect_success 'an add carries its fixes in byte order after artifact' '
+test_expect_success 'an add carries its fixes in byte order after seq' '
 	append t7007a &&
 	check 1 "
 op = pub[\"operations\"][0]
 assert op[\"op\"] == \"add\" and op[\"id\"] == \"t7007a\", op
 assert op[\"fixes\"] == [\"A\", \"B\"], op
-assert list(op) == [\"seq\", \"op\", \"id\", \"selector\", \"artifact\",
+assert list(op) == [\"artifact\", \"id\", \"op\", \"selector\", \"seq\",
                     \"fixes\", \"operation_digest\"], list(op)
-assert b\"\\\"artifact\\\":{\" in body and b\"},\\\"fixes\\\":[\\\"A\\\",\\\"B\\\"],\\\"operation_digest\\\":\" in body
+assert b\"\\\"seq\\\":1,\\\"fixes\\\":[\\\"A\\\",\\\"B\\\"],\\\"operation_digest\\\":\" in body
 "
 '
 
@@ -133,7 +134,7 @@ test_expect_success 'operation_digest covers the five canonical keys, not fixes'
 	check 1 "
 op = pub[\"operations\"][0]
 six = {k: op[k] for k in (\"seq\", \"op\", \"id\", \"selector\", \"artifact\", \"fixes\")}
-text = json.dumps(six, separators=(\",\", \":\")).encode()
+text = json.dumps(six, sort_keys=True, separators=(\",\", \":\")).encode()
 assert op[\"operation_digest\"] == digest(op), op
 assert op[\"operation_digest\"] != \"sha256:\" + hashlib.sha256(text).hexdigest(), op
 "

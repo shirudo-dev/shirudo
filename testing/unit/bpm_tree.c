@@ -49,7 +49,7 @@ static struct tree_operation *operation(void)
 	return op;
 }
 
-/* Digests of compact JSON with an ordinary, escaped and full label. */
+/* Digests of the RFC 8785 form with an ordinary, escaped and full label. */
 static void operation_digest_keeps_its_canonical_bytes(void)
 {
 	struct tree_operation *op = operation();
@@ -59,11 +59,11 @@ static void operation_digest_keeps_its_canonical_bytes(void)
 
 	ASSERT_EQ(tree_operation_digest(op, actual), 0);
 	EXPECT_STREQ(actual,
-		     "sha256:d28f85b49f8e495760edadb49dbdacb746338cc0e1936199f74b399e529604be");
+		     "sha256:487d2ba3a8709288620650e0f7f687659c84a758947285e950942313c6440125");
 	set(label->values[0], sizeof(*label->values), "a\"\\b");
 	ASSERT_EQ(tree_operation_digest(op, actual), 0);
 	EXPECT_STREQ(actual,
-		     "sha256:5c9d17aa21d56b12bc3f1399341730c1ae3dd9e15f6abaf611cbaafb3be403dd");
+		     "sha256:b738ea0370bbd7ff4cc7a76154df28f05440a4adbd3ae0ac187a814f95f3aa02");
 
 	xfree(label->values, row_size);
 	label->n_values = TREE_MAX_SELECTOR_VALUES;
@@ -73,7 +73,7 @@ static void operation_digest_keeps_its_canonical_bytes(void)
 		memset(label->values[i], '"', sizeof(*label->values) - 1);
 	ASSERT_EQ(tree_operation_digest(op, actual), 0);
 	EXPECT_STREQ(actual,
-		     "sha256:74fba27408a792951cf72d08cdf1b3512fab144224333217fa5036f301ebfff6");
+		     "sha256:98496ae19c50b5fd89ffb144f7e879f77ae123831bbba2f4c3053ae4002605c9");
 
 	tree_selector_free(&op->selector);
 	xfree(op, sizeof(*op));
@@ -218,7 +218,7 @@ static void publication_carries_keys_outside_the_digest(void)
 	pub.head_seq = 1;
 	ASSERT_EQ(tree_emit_publication(&pub, &extra, &doc, &len), 0);
 	EXPECT_GT(len, 64 * 200);
-	fixes = span_find(doc, len, "},\"fixes\":[\"AAAA");
+	fixes = span_find(doc, len, "\"seq\":1,\"fixes\":[\"AAAA");
 	digest = span_find(doc, len, "\"],\"operation_digest\":");
 	EXPECT_TRUE(fixes && digest && fixes < digest);
 	ASSERT_EQ(tree_parse(doc, len, &back), 0);
@@ -367,7 +367,7 @@ static void snapshot_reads_back(void)
 	ASSERT_EQ(tree_snapshot_emit(&snap, NULL, &doc, &len), 0);
 	EXPECT_TRUE(str_has_prefix(doc, "{\"schema\":1,\"tree_id\":\"t\","
 				   "\"seq\":9,\"history_root\":\"" ROOT "\","
-				   "\"operations\":[{\"seq\":2,"));
+				   "\"operations\":[{\"artifact\":{"));
 	ASSERT_EQ(tree_snapshot_parse(doc, len, &back), 0);
 	EXPECT_STREQ(back.tree_id, "t");
 	EXPECT_EQ(back.base_seq, 9);
@@ -602,6 +602,46 @@ static void snapshot_link_is_whole_and_past_the_first_segment(void)
 }
 
 /* What sync checks of an operation before it applies one. */
+static void label_add(struct tree_operation *op, const char *key,
+		      const char *value)
+{
+	struct tree_selector_kv *label;
+
+	ASSERT_EQ(tree_selector_kv_add(&op->selector.labels,
+				       &op->selector.n_labels, TREE_MAX_LABELS,
+				       &label), 0);
+	set(label->key, sizeof(label->key), key);
+	tree_test_value(&label->values, &label->n_values, value);
+}
+
+/*
+ * A backend recomputes the digest with any implementation of RFC 8785,
+ * this one the SHA-256 of
+ *
+ *   {"artifact":{"layer_digest":DIGEST,"manifest_digest":DIGEST,
+ *   "payload_sha256":DIGEST,"repository":"oci://registry.example/t"},
+ *   "id":"t","op":"add","selector":{"labels":{"site":["a b"],
+ *   "\U0001F600":["y"],"\uE000":["x"]}},"seq":9007199254740991}
+ *
+ * whose labels sort by UTF-16 code units: U+1F600 before U+E000.
+ */
+static void operation_digest_is_of_rfc8785(void)
+{
+	struct tree_operation *op = operation();
+	char digest[72];
+
+	label_add(op, "\xee\x80\x80", "x");
+	label_add(op, "\xf0\x9f\x98\x80", "y");
+	op->seq = JSON_MAX_SAFE_INTEGER;
+	ASSERT_EQ(tree_operation_digest(op, digest), 0);
+	EXPECT_STREQ(digest,
+		     "sha256:f76700106516f4df838b38314d27ab90ea9b3ca82417ea5df1d6da4d5e496340");
+	op->seq = JSON_MAX_SAFE_INTEGER + 1;
+	EXPECT_EQ(tree_operation_digest(op, digest), -EINVAL);
+	tree_selector_free(&op->selector);
+	xfree(op, sizeof(*op));
+}
+
 static void operation_validates_against_its_digest(void)
 {
 	struct tree_operation *op = operation();
@@ -966,6 +1006,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(publication_reads_past_malformed_fixes),
 	UNIT_CASE(segment_reads_back),
 	UNIT_CASE(segment_refuses_malformed_keys),
+	UNIT_CASE(operation_digest_is_of_rfc8785),
 	UNIT_CASE(operation_validates_against_its_digest),
 	UNIT_CASE(publication_runs_from_base_to_head),
 	UNIT_CASE(publication_verifies_as_sync_does),

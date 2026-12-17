@@ -347,12 +347,13 @@ node cannot load a second upatch under a name already loaded.
 
 .. code-block:: text
 
-   {"seq": <n>, "op": "add", "id": "<upatch-name>",
-    "selector": {...},
-    "artifact": {"repository": "oci://<registry>/<repository>",
+   {"artifact": {"layer_digest": "sha256:<hex>",
                  "manifest_digest": "sha256:<hex>",
-                 "layer_digest": "sha256:<hex>",
-                 "payload_sha256": "sha256:<hex>"},
+                 "payload_sha256": "sha256:<hex>",
+                 "repository": "oci://<registry>/<repository>"},
+    "id": "<upatch-name>", "op": "add",
+    "selector": {...},
+    "seq": <n>,
     "fixes": ["<advisory-id>", ...],
     "from": {"tree_id": "<tree-id>", "seq": <n>,
              "operation_digest": "sha256:<hex>"},
@@ -448,17 +449,21 @@ Lists hold 1 to 16 strings of fewer than 256 bytes. ``kconfig`` and
 Operation digest
 ----------------
 
-``operation_digest`` is the SHA-256 of the compact JSON of the operation
-without ``operation_digest``, ``fixes`` and ``from``, in this form:
+``operation_digest`` is the SHA-256 of the JSON Canonicalization Scheme
+form, RFC 8785, of the operation without ``operation_digest``, ``fixes``
+and ``from``: the object of ``artifact``, ``id``, ``op``, ``selector`` and
+``seq``. A backend recomputes it from a published operation with any
+implementation of the RFC. The form has no space, and every object's keys
+in the order of their UTF-16 code units, which for ASCII keys is byte
+order; it keeps lists in their published order. Beyond the RFC:
 
-- Keys in the order ``seq``, ``op``, ``id``, ``selector``, ``artifact``.
-- ``selector`` keys in byte order: ``architecture``, ``kconfig``,
-  ``kernel_build_id``, ``kernel_release_prefix``, ``labels``. Empty lists
-  are left out. ``kconfig`` and ``labels`` keys in byte order.
-- List values in the published order. ``bpm tree append`` sorts them in
-  byte order before it publishes.
-- ``artifact`` keys in the order ``repository``, ``manifest_digest``,
-  ``layer_digest``, ``payload_sha256``.
+- ``selector`` leaves out an empty list.
+- ``seq`` is at most 2^53 - 1, the largest integer the RFC writes as its
+  digits. A target refuses an operation past it.
+- No string holds a byte below 0x20, so none needs an escape
+  but ``"`` and ``\``.
+- ``bpm tree append`` sorts each list of a selector in byte order before
+  it publishes.
 
 The target recomputes the digest from the parsed operation and refuses the
 publication when one differs. The digest of each applied operation enters

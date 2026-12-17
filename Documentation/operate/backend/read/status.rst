@@ -229,7 +229,7 @@ their tree carries, with :src:`tools/backend/test/status-fixtures.sql` showing t
    log:          1 signed: pass, untrusted, 0 rejected in the last hour
                  2 fresh: pass, last record 21 s ago
                  3 reported: pass, verdict ok, cond 0x5555, flags 0, tamper +0, build d6d918ad
-                 4 chain: pass, root 15452248
+                 4 chain: pass, root b90f96d0
                  5 head: pass, seq 3 of 3, generation 3
                  6 set: pass, 1 loaded
                  7 peers: no peers, 1 in group
