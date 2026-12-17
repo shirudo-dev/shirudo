@@ -133,6 +133,10 @@ kernels from the pinned bpf-next commit with them:
        packages`` workflow, built every night on ``main`` and kept for 14
        days, with ``kernel-full-source``.
 
+:doc:`/operate/deploy/production-kernel` builds the production kernel
+with a module signing key you keep, or takes it from CI, and installs it
+on a target.
+
 Identify the kernel
 ~~~~~~~~~~~~~~~~~~~
 
@@ -142,6 +146,7 @@ Identify the kernel
   ``fragments_sha256=`` the SHA-256 of the configuration files of
   :src:`kernel/` it read, one after the other. The package version ends
   in ``.g`` and the first 12 hex digits of the commit.
+  :doc:`/operate/deploy/production-kernel` checks a build with it.
 - ``shirudo init --check-only`` checks the ABI of the running kernel
   from its BTF (``signed_loader_kernel_abi``). A load on a kernel
   without it fails with ``kernel_abi_unsupported``. It also checks that
@@ -582,6 +587,7 @@ Related
 -------
 
 - :doc:`/operate/deploy/deployment-checklist`
+- :doc:`/operate/deploy/production-kernel`
 - :doc:`/operate/plan/hardening`
 - :doc:`/operate/deploy/boot-integration`
 - :doc:`/internals/kernel-interfaces`

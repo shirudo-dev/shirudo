@@ -22,6 +22,9 @@ fragments beside them. The references:
   patch it needs.
 - `Documentation/operate/plan/system-requirements.rst`, what a target
   kernel needs, its configuration and the pre-flight checks.
+- `Documentation/operate/deploy/production-kernel.rst`, how an operator
+  builds the production kernel or takes it from CI, the module signing
+  key, and where the kernel's fixes come from.
 - `Documentation/contribute/testing/testing.rst`, the CI kernel, its
   publication and the artifact the VM boots.
 

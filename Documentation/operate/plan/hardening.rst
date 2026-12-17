@@ -248,6 +248,8 @@ Related
 -------
 
 - :doc:`/operate/plan/system-requirements` for what shirudo needs to run
+- :doc:`/operate/deploy/production-kernel` for the kernel the tree builds
+  and its module signing key
 - :doc:`/operate/deploy/boot-integration` for the UKI, the command line and the
   config PCR
 - :doc:`/operate/run/attest` for the checks that catch a target booted

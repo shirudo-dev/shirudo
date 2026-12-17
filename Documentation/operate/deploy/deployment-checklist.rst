@@ -89,8 +89,9 @@ Prepare the target
      - Item
      - Page
    * - 12
-     - Target package and dracut installed.
-     - :doc:`/operate/deploy/boot-integration`
+     - Kernel, target package and dracut installed.
+     - :doc:`/operate/deploy/production-kernel`,
+       :doc:`/operate/deploy/boot-integration`
    * - 13
      - Runtime and config images placed in ``/var/lib/shirudo/images``
        before the first boot with enforcement.

@@ -86,6 +86,8 @@ bpf-next commit and builds the kernel package with the configuration in
 profile with ``--profile full``. Both profiles apply every patch on every
 architecture. CI checks the BTF ABI and LSM hooks of the test kernel
 before it stages the image for the test VM.
+:doc:`/operate/deploy/production-kernel` builds the production kernel
+and installs it on a target.
 
 Cgroup migration LSM hook
 -------------------------

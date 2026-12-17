@@ -54,6 +54,7 @@ git grep -n -e '<hook>' -e '<NNNN>' -e 'carried patch' -e '<12-hex pin>' \
 | `kernel/kernel.conf`, `kernel.<arch>.conf`, `blacklist.conf` | The production kernel's option or blacklist entry, under its justification ([production.md](production.md)) |
 | `Documentation/operate/plan/system-requirements.rst` | "Kernel configuration" for an option shirudo needs, with the pre-flight check that finds it missing; "Attach points for upatches" for one an attach kind needs |
 | `Documentation/operate/plan/hardening.rst` | An option the trust model assumes beyond the requirements |
+| `Documentation/operate/deploy/production-kernel.rst` | The production kernel's module signing (`MODULE_SIG_FORCE`, the ML-DSA-87 key, `--module-key`), `LIVEPATCH`, the symbols `ALLOW_DROP` lists, and the hardening items the configuration leaves out |
 
 ## Check the set
 

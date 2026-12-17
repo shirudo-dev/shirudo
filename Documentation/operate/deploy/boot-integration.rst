@@ -38,7 +38,8 @@ Before you begin
 
 - A target that meets :doc:`/operate/plan/system-requirements`, with the
   kernel options and command line from :doc:`/operate/plan/hardening`
-  planned.
+  planned, and its kernel installed, for example the production kernel
+  of :doc:`/operate/deploy/production-kernel`.
 - The target package installed on the target. It installs the static
   ``shirudo`` binary, the systemd units, ``shirudo-gen-initrd`` and the
   dracut module ``90shirudo``. dracut must be installed.

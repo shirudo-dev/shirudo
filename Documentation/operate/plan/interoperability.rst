@@ -333,8 +333,9 @@ Module loading and kernel live patching
    :doc:`/operate/plan/hardening` lists and the pre-flight check
    ``module_signatures`` requires, and sign every module the
    target loads, livepatch modules included, with a key the kernel
-   trusts. A signed module runs as kernel code outside every shirudo
-   check. Unloading a
+   trusts. :ref:`Build the production kernel <module-signing-key>`
+   says which keys the production kernel trusts. A signed module runs
+   as kernel code outside every shirudo check. Unloading a
    module that a kprobe upatch targets leaves the upatch loaded and
    measured but without effect, a reading of the kernel source (R21).
    shirudo's tests do not cover a livepatch and a upatch on the same

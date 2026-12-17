@@ -227,7 +227,8 @@ canary target before you upgrade the fleet.
    as :doc:`/operate/run/deliver-packages` describes. Unload a upatch that
    you loaded by hand with its unload directive.
 
-4. Install the new kernel package.
+4. Install the new kernel package, built or taken from CI as
+   :doc:`/operate/deploy/production-kernel` describes.
 
 5. Generate the initrd for the new kernel with the bootstrap file of the
    running image:

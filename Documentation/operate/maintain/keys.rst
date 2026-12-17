@@ -87,6 +87,12 @@ table lists every key.
        Before creating the mapping, shirudo additionally verifies the
        root signature against the runtime's config certificates, so an
        unrelated kernel-trusted key does not authorize a config.
+   * - Kernel module signing certificate
+     - The kernel image. ``build-kernel.sh`` builds in the certificate
+       of the key ``--module-key`` names, or of a key it generates.
+     - Kernel modules, live patch modules included, which run as kernel
+       code outside shirudo's checks. See :ref:`Build the production
+       kernel <module-signing-key>`.
    * - Repository index certificates
      - ``etc/shirudo/bpm/keys/`` in the config image, named by
        ``key_file`` in ``etc/shirudo/bpm/registries.d/``.
