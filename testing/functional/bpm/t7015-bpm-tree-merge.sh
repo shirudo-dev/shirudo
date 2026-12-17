@@ -10,8 +10,8 @@
 # another key signed, and one that merges the new tree in turn, each
 # without writing to the registry. bpm tree append refuses a merged
 # tree. bpm tree merge copies what the sources published since the last
-# run, in the order the tree names them, each copy with the operation it
-# came from, its fixes and its artifact where the source put it, and
+# run, in the byte order of the upatch names, each copy with the operation
+# it came from, its fixes and its artifact where the source put it, and
 # moves the cursors; publishes nothing when nothing is new; copies a
 # merged tree into another, through a sealed segment too; copies a
 # delete; takes once what two sources hold alike; refuses, with nothing
