@@ -1411,7 +1411,11 @@ operation, so one it stopped in the middle of is not followed by an
 older one. It refuses a publication whose operations up to its last
 applied one are not the ones it processed, by the history root its
 ``outcomes`` record holds, and a segment that does not start from that
-root at its base. It takes a publication only under the manifest that
+root at its base. A node that joined through a snapshot past a
+segment's base has no root there, and the check of the operations alone
+holds that segment: its base root and its operations fold to the root
+the node joined with only when they are the tree's. It takes a
+publication only under the manifest that
 ``bpm tree append`` writes for its two layers, byte for byte, so that the
 manifest digest it records and a successor names follows from the signed
 layers: a registry that serves them under a different manifest, which

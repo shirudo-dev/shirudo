@@ -744,7 +744,9 @@ Package tree
        call, or no failure; a publication past the cursor asks for a walk
        the registry cannot serve. A node without a state gets
        publications that name no snapshot and no state records a join,
-       so a join through a snapshot is not covered. A publication accepts nodes from up
+       so neither a join through a snapshot is covered nor a sync after
+       one, whose prefix check alone holds a segment that starts below
+       the join. A publication accepts nodes from up
        to two trees, or holds a count no publication may. Names have one
        byte, and the previous root and the history roots the outcomes
        record holds at the cursor and at any other seq have 32 symbolic
@@ -2626,7 +2628,9 @@ those parts has no proof. Of a tree's snapshot, ``bpm-tree-reserve``
 covers the limit on its operations; what ``tree_snapshot_verify()``
 checks of them has the ``bpm_tree`` unit cases and the ``tree`` fuzz
 target. The join through a snapshot, ``tree_join()``, has no proof and
-no model; ``t7108`` tests it. So it is with the package state:
+no model, nor has a sync after one that holds a segment starting below
+the join by its prefix check alone; ``t7108`` and ``t9111`` test both.
+So it is with the package state:
 ``bpm_state_parse()`` hands ``on_state_entry()`` to ``json_parse()``,
 and neither that nor reading back what ``bpm_state_emit()`` writes has a
 proof, as a string of any contents moves all that follows it in the

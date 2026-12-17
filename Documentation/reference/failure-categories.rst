@@ -814,11 +814,12 @@ about each phase.
        early (``EBADMSG``), or it cannot be read or cut. Nothing is
        applied.
    * - ``segment_walk``
-     - The segment the tag names starts further past the node's last
-       applied ``seq`` than the walk limit allows (``E2BIG``): 65,536
-       operations, or 1,048,576 for a node that has processed none. A
-       line before it names the segment's base, the limit and the node's
-       ``seq``. Nothing is fetched further and nothing is applied.
+     - The publication the tag names, or a segment of the walk, starts
+       further past the node's last applied ``seq`` than the walk limit
+       allows (``E2BIG``): 65,536 operations, or 1,048,576 for a node
+       that has processed none. A line before it names the base, the
+       limit and the node's ``seq``. Nothing is fetched further and
+       nothing is applied.
    * - ``snapshot_fetch``
      - The snapshot a node joins through cannot be fetched, ``ENOENT``
        when the registry does not serve its digest, or is not the one
@@ -832,18 +833,20 @@ about each phase.
        the end of a join through a snapshot. The next sync goes on with
        the same snapshot.
    * - ``segment_fetch``
-     - A sealed segment of the walk cannot be fetched, ``ENOENT`` when
+     - A segment of the walk cannot be fetched, ``ENOENT`` when
        the registry does not serve its digest, or does not verify, or
        has changed when it is fetched again. A line before it names its
        digest. Nothing past it is applied.
    * - ``segment_chain``
-     - A sealed segment is not the one its successor names: another
+     - A segment is not the one its successor names: another
        digest, tree, head or a generation that is not lower, or it does
        not follow the node's state (``ERANGE``).
    * - ``history_base``
      - The segment's ``base.history_root`` is not the ``history_root``
        the node's ``outcomes`` holds at ``base.seq`` (``EKEYREJECTED``),
-       or that line cannot be read. Nothing of the segment is applied.
+       or that line cannot be read. A node that joined through a snapshot
+       past ``base.seq`` has no line there, and ``history_prefix`` alone
+       checks the segment. Nothing of the segment is applied.
    * - ``history_prefix``
      - The publication's operations up to the node's last applied
        ``seq`` are not the ones the node processed: their

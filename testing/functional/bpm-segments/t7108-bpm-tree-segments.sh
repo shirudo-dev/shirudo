@@ -374,7 +374,7 @@ test_expect_success 'a join refuses a snapshot that is not the one its segment n
 	! sync_tree snapshot-other &&
 	mv "$WORK/snapshot" "$REPO/manifests/$S4" &&
 	grep -q "bpm tree sync: snapshot_fetch failed: Key was rejected by service\$" "$WORK/snapshot-other.err" &&
-	grep -q "^bpm tree sync: the snapshot $S4 of tree shirudo-test-segments at seq 4 cannot be fetched or is not the one its segment names\$" \
+	grep -q "^bpm tree sync: the snapshot $S4 of tree shirudo-test-segments at seq 4 cannot be fetched or is not the one its publication names\$" \
 		"$WORK/snapshot-other.err" &&
 	no_tree_records
 '
@@ -384,7 +384,7 @@ test_expect_success 'a join refuses a snapshot that holds another number of oper
 	! sync_tree snapshot-count &&
 	serve g5 &&
 	grep -q "bpm tree sync: snapshot_fetch failed: Key was rejected by service\$" "$WORK/snapshot-count.err" &&
-	grep -q "^bpm tree sync: the snapshot $S4 of tree shirudo-test-segments at seq 4 cannot be fetched or is not the one its segment names\$" \
+	grep -q "^bpm tree sync: the snapshot $S4 of tree shirudo-test-segments at seq 4 cannot be fetched or is not the one its publication names\$" \
 		"$WORK/snapshot-count.err" &&
 	no_tree_records
 '

@@ -612,7 +612,11 @@ Target acceptance
    node without a state, the node walks back to it through the sealed
    segments, see `Walk`_.
 #. Base check: the ``history_root`` of the node's ``outcomes`` at
-   ``base.seq``, 32 zero bytes at 0, equals ``base.history_root``.
+   ``base.seq``, 32 zero bytes at 0, equals ``base.history_root``. A
+   node that joined through a snapshot past ``base.seq`` has no root
+   there, and the prefix check alone holds the segment to the root it
+   joined with: the segment's base root and its operations fold to that
+   root only when they are the tree's.
 #. Prefix check: the publication's operation digests, folded from
    ``base.history_root`` up to the node's last applied ``seq``, give the
    node's ``history_root`` there. This applies to every publication, so

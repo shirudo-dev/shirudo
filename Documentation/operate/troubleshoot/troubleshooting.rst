@@ -975,18 +975,18 @@ Action
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Meaning
-   The sync could not fetch the publication, a sealed segment, a
-   snapshot or an artifact, or what it fetched does not verify.
+   The sync could not fetch the publication, a segment, a snapshot or
+   an artifact, or what it fetched does not verify.
    ``operation_validate`` and ``operation_digest_parse`` refuse an
    operation of the publication.
 
 Causes
    - A registry error as under `Registries and packages`_:
      ``Permission denied``, ``No such file or directory``, ``Protocol
-     error``, or a network error. A sealed segment and a snapshot are
-     fetched by digest, and a line before names the one that failed,
-     such as ``bpm tree sync: the sealed segment <digest>, which ends at
-     seq <seq>, cannot be fetched or does not verify``.
+     error``, or a network error. A segment and a snapshot are fetched
+     by digest, and a line before names the one that failed, such as
+     ``bpm tree sync: the segment <digest>, which ends at seq <seq>,
+     cannot be fetched or does not verify``.
    - ``Key was rejected by service``: the publication is not signed by
      a BPF signer of the active config, a layer does not match its
      digest, or an operation does not match its digest.
@@ -1036,8 +1036,8 @@ Causes
    - The reference names a publication of an older generation than the
      node recorded, or of the same generation with another manifest, or
      one whose head is before the node's ``last_seq``.
-   - A sealed segment is not the one its successor names, or does not
-     start from the node's history at its base.
+   - A segment is not the one its successor names, or does not start
+     from the node's history at its base.
    - An operation that a sync left in flight is not in the publication
      (``pending_recovery``).
    - The node left this tree, and the publication is older than the
@@ -1058,10 +1058,10 @@ Action
 
 Meaning
    The node is further behind the publication than a sync walks back.
-   The line before gives the distance: ``bpm tree sync: the segment that
-   starts after seq <seq> is more than 65536 operations past seq <seq>,
-   where this node is``, or 1048576 for a node that has processed no
-   operation. Nothing is fetched further or applied.
+   The line before gives the distance: ``bpm tree sync: the publication
+   that starts after seq <seq> is more than 65536 operations past seq
+   <seq>, where this node is``, or 1048576 for a node that has
+   processed no operation. Nothing is fetched further or applied.
 
 Causes
    The tree grew by more than the limit while the node did not sync: it

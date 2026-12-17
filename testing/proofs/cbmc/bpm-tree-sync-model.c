@@ -1132,7 +1132,8 @@ static bool precedes(const struct tree_publication *pred, const char *m,
  * The base check and the prefix check: the node's history root at the
  * segment's base, the one sync holds when the base is its cursor and the
  * record's otherwise, is the segment's, and the segment's operations up to
- * the cursor fold from it to the one sync holds.
+ * the cursor fold from it to the one sync holds. No state records a join,
+ * so the sync runs the base check for every segment, as here.
  */
 static bool history_ok(const struct tree_publication *p,
 		       const struct mstate *st)

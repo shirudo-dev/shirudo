@@ -2412,8 +2412,8 @@ static int tree_walk_add(struct tree_walk *w, const struct tree_publication *pub
 
 /*
  * Back from the publication the tag names to the segment the cursor
- * last_seq lies in, each sealed segment fetched by the digest its
- * successor names and checked as the one it names. Nothing is applied
+ * last_seq lies in, each segment fetched by the digest its successor
+ * names and checked as the one it names. Nothing is applied
  * before the whole chain is known, and a gap, a fork or a walk past its
  * limit refuses the sync. The limit counts the operations past
  * limit_from: seq 0 for a sync, and for a repair of the cache the seq the
@@ -2434,7 +2434,7 @@ static int tree_walk_back(struct tree_source *src,
 		ret = tree_walk_within(succ->base_seq - limit_from,
 				       last_seq - limit_from);
 		if (ret) {
-			bpm_err("bpm tree sync: the segment that starts after seq %lld is more than %d operations past seq %lld, where this node is",
+			bpm_err("bpm tree sync: the publication that starts after seq %lld is more than %d operations past seq %lld, where this node is",
 				succ->base_seq,
 				last_seq > limit_from ? TREE_MAX_WALK_OPS :
 							TREE_MAX_JOIN_OPS,
@@ -2446,14 +2446,14 @@ static int tree_walk_back(struct tree_source *src,
 		ret = tree_fetch_checked(src, succ->segment_manifest_digest,
 					 &fetched[next], digest, sizeof(digest));
 		if (ret) {
-			bpm_err("bpm tree sync: the sealed segment %s, which ends at seq %lld, cannot be fetched or does not verify",
+			bpm_err("bpm tree sync: the segment %s, which ends at seq %lld, cannot be fetched or does not verify",
 				succ->segment_manifest_digest, succ->base_seq);
 			tree_sync_report_error("segment_fetch", NULL, ret);
 			break;
 		}
 		ret = tree_segment_precedes(&fetched[next], digest, succ);
 		if (ret) {
-			bpm_err("bpm tree sync: the sealed segment %s is not the one before the segment that starts after seq %lld",
+			bpm_err("bpm tree sync: the segment %s is not the one before the publication that starts after seq %lld",
 				succ->segment_manifest_digest, succ->base_seq);
 			tree_sync_report_error("segment_chain", NULL, ret);
 			break;
@@ -2483,20 +2483,14 @@ struct tree_sync {
 	int selected, skipped, applied, module_skipped;
 };
 
-/*
- * Acceptance steps 4 and 5: the segment starts where this node's history
- * was at its base, and its operations up to the cursor are the ones the
- * node processed, so a registry that serves another history than the one
- * the node went through is refused, inside a segment as at its base.
- */
-static int tree_history_check(const struct tree_publication *pub,
-			      const struct tree_sync *sync)
+/* Acceptance step 4: the segment starts where this node's history was. */
+static int tree_history_base_check(const struct tree_publication *pub,
+				   const struct tree_sync *sync)
 {
 	__u8 projection_root[32], node[32], doc[32];
-	__s64 last_seq = sync->state.last_seq;
 	int ret = 0;
 
-	if (pub->base_seq == last_seq)
+	if (pub->base_seq == sync->state.last_seq)
 		memcpy(node, sync->history_root, sizeof(node));
 	else
 		ret = tree_outcomes_read(pub->base_seq, pub->base_seq, NULL,
@@ -2509,8 +2503,33 @@ static int tree_history_check(const struct tree_publication *pub,
 		bpm_err("bpm tree sync: the segment that starts after seq %lld does not start from this node's history there",
 			pub->base_seq);
 		tree_sync_report_error("history_base", NULL, ret);
-		return ret;
 	}
+	return ret;
+}
+
+/*
+ * Acceptance steps 4 and 5: the segment starts where this node's history
+ * was at its base, and its operations up to the cursor are the ones the
+ * node processed, so a registry that serves another history than the one
+ * the node went through is refused, inside a segment as at its base.
+ *
+ * A node that joined through a snapshot has no root before the seq it
+ * joined at, and the snapshot of a head lies inside the open segment.
+ * For a segment that starts before that seq, step 5 alone holds it to
+ * the root the node joined with: its base root and its operations up to
+ * the cursor fold to that root only when they are the tree's.
+ */
+static int tree_history_check(const struct tree_publication *pub,
+			      const struct tree_sync *sync)
+{
+	__s64 last_seq = sync->state.last_seq;
+	__u8 doc[32];
+	int ret = 0;
+
+	if (pub->base_seq >= sync->state.join_seq)
+		ret = tree_history_base_check(pub, sync);
+	if (ret)
+		return ret;
 	ret = tree_history_at(pub, last_seq, doc);
 	if (!ret && memcmp(sync->history_root, doc, sizeof(doc)))
 		ret = -EKEYREJECTED;
@@ -2752,7 +2771,7 @@ static int tree_walk_segment(struct tree_source *src,
 		     memcmp(got, seg->manifest_digest, sizeof(got))))
 		ret = -ERANGE;
 	if (ret) {
-		bpm_err("bpm tree sync: the sealed segment %s, which ends at seq %lld, cannot be fetched again or has changed",
+		bpm_err("bpm tree sync: the segment %s, which ends at seq %lld, cannot be fetched again or has changed",
 			want, seg->head_seq);
 		tree_sync_report_error("segment_fetch", NULL, ret);
 	}
@@ -2858,7 +2877,7 @@ static bool tree_join_due(const struct tree_sync *sync,
 static void tree_snapshot_refused(const char *manifest_digest,
 				  const char *tree_id, __s64 seq)
 {
-	bpm_err("bpm tree sync: the snapshot %s of tree %s at seq %lld cannot be fetched or is not the one its segment names",
+	bpm_err("bpm tree sync: the snapshot %s of tree %s at seq %lld cannot be fetched or is not the one its publication names",
 		manifest_digest, tree_id, seq);
 }
 
@@ -4267,13 +4286,15 @@ static int tree_snapshot_repair(struct tree_source *src,
  * each artifact with its repository, so the node reads the tree again
  * where its state says it last synced it, from where it joined, and
  * fetches such a file from there: from the first segment, or from the
- * segment whose snapshot it joined through, with that snapshot for the
- * segments before it, which the node never read. A newer snapshot cannot
- * stand for the segments since, because the cache keeps the artifact of
- * an operation that is no longer in effect and a snapshot leaves that
- * operation out. The publications are held to their signatures and their
- * chain alone: what is fetched is held to the digest in its name,
- * whichever publication named it.
+ * segment its join point lies in, with the snapshot that segment names
+ * for the segments before it, which the node never read. What is in
+ * effect at the join point was in effect at that segment's base or is one
+ * of its operations, so the two hold every artifact the join applied.
+ * A newer snapshot cannot stand for the segments since, because the cache
+ * keeps the artifact of an operation that is no longer in effect and a
+ * snapshot leaves that operation out. The publications are held to their
+ * signatures and their chain alone: what is fetched is held to the digest
+ * in its name, whichever publication named it.
  */
 static int tree_cache_repair(void)
 {
