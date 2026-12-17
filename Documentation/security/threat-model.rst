@@ -2324,11 +2324,11 @@ R28 A tree service is trusted with the choice of a tree
    the service's choosing; credentials given for one host in an auth
    file go to that host alone. A target's query carries its tenant's
    token and proves no key, so a service that answers by the token
-   tells which tree that target follows to anyone who can reach it, with
-   the token from any config image of the tenant and the name of an
-   attestation key of the tenant. Detection: a target's keepalive names
-   the tree it follows, and its evidence carries a ``tree_leave`` event
-   for every tree it left.
+   tells which tree that target follows to anyone who can reach it and
+   holds the token from any config image of the tenant and the name of
+   one of the tenant's attestation keys. Detection: a target's keepalive
+   names the tree it follows, and its evidence carries a ``tree_leave``
+   event for every tree it left.
 
 R29 Tree sync takes an answer from the network with runtime authority
    ``bpm tree sync`` runs from the runtime image, so it holds the task
