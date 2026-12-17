@@ -480,7 +480,10 @@ static void a_part_another_source_holds_is_taken_once(void)
 	sources_free(s);
 }
 
-/* a replaced x on east; its snapshot keeps that delete, as it holds x on west. */
+/*
+ * a replaced x on east. A snapshot leaves that delete out, and a block
+ * that holds it is taken without it.
+ */
 static void a_delete_no_add_before_it_meets_is_left_out(void)
 {
 	struct sources *s = sources();

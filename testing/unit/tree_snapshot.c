@@ -200,6 +200,36 @@ static void a_delete_of_some_nodes_stays_with_its_add(void)
 	tree_publication_free(&first);
 }
 
+/*
+ * The add the snapshot keeps loads on no node at site x, where the
+ * delete unloads, so a node that applies the snapshot needs no delete.
+ */
+static void a_delete_goes_once_no_add_kept_shares_a_node_with_it(void)
+{
+	struct tree_publication first, second, snap;
+
+	tree_start(&first);
+	tree_start(&snap);
+	then(&first, "add", "a", "x");
+	then(&first, "add", "a", "y");
+	then(&first, "delete", "a", "x");
+	EXPECT_EQ(tree_snapshot_count(&snap, &first), 1);
+	ASSERT_EQ(tree_snapshot_advance(&snap, NULL, &first, NULL), 0);
+	EXPECT_STREQ(held_ops(&snap), "2:add:a");
+
+	/* The same of an add the segment brings beside one it takes back. */
+	segment_after(&first, &second);
+	then(&second, "add", "a", "x");
+	then(&second, "delete", "a", "y");
+	EXPECT_EQ(tree_snapshot_count(&snap, &second), 1);
+	ASSERT_EQ(tree_snapshot_advance(&snap, NULL, &second, NULL), 0);
+	EXPECT_STREQ(held_ops(&snap), "4:add:a");
+	EXPECT_EQ(tree_snapshot_verify(&snap, NULL), 0);
+	tree_publication_free(&snap);
+	tree_publication_free(&second);
+	tree_publication_free(&first);
+}
+
 static void a_snapshot_advances_only_over_the_segment_at_its_seq(void)
 {
 	struct tree_publication first, second, other, snap;
@@ -449,6 +479,11 @@ static bool sites_cover(int outer, int inner)
 	return !outer || (inner && !(inner & ~outer));
 }
 
+static bool sites_exclude(int a, int b)
+{
+	return a && b && !(a & b);
+}
+
 /* The rule of the format page, step by step. */
 static void expected_kept(const struct step *steps, int n, bool *kept)
 {
@@ -463,7 +498,8 @@ static void expected_kept(const struct step *steps, int n, bool *kept)
 	for (int i = 0; i < n; i++) {
 		for (int j = 0; !steps[i].add && j < i; j++) {
 			if (kept[j] && steps[j].add &&
-			    steps[j].upatch == steps[i].upatch)
+			    steps[j].upatch == steps[i].upatch &&
+			    !sites_exclude(steps[j].sites, steps[i].sites))
 				kept[i] = true;
 		}
 	}
@@ -621,6 +657,7 @@ static void a_snapshot_keeps_the_fixes_of_the_operations_it_keeps(void)
 static const struct unit_case cases[] = {
 	UNIT_CASE(a_snapshot_keeps_the_adds_no_delete_took_back),
 	UNIT_CASE(a_delete_of_some_nodes_stays_with_its_add),
+	UNIT_CASE(a_delete_goes_once_no_add_kept_shares_a_node_with_it),
 	UNIT_CASE(a_snapshot_advances_only_over_the_segment_at_its_seq),
 	UNIT_CASE(a_snapshot_advances_over_a_segment_not_sealed),
 	UNIT_CASE(a_snapshot_holds_no_more_than_its_limit),

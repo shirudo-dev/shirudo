@@ -632,14 +632,14 @@ classes apart is taken by its classes, any other by its selectors.
 
 By its classes, a block leaves out a ``delete`` that finds nothing to
 unload on any class it selects after the operations before it that the
-block keeps. A snapshot keeps the ``delete`` of a build the source
-replaced on some nodes while it holds the upatch for others, and that
-``delete`` unloads nothing on any node. A block is cut into parts after
-each operation where no class is selected by an operation up to it and
-an operation after it. Two builds of a upatch for nodes no selector
-shares are two parts, and an ``add`` with a ``delete`` that takes it
-from some of its nodes is one. The parts are taken in the order of the
-sources' tree IDs:
+block keeps. A snapshot keeps the ``delete`` that took a canary back
+from some nodes of an ``add``, behind the ``delete`` that made room for
+the canary there, and the later of the two unloads nothing on any node.
+A block is cut into parts after each operation where no class is
+selected by an operation up to it and an operation after it. Two builds
+of a upatch for nodes no selector shares are two parts, and an ``add``
+with a ``delete`` that takes it from some of its nodes is one. The
+parts are taken in the order of the sources' tree IDs:
 
 - A part is taken when no class it selects is selected by a part taken
   before it.
@@ -659,10 +659,10 @@ An ``add`` for two architectures in one source and an ``add`` for each
 of them in another are refused: neither part of the second selects the
 classes of the first.
 
-By its selectors, a block leaves out a ``delete`` that selects no node
-an ``add`` before it selects, and is cut into parts after each operation
-where no operation up to it selects a node that an operation after it
-selects, by the rule of the XDP class check of ``tree append``. A part
+By its selectors, a block is cut into parts after each operation where
+no operation up to it selects a node that an operation after it selects,
+by the rule of the XDP class check of ``tree append``; a snapshot holds
+no ``delete`` whose selector every ``add`` before it excludes. A part
 several sources hold alike is taken once, as a copy from the source
 with the lowest tree ID among them, parts that differ are all taken
 when no operation of one selects a node an operation of another
