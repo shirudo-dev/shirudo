@@ -636,8 +636,12 @@ Tree sync report
 
 ``shirudo bpm tree sync`` writes its report to standard output, or to
 ``--report=<path>`` with mode ``0600``, ``-`` meaning standard output.
-It writes one when the sync fails too, once a tree is configured. Its
-first fields are those of the ``upatch load`` report.
+It writes one when the sync fails too, with two exceptions. Without a
+tree and without a leave to finish, it exits with 0 and writes no
+report. When it stops before it starts on the tree, as when it cannot
+take the BPM lock or finds a pending package change, it prints a message
+and exits with 1 without a report. Its first fields are those of the
+``upatch load`` report.
 
 .. list-table::
    :header-rows: 1
