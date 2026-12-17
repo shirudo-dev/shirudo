@@ -401,7 +401,9 @@ shirudo.rejected
    :bytes: 1e+07
 
    Every refused record and why. Check 1 counts a node's rejections in the
-   last hour.
+   last hour. See :ref:`Backend ingest in Troubleshoot by symptom
+   <troubleshoot-backend-ingest>` for what each reason means and what to
+   do.
 
    :received: When it arrived.
    :reason: malformed: quote missing or unparseable. bad_signature: does not

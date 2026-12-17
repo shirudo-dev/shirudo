@@ -10,9 +10,10 @@ Troubleshoot by symptom
 
 This page starts from what you see: a message a command prints, the
 failure category of a upatch load or unload, the phase of a failed tree
-sync, a status verdict, or a check that the example backend fails. Each
-entry says what the symptom means, what causes it and what to do. The
-output shown was captured from the test VM.
+sync, a status verdict, a check that the example backend fails, or the
+reason it refused a keepalive. Each entry says what the symptom means,
+what causes it and what to do. The output shown was captured from the
+test VM.
 
 :doc:`/reference/failure-categories` lists every category and exit
 status. :doc:`/operate/run/read-status` explains the status report.
@@ -1228,6 +1229,306 @@ Action
    3. For a rollout that takes longer than ``stuck_seconds``, raise it,
       see :doc:`/operate/backend/maintain`.
 
+.. _troubleshoot-telemetry:
+
+Telemetry
+---------
+
+``shirudo-keepalive.service`` runs ``shirudo status --otel``, and
+``shirudo-map-export.service`` runs ``shirudo upatch map --all``, see
+:doc:`/operate/run/telemetry`. Both read their environment from
+``/run/shirudo/config/etc/shirudo/map-export.env``, the file
+``etc/shirudo/map-export.env`` of the config image. Read their messages
+with:
+
+.. code-block:: console
+
+   target# journalctl -b -u shirudo-keepalive.service -u shirudo-map-export.service
+
+Each request the collector does not accept prints a warning first:
+``otel: export attempt <n>/<attempts> failed: <reason>`` when no answer
+came, or ``otel: export attempt <n>/<attempts> received HTTP
+<status>``. The target retries timeouts, connection errors and the
+statuses 429, 502, 503 and 504, as often as ``map_export.otel_retries``
+allows, and no other failure. A keepalive that waits more than 30
+seconds for the config operation lock sends nothing, as the entry on
+the lock under `Commands refused before they run`_ describes.
+
+``status: quote the keepalive: <reason>; nothing is sent``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   The TPM did not quote the keepalive body, and ``status`` exits 1
+   without sending it: a backend cannot check a keepalive without its
+   quote. Lines starting with ``tpm:`` before it give the TPM's error.
+
+Causes
+   - The TPM stopped answering while ``status`` ran, or refused to
+     create the attestation key or to quote.
+   - ``tpm: not the TPM init bound (session key name differs)``: the TPM
+     that answers is not the TPM ``init`` bound this boot.
+
+Action
+   Run ``shirudo status`` and read ``TpmMeasured``. A different TPM is an
+   incident, see :doc:`/operate/troubleshoot/incident-tampered`.
+
+``status: send the keepalive: <reason>``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   The keepalive was quoted, and no collector took it. ``status`` exits
+   1. The reason is the system's text for the error:
+
+   .. list-table::
+      :header-rows: 1
+      :widths: 30 70
+
+      * - Reason
+        - Meaning
+      * - ``Remote I/O error``
+        - The collector answered with a status other than 200, or with
+          200 and a ``partialSuccess`` that rejects the record: ``otel:
+          Collector partially rejected <n> log record(s)``, with ``:
+          <message>`` appended when the answer carries an
+          ``errorMessage``.
+      * - ``Connection refused``, ``No route to host``, ``Connection
+          timed out``, ``Connection reset by peer``
+        - The collector cannot be reached: nothing listens at the port,
+          the host name does not resolve, which also reads ``No route to
+          host``, no answer came within ``OTEL_EXPORTER_OTLP_TIMEOUT``,
+          10000 ms by default, or the connection broke.
+      * - ``Key was rejected by service``
+        - The collector's certificate does not verify, or the client
+          certificate cannot be used.
+      * - ``Protocol error``
+        - The TLS handshake failed, as it does for a registry that offers
+          no hybrid group, see :ref:`troubleshoot-registry-tls`.
+      * - ``Operation not permitted``
+        - The endpoint is ``http://`` to a host other than
+          ``localhost``, ``127.0.0.1`` and ``[::1]`` without
+          ``map_export.otel_insecure``, or the tenant token would
+          go without TLS that verifies the collector: ``otel: the tenant
+          token is not sent to <host> without TLS that verifies the
+          collector; drop map_export.otel_insecure``.
+      * - ``Invalid argument``
+        - A setting is refused: an endpoint with a user name or password,
+          a compression other than ``none`` and ``gzip``, a client
+          certificate without its key or the reverse, a timeout outside 1
+          to 120000, or a header pair that is malformed, names a header
+          the target sets itself, or names ``authorization`` while
+          ``tenant.token_file`` is set.
+      * - ``Protocol not supported``
+        - ``OTEL_EXPORTER_OTLP_PROTOCOL`` is not ``http/json``, or the
+          endpoint is neither ``http://`` nor ``https://``.
+      * - ``Bad message``
+        - The collector answered 200 with a body that does not parse
+          as an OTLP response.
+
+Action
+   Correct ``map_export.otel_endpoint`` in the config image's
+   ``etc/shirudo/shirudo.conf``, or the variables in its
+   ``etc/shirudo/map-export.env``, as :doc:`/operate/run/telemetry`
+   describes. Build, sign and activate the config, as described in
+   :ref:`deliver-packages-config-update`, then send one keepalive by
+   hand:
+
+   .. code-block:: console
+
+      target# systemctl start shirudo-keepalive.service
+
+``status: no keepalive is sent``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   The whole warning reads ``status: no keepalive is sent: with the
+   config activation <state>, no export endpoint is known, since a
+   config image is used only when its activation record vouches for it;
+   OTEL_EXPORTER_OTLP_ENDPOINT in the config image's map-export.env
+   still names one``, where ``<state>`` is ``pending`` or
+   ``unverifiable``. ``status`` sent nothing and exits 0.
+
+Causes
+   - ``pending``: a config activation waits for a reboot, and ``status``
+     reports ``reboot-pending``.
+   - ``unverifiable``: the config cannot be verified against its
+     records, and ``status`` reports ``tampered``.
+
+Action
+   Follow the verdict: reboot for ``reboot-pending``, see
+   :ref:`status-reboot-pending`, and handle ``tampered`` as an incident,
+   see :doc:`/operate/troubleshoot/incident-tampered`.
+
+``<command>: invalid map_export configuration``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   A ``map_export`` setting in ``shirudo.conf`` holds a value the target
+   refuses, and ``status --otel`` or ``upatch map --all`` sends nothing.
+   A line before names it: ``config: <key>: bad value '<value>'
+   (<reason>)``. The tenant settings stop both commands the same way,
+   with ``<command>: the tenant settings are invalid; see shirudo
+   config`` or ``<command>: tenant.token_file <path> cannot be read from
+   the config image: <error>``.
+
+Action
+   Print the settings the target uses with ``shirudo config``. Correct
+   the key in the config image's ``etc/shirudo/shirudo.conf``, then
+   build, sign and activate the config, as described in
+   :ref:`deliver-packages-config-update`. :doc:`/reference/configuration`
+   lists the values each key takes.
+
+``upatch map: OTLP export <upatch>/<map>: <error>``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   The export of one map failed. ``upatch map --all`` goes on with the
+   next map and exits 1 at the end, so ``shirudo-map-export.service``
+   reports a failure. The run took the records of a map with a
+   serializer before it sent them, and no later run sends those again.
+
+Causes
+   - The reasons of ``status: send the keepalive`` above.
+   - ``No data available``: a per-CPU map whose value is an unsigned
+     BTF integer has no decoder, see :doc:`/operate/run/telemetry`.
+   - ``Argument list too long``: a decoded snapshot is longer than
+     ``map_export.log_record_max_bytes``, or a request longer than
+     ``map_export.otlp_max_bytes``. For a map with a decoder, the target
+     uploads such a snapshot to ``map_export.s3_uri`` instead when it is
+     set.
+   - ``Stale file handle``, after ``upatch map: the archive of <upatch>
+     is not the upatch loaded; its decoders do not run``.
+   - The upatch's decoder failed, which a line before reports as
+     ``upatch map: decoder load failed: <message>``, ``upatch map:
+     decoder failed: <message>`` or ``upatch map: decoder entrypoint
+     <name> not found``.
+   - The S3 upload failed: ``otel.s3: upload attempt <n>/<attempts>
+     failed: <reason>`` or ``received HTTP <status>``.
+
+Action
+   - Correct the destination as for the keepalive above.
+   - Give a per-CPU map a decoder, see :doc:`/upatches/write/decoders`.
+   - Raise the size limits, up to 8388608 bytes each, or set
+     ``map_export.s3_uri`` for a map with a decoder, see
+     :doc:`/operate/run/telemetry`.
+   - For a decoder that fails, see :doc:`/upatches/write/decoders`.
+
+.. _troubleshoot-backend-ingest:
+
+Backend ingest
+--------------
+
+The example backend of :src:`tools/backend` checks the quote of every
+keepalive with ``shirudo-quote-check`` and files a record it refuses in
+``shirudo.rejected``, with the reason, see
+:doc:`/operate/backend/tables/ingest`. A node whose records are all
+refused turns ``stale``. List the latest refusals:
+
+.. code-block:: sql
+
+   SELECT received, reason, host_name, ak_name
+   FROM shirudo.rejected
+   ORDER BY received DESC
+   LIMIT 20;
+
+A record the quote checker refuses, ``malformed``, ``bad_signature`` or
+``body_mismatch``, has no ``ak_name``: the checker names the key only
+when the quote verifies. Check 1 of a node therefore counts only its
+``schema`` and ``clock_range`` refusals. A record refused for one of the
+other three names its sender only by ``host_name``, which the sender
+chooses.
+
+``malformed``
+~~~~~~~~~~~~~
+
+Meaning
+   The quote is missing or does not parse, its key is not a P-384 ECDSA
+   key, or it is not a quote with an empty PCR selection. The checks are
+   those of :doc:`/reference/cli/quote-check`.
+
+Causes
+   - The collector dropped or changed the ``shirudo.quote`` attribute,
+     which carries ``attest=<base64>;sig=<base64>;ak=<base64>``.
+   - The record was not sent by ``shirudo status --otel``.
+
+Action
+   Check that the collector passes the attribute ``shirudo.quote`` and
+   the event name ``shirudo.keepalive`` unchanged, as "Check the
+   pipeline" in :doc:`/operate/run/telemetry` shows.
+
+``bad_signature``
+~~~~~~~~~~~~~~~~~
+
+Meaning
+   The quote is not signed by the key the record carries, as an
+   endorsement primary: its signer is another key, or the signature does
+   not verify.
+
+Causes
+   The quote or the key was changed after the target sent the record,
+   or the record was made elsewhere than by a target's TPM.
+
+Action
+   Check the target the ``host_name`` names with evidence from its TPM,
+   see :doc:`/operate/run/attest`. A target whose records are all
+   refused turns ``stale``.
+
+``body_mismatch``
+~~~~~~~~~~~~~~~~~
+
+Meaning
+   The quote verifies, and it covers another body than the record
+   carries: the body changed after the target's TPM quoted it.
+
+Causes
+   - A processor of the collector parsed the body into a structure or
+     rewrote it. The quote covers the exact bytes the target sent.
+   - Something between the target and the backend changed the body on
+     purpose.
+
+Action
+   Keep the keepalive body a string from the target to the backend, as
+   "Set up the collector" in :doc:`/operate/run/telemetry` says. Compare
+   the stored ``body`` with what ``shirudo status --keepalive`` prints on
+   the target: one compact JSON object.
+
+``schema``
+~~~~~~~~~~
+
+Meaning
+   The quote verifies, and the body names a schema other than
+   ``shirudo.keepalive/1`` or ``shirudo.keepalive/1.<minor>``.
+
+Causes
+   The node runs a shirudo build that writes another major version of
+   the keepalive than this backend reads.
+
+Action
+   Run the backend from the same shirudo source as the build the node
+   runs.
+
+``clock_range``
+~~~~~~~~~~~~~~~
+
+Meaning
+   The quote verifies, but its ``reset_count`` is 16,777,216 or more, or
+   its ``clock`` 1,099,511,627,776 or more. The backend orders a node's
+   records by ``reset_count << 40 | clock``, which holds 24 bits of the
+   reset count and 40 bits of the clock. The backend refuses every
+   record of the node while its counters are that high, and the node
+   turns ``stale``.
+
+Causes
+   The counters are the TPM's count of resets and of milliseconds, as
+   the quote carries them, and a key outside a TPM can sign any values.
+   The example row of :doc:`/reference/cli/quote-check`, made with a
+   software key, carries a ``reset_count`` of 2309737967.
+
+Action
+   The record names the key in ``ak_name``. Before you trust records
+   that key signs, check by credential activation that it lives in a
+   TPM, as "Enroll a node" in :doc:`/operate/backend/maintain`
+   describes.
+
 Status verdicts
 ---------------
 
@@ -1266,3 +1567,5 @@ Next steps
 - :doc:`/operate/run/read-status` for the status report
 - :doc:`/operate/run/deliver-packages` for repositories, packages and
   the upatch tree
+- :doc:`/operate/run/telemetry` for the keepalive and the map export
+- :doc:`/operate/backend/tables/ingest` for the backend's ingest tables

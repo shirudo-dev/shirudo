@@ -333,7 +333,9 @@ Check the pipeline
    it prints ``status: quote the keepalive: <reason>; nothing is sent``
    and exits 1. When the send fails, it prints ``status: send the
    keepalive: <reason>`` and exits 1. When no endpoint is configured, it
-   sends nothing and exits 0.
+   sends nothing and exits 0. See
+   :ref:`Telemetry in Troubleshoot by symptom <troubleshoot-telemetry>`
+   for what each reason means.
 
 #. Check that the collector printed a record with the event name
    ``shirudo.keepalive``, a ``stringValue`` body and the one attribute
