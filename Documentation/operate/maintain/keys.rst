@@ -365,7 +365,7 @@ from the kernel at once.
       target# shirudo status --include-eventlog
 
    The trusted set no longer lists the key, the revoked count went up, and
-   the eventlog shows a ``key_revoke`` record followed by an
+   the eventlog shows a ``key_revoke`` record followed by a
    ``upatch_unload`` record for each loaded upatch the key signed.
 
 Leaving a certificate out of a config does not revoke it: its key stays

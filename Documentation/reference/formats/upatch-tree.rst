@@ -954,7 +954,7 @@ The sync then makes these steps, in this order:
    root alone, unless ``join_cursor`` is at or past it: the root in
    ``state.json`` then holds it already.
 #. It unloads every upatch the tree loaded that is still loaded as the
-   tree loaded it, in name order. Each unload is measured as an
+   tree loaded it, in name order. Each unload is measured as a
    ``upatch_unload`` or a ``java_unload`` with the reason ``tree_leave``,
    before the detach, without an unload directive.
 #. It extends the register with a ``tree_leave`` event

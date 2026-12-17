@@ -1144,7 +1144,7 @@ signed config image.
        another tree than the one named. A node that follows a tree
        stays on it under a subscription without ``tree_id``; a dry run
        reports the leave, in a message and under ``leaving`` of its
-       report, and makes none; a sync leaves the tree, with an
+       report, and makes none; a sync leaves the tree, with a
        ``upatch_unload`` of the reason ``tree_leave`` for each upatch the
        tree loaded, in name order, then a ``tree_leave`` event of the
        cursor and root, and joins the new tree from its first

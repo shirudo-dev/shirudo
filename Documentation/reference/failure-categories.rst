@@ -256,7 +256,7 @@ Categories
        - For XDP, a link the kernel made for another device:
          ``EREMOTE``.
 
-       An XDP mismatch also fails boot restore, and stops an
+       An XDP mismatch also fails boot restore, and stops a
        ``upatch reconcile`` pass.
      - Run the load in the host's initial cgroup and network namespaces
        and with the host's sysfs.
