@@ -129,9 +129,6 @@ Describe an artifact:
    Decoders (0):
      none
 
-   Decoders:
-     (none)
-
 Read the payload digest for ``build --unload --payload-sha256``:
 
 .. code-block:: console
