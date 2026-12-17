@@ -55,7 +55,9 @@ the key. Take the names from the builder, never from the node.
 
    The job prints each name whole; they are shortened here.
 
-``-`` in place of the file reads standard input.
+``-`` in place of the file reads standard input. An enrollment service
+records the keys it enrolled the same way
+(:doc:`/operate/run/services`).
 
 What a binding does
 -------------------

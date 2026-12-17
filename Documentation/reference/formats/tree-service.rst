@@ -12,8 +12,9 @@ The JSON documents a target exchanges with a tree service: the query it
 sends to learn which upatch tree it follows and the assignment it reads
 back. :doc:`upatch-tree` describes the tree an assignment points at,
 :doc:`/reference/configuration` the subscription that names a service,
-and :doc:`/concepts/upatch-trees` what a service decides and who learns
-which tree a target follows.
+:doc:`/concepts/upatch-trees` what a service decides and who learns
+which tree a target follows, and :doc:`/operate/run/services` what a
+service checks before it answers.
 
 Transport
 ---------

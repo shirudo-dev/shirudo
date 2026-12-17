@@ -162,3 +162,7 @@ publication beyond it that was loaded. Each run fetches every segment
 back to ``base.seq`` 0, one registry request per segment, and parses all
 of them, also those loaded already; on a long tree, run it from a
 webhook or a slower timer.
+
+Load a tree before a tree service assigns it to a target
+(:doc:`/operate/run/services`), or the checks read the target as
+``publication unknown``.

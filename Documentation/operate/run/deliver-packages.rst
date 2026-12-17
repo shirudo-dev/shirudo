@@ -435,16 +435,36 @@ Let a tree service name the tree
 With many groups of targets, one config image per tree is a lot of
 images. A tree service says which tree each target follows instead: an
 HTTPS service that answers the target's query with an assignment
-(:doc:`/reference/formats/tree-service`). In the config source directory, name the service and
-its certificate authority in ``etc/shirudo/bpm/upatch-tree.conf``:
+(:doc:`/reference/formats/tree-service`). shirudo ships no tree
+service; :doc:`/operate/run/services` says what yours must check and
+answer.
 
-.. code-block:: text
+#. In the config source directory, name the service and its
+   certificate authority in ``etc/shirudo/bpm/upatch-tree.conf``:
 
-   endpoint = shirudo://<service-host>:<port>
-   ca_file = /etc/shirudo/tree-ca.pem
+   .. code-block:: text
 
-and place the authority's PEM file at ``etc/shirudo/tree-ca.pem``. The
-file takes no ``reference`` and no ``tree_id``: the service names both.
+      endpoint = shirudo://<service-host>:<port>
+      ca_file = /etc/shirudo/tree-ca.pem
+
+   and place the authority's PEM file at ``etc/shirudo/tree-ca.pem``.
+   The file takes no ``reference`` and no ``tree_id``: the service
+   names both.
+#. Put the tenant token the service knows the target's tenant by at
+   ``etc/shirudo/tenant-token``, with mode ``0600``, and name it in
+   ``etc/shirudo/shirudo.conf``:
+
+   .. code-block:: none
+
+      tenant.token_file = /etc/shirudo/tenant-token
+
+   The target sends the token with every query. Without it, every
+   sync fails under ``assignment_identity`` and asks the service
+   nothing. Anyone who can read the image can read the token
+   (:doc:`/reference/configuration`).
+#. Build, sign and activate the config
+   (:ref:`deliver-packages-config-update`).
+
 The target then asks the service at every sync and fetches the tree it
 is told from the registry, with the checks of a tree the config names.
 
@@ -518,6 +538,8 @@ Next steps
 - :doc:`/upatches/publish/publishing` for packages, indexes and the tree on the
   operator side
 - :doc:`/operate/run/telemetry` to export what the installed upatches collect
+- :doc:`/operate/run/services` to build the tree service that names a
+  target's tree
 - :doc:`/reference/cli/bpm` for every ``bpm`` option
 - :doc:`/reference/formats/bpm-formats` for the index and package
   formats

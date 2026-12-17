@@ -39,6 +39,10 @@ A tenant's name is a lowercase letter or digit and up to 62 of ``a-z``,
 when one of them is not, and adds none. Nothing removes a tenant: the
 rows filed under it stay where they are.
 
+The table holds names alone. The token a tenant's targets send is known
+to your enrollment and tree services, not to the backend
+(:doc:`/operate/run/services`).
+
 Exit status
 -----------
 

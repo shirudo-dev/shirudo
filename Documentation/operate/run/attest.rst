@@ -403,7 +403,8 @@ makes for the endorsement key it vouches for, and the service verifies
 the answer and records the binding in the backend.
 
 1. Run the service where the targets reach it, with a policy that says
-   which machines are yours.
+   which machines are yours. shirudo ships no enrollment service, and
+   :doc:`/operate/run/services` says what yours must check and answer.
 
 2. Put the certificate of the authority that issued the service's TLS
    certificate into the config image's source tree, for example as
@@ -700,6 +701,7 @@ Next steps
 - :doc:`/reference/cli/attest`, :doc:`/reference/cli/attest-verify`,
   :doc:`/reference/cli/attest-predict` and
   :doc:`/reference/cli/attest-challenge` for every option
+- :doc:`/operate/run/services` to build the enrollment service
 - :doc:`/concepts/measurement-register` and
   :doc:`/internals/measurement-register` for what the register records
 - :doc:`/security/threat-model` for what attestation does not cover

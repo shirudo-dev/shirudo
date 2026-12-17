@@ -6,7 +6,8 @@ Run
 ===
 
 Deliver upatches to running targets, read what a target reports about
-itself, export its telemetry and have its TPM attest what it runs.
+itself, export its telemetry, have its TPM attest what it runs, and
+provide the enrollment and tree services the targets ask.
 
 .. toctree::
    :titlesonly:
@@ -15,3 +16,4 @@ itself, export its telemetry and have its TPM attest what it runs.
    read-status
    telemetry
    attest
+   services
