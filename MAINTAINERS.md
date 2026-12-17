@@ -5,7 +5,7 @@ of the shirudo project:
 
  * [Daniel Borkmann] (Isovalent at Cisco)
  * [John Fastabend] (Isovalent at Cisco)
- * [KP Singh]
+ * [KP Singh] (OpenAI)
  * [Michi Mutsuzaki] (Isovalent at Cisco)
  * [Puranjay Mohan] (Meta)
 
