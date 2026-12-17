@@ -1530,14 +1530,15 @@ The backward walk
 ~~~~~~~~~~~~~~~~~
 
 ``t9111`` shows joins through a snapshot and a node's walk back over a
-sealed segment on real data: each append signs the open segment and then
-the head the tag names, a node without tree state loads the snapshot the
-head names, a node behind follows the segments' signed digests back from
-the head, both apply forward, and the backend sees one tree. ``host.sh``
-runs it last, after ``t9112``, against the second pair, a fresh edge
-node and a fresh node B, and the same backend, and its output is
-``build/test-vm/end2end/t9111.log``. The tree's five operations fit in
-the walk, join and keepalive window of the bundle's targets. It:
+sealed segment on real data: each append writes the open segment and
+then signs the head the tag names, a node without tree state loads the
+snapshot the head names, a node behind follows the segments' digests
+back from the head, both apply forward, and the backend sees one tree.
+``host.sh`` runs it last, after ``t9112``, against the second pair, a
+fresh edge node and a fresh node B, and the same backend, and its
+output is ``build/test-vm/end2end/t9111.log``. The tree's five
+operations fit in the walk, join and keepalive window of the bundle's
+targets. It:
 
 #. checks that neither node has tree state and that the registry holds
    no tree, empties the keepalive backend, loads its schema again and

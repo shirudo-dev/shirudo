@@ -1410,7 +1410,7 @@ operation, is the one the target recorded or has a higher generation,
 and names its parent, which the target
 compares when the generation is exactly one higher. That check never
 applies between two heads, the publications the tag names, which hold
-no operations and are two generations apart, because each append signs
+no operations and are two generations apart, because each append writes
 the open segment between them. The target records
 a publication when it accepts it, before it applies the first new
 operation, so one it stopped in the middle of is not followed by an

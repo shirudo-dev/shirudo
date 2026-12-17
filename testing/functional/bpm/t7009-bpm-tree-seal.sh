@@ -23,8 +23,8 @@
 # reaches the adds of
 # the sealed segments through the snapshot, an add a later segment
 # deleted no longer counts, and it fetches no sealed segment; on a tree
-# whose segments name no snapshot it fetches each by digest and verifies
-# it as a joining node does. With stable at a segment that names its
+# whose segments name no snapshot it fetches each by digest and holds it
+# to that digest as a joining node does. With stable at a segment that names its
 # snapshot and no head after it, an append goes on with that segment and
 # one that seals it tags it unchanged.
 # Needs clang, shirudo-build, python3 and an OpenSSL >= 3.5 (ML-DSA).
@@ -150,6 +150,17 @@ def sha(data):
 def layer(manifest, media):
     return [l for l in json.loads(manifest)["layers"]
             if l["mediaType"] == media][0]["digest"]
+
+
+def signed_layers(repo, document, signature):
+    """The layers of a publication of the document and signature bytes,
+    as a publisher that signed every segment wrote them, put in repo."""
+    layers = []
+    for media, body in ((DOC, document), (SIG, signature)):
+        (repo / "blobs" / sha(body)).write_bytes(body)
+        layers.append({"digest": sha(body), "mediaType": media,
+                       "size": len(body)})
+    return layers
 
 
 def segment(repo, ref):
@@ -464,14 +475,16 @@ test_expect_success 'two trees of one repository each keep the snapshot their se
 	PY
 '
 
-# Put the open segment of ns/$1 at stable, without the head that named it,
-# the head's snapshot and the segment's segment-<hex> tag, as bpm tree
-# append left a tree before it signed a head after each append. Print the
-# digest of that segment.
+# Put the open segment of ns/$1 at stable, signed with the operator key,
+# without the head that named it, the head's snapshot and the segment's
+# segment-<hex> tag, as bpm tree append left a tree before it signed a
+# head after each append and no segment. Print the digest of that
+# segment.
 previous_layout() {
-	segments "$1" <<-\PY
+	segments "$1" <<-\PY &&
 	import sys; sys.path.insert(0, sys.argv[1])
 	import pathlib, segments as s
+	work = pathlib.Path(sys.argv[1])
 	repo = pathlib.Path(sys.argv[2]) / sys.argv[3]
 	seg = s.walk(repo)[-1]
 	head = seg["head"]
@@ -479,9 +492,26 @@ previous_layout() {
 	for name in (head["digest"], snap, "snapshot-" + snap[7:],
 	             "segment-" + seg["digest"][7:]):
 	    (repo / "manifests" / name).unlink()
-	(repo / "manifests" / "stable").write_bytes(seg["manifest"])
+	(work / "previous.json").write_bytes(seg["document"])
+	(work / "previous.manifest").write_bytes(seg["manifest"])
+	PY
+	openssl cms -sign -binary -md sha512 -in "$WORK/previous.json" \
+		-signer "$WORK/keys/cert.der" -inkey "$WORK/keys/signing_key.pem" \
+		-outform DER -out "$WORK/previous.sig" -nosmimecap -nocerts -keyid &&
+	segments "$1" <<-\PY
+	import sys; sys.path.insert(0, sys.argv[1])
+	import json, pathlib, segments as s
+	work = pathlib.Path(sys.argv[1])
+	repo = pathlib.Path(sys.argv[2]) / sys.argv[3]
+	manifest = json.loads((work / "previous.manifest").read_bytes())
+	manifest["layers"] = s.signed_layers(
+	    repo, (work / "previous.json").read_bytes(),
+	    (work / "previous.sig").read_bytes())
+	raw = json.dumps(manifest, separators=(",", ":")).encode()
+	(repo / "manifests" / "stable").write_bytes(raw)
+	(repo / "manifests" / s.sha(raw)).write_bytes(raw)
 	assert s.walk(repo)[-1]["head"] is None
-	print(seg["digest"])
+	print(s.sha(raw))
 	PY
 }
 
@@ -576,11 +606,9 @@ synthetic() {
 	(repo / "manifests").mkdir(parents=True)
 	(repo / "blobs").mkdir()
 	manifest = json.loads((ns / "seal" / "manifests" / "segment-1").read_bytes())
-	for l in manifest["layers"]:
-	    body = (work / ("synthetic.json" if l["mediaType"] == s.DOC
-	                    else "synthetic.sig")).read_bytes()
-	    l["digest"], l["size"] = s.sha(body), len(body)
-	    (repo / "blobs" / l["digest"]).write_bytes(body)
+	manifest["layers"] = s.signed_layers(
+	    repo, (work / "synthetic.json").read_bytes(),
+	    (work / "synthetic.sig").read_bytes())
 	config = manifest["config"]["digest"]
 	(repo / "blobs" / config).write_bytes((ns / "seal" / "blobs" / config).read_bytes())
 	raw = json.dumps(manifest, separators=(",", ":")).encode()
@@ -757,10 +785,8 @@ without_snapshots() {
 	                    "-outform", "DER", "-out", work / "old.sig",
 	                    "-nosmimecap", "-nocerts", "-keyid"], check=True)
 	    manifest = json.loads(seg["manifest"])
-	    for l in manifest["layers"]:
-	        blob = body if l["mediaType"] == s.DOC else (work / "old.sig").read_bytes()
-	        l["digest"], l["size"] = s.sha(blob), len(blob)
-	        (repo / "blobs" / l["digest"]).write_bytes(blob)
+	    manifest["layers"] = s.signed_layers(repo, body,
+	                                         (work / "old.sig").read_bytes())
 	    raw = json.dumps(manifest, separators=(",", ":")).encode()
 	    before = s.sha(raw)
 	    (repo / "manifests" / before).write_bytes(raw)

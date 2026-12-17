@@ -6,8 +6,9 @@
 # .bee package whose Beefile carries [upatches.tree] metadata, push it to
 # a local OCI registry while updating the signed repository index, then
 # append load and delete operations to a signed upatch tree: each append
-# signs the segment that holds them and the head at the tag that names
-# that segment. The index and tree signatures are checked with openssl
+# writes the segment that holds them without a signature and signs the
+# head at the tag that names that segment. The index and tree signatures
+# are checked with openssl
 # against the operator cert, the documents against the schema the target
 # consumes, and the operation digest against an independent
 # recomputation of its canonical form.
@@ -273,8 +274,9 @@ cms_verify() {
 		-out /dev/null 2>/dev/null
 }
 
-# Split the two layers of an index or tree manifest into payload and
+# Split the layers of an index or tree manifest into payload and
 # signature files: $1 manifest path, $2 repository dir, $3 output prefix.
+# A manifest without a signature layer leaves no signature file.
 split_layers() {
 	python3 - "$1" "$2" "$3" <<'PY'
 import json, pathlib, sys
@@ -392,7 +394,7 @@ test_expect_success 'push refuses half of the index signing pair' '
 		--index-cert "$WORK/keys/cert.der" >/dev/null 2>&1
 '
 
-test_expect_success 'bpm tree append creates a signed first-generation publication' '
+test_expect_success 'bpm tree append signs the head and not the segment it names' '
 	"$S" bpm tree append "$WORK/t7005-1.0.0.bee" "oci://$REGISTRY/ns/tree" \
 		--keys-dir "$WORK/keys" >"$WORK/append1.out" 2>"$WORK/append1.err" &&
 	grep -qx "oci://$REGISTRY/ns/tree:stable sha256:$(sha256sum \
@@ -403,7 +405,7 @@ test_expect_success 'bpm tree append creates a signed first-generation publicati
 	cp "$(segment_manifest tree)" "$WORK/tree1.manifest" &&
 	split_layers "$WORK/tree1.manifest" "$REG/ns/tree" "$WORK/tree1" &&
 	grep -qx "application/vnd.shirudo.upatch.tree.v1" "$WORK/tree1.artifact_type" &&
-	cms_verify "$WORK/tree1.sig" "$WORK/tree1.payload"
+	test -s "$WORK/tree1.payload" && test ! -e "$WORK/tree1.sig"
 '
 
 # The operations must describe the artifacts inside the published 1.0.0
@@ -468,7 +470,7 @@ test_expect_success 'a delete append chains on the previous publication' '
 	"$S" bpm tree append "$WORK/t7005-1.0.0.bee" "oci://$REGISTRY/ns/tree" \
 		--tree-id t7005 --keys-dir "$WORK/keys" --op delete >/dev/null 2>&1 &&
 	split_layers "$(segment_manifest tree)" "$REG/ns/tree" "$WORK/tree2" &&
-	cms_verify "$WORK/tree2.sig" "$WORK/tree2.payload" &&
+	test ! -e "$WORK/tree2.sig" &&
 	python3 - "$WORK/tree2.payload" "$WORK/head1.manifest" "$WORK/tree1.payload" "$WORK/unload.json" "$REG/ns/tree" <<'"'"'PY'"'"'
 import hashlib, json, pathlib, sys
 pub = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
@@ -673,8 +675,7 @@ test_expect_success 'previous-cert verifies A while B signs the next publication
 	cms_verify "$WORK/rotated-head.sig" "$WORK/rotated-head.payload" "$WORK/next-key.pem" &&
 	! cms_verify "$WORK/rotated-head.sig" "$WORK/rotated-head.payload" &&
 	split_layers "$(segment_manifest tree)" "$REG/ns/tree" "$WORK/rotated" &&
-	cms_verify "$WORK/rotated.sig" "$WORK/rotated.payload" "$WORK/next-key.pem" &&
-	! cms_verify "$WORK/rotated.sig" "$WORK/rotated.payload" &&
+	test ! -e "$WORK/rotated.sig" &&
 	python3 - "$WORK/rotated.payload" "$WORK/before-rotation.manifest" <<"PYTEST"
 import hashlib, json, pathlib, sys
 publication = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
@@ -687,8 +688,10 @@ PYTEST
 test_expect_success 'later B publications use B to verify the predecessor by default' '
 	"$S" bpm tree append "$WORK/t7005-1.0.0.bee" "oci://$REGISTRY/ns/tree" \
 		--tree-id t7005 --keys-dir "$WORK/next-key" >/dev/null &&
+	split_layers "$REG/ns/tree/manifests/stable" "$REG/ns/tree" "$WORK/after-head" &&
+	cms_verify "$WORK/after-head.sig" "$WORK/after-head.payload" "$WORK/next-key.pem" &&
 	split_layers "$(segment_manifest tree)" "$REG/ns/tree" "$WORK/after-rotation" &&
-	cms_verify "$WORK/after-rotation.sig" "$WORK/after-rotation.payload" "$WORK/next-key.pem" &&
+	test ! -e "$WORK/after-rotation.sig" &&
 	python3 -c "import json, sys; p=json.load(open(sys.argv[1])); assert p[\"generation\"] == 7" \
 		"$WORK/after-rotation.payload"
 '
@@ -709,8 +712,10 @@ test_expect_success 'bpm tree append takes a pushed package by its tag and manif
 		--package-digest "$(digest_of 1.0.0)" --keys-dir "$WORK/keys" \
 		>"$WORK/append-oci.out" 2>&1 &&
 	grep -q "^oci://$REGISTRY/ns/tree-oci:stable sha256:" "$WORK/append-oci.out" &&
+	split_layers "$REG/ns/tree-oci/manifests/stable" "$REG/ns/tree-oci" "$WORK/tree-oci-head" &&
+	cms_verify "$WORK/tree-oci-head.sig" "$WORK/tree-oci-head.payload" &&
 	split_layers "$(segment_manifest tree-oci)" "$REG/ns/tree-oci" "$WORK/tree-oci" &&
-	cms_verify "$WORK/tree-oci.sig" "$WORK/tree-oci.payload" &&
+	test ! -e "$WORK/tree-oci.sig" &&
 	python3 - "$WORK/tree-oci.payload" "$WORK/load.json" <<"PYTEST"
 import json, pathlib, sys
 pub = json.loads(pathlib.Path(sys.argv[1]).read_bytes())

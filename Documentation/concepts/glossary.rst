@@ -373,9 +373,10 @@ it.
 
    segment
       A part of a upatch tree of up to 64 operations, or the number
-      ``bpm tree append --segment-ops`` gives, published as one signed
-      publication. The open segment, which the head names, holds the
-      newest operations, and every generation of it is tagged
+      ``bpm tree append --segment-ops`` gives, published as one
+      publication without a signature: the signed head names it by
+      digest. The open segment holds the newest operations, and every
+      generation of it is tagged
       ``segment-<hex>`` by its digest. Once it is full, ``shirudo bpm
       tree append`` seals it, tags it ``segment-<k>`` and starts the next
       segment, which names it by manifest digest. A target that is behind
@@ -448,8 +449,9 @@ it.
       and names it by digest in the head; a segment it starts after a
       seal names the one where the sealed segment ends. A target that
       joins the tree applies the head's snapshot in place of every
-      segment. Only the signature of the publication that names a
-      snapshot vouches for it. See :doc:`/concepts/upatch-trees`.
+      segment. Only the signature of the publication at the tag, which
+      names the snapshot by digest, vouches for it. See
+      :doc:`/concepts/upatch-trees`.
 
    integrity counter
       A counter for one way to change or read the running kernel that

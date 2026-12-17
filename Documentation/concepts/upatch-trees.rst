@@ -66,11 +66,13 @@ keepalive backend reads it to report which nodes a upatch shields from
 which advisory (:doc:`/operate/backend/read/exposure`).
 
 Every ``bpm tree append``, and every run of ``bpm tree merge`` that
-appends, signs two generations of the tree, each numbered one above the
+appends, writes two generations of the tree, each numbered one above the
 generation before it and naming that generation's manifest digest as
 its parent. The first is the next generation of the open segment, the
 part of the tree that holds the newest operations, and the second a
-head, which holds no operations and which the tag moves to. The
+head, which holds no operations and which the tag moves to. Only the
+head is signed: it names the segment by digest, and a target checks a
+signature only on the publication the tag names. The
 operations already published stay as they are, in the open segment or
 in the sealed segments behind it (`Segments and snapshots`_). ``bpm
 tree create`` signs a first generation without operations, which
@@ -157,10 +159,11 @@ so its join costs what the operations in effect cost, at most
 reads no snapshot. Figure 2 compares the three cases.
 
 .. figure:: /images/concepts-tree-join.svg
-   :alt: A tree of three signed segments, segment-1 with seq 1 to 64,
+   :alt: A tree of three segments, segment-1 with seq 1 to 64,
          segment-2 with seq 65 to 128 and the open segment with seq 129
-         to 150, each naming the one before it as its base, and the head
-         tagged stable at seq 150, which names the open segment.
+         to 150, each naming the one before it as its base, and the
+         signed head tagged stable at seq 150, which names the open
+         segment.
          segment-2 names the snapshot at seq 64, the open segment the
          snapshot at seq 128 and the head the snapshot at seq 150. A
          target without a state fetches stable and the snapshot at 150
@@ -175,14 +178,14 @@ reads no snapshot. Figure 2 compares the three cases.
    Figure 2. What a target fetches and applies to reach seq 150 through
    a snapshot, by a walk from seq 0 and by a walk from seq 70.
 
-The operator's signature on the head or the segment that names a
-snapshot is what vouches for it. A target that joins through a snapshot
-never sees the operations it leaves out, so its projection root and its
-``tree_op`` events differ from those of a target that processed every
-operation, with the same upatches loaded. No target compares a snapshot
-with the segments before it, so a wrong snapshot reaches only the
-targets that join through it (:ref:`R30 <tm-r30>` in
-:doc:`/security/threat-model`). A target fetches segments and snapshots
+The operator's signature on the publication the tag names, which names
+the snapshot by digest, is what vouches for it. A target that joins
+through a snapshot never sees the operations it leaves out, so its
+projection root and its ``tree_op`` events differ from those of a target
+that processed every operation, with the same upatches loaded. No
+target compares a snapshot with the segments before it, so a wrong
+snapshot reaches only the targets that join through it
+(:ref:`R30 <tm-r30>` in :doc:`/security/threat-model`). A target fetches segments and snapshots
 by digest, so the
 registry has to keep them: :doc:`/upatches/publish/publishing` lists the
 tags to keep.

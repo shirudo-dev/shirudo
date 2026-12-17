@@ -2,16 +2,17 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# t7126 -- a node joins a tree whose reference names a segment that
-# starts past seq 0 and names the snapshot there, as bpm tree append left
-# a tree before it signed a head after each append. The node has no
-# state of that tree: it leaves the tree it is on, fetches the segment
-# and its snapshot and no sealed segment, applies the add of the
-# snapshot and the delete of the segment, and records its join at the
-# snapshot. The head signed after that segment then moves the node to
-# its generation and applies nothing. The tree is the empty one t7120
-# follows, served as s5, the segment after the seal of s4, and then as
-# g5, the head that names s5.
+# t7126 -- a node joins a tree whose reference names a signed segment
+# that starts past seq 0 and names the snapshot there, as bpm tree append
+# left a tree before it signed a head after each append and no segment.
+# The node has no state of that tree: it leaves the tree it is on,
+# fetches the segment and its snapshot and no sealed segment, applies
+# the add of the snapshot and the delete of the segment, and records its
+# join at the snapshot. The head signed after that segment then moves
+# the node to its generation and applies nothing. The tree is the empty
+# one t7120 follows, served as old-s5, a signed copy of s5, the segment
+# after the seal of s4, and then as old-g5, the head g5 naming that
+# copy.
 # After t7124, on the tree it left the node on.
 
 cd "$(dirname "$0")/../.."
@@ -31,7 +32,8 @@ SERVER_PID=
 
 for fixture in "$SOURCE/port" "$SOURCE/shirudo/empty/manifests/s4" \
 	"$SOURCE/shirudo/empty/manifests/s5" \
-	"$SOURCE/shirudo/empty/manifests/g5" \
+	"$SOURCE/shirudo/empty/manifests/old-s5" \
+	"$SOURCE/shirudo/empty/manifests/old-g5" \
 	"$SHIRUDO_TEST_KEY_FIXTURES/config-tree-empty.img" \
 	./helper/test-oci-registry.py
 do
@@ -95,7 +97,7 @@ requests_since()
 SNAPSHOT=$(segment_field snapshot) && SEALED=$(segment_field sealed) ||
 	test_skip_all "s5 is not a segment after s4 that names its snapshot"
 cp -R "$SOURCE" "$SERVED"
-cp "$TREE/manifests/s5" "$TREE/manifests/empty"
+cp "$TREE/manifests/old-s5" "$TREE/manifests/empty"
 python3 ./helper/test-oci-registry.py --root "$SERVED" --port "$PORT" \
 	--log "$LOG" --ready-file "$WORK/ready" &
 SERVER_PID=$!
@@ -127,7 +129,7 @@ test_expect_success 'a node joins through the snapshot of the segment at the ref
 '
 
 test_expect_success 'the head after that segment moves the node to it and applies nothing' '
-	cp "$TREE/manifests/g5" "$TREE/manifests/empty" &&
+	cp "$TREE/manifests/old-g5" "$TREE/manifests/empty" &&
 	before=$(wc -l <"$EVENTLOG") &&
 	tree_sync "$WORK/head.json" &&
 	[ "$(report_field applied <"$WORK/head.json")" = 0 ] &&

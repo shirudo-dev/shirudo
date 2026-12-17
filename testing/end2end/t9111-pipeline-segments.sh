@@ -6,15 +6,15 @@
 # The operator appends five operations to a new tree in segments of 2:
 # xfs-fix 1.0.0 for role=edge, net-guard for every node, the delete of
 # xfs-fix 1.0.0, xfs-fix 1.1.0 and the delete of net-guard. Each append
-# signs the open segment and then the head the tag names, which names
-# the snapshot at its seq. Node B (role=core) joins through the snapshot
-# at seq 1. After seq 4 the edge node, which has followed no tree, joins
-# through the snapshot at seq 4 and fetches no segment, while node B
-# walks back to the sealed segment by its digest, which starts below
-# its join; both apply forwards, and after seq 5 neither fetches more
-# than the tag and the open segment. The registry's access log shows
-# each fetch, and the backend sees one tree of three segments and a
-# head, and takes the two nodes for no peers of each other.
+# writes the open segment and then signs the head the tag names, which
+# names the snapshot at its seq. Node B (role=core) joins through the
+# snapshot at seq 1. After seq 4 the edge node, which has followed no
+# tree, joins through the snapshot at seq 4 and fetches no segment, while
+# node B walks back to the sealed segment by its digest, which starts
+# below its join; both apply forwards, and after seq 5 neither fetches
+# more than the tag and the open segment. The registry's access log
+# shows each fetch, and the backend sees one tree of three segments and
+# a head, and takes the two nodes for no peers of each other.
 #
 # end2end/host.sh runs it on the host after t9110, as root, against a
 # fresh edge node, a fresh node B and a registry that holds no tree.

@@ -34,8 +34,8 @@ Overview
 
 A tree lives in its own repository of a registry namespace, beside the
 packages and the index of :doc:`bpm-formats`, as Figure 1 shows. The
-operations are in segments, each a signed document behind a manifest
-that names the sealed segment before it by digest. The tag
+operations are in segments, each a document behind a manifest that
+names the sealed segment before it by digest. The tag
 ``<reference>`` names the head, a signed publication without operations
 that names the open segment, the one that holds the newest operations,
 and the tree's snapshot where it ends (`Head`_). Each operation pins the
@@ -50,10 +50,11 @@ document`_, `Operation`_ and `Selector`_.
          manifest and archive by digest, and the tree repository. In the
          tree, the sealed segments tagged segment-1 with seq 1 to 64 and
          segment-2 with seq 65 to 128, the open segment tagged
-         segment-hex with seq 129 to 150, and the head tagged stable,
-         which holds no operations and names the snapshot at 150, each
-         hold a signed document and its signature, and each names the
-         segment before it by base.segment_manifest_digest. The
+         segment-hex with seq 129 to 150, each hold a document, and the
+         head tagged stable, which holds no operations and names the
+         snapshot at 150, holds a signed document and its signature.
+         Each names the segment before it by
+         base.segment_manifest_digest. The
          operations pin artifact manifests tagged upatch-id-payload16.
          Superseded heads are untagged and may be collected. A node at
          seq 70 walks back from stable through the open segment to
@@ -82,7 +83,8 @@ What is signed
        signer set.
    * - Segment and snapshot
      - The digest of its manifest, which the publication after it
-       names. A signature layer of a segment is not read.
+       names. ``bpm tree append`` and ``bpm tree merge`` sign no
+       segment, and a signature layer of one is not read.
      - ``bpm tree sync``, against that digest.
    * - Artifact manifest and ``.upatch`` layer
      - Not signed. Each signed operation pins them by
@@ -140,19 +142,21 @@ Registry objects
        names another tag. OCI image manifest,
        ``schemaVersion`` 2, ``artifactType``
        ``application/vnd.shirudo.upatch.tree.v1``, the empty config, and
-       exactly one document layer and one signature layer, in that order.
-       A segment fetched by its digest may have the document layer alone.
-       Its bytes are its JSON Canonicalization Scheme form, RFC 8785,
-       which ``bpm tree append`` writes and any implementation of the RFC
-       reproduces: the keys ``artifactType``, ``config``, ``layers``,
-       ``mediaType`` and ``schemaVersion``, and each descriptor's
-       ``digest``, ``mediaType`` and ``size``, with no space. A target and
-       ``bpm tree append`` refuse a manifest in any other form, so that the
-       manifest digest a target records and a successor names as its
-       parent or segment follows from its layers.
+       exactly one document layer and one signature layer, in that order,
+       or in a segment the document layer alone. ``bpm tree append`` and
+       ``bpm tree merge`` write a segment without a signature, and
+       ``bpm tree create`` signs the one publication it writes. Its bytes
+       are its JSON Canonicalization Scheme form, RFC 8785, which ``bpm
+       tree append`` writes and any implementation of the RFC reproduces:
+       the keys ``artifactType``, ``config``, ``layers``, ``mediaType``
+       and ``schemaVersion``, and each descriptor's ``digest``,
+       ``mediaType`` and ``size``, with no space. A target and ``bpm tree
+       append`` refuse a manifest in any other form, so that the manifest
+       digest a target records and a successor names as its parent or
+       segment follows from its layers.
    * - Open segment
      - The publication manifest the head names in
-       ``base.segment_manifest_digest``. Each append signs a generation
+       ``base.segment_manifest_digest``. Each append writes a generation
        of it and tags that generation ``segment-<hex>``, ``<hex>`` the 64
        hex digits of its digest, only so that registry garbage
        collection keeps it; targets fetch it by digest and never read the
@@ -231,10 +235,11 @@ next, as Figure 2 shows, then signs the head after it;
 Publication document
 --------------------
 
-One JSON object per generation, a segment or a head. Every append signs
+One JSON object per generation, a segment or a head. Every append writes
 two: the open segment's next generation, which holds the segment's
-operations so far, and the head after it, which holds none. ``bpm tree
-create`` signs a first one that holds none, at ``seq`` 0, and no head.
+operations so far, and the head after it, which holds none and is the
+one it signs. ``bpm tree create`` signs a first one that holds none, at
+``seq`` 0, and no head.
 
 .. code-block:: text
 
@@ -268,7 +273,7 @@ create`` signs a first one that holds none, at ``seq`` 0, and no head.
      - A package name. Required.
    * - ``generation``
      - Required. 1 for the first publication and one more for each
-       after it: an append signs the segment one above the publication
+       after it: an append writes the segment one above the publication
        ``<reference>`` named and the head one above the segment. From 0
        to 2\ :sup:`63` - 2.
    * - ``parent_manifest_digest``

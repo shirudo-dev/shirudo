@@ -128,11 +128,12 @@ Append it to the tree
    with the entry's selector and, when the entry has one, its ``fixes``
    list. It also pushes the package's unload directive of that build,
    tagged ``unload-<id>-<hex>``, so that a merged tree can delete the
-   ``add`` without the package. It then signs the open segment's next
-   generation, which names the publication it read as its parent, and
-   a head after it, and prints the tree's reference and the new head's
-   digest. Every earlier operation of the open segment goes into its
-   new generation as it was, its ``fixes`` included.
+   ``add`` without the package. It then writes the open segment's next
+   generation, which names the publication it read as its parent,
+   without a signature, signs a head after it that names it, and prints
+   the tree's reference and the new head's digest. Every earlier
+   operation of the open segment goes into its new generation as it was,
+   its ``fixes`` included.
 
    A repository without a publication starts a new tree at generation 1,
    with the id ``--tree-id`` gives, else the package name at ``stable``
@@ -387,9 +388,11 @@ Segments and registry retention
 
 A tree grows as a chain of segments. ``<tree>:stable`` names the head,
 a publication without operations that names the open segment, which
-holds the newest operations. Each ``tree append`` signs the open
+holds the newest operations. Each ``tree append`` writes the open
 segment's next generation, which it tags ``segment-<hex>`` by its
-digest, and then a head that names it. It also writes the tree's
+digest, and then signs a head that names it: the head's signature
+covers the segments through the digests it names, so no segment carries
+one. It also writes the tree's
 snapshot, the operations still in effect where the open segment ends,
 tagged ``snapshot-<hex>``. The head names the snapshot by digest, and a
 target that joins the tree fetches it in place of the segments. Once
@@ -406,10 +409,11 @@ manifests, and :doc:`/reference/cli/bpm-tree-append` the exact rule.
          manifest and archive by digest, and the tree repository. In the
          tree, the sealed segments tagged segment-1 with seq 1 to 64 and
          segment-2 with seq 65 to 128, the open segment tagged
-         segment-hex with seq 129 to 150, and the head tagged stable,
-         which holds no operations and names the snapshot at 150, each
-         hold a signed document and its signature, and each names the
-         segment before it by base.segment_manifest_digest. The
+         segment-hex with seq 129 to 150, each hold a document, and the
+         head tagged stable, which holds no operations and names the
+         snapshot at 150, holds a signed document and its signature.
+         Each names the segment before it by
+         base.segment_manifest_digest. The
          operations pin artifact manifests tagged upatch-id-payload16.
          Superseded heads are untagged and may be collected. A node at
          seq 70 walks back from stable through the open segment to

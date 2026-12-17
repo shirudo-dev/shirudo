@@ -25,7 +25,8 @@ Description
 -----------
 
 ``tree merge`` brings the merged tree at ``<repository>:<reference>`` to
-the union of what its sources hold, signs the next generation and prints
+the union of what its sources hold, writes the next generation of its
+open segment and the signed head after it, as an append does, and prints
 ``oci://<registry>/<repository>:<reference> <digest>``. When the tree
 already holds the union, the run publishes no generation, prints no line
 and exits 0. :doc:`/reference/formats/upatch-tree` has the keys it

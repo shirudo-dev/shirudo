@@ -203,12 +203,12 @@ print(state[\"last_seq\"], state[\"head_seq\"])" "$W/state.json")" = "$1 $1" &&
 
 # Send a keepalive from the edge node, refresh the backend's status and
 # check the node's lines 5 and 6 of it: seq $1 of $1 at generation 2 * $1,
-# the head of the $1-th append of one operation each, which signs its
-# segment and then the head, $2 upatches loaded. The node joined the tree
-# through the snapshot of its first head, below which the backend holds
-# no history of it, so its set is unverified. Not its health: a user
-# manager tries bpf() as it starts, which shirudo refuses and counts, and
-# check 3 fails a node whose tamper counters rose.
+# the head of the $1-th append of one operation each, which writes its
+# segment and then signs the head, $2 upatches loaded. The node joined
+# the tree through the snapshot of its first head, below which the
+# backend holds no history of it, so its set is unverified. Not its
+# health: a user manager tries bpf() as it starts, which shirudo refuses
+# and counts, and check 3 fails a node whose tamper counters rose.
 head_report() {
 	unit_ok edge shirudo-keepalive.service &&
 	ch_wait "SELECT last_seq FROM shirudo.keepalive_latest FINAL" "$1" &&

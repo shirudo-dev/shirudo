@@ -50,14 +50,16 @@ replace the tree under its own tag.
 A tree is a chain of segments, each one publication document of at most
 512 operations, and ``<reference>`` names its head, a publication that
 holds none; :doc:`/reference/formats/upatch-tree` has the ``base`` keys
-that link them. Each append signs two generations: the next one of the
-open segment, which holds the new operations, uploaded under the tag
-``segment-<hex>``, the 64 hex digits of its manifest's digest, and then
-the head that names it, which ``<reference>`` moves to. The digest the
-append prints is the head's. A ``<reference>`` that names a segment in
-place of a head, one with operations or the first publication at ``seq``
-0, names the open segment itself. An append never splits its operations
-across segments. Before it adds its ``n`` operations to the open
+that link them. Each append writes two generations: the next one of the
+open segment, which holds the new operations, without a signature,
+uploaded under the tag ``segment-<hex>``, the 64 hex digits of its
+manifest's digest, and then the head that names it, which it signs and
+``<reference>`` moves to. The digest the append prints is the head's. A
+``<reference>`` that names a signed segment in place of a head, the
+first publication at ``seq`` 0, which ``tree create`` signs, or one with
+operations that a publisher that signed every segment left there, names
+the open segment itself. An append never splits its operations across
+segments. Before it adds its ``n`` operations to the open
 segment, which holds ``c``, it seals that segment when ``c`` is at least
 ``--segment-ops`` or ``c + n`` exceeds 512, so a segment can hold up to
 ``n - 1`` operations more than ``--segment-ops``. A package holds at most
@@ -134,7 +136,7 @@ snapshot of tree <id> at seq <n> is longer than 8388608 bytes, so the
 segment after it cannot name one``.
 
 ``tree append`` works out every operation of the package, checks each
-as a target will and signs the publication before it uploads anything:
+as a target will and signs the head before it uploads anything:
 when it refuses, the registry is as it was. An entry no target could
 take, one with a control character in its id or in a selector value,
 fails with ``bpm tree append: the tree entry of <id> makes an operation

@@ -251,10 +251,11 @@ class to one upatch, or the two entries selectors that exclude each
 other. The tag (`--reference`, `stable` by default) names the tree's
 head, a publication without operations that names the open segment,
 which holds the newest operations, and a snapshot of the operations
-still in effect where that segment ends. Each append signs two
-generations, the open segment's next one, tagged `segment-<hex>`, and a
-head after it, and tags the head's snapshot `snapshot-<hex>`, each
-`<hex>` the 64 hex digits of a manifest digest. An open segment that
+still in effect where that segment ends. Each append writes two
+generations, the open segment's next one without a signature, tagged
+`segment-<hex>`, and a signed head after it, and tags the head's
+snapshot `snapshot-<hex>`, each `<hex>` the 64 hex digits of a manifest
+digest. An open segment that
 holds `--segment-ops` operations (64 by default, 1 to 512) is sealed
 and tagged `segment-<k>`, and the append starts the next one; an `add`
 that would leave more than 4096 in effect, or a snapshot longer than

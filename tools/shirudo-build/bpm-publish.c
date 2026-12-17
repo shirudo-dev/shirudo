@@ -1354,7 +1354,8 @@ static int tree_new_id(const char *tree_id, const char *package,
 /*
  * A document of the tree ready to push, and the manifest that names it
  * with that manifest's digest, all known before anything is pushed: a
- * publication with its signature, or a snapshot without one.
+ * publication, with its signature when it is the one at the reference,
+ * or a snapshot.
  */
 struct tree_document {
 	const char	*media;
@@ -1391,7 +1392,7 @@ static int tree_document_digest(struct tree_document *d)
 				 sizeof(d->digest));
 }
 
-/* The manifest of a signed publication and its digest. */
+/* The manifest of a publication, signed or not, and its digest. */
 static int tree_document_publication(struct tree_document *d)
 {
 	struct bpm_descriptor doc_layer, sig_layer;
@@ -1402,12 +1403,13 @@ static int tree_document_publication(struct tree_document *d)
 	if (!d->manifest)
 		return -ENOMEM;
 	ret = tree_describe_layer(d->doc, d->doc_len, d->media, &doc_layer);
-	if (!ret)
+	if (!ret && d->sig)
 		ret = tree_describe_layer(d->sig, d->sig_len,
 					  BPM_TREE_SIG_MEDIA, &sig_layer);
 	if (!ret)
-		ret = bpm_tree_manifest(&doc_layer, &sig_layer, d->manifest,
-					BPM_TREE_MANIFEST_CAP, &d->manifest_len);
+		ret = bpm_tree_manifest(&doc_layer, d->sig ? &sig_layer : NULL,
+					d->manifest, BPM_TREE_MANIFEST_CAP,
+					&d->manifest_len);
 	return ret ? ret : tree_document_digest(d);
 }
 
@@ -1524,7 +1526,7 @@ struct tree_append {
 	struct tree_upload	*uploads;
 	int			n_uploads;
 	int			appended;
-	/* pub, signed, and the head after it with its snapshot. */
+	/* pub, signed by tree create alone, and the head after it. */
 	struct tree_document	out;
 	struct tree_document	head_out;
 	struct tree_document	head_snapshot_out;
@@ -2022,7 +2024,7 @@ static int tree_append_seal_if_full(struct tree_append *ta)
 /*
  * A snapshot holds TREE_MAX_LIVE_OPS operations in a document of
  * JSON_MAX_BYTES, and every segment after this one names one: the
- * generation about to be signed leaves the tree with a snapshot within
+ * generation about to be written leaves the tree with a snapshot within
  * both. A tree past either could seal no segment again.
  */
 static int tree_append_within_live(const struct tree_append *ta)
@@ -2103,7 +2105,7 @@ static int tree_append_accepts(struct tree_append *ta)
 /*
  * The registry chooses what the reference holds, an older generation of
  * the tree among what the key signed. --parent-digest names the one the
- * caller builds on, so that the next generation is signed over no other.
+ * caller builds on, so that the head the run signs follows no other.
  */
 static int tree_append_expect_parent(const struct tree_append *ta, bool held)
 {
@@ -2436,9 +2438,15 @@ static int tree_emit_publication_extra(struct json_emit *e, void *ctx)
 	return 0;
 }
 
-static int tree_sign_publication(struct tree_append *ta,
-				 const struct tree_publication *pub,
-				 struct tree_document *out)
+/*
+ * The document of pub and its manifest into out, signed when sign is set.
+ * Only the publication at the reference is signed: a node checks a
+ * signature only there and reaches the segment a head names by its
+ * digest.
+ */
+static int tree_write_publication(struct tree_append *ta,
+				  const struct tree_publication *pub,
+				  bool sign, struct tree_document *out)
 {
 	struct tree_emit_extra extra = {
 		.operation = tree_emit_operation_extra, .ctx = ta,
@@ -2453,22 +2461,28 @@ static int tree_sign_publication(struct tree_append *ta,
 		return -EINVAL;
 	}
 	ret = tree_emit_publication(pub, &extra, &out->doc, &out->doc_len);
-	if (!ret)
+	if (!ret && sign)
 		ret = sign_detached(out->doc, out->doc_len, ta->key, ta->cert,
 				    &out->sig, &out->sig_len);
 	return ret ? ret : tree_document_publication(out);
 }
 
-static int tree_append_sign(struct tree_append *ta)
+/*
+ * The publication of the run, signed by tree create, which writes no
+ * head, and left unsigned by an append or a merge, which sign the head
+ * after it.
+ */
+static int tree_append_write(struct tree_append *ta, bool sign)
 {
 	int ret;
 
 	ret = tree_append_within_live(ta);
-	return ret ? ret : tree_sign_publication(ta, &ta->pub, &ta->out);
+	return ret ? ret : tree_write_publication(ta, &ta->pub, sign,
+						  &ta->out);
 }
 
 /*
- * The head after the signed segment: no operations, at the seq where the
+ * The head after the segment: no operations, at the seq where the
  * segment ends, naming it as its segment and its parent, with the tree's
  * snapshot there. A node joins from that snapshot alone.
  * tree_append_within_live() checked that the snapshot fits.
@@ -2494,7 +2508,7 @@ static int tree_append_sign_head(struct tree_append *ta)
 		if (ret)
 			goto out;
 	}
-	ret = tree_sign_publication(ta, &head, &ta->head_out);
+	ret = tree_write_publication(ta, &head, true, &ta->head_out);
 out:
 	tree_publication_free(&head);
 	return ret;
@@ -2607,7 +2621,7 @@ static int tree_append_publish(struct tree_append *ta)
 {
 	int ret;
 
-	ret = tree_append_sign(ta);
+	ret = tree_append_write(ta, false);
 	if (!ret)
 		ret = tree_append_sign_head(ta);
 	if (ret)
@@ -3008,7 +3022,7 @@ static int tree_create_run(struct tree_append *ta)
 	if (!ret)
 		ret = tree_create_head(ta);
 	if (!ret)
-		ret = tree_append_sign(ta);
+		ret = tree_append_write(ta, true);
 	if (!ret)
 		ret = tree_push_document(ta);
 	return ret;
@@ -3877,7 +3891,7 @@ static int tree_merge_next_generation(struct tree_append *ta)
 	return 0;
 }
 
-/* One generation: every operation it holds is checked before it is signed. */
+/* One generation: every operation it holds is checked before it is written. */
 static int tree_merge_run(struct tree_append *ta, bool *more)
 {
 	int ret;

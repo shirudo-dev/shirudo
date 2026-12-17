@@ -908,8 +908,9 @@ signed config image.
      - ``bpm build``, the ``fixes`` lists it takes and refuses, and its
        refusal of a target below another member and of members a target
        could not unpack together, ``bpm push`` with a signed index,
-       ``bpm tree append``, which signs the segment that holds the
-       operations and the head without operations that names it, the
+       ``bpm tree append``, which writes the segment that holds the
+       operations without a signature and signs the head without
+       operations that names it, the
        unload directive it publishes with an
        ``add`` under the tag the ``add``'s payload gives, which a later
        ``delete`` names, and its refusal of an XDP device class two
@@ -938,16 +939,18 @@ signed config image.
        generation, and refuses to carry a list it would not write.
    * - ``t7008-bpm-tree-show``
      - ``bpm tree show`` prints the manifest digest and the signed
-       document verbatim, ``fixes`` included, refuses a signature by
-       another key, a classical certificate, a wrong certificate, a
-       tampered layer and a document
-       ``tree sync`` would refuse with the errno sync reports, and
-       leaves every file of the registry as it was; with ``--walk``
-       prints the one segment of a tree never sealed and then the head,
-       and every segment of a tree sealed by ``--segment-ops 1`` oldest
-       first and then the head, each as without it, stops at ``seq`` 0
-       from a sealed segment, and refuses a tree whose sealed segment is
-       gone; a segment signed by another key that a head signed with the
+       document verbatim, ``fixes`` included, of the head and, at
+       another tag, of a signed copy of the segment it names, refuses a
+       signature by another key, a classical certificate, a wrong
+       certificate, a tampered layer, a document ``tree sync`` would
+       refuse and a segment ``bpm tree append`` left unsigned with the
+       errno sync reports, and leaves every file of the registry as it
+       was; with ``--walk`` prints the one segment of a tree never sealed
+       and then the head, and every segment of a tree sealed by
+       ``--segment-ops 1`` oldest first and then the head, each as
+       without it, stops at ``seq`` 0 from a signed copy of a sealed
+       segment, and refuses a tree whose sealed segment is gone;
+       a segment signed by another key that a head signed with the
        certificate names is printed by ``--walk`` and sealed by ``bpm
        tree append``, and refused as the reference ``show`` starts from;
        ``bpm tree append`` refuses the ``beta`` tree served in
@@ -977,8 +980,8 @@ signed config image.
        none for an ``add`` without XDP classes either, and on a copy of
        the tree signed without snapshots fetches every sealed segment by
        digest and refuses one that is not the one named. With
-       ``stable`` at a segment that names its snapshot and no head after
-       it, an append goes on with that segment, a generation above it
+       ``stable`` at a signed segment that names its snapshot and no head
+       after it, an append goes on with that segment, a generation above it
        with the same ``base``, and one that seals it tags it
        ``segment-<k>`` unchanged.
    * - ``t7010-bpm-slow-registry``
@@ -1129,9 +1132,9 @@ signed config image.
        ``java_unload``.
    * - ``t7113-bpm-tree-pending-passed``
      - In ``functional/bpm-pending/``, a separate VM, on the tree
-       ``t7108`` walks, from its first segment: a sync stopped after
-       ``pending.json`` and before
-       the measure, under labels that select the operation, and a sync
+       ``t7108`` walks, from a signed copy of its first segment at the
+       reference: a sync stopped after ``pending.json`` and before the
+       measure, under labels that select the operation, and a sync
        under labels that select none, which passes it and leaves its
        record behind the cursor; the next segment, which no longer
        holds the operation, then syncs, removes the record and goes on.
@@ -1256,7 +1259,7 @@ signed config image.
        with ``status`` ``ok``.
    * - ``t7126-bpm-tree-old-layout``
      - In ``functional/bpm-migrate/``, after ``t7124``. The reference
-       names a segment, not a head: it starts at seq 3, names the
+       names a signed segment, not a head: it starts at seq 3, names the
        snapshot there and holds a ``delete``. A node with no state of
        that tree leaves the one it is on, fetches the segment and the
        snapshot and not the sealed segment before them, applies the

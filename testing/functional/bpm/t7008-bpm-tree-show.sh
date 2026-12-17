@@ -4,15 +4,17 @@
 #
 # t7008 -- bpm tree show prints a tree publication's manifest digest and
 # its document bytes verbatim after verifying it as tree sync does: the
-# head at the tag, or by its digest or tag the segment the head names,
-# fixes included. It refuses a bad signature, a wrong certificate, a
-# tampered layer and a signed document sync would refuse with the errno
-# sync reports, and changes no file of the registry. With --walk it
-# prints every segment, oldest first, the open one included, then the
-# head, and refuses a lost segment. Only the publication show starts
-# from is held to the certificate: a segment signed by another key that
-# a head signed with it names is printed by --walk and sealed by an
-# append, and refused as the reference show starts from.
+# head at the tag, or a signed copy of the segment it names, fixes
+# included, at another tag, as the tag of a tree of the old layout names
+# a segment. It refuses a bad signature, a wrong certificate, a tampered
+# layer, a signed document sync would refuse and a segment append left
+# unsigned with the errno sync reports, and changes no file of the
+# registry. With --walk it prints every segment, oldest first, the open
+# one included, then the head, and refuses a lost segment. Only the
+# publication show starts from is held to the certificate: a segment
+# signed by another key that a head signed with it names is printed by
+# --walk and sealed by an append, and refused as the reference show
+# starts from.
 # Needs clang, shirudo-build, python3 and an OpenSSL >= 3.5 (ML-DSA).
 
 cd "$(dirname "$0")/../.."
@@ -119,10 +121,6 @@ segment_manifest() {
 	python3 ./helper/tree_head.py "$REG/ns/$1"
 }
 
-# The segment-<hex> tag of the segment the head at ns/tree:stable names.
-segment_tag() {
-	tag=$(segment_manifest tree) && printf '%s\n' "${tag##*/}"
-}
 
 test_expect_success 'tree append publishes the package with its fixes' '
 	"$S" bpm tree append "$WORK/t7008-1.0.0.bee" "$TREE" \
@@ -137,12 +135,12 @@ test_expect_success 'show prints the digest and the document bytes verbatim' '
 	show "$TREE" --cert "$CERT" &&
 	test ! -s "$WORK/err" &&
 	mv "$WORK/out" "$WORK/head" &&
-	seg=$(segment_manifest tree) &&
-	show "$TREE" --cert "$CERT" --reference "$(manifest_digest "$seg")" &&
+	show "$TREE" --cert "$CERT" --walk &&
 	test ! -s "$WORK/err" &&
+	head -n1 "$WORK/out" >"$WORK/segment" &&
 	registry_sum >"$WORK/after" &&
 	cmp -s "$WORK/before" "$WORK/after" &&
-	python3 - "$REG/ns/tree" "$WORK/head" "$WORK/out" \
+	python3 - "$REG/ns/tree" "$WORK/head" "$WORK/segment" \
 		"$(head -n1 "$WORK/append.out")" <<-\PY
 	import json, pathlib, sys
 	from tree_head import segment_at
@@ -221,6 +219,46 @@ sign() {
 		-nosmimecap -nocerts -keyid
 }
 
+# Put at the tag $3 of ns/$1 the document of the publication whose
+# manifest is the file $2, signed with the operator key, as the tag of a
+# tree of the old layout names a segment. Prints the copy's digest.
+signed_copy() {
+	python3 - "$REG/ns/$1" "$2" "$WORK/copy.json" <<-\PY &&
+	import json, pathlib, sys
+	from tree_head import DOC
+	repo = pathlib.Path(sys.argv[1])
+	manifest = json.loads(pathlib.Path(sys.argv[2]).read_bytes())
+	layer = [l for l in manifest["layers"] if l["mediaType"] == DOC][0]
+	body = (repo / "blobs" / layer["digest"]).read_bytes()
+	pathlib.Path(sys.argv[3]).write_bytes(body)
+	PY
+	sign "$WORK/copy.json" "$WORK/keys" &&
+	python3 - "$REG/ns/$1" "$2" "$WORK/copy.json.sig" "$3" <<-\PY
+	import json, pathlib, sys
+	from tree_head import DOC, sha
+	repo = pathlib.Path(sys.argv[1])
+	manifest = json.loads(pathlib.Path(sys.argv[2]).read_bytes())
+	sig = pathlib.Path(sys.argv[3]).read_bytes()
+	(repo / "blobs" / sha(sig)).write_bytes(sig)
+	manifest["layers"] = [
+	    [l for l in manifest["layers"] if l["mediaType"] == DOC][0],
+	    {"mediaType": "application/vnd.shirudo.upatch.tree.signature.v1",
+	     "digest": sha(sig), "size": len(sig)},
+	]
+	raw = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
+	(repo / "manifests" / sys.argv[4]).write_bytes(raw)
+	(repo / "manifests" / sha(raw)).write_bytes(raw)
+	print(sha(raw))
+	PY
+}
+
+# The tag signed-segment of ns/tree, a signed copy of the segment the
+# head at stable names.
+signed_segment() {
+	signed_copy tree "$(segment_manifest tree)" signed-segment >/dev/null &&
+	echo signed-segment
+}
+
 # Write the document of the publication at the tag $1 of ns/tree to $2.
 document() {
 	python3 - "$REG/ns/tree" "$1" "$2" <<-\PY
@@ -265,12 +303,11 @@ test_expect_success 'show refuses a classical certificate and signature' '
 		--cert "$WORK/rsa/cert.der"
 '
 
-# The tests below change the document of the segment the head names,
-# which holds the operations, at its segment-<hex> tag, and show the
-# segment at that tag.
+# The tests below change the document of a signed copy of the segment the
+# head names, which holds the operations, and show it at its tag.
 test_expect_success 'show refuses a document its signature does not cover' '
 	restore &&
-	seg=$(segment_tag) &&
+	seg=$(signed_segment) &&
 	document "$seg" "$WORK/seg.json" &&
 	sed "s/EXAMPLE-0101/EXAMPLE-0102/" "$WORK/seg.json" >"$WORK/forged.json" &&
 	replace_layer "$seg" "$DOC_MEDIA" "$WORK/forged.json" &&
@@ -280,7 +317,7 @@ test_expect_success 'show refuses a document its signature does not cover' '
 
 test_expect_success 'show refuses a layer that does not match its digest' '
 	restore &&
-	seg=$(segment_tag) &&
+	seg=$(signed_segment) &&
 	replace_layer "$seg" "$DOC_MEDIA" "$WORK/forged.json" keep &&
 	refused "Key was rejected by service" "$TREE" --cert "$CERT" \
 		--reference "$seg"
@@ -296,7 +333,7 @@ resigned() {
 
 test_expect_success 'show prints a re-signed document with other fixes as signed' '
 	restore &&
-	seg=$(segment_tag) &&
+	seg=$(signed_segment) &&
 	resigned "$seg" "$WORK/forged.json" &&
 	show "$TREE" --cert "$CERT" --reference "$seg" &&
 	python3 -c "
@@ -308,13 +345,14 @@ assert shown[\"document\"][\"operations\"][0][\"fixes\"] == [\"EXAMPLE-0102\"], 
 
 test_expect_success 'show refuses a signed document tree sync would refuse' '
 	restore &&
-	seg=$(segment_tag) &&
+	seg=$(signed_segment) &&
 	sed "s/\"id\":\"t7008\"/\"id\":\"t7009\"/" "$WORK/seg.json" >"$WORK/renamed.json" &&
 	! cmp -s "$WORK/seg.json" "$WORK/renamed.json" &&
 	resigned "$seg" "$WORK/renamed.json" &&
 	refused "Key was rejected by service" "$TREE" --cert "$CERT" \
 		--reference "$seg" &&
 	restore &&
+	seg=$(signed_segment) &&
 	printf "not json" >"$WORK/text.json" &&
 	resigned "$seg" "$WORK/text.json" &&
 	refused "Invalid argument" "$TREE" --cert "$CERT" --reference "$seg"
@@ -330,9 +368,14 @@ test_expect_success 'show without --cert is a usage error' '
 '
 
 test_expect_success 'show --walk of a tree never sealed prints its segment, then what show prints' '
-	seg=$(segment_manifest tree) &&
-	show "$TREE" --cert "$CERT" --reference "$(manifest_digest "$seg")" &&
-	mv "$WORK/out" "$WORK/expected" &&
+	python3 - "$REG/ns/tree" "$WORK/expected" <<-\PY &&
+	import pathlib, sys
+	from tree_head import segment_at
+	seg = segment_at(pathlib.Path(sys.argv[1]))
+	pathlib.Path(sys.argv[2]).write_bytes(
+	    b"{\"schema\":1,\"manifest_digest\":\"" + seg["digest"].encode() +
+	    b"\",\"document\":" + seg["document"] + b"}\n")
+	PY
 	show "$TREE" --cert "$CERT" &&
 	cat "$WORK/out" >>"$WORK/expected" &&
 	show "$TREE" --cert "$CERT" --walk &&
@@ -383,11 +426,17 @@ test_expect_success 'show --walk prints every segment, oldest first, then the he
 	PY
 '
 
-test_expect_success 'show --walk from a sealed segment stops at seq 0' '
+test_expect_success 'show refuses a segment append left unsigned as its reference' '
 	g2=$(manifest_digest "$WORK/g2") &&
-	show "$SEGS" --cert "$CERT" --walk --reference "$g2" &&
+	refused "Bad message" "$SEGS" --cert "$CERT" --reference "$g2"
+'
+
+test_expect_success 'show --walk from a signed sealed segment stops at seq 0' '
+	copy=$(signed_copy segs "$WORK/g2" old-layout) &&
+	show "$SEGS" --cert "$CERT" --walk --reference old-layout &&
 	test "$(grep -c "^{\"schema\":1,\"manifest_digest\"" "$WORK/out")" -eq 2 &&
-	tail -n1 "$WORK/out" | grep -q "^{\"schema\":1,\"manifest_digest\":\"$g2\""
+	tail -n1 "$WORK/out" | grep -q "^{\"schema\":1,\"manifest_digest\":\"$copy\"" &&
+	rm "$REG/ns/segs/manifests/old-layout" "$REG/ns/segs/manifests/$copy"
 '
 
 test_expect_success 'show --walk refuses a tree whose sealed segment is gone' '
@@ -422,10 +471,11 @@ resigned_segment() {
 	old = (out / "old").read_text()
 	sig = (out / "segment.json.sig").read_bytes()
 	manifest = json.loads(publication(repo, old)["manifest"])
-	layer = [l for l in manifest["layers"] if l["mediaType"] == SIG][0]
-	layer["digest"], layer["size"] = sha(sig), len(sig)
-	(repo / "blobs" / layer["digest"]).write_bytes(sig)
-	raw = json.dumps(manifest, separators=(",", ":")).encode()
+	manifest["layers"] = [manifest["layers"][0],
+	                      {"mediaType": SIG, "digest": sha(sig),
+	                       "size": len(sig)}]
+	(repo / "blobs" / sha(sig)).write_bytes(sig)
+	raw = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
 	new = sha(raw)
 	(repo / "manifests" / new).write_bytes(raw)
 	head = publication(repo, "stable")["document"]

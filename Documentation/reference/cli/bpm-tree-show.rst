@@ -74,9 +74,10 @@ A refusal prints ``bpm tree show: <error>`` with the errno ``tree sync``
 reports for the same publication: ``Key was rejected by service`` for a
 signature that does not verify under the certificate, a layer that does
 not match its digest or an operation digest that does not match its
-operation, ``No such file or directory`` for a reference that does not
-exist, and ``Invalid argument`` for a document that is not a tree
-publication.
+operation, ``Bad message`` for a publication without a signature, such
+as a segment ``tree append`` wrote, at ``<reference>``, ``No such file or
+directory`` for a reference that does not exist, and ``Invalid
+argument`` for a document that is not a tree publication.
 
 Exit status
 -----------

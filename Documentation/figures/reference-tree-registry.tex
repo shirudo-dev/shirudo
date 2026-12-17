@@ -3,8 +3,8 @@
 %
 % One registry namespace as bpm push and bpm tree append leave it: the
 % signed index pins the packages, each tree segment names the sealed one
-% before it, the head at stable names the open one, and a node behind
-% walks back by digest before it applies
+% before it, the signed head at stable names the open one, and a node
+% behind walks back by digest before it applies
 % (reference/formats/upatch-tree.rst, upatches/publish/publishing.rst).
 \documentclass[tikz,dvisvgm]{standalone}
 \usepackage{shirudo-figure}
@@ -60,11 +60,12 @@
 
   % The tree: segments, the head, artifacts and a node behind.
   \draw[box] (276,46) rectangle (826,446);
-  \foreach \x/\s in {290/pinned, 425/pinned, 560/pinned, 695/loose} {
+  \foreach \x/\s in {290/pinned, 425/pinned, 560/pinned, 695/loose}
     \draw[\s] (\x,92) rectangle ++(112,128);
-    \draw[signed] (\x+6,148) rectangle ++(100,20);
-    \draw[signed] (\x+6,171) rectangle ++(100,20);
-  }
+  \foreach \x in {290, 425, 560}
+    \draw[pinned] (\x+6,148) rectangle ++(100,20);
+  \draw[signed] (701,148) rectangle ++(100,20);
+  \draw[signed] (701,171) rectangle ++(100,20);
   \draw[flow] (424,124) -- (403,124);
   \draw[walk] (559,124) -- (538,124);
   \draw[walk] (694,124) -- (673,124);
@@ -104,10 +105,9 @@
   \end{scope}
   \begin{scope}[every node/.append style={anchor=base, note, small,
       color=fig-ink}]
-    \foreach \x in {290, 425, 560, 695} {
+    \foreach \x in {290, 425, 560, 695}
       \node at (\x+56,162) {document};
-      \node at (\x+56,185) {signature};
-    }
+    \node at (751,185) {signature};
   \end{scope}
   \begin{scope}[every node/.append style={anchor=base, small}]
     \node[color=fig-accent] at (481,209) {applies 71 to 128};

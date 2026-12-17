@@ -22,8 +22,9 @@
   \draw[frame] (2,32) rectangle (838,196);
   \node[anchor=base west, note] at (14,24)
     {a tree with snapshots, as the registry holds it};
-  \foreach \x in {20, 230, 440, 650}
-    \draw[signed] (\x,46) rectangle ++(170,66);
+  \foreach \x in {20, 230, 440}
+    \draw[pinned] (\x,46) rectangle ++(170,66);
+  \draw[signed] (650,46) rectangle ++(170,66);
   \foreach \x in {229, 439, 649}
     \draw[flow] (\x,72) -- (\x-38,72);
   \foreach \x in {240, 450, 660} {

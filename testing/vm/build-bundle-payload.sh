@@ -776,12 +776,45 @@ PY
 	# operation more than it does. legacy-g3 of the empty tree: its
 	# segment s3, which holds both of its operations from seq 0, with the
 	# generation of the head g3, for a node that left the tree at that
-	# head to come back to by a walk.
+	# head to come back to by a walk. old-s2: the segment s2 signed, as a
+	# publisher that signed every segment left it at the reference. old-s5
+	# and old-g5 of the empty tree: its segment s5 signed the same way,
+	# and the head g5 naming that copy.
 	for name in fork-pred fork-prefix head-gap fork-base \
 		legacy-g4 legacy-g5 legacy-g6 legacy-g8 legacy-g9 \
-		miscount-g5 empty-legacy-g3; do
+		miscount-g5 empty-legacy-g3 old-s2 empty-old-s5 empty-old-g5; do
 		into=$repo tag=$name
 		case $name in
+		old-*|empty-old-*)
+			[ "$name" = "${name#empty-}" ] || into=$empty
+			tag=${name#empty-}
+			python3 - "$into" "$work" "$name" "$tag" <<'PY'
+import hashlib
+import json
+import pathlib
+import sys
+
+repo, work = map(pathlib.Path, sys.argv[1:3])
+name, tag = sys.argv[3:5]
+DOC = "application/vnd.shirudo.upatch.tree.v1+json"
+
+
+def document(ref):
+    layers = json.loads((repo / "manifests" / ref).read_bytes())["layers"]
+    blob = [layer for layer in layers if layer["mediaType"] == DOC][0]
+    return json.loads((repo / "blobs" / blob["digest"]).read_bytes())
+
+
+doc = document(tag[len("old-"):])
+if tag == "old-g5":
+    copy = (repo / "manifests" / "old-s5").read_bytes()
+    copy = "sha256:" + hashlib.sha256(copy).hexdigest()
+    doc["parent_manifest_digest"] = copy
+    doc["base"]["segment_manifest_digest"] = copy
+(work / (name + ".json")).write_bytes(
+    json.dumps(doc, separators=(",", ":")).encode())
+PY
+			;;
 		empty-legacy-g3)
 			into=$empty tag=legacy-g3
 			python3 - "$empty" "$work" <<'PY'
