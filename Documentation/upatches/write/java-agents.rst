@@ -14,6 +14,82 @@ program: signed by the operator, loaded and unloaded by signed
 artifacts, measured into the register and restored at boot. What it
 patches is the JVMs that load the agent, not the kernel.
 
+Write the agent
+---------------
+
+A JVM on a target reads ``-javaagent:/run/shirudo-java/<name>.jar`` from
+``JAVA_TOOL_OPTIONS`` as it starts. It loads the class that the jar's
+``Premain-Class`` names and calls its ``premain(String,
+Instrumentation)`` before the application runs. shirudo passes no
+options, so the ``String`` is ``null``.
+
+The JVM does not start when ``premain`` throws, when the jar is missing,
+or when the agent's class does not load, for instance because it was
+compiled for a newer Java release than the JVM's. OpenJDK 21.0.13 exits
+with status 134 on the exception and on a class of release 24, and with
+status 1 on a missing jar. The options reach every JVM that a user
+manager starts, so compile the agent for the oldest release among them.
+``java-pqc-tls`` compiles its agent for release 8 and loads its code for
+release 24 only on a JVM that has that release. An agent that cannot
+apply its fix can throw to keep the JVM from running without it, as
+``java-pqc-tls`` does when its mode is unknown or the rewrite of
+``SSLContext`` fails.
+
+The packages' manifests use these attributes:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Attribute
+     - Use
+   * - ``Premain-Class``
+     - The class with ``premain``. ``shirudo build`` and ``bpm build``
+       refuse a jar whose main manifest section has none.
+   * - ``Can-Retransform-Classes: true``
+     - Lets the agent call ``retransformClasses()``. Without it,
+       ``isRetransformClassesSupported()`` returns ``false`` and
+       ``retransformClasses()`` throws ``UnsupportedOperationException``.
+   * - ``Agent-Class``
+     - The class with ``agentmain(String, Instrumentation)``, which a JVM
+       calls when the agent is attached to it while it runs. shirudo
+       never attaches an agent. ``java-base64`` and ``java-pqc-tls`` name
+       one so that the same jar can be attached by hand to a JVM that the
+       options do not reach.
+   * - ``Main-Class``
+     - In ``java-base64`` only, for ``java -jar java-base64.jar <pid>``,
+       which attaches the agent to the JVM of that process.
+
+shirudo reads no other attribute.
+
+A transformer that ``addTransformer(transformer, true)`` registers sees
+each class the JVM loads afterwards, and a class already loaded when
+``retransformClasses()`` names it. Both agents rewrite a class of
+``java.base`` that way. ``java-base64`` adds a transformer for
+``java.util.Base64$Decoder``, retransforms the class, checks that the
+transformer ran and removes it. ``java-pqc-tls`` leaves its transformer
+for ``SSLContext`` registered, because another agent that retransforms
+the class starts from its original bytes and would undo the rewrite.
+
+The JVM puts the agent's jar on the system class path. Rewritten
+``java.base`` code that calls a class of the agent finds it only through
+the bootstrap class loader, which does not search that path. Both agents
+carry such classes in a jar nested in the agent's jar, copy it to a
+temporary file when ``premain`` runs and pass it to
+``appendToBootstrapClassLoaderSearch()``. The nested jar holds those
+classes alone, so the rest of the agent stays off the bootstrap class
+path.
+
+The target installs the agent's jar and nothing beside it, so the jar
+carries every class the agent runs apart from the JDK's.
+``java-pqc-tls`` nests BouncyCastle and ASM as jars and reads them
+through a private ``URLClassLoader`` whose parent is the platform class
+loader, so that they do not clash with a copy of either in the
+application. Only the classes of ``PqcTlsAgent.java`` are on the system
+class path. :src:`upatches/java-base64/build.sh` and
+:src:`upatches/java-pqc-tls/build.sh` build the jars and write their
+manifests.
+
 Build and ship
 --------------
 
