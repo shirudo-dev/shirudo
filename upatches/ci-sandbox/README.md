@@ -579,10 +579,11 @@ drops gets no answer.
 ## Stolen HashiCorp release keys
 
 A report published on December 7, 2026 describes how two accounts
-pushed branches with workflows and test files to twelve of HashiCorp's
-repositories, and how the jobs these started took what the CI service
-had given them: release keys, the credentials of a signing service, and
-keys and tokens for registries and clouds.
+pushed branches with workflows to twelve of HashiCorp's repositories,
+and opened pull requests in two of them so that the repositories' own
+test jobs would run test files of theirs. The jobs took what the CI
+service had given them: release keys, the credentials of a signing
+service, and keys and tokens for registries and clouds.
 
 https://www.aikido.dev/blog/stolen-hashicorp-release-keys-users-at-risk
 
@@ -600,11 +601,11 @@ their hosts:
   minted to an address on the internet, on ports 8443 and 18739. That
   address is in no network of the sandbox, so `connect()` fails with
   `EACCES` on every port.
-- Test files collect the environment and the credential files that a
-  workflow wrote under `_temp` when the test binary starts, and post
-  them. The test binary is in the sandbox like everything a job
-  starts, and its `connect()` fails the same way. It still reads the
-  environment and those files, which are the job's own.
+- Test files collect the environment and the credential files that the
+  repository's test job wrote under `_temp` when the test binary
+  starts, and post them. The test binary is in the sandbox like
+  everything a job starts, and its `connect()` fails the same way. It
+  still reads the environment and those files, which are the job's own.
 - Steps post secrets to tunnel and webhook hosts by name. A job in the
   sandbox reaches no resolver, and no host but the proxy.
 - Steps log in to a Vault that serves the CI, with a minted token, to
@@ -633,9 +634,21 @@ job whose workflow names them, and a workflow of the attacker named
 them all (`toJSON(secrets)`). A job prints what it holds, and in three
 of the repositories the secrets left by the job log. The sandbox closes
 the routes that end at a host of the attacker's, and it keeps a job
-from what the runner and its network hold besides. An `environment`
-table would not have changed this either: the attacker's workflow named
-the secrets, and could have given each any name.
+from what the runner and its network hold besides.
+
+An `environment` table would not have kept these secrets either. A
+workflow of the attacker names the secrets and gives each any name it
+likes. The test files ran in the repositories' own test jobs, code that
+a trusted workflow runs, which the table is for. But the credential
+files they read under `_temp` are outside it, and a variable that the
+tests need cannot be bound to them. `go test` builds the test binary
+from the branch into a new file without a label, so listing the
+variable fails every run of the tests, yours as well as the attacker's.
+The table would have kept from the test files a listed secret that the
+test job hands another step, which they can read neither from that step
+nor from the worker's memory, and one that the job hands every step
+with a job-wide `env:`, which fails the test step before the test
+binary starts. The report names no such secret.
 
 A release key stays on the runner when no job holds it, which is step 5
 of "Set up a runner": the key is a file of a `secrets` policy on the
@@ -649,11 +662,12 @@ service, whose claims name the repository, the branch and the workflow,
 and to sign for a release branch alone. The package ships no agent.
 
 `t3121-ci-sandbox` of shirudo's tests replays the posts, the test
-binary, the key file and the agent in a VM, with the upatch and without
-it, against stand-ins for the runner, the CI service and the attacker.
-It runs no proxy and no CI service, so what is said above of the tunnel
-and webhook hosts, of the Vault and of the minted tokens follows from
-the rules and was not tested.
+binary, the key file, the agent and steps with and without the signing
+token in a VM, with the upatch and without it, against stand-ins for
+the runner, the CI service and the attacker. It runs no proxy, no CI
+service and no `go test`, so what is said above of the tunnel and
+webhook hosts, of the Vault, of the minted tokens and of the test
+binary that `go test` builds follows from the rules and was not tested.
 
 ## Kernels and cost
 
