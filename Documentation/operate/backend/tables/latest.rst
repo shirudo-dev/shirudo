@@ -75,8 +75,8 @@ shirudo.keepalive_latest
       version --version-id. Check 3 requires it to be in expected_builds.
    :config_root: Digest of the node's configuration. One of the keys that groups peers
       for check 7.
-   :kernel_release: Running kernel, e.g. 7.4.2. Groups peers (check 7) and is matched
-      against kernel_vulns via kver().
+   :kernel_release: Running kernel, for example ``7.4.2``. Groups peers
+      (check 7) and is matched against kernel_vulns via kver().
    :image_id: OS image the node says it booted. Joins to sbom_images.
    :image_version: Version of that image.
    :image_root: Verity root of the image. When it matches the SBOM's

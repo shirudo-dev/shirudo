@@ -60,8 +60,8 @@ shirudo.sbom_images
 
    :tenant: Tenant the image was stored for, the first level of its path in
       the store. Empty for none.
-   :image_id: Image name, e.g. fleet-os.
-   :image_version: e.g. 2026.11.1.
+   :image_id: Image name, for example ``fleet-os``.
+   :image_version: Image version, for example ``2026.11.1``.
    :image_root: Verity root. Empty for an image built without verity.
    :sbom_format: From image.json; cyclonedx-json when it names none.
    :sbom_sha256: Hash of the SBOM file. Empty unless state is ok. Joins to sbom_vulns.
@@ -94,7 +94,7 @@ shirudo.sbom_vulns
    :tenant: Tenant of the images the SBOM belongs to. Two tenants' images of
       one SBOM have findings each.
    :sbom_sha256: Which SBOM.
-   :vuln_id: Advisory id, e.g. a CVE.
+   :vuln_id: Advisory id, for example a CVE.
    :package: Affected package.
    :installed: Installed version.
    :fixed: First fixed version; empty when none exists.
@@ -116,7 +116,7 @@ shirudo.kernel_vulns
    against each distinct kernel_release with kver().
 
    :vuln_id: Advisory id.
-   :introduced: First affected release, inclusive, e.g. [7, 0].
+   :introduced: First affected release, inclusive, for example ``[7, 0]``.
    :fixed: First fixed release, exclusive. Empty means no end.
    :severity: As the advisory gives it.
 

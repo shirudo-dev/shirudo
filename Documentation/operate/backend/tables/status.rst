@@ -234,8 +234,8 @@ shirudo.node_status
    :trust: From nodes. Never part of status.
    :failed_check: First failing check: 2 for stale, 3 to 7 for unhealthy, 0
       for healthy.
-   :log: Seven lines, one per check, e.g. '5 head: pass, seq 3 of 3, generation
-      3'.
+   :log: Seven lines, one per check, for example
+      ``5 head: pass, seq 3 of 3, generation 3``.
    :last_seen: received of the newest record.
    :generation: From the newest record. NULL with no tree.
    :last_seq: From the newest record.
