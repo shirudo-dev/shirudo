@@ -598,7 +598,7 @@ nothing but the evidence, your certificates and your artifacts.
    :doc:`/operate/run/attest` covers them.
 
    Here you took the attestation key's name from the evidence itself,
-   which proves nothing about which TPM signed it. :doc:`guides/attest-target`
+   which does not show which TPM signed it. :doc:`guides/attest-target`
    shows how to pin the key once, with a challenge only the target's TPM
    can answer.
 

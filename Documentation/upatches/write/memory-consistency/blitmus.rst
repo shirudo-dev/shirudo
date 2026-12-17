@@ -26,9 +26,9 @@ template as a litmus test and runs it.
 blitmus tests how accesses on different CPUs are ordered once clang,
 the verifier, the JIT and the CPU have handled them. It runs the test's
 code, not the upatch's programs at their attach points, and each process
-alone on its CPU. It shows nothing about runs that interleave on one
-CPU, or about what happens inside maps and helpers, such as an element
-that a delete hands to the next update. :doc:`hazards` covers those.
+alone on its CPU. It does not test runs that interleave on one CPU, or
+what happens inside maps and helpers, such as an element that a delete
+hands to the next update. :doc:`hazards` covers those.
 
 Before you begin
 ----------------
@@ -41,8 +41,9 @@ Before you begin
 - The upatch source
 
 A guest that QEMU emulates without KVM barely reorders accesses, so a
-run there shows nothing. The JIT that lowers the accesses is part of
-what a run tests, which is why the kernel has to match the targets'.
+test that passes there can still fail on a real CPU. The JIT that
+lowers the accesses is part of what a run tests, which is why the kernel
+has to match the targets'.
 
 Do not use a shirudo target for the runs. blitmus loads unsigned BPF
 programs, and the ``lsm/bpf`` hook of a target refuses them.
@@ -161,8 +162,8 @@ Write the test
 3. Write a control: the same test with the publishing store weakened, so
    that the memory model allows the outcome. A run in which the control
    never shows its outcome has not reordered anything, and a 0 for the
-   real test from that run says nothing. Save it as
-   ``MP+once+addr.litmus``:
+   real test from that run does not show that its outcome cannot happen.
+   Save it as ``MP+once+addr.litmus``:
 
    .. code-block:: text
 
@@ -252,7 +253,8 @@ Verify
    ``Result: Always`` requires. It also exits non-zero when the run did
    not complete, and standard error then says why: an option it does
    not accept, programs that failed to load, or a test run that failed.
-   Status 1 alone does not tell the two apart; standard error does.
+   Both can end with status 1, so read standard error to tell them
+   apart.
 
 7. Run the same tests on each architecture the upatch targets. A
    forbidden outcome on arm64 or riscv64 that x86-64 never shows is the

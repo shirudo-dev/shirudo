@@ -59,9 +59,8 @@ needs no history from the target.
 Who can write it
 ----------------
 
-A register is only as good as its writers. If any process could extend
-it, root could record a load that never happened, and a correct value
-would prove nothing.
+If any process could extend the register, root could record a load that
+never happened, and the operator could not trust its value.
 
 The index's write policy requires a signature from a writer key for every
 extend. ``init`` creates that key inside the TPM at boot, and the private
@@ -257,7 +256,7 @@ What attestation does not prove
   record, and pinning PCR 11 with ``--expect-bind-pcr`` is what shows that
   the binding happened in the initrd. The :doc:`/security/threat-model`
   lists these among the threats to resolve.
-- It says nothing about earlier boots, because the register clears at
+- It does not cover earlier boots, because the register clears at
   every TPM reset.
 - The evidence is signed with ECDSA on P-384, a classical algorithm,
   because TPM chips in deployed machines implement no post-quantum

@@ -366,13 +366,13 @@ History
 
 A keepalive's ``mask`` covers a window of the last 512 operations of the
 node's tree, from ``base_seq + 1``, and ``base_root`` is the node's root
-before it. Below the window a record says nothing, so the backend keeps
-what each node's records said while it could: ``shirudo.node_ops`` has a
-row for every node, tree and operation the backend has seen the node
-reach, and ``shirudo.node_sets`` what that leaves loaded. Check 4 holds
-every record against them, check 6 a record whose ``base_seq`` is above
-0, and ``node_vulns`` a upatch whose newest operation is below the
-window.
+before it. A record does not cover the operations below its window, so
+the backend keeps what each node's records said while it could:
+``shirudo.node_ops`` has a row for every node, tree and operation the
+backend has seen the node reach, and ``shirudo.node_sets`` what that
+leaves loaded. Check 4 holds every record against them, check 6 a record
+whose ``base_seq`` is above 0, and ``node_vulns`` a upatch whose newest
+operation is below the window.
 
 ``shirudo.node_ops``:
 

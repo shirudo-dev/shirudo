@@ -44,8 +44,8 @@ One log record in ``resourceLogs[0].scopeLogs[0].logRecords``:
    * - Attribute ``shirudo.quote``
      - The one attribute, a string: the TPM quote of the body, below.
 
-``timeUnixNano`` and the resource attributes are for display only. They
-identify nothing and order nothing; the quote does both.
+``timeUnixNano`` and the resource attributes are for display only. Only
+the quote identifies the node and orders its keepalives.
 
 ``shirudo.quote`` has three fields in this order, separated by ``;``
 with no blanks, each in standard base64 with padding:

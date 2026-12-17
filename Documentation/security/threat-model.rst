@@ -810,23 +810,23 @@ What the next boot mounts at the path stays root's choice (R19).
 
 The label is a public constant, the same on every build. It marks a
 target and never grants authority: a file system root mounts can carry
-it, and a binary that carries it gains nothing. What a label read decides is the
-table of :ref:`seal-label-verdict`: no label, or no security extended
-attributes, lets an operation through, a permission error does so only
-where neither the inode nor the directory the operation changes carries
-a mark, and every other result requires authority (``t6111``). With
-the carried xattr patch (A3) the permission errors do not occur;
-upstream, root brings them about with an idmapped bind mount or an ACL
-and a file system uid that cannot read. The seal marks every inode
-it labels at creation, every file shirudo opens, every file anyone
-opens for writing, every directory anyone opens and the directory of
-every new entry, from the label the entry hook reads; the marks are a
-cache that only ``lsm/inode_init_security``, which has no dentry to
-read from, decides by. The labels
-themselves are refused to such a caller whatever the read said: root
-takes a file system uid that cannot read the inode with ``setfsuid()``
-and keeps the ``CAP_SYS_ADMIN`` that a ``security.*`` xattr change
-needs, so the read fails where the removal would pass (``t6111``).
+it, and a binary that carries it gets no authority from it. What a label
+read decides is the table of :ref:`seal-label-verdict`: no label, or no
+security extended attributes, lets an operation through, a permission
+error does so only where neither the inode nor the directory the
+operation changes carries a mark, and every other result requires
+authority (``t6111``). With the carried xattr patch (A3) the permission
+errors do not occur; upstream, root brings them about with an idmapped
+bind mount or an ACL and a file system uid that cannot read. The seal
+marks every inode it labels at creation, every file shirudo opens, every
+file anyone opens for writing, every directory anyone opens and the
+directory of every new entry, from the label the entry hook reads; the
+marks are a cache that only ``lsm/inode_init_security``, which has no
+dentry to read from, decides by. The labels themselves are refused to
+such a caller whatever the read said: root takes a file system uid that
+cannot read the inode with ``setfsuid()`` and keeps the
+``CAP_SYS_ADMIN`` that a ``security.*`` xattr change needs, so the read
+fails where the removal would pass (``t6111``).
 
 Executables may carry ``security.bpf.shirudo.policy``, an 8-byte
 target-native ``__u64`` bitset. During exec, the seal ORs the value from
@@ -1041,7 +1041,6 @@ elsewhere is the caller's to vouch for (U3).
 T4 Substituting artifacts
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A signed artifact is only as useful to root as the parts it can change.
 If the name a upatch loads under, the sites it attaches at, or the
 upatch an unload directive removes sat outside the signature, root
 could aim a signed program elsewhere or turn one directive against
@@ -2031,7 +2030,8 @@ R17 Telemetry has no proof of origin
    publication under the same ``tree_id`` moves neither. An image's SBOM
    is stored for one tenant, and ``node_vulns`` reads a node's packages
    only from its own tenant's SBOMs, so another tenant's SBOM under the
-   same image key says nothing of the node.
+   same image key does not change what ``node_vulns`` reports for the
+   node.
 
 R18 BPF outside the gates
    ``lsm/bpf`` and ``lsm/bpf_prog_load`` admit every call whose
@@ -2087,23 +2087,22 @@ R21 upatches can be neutralized by changing their targets
    That entry lasts for the boot; from the next boot on only the loaded
    set shows that the upatch is missing, so an operator who reads the
    verdict alone does not see it. Before a reboot the evidence does not
-   show a replaced file: the register
-   records the load, not the file its probes are in, and ``attest
-   verify`` gives the verdict it gave before. ``status`` does:
-   ``BinariesCovered`` compares the file the path names with the device
-   and inode the load recorded on the pin directory, lists a file that
-   was replaced or rewritten and gives the verdict ``degraded``, which
-   the keepalive carries in its TPM-quoted body. A file root moves away
-   from the path is not listed, and a process root starts from the copy
-   it kept elsewhere runs without the probes: the condition says what
-   the signed path names, not what runs. Root can stop the keepalive,
-   which its collector sees as silence.
-   Disabling kprobes through debugfs is
-   a debugfs write, which ``bpf2``'s lockdown refuses (A4). The module
-   and debugfs cases are readings of the kernel source and are not
-   tested; ``t5108`` replaces a probed binary, ``t3122`` reads the
-   condition and ``t5109`` reboots with one probed binary gone and
-   another replaced by another build.
+   show a replaced file: the register records the load, not the file its
+   probes are in, and ``attest verify`` gives the verdict it gave
+   before. ``status`` shows it: its ``BinariesCovered`` check compares
+   the file the path names with the device and inode the load recorded
+   on the pin directory, lists a file that was replaced or rewritten and
+   gives the verdict ``degraded``, which the keepalive carries in its
+   TPM-quoted body. A file root moves away from the path is not listed,
+   and a process root starts from the copy it kept elsewhere runs
+   without the probes: the condition says what the signed path names,
+   not what runs. Root can stop the keepalive, which its collector sees
+   as silence. Disabling kprobes through debugfs is a debugfs write,
+   which ``bpf2``'s lockdown refuses (A4). The module and debugfs cases
+   are readings of the kernel source and are not tested; ``t5108``
+   replaces a probed binary, ``t3122`` reads the condition and ``t5109``
+   reboots with one probed binary gone and another replaced by another
+   build.
 
    XDP coverage is reconciled, not continuous. A device added after load
    runs without the upatch until ``upatch reconcile`` next runs, and is
@@ -2355,7 +2354,7 @@ R30 No node checks a snapshot against the segments it stands for
    segment names. The publication's signature covers the snapshot's
    digest, and the node checks its tree, ``seq``, ``history_root`` and
    operation digests, but ``history_root`` folds every operation up to
-   the base and says nothing about which of them are still in effect.
+   the base and does not show which of them are still in effect.
    The node fetches no sealed segment to compare. A snapshot that
    leaves out an ``add``, or keeps one a ``delete`` withdrew, is
    therefore taken by every node that joins at that segment, while the

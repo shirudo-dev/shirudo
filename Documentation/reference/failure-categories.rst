@@ -311,7 +311,7 @@ Categories
        its absence: nothing is detached. In ``pre_flight``, settings that
        cannot be read, which leave ``eventlog.max_bytes`` unknown, or the
        ``lsm_link`` pin or, from ``upatch reconcile``, an XDP program pin
-       that cannot be opened for a reason that says nothing about the pin,
+       that cannot be opened for a reason unrelated to the pin,
        such as ``EMFILE`` or ``ENOMEM``, or the pin directory of a upatch
        that cannot be read for a reason other than its absence: the pass
        stops before it attaches anything.

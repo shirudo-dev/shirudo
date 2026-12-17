@@ -435,8 +435,8 @@ the checks and the options that pin each value.
 Credential activation
 ---------------------
 
-A signature by an AK proves nothing about where the AK lives until its
-Name is tied to a TPM the verifier trusts. The EK certificate
+A signature by an AK does not show where the AK lives until its Name
+is tied to a TPM the verifier trusts. The EK certificate
 identifies a TPM, but the EK cannot sign. Credential activation
 connects the two.
 

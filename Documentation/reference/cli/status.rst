@@ -92,16 +92,16 @@ string and the quote as its one attribute, ``shirudo.quote``
 (:doc:`/reference/formats/keepalive`). When ``tenant.token_file`` names
 a file, the request carries its tenant token as ``Authorization:
 Bearer``, for a backend that checks it.
-``status`` reads the token only when an endpoint is set. The attestation key is the one
-:doc:`attest` uses, created for the quote and flushed after it. When no
-TPM answers or the quote fails, ``status`` sends nothing, says why on
-standard error and exits 1: a keepalive without a quote is worth nothing
-to the backend. Without an endpoint it sends nothing, quotes nothing and
-says nothing, except while a config activation is pending or
-unverifiable, when it prints a warning. ``--otel`` alone prints nothing
-on standard output. Add ``--json`` to print the JSON report too; it is
-the full document, not the keepalive body, and ``--include-system`` and
-``--include-eventlog`` change only it.
+``status`` reads the token only when an endpoint is set. The attestation
+key is the one :doc:`attest` uses, created for the quote and flushed
+after it. When no TPM answers or the quote fails, ``status`` sends
+nothing, says why on standard error and exits 1, because the backend
+cannot verify a keepalive without a quote. Without an endpoint it
+neither quotes nor sends, and prints nothing but a warning while a
+config activation is pending or unverifiable. ``--otel`` alone prints
+nothing on standard output. Add ``--json`` to print the JSON report too;
+it is the full document, not the keepalive body, and
+``--include-system`` and ``--include-eventlog`` change only it.
 
 With ``--keepalive``, ``status`` prints the keepalive body, the compact
 status record a node's TPM quotes, as one line on standard output. It

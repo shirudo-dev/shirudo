@@ -12,9 +12,9 @@ Read shirudo status
 ``.bpf`` keyring, its measurement register and its signed config. It is
 the first command to run on a target that misbehaves, and the keepalive
 timer sends the same data to your collector. It is the target's account
-of itself: anyone with root on the target can lie to a reader of this
-report, so it proves nothing to a third party. TPM-signed evidence does,
-see :doc:`/operate/run/attest`.
+of itself, and anyone with root on the target can make it say anything.
+A third party relies on the TPM-signed evidence that
+:doc:`/operate/run/attest` describes instead.
 
 This page walks through a healthy report section by section, then
 explains every verdict and what to do about it.
@@ -347,7 +347,7 @@ The details other than ``OK`` are below, with what each means.
      - ``WARN``
      - ``pins not checked against the records: <error>`` or ``links or
        archives not checked: <error>``
-     - A check could not run, which says nothing either way.
+     - A check could not run, so its result is unknown.
    * - ``TpmMeasured``
      - ``WARN``
      - ``NV index 0x01818E00 not bound this boot`` or ``no TPM

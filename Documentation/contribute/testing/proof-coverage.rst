@@ -2491,8 +2491,8 @@ a proof covers.
 Not covered yet
 ---------------
 
-The fuzz targets in :doc:`test-coverage` cover these parsers; no proof
-does: how ``json_parse()`` dispatches objects, arrays and maps to their
+These parts of the parsers have fuzz targets in :doc:`test-coverage` but
+no proof: how ``json_parse()`` dispatches objects, arrays and maps to their
 schemas, and the members and elements of a JSON document longer than
 the two bytes ``json-walk`` takes, the OTLP headers a configuration adds
 and the collector's reply to an export, the walk over a package's tar

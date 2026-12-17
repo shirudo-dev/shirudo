@@ -233,9 +233,9 @@ Run the JVMs under the policy
    ``bc`` says that BouncyCastle's provider ran the handshake, the
    pinned one too. The JVM completes a handshake only in TLS 1.3 with
    ``X25519MLKEM768`` and refuses the three other peers, as client and
-   as server. The group alone cannot tell whether the agent ran, since
-   the JDK negotiates ``X25519MLKEM768`` itself with a peer that offers
-   it; the provider can.
+   as server. The provider shows whether the agent ran. The group does
+   not, because the JDK negotiates ``X25519MLKEM768`` itself with a peer
+   that offers it.
 
 2. Read what the agent prints as the JVM starts:
 

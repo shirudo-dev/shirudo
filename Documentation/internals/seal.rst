@@ -167,30 +167,30 @@ mark by exec.
 Protecting marked tasks
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-A mark is only worth as much as the integrity of the process that holds
-it. ``lsm/ptrace_access_check`` refuses every ptrace access to a marked
-task. It counts one whose mode includes ``PTRACE_MODE_ATTACH``
-(``SealPtrace``), which covers attach, ``/proc/<pid>/mem``,
-``pidfd_getfd()`` and ``process_vm_readv()``, and refuses a read-mode
-one uncounted, because journald reads ``/proc/<pid>/exe`` of every
-process it logs for and a counted read would rise on an honest node.
-``lsm/mm_read_access``, a hook of carried patch 0024, refuses the
-read-only access ``mm_access()`` grants ``CAP_PERFMON`` after that
-refusal, to ``environ``, ``maps`` and the other memory files. ``lsm/perf_event_alloc``
-refuses a perf event bound to a marked task (``SealPerf``).
-``lsm/task_kill`` lets a signal to a marked task through, since root
-may end a command that hangs and systemd stops the runs its timers
-start, and counts one from a task without authority (``SealSignal``),
-so that a command stopped on purpose shows in the counters. The
-kernel's own signals pass no hook: those a file size or CPU time limit
-or an interval timer raise, the command forestalls by resetting its
-limits and disarming the timers it inherited when it starts, and
-``lsm/task_setrlimit`` refuses another task a change of its limits
-(``SealRlimit``). ``SIGKILL`` from ``cgroup.kill`` or the OOM killer,
-``SIGPIPE`` and the cgroup freezer stay uncounted.
+A task that could trace a marked task, write its memory or make it run
+other code could act with its authority. ``lsm/ptrace_access_check``
+refuses every ptrace access to a marked task. It counts one whose mode
+includes ``PTRACE_MODE_ATTACH`` (``SealPtrace``), which covers attach,
+``/proc/<pid>/mem``, ``pidfd_getfd()`` and ``process_vm_readv()``, and
+refuses a read-mode one uncounted, because journald reads
+``/proc/<pid>/exe`` of every process it logs for and a counted read
+would rise on an honest node. ``lsm/mm_read_access``, a hook of carried
+patch 0024, refuses the read-only access ``mm_access()`` grants
+``CAP_PERFMON`` after that refusal, to ``environ``, ``maps`` and the
+other memory files. ``lsm/perf_event_alloc`` refuses a perf event bound
+to a marked task (``SealPerf``). ``lsm/task_kill`` lets a signal to a
+marked task through, since root may end a command that hangs and systemd
+stops the runs its timers start, and counts one from a task without
+authority (``SealSignal``), so that a command stopped on purpose shows
+in the counters. The kernel's own signals pass no hook: those a file
+size or CPU time limit or an interval timer raise, the command
+forestalls by resetting its limits and disarming the timers it inherited
+when it starts, and ``lsm/task_setrlimit`` refuses another task a change
+of its limits (``SealRlimit``). ``SIGKILL`` from ``cgroup.kill`` or the
+OOM killer, ``SIGPIPE`` and the cgroup freezer stay uncounted.
 ``lsm/mmap_file`` and ``lsm/file_mprotect`` refuse a task with runtime
-authority executable memory that is writable or that does not come
-from the runtime image. ``bpf2`` makes every exec of a runtime file a
+authority executable memory that is writable or that does not come from
+the runtime image. ``bpf2`` makes every exec of a runtime file a
 secure-exec, so the dynamic loader ignores ``LD_PRELOAD`` and its kin,
 and refuses ``PR_SET_MM_EXE_FILE`` and ``PR_SET_MM_MAP`` to tasks
 without authority.

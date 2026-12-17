@@ -19,12 +19,12 @@ operator's verifier computes, the separate config PCR, and the limits.
 Problem
 -------
 
-The operator needs to know which upatches a target runs. The target's
-own report is worth nothing against root, which can make ``shirudo
-status`` print anything. A file log is root's to edit. What is needed is
-a record that only grows, that resets only when the machine starts over,
-that only shirudo's own successful operations can extend, and that a key
-root cannot use signs.
+The operator needs to know which upatches a target runs. Root can make
+``shirudo status`` print anything, so the operator cannot rely on the
+target's own report. Root can also edit a file log. What is needed is a
+record that only grows, that resets only when the machine starts over,
+that only shirudo's own successful operations can extend, and that is
+signed by a key root cannot use.
 
 Why the obvious approaches fail
 -------------------------------
@@ -509,19 +509,19 @@ during collection, collect again.
 Credential activation
 ~~~~~~~~~~~~~~~~~~~~~
 
-A signature by a key name proves nothing until the name is tied to a
-TPM. ``shirudo attest challenge`` on the operator takes the endorsement
-key from an evidence document, checks that it is the TCG template of
-its type under the endorsement policy and, when vouched for by
-``--ek-ca``, ``--ek-name`` or explicitly by ``--trust-presented-ek``,
-computes in software what ``TPM2_MakeCredential`` computes: a random
-32-byte credential protected for the endorsement key and bound to the
-attestation key's name. ``shirudo attest --challenge`` on the target has
-the TPM run ``TPM2_ActivateCredential`` with the P-384 endorsement key's
-empty authorization, or under a ``PolicySecret`` session on the
-endorsement hierarchy for an RSA one; the TPM releases the credential
-only when the attestation key it loaded has the name the challenge was
-made for.
+A signature by a key name does not show that a TPM made it until the
+name is tied to one. ``shirudo attest challenge`` on the operator
+takes the endorsement key from an evidence document, checks that it is
+the TCG template of its type under the endorsement policy and, when
+vouched for by ``--ek-ca``, ``--ek-name`` or explicitly by
+``--trust-presented-ek``, computes in software what
+``TPM2_MakeCredential`` computes: a random 32-byte credential protected
+for the endorsement key and bound to the attestation key's name.
+``shirudo attest --challenge`` on the target has the TPM run
+``TPM2_ActivateCredential`` with the P-384 endorsement key's empty
+authorization, or under a ``PolicySecret`` session on the endorsement
+hierarchy for an RSA one; the TPM releases the credential only when the
+attestation key it loaded has the name the challenge was made for.
 ``shirudo attest verify --expect-credential`` checks the value. Together
 with the signature checks, this shows that the key that signed is a
 restricted key in the TPM that holds the endorsement key.

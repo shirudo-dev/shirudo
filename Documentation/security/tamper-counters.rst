@@ -380,7 +380,7 @@ library it maps.
 
 A non-zero counter does not mean:
 
-- That the target is compromised. A refused attempt is an attempt.
+- That the target is compromised. A guard stopped the attempt.
 - That root made the attempt. ``lsm/bpf`` runs before the kernel checks
   capabilities, so an unprivileged process moves the counters of
   ``bpf()`` commands.

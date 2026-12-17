@@ -83,7 +83,7 @@ Run the proofs
 
    An assertion that no input reaches holds whatever the code does, as
    when a harness runs only at a length at which the code refuses every
-   input. ``-r`` proves nothing: it has CBMC look for an input that
+   input. ``-r`` proves no assertion. It has CBMC look for an input that
    reaches each assertion the harness files state, and prints
    ``UNREACHED`` with the file, the line, the function and the assertion
    for one that has none. It leaves out an assertion whose condition is
@@ -157,7 +157,7 @@ Write a CBMC proof
 2. State what the code must do from its contract, not from its code: an
    accepted string is a number of the right digits, an accepted file has
    every section inside it. A check that restates the implementation
-   proves nothing about it.
+   cannot find a bug in it.
 
 3. Add the proof to :src:`testing/proofs/cbmc/proofs.list` with its CBMC
    options:
@@ -231,7 +231,7 @@ Limits
 
 A CBMC proof is about the code CBMC sees: the C of the files the harness
 includes, with ``-funsigned-char`` as the build sets it, against a model
-of the libc functions it calls. It says nothing about the kernel, the
+of the libc functions it calls. It does not cover the kernel, the
 compiler's code generation, time, or other threads, and it holds only
 within its bounds. A Lean 4 proof holds for every input, but of the model:
 it carries over to the C as far as the model matches the C, and its

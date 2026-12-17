@@ -164,8 +164,8 @@ version's upatches, and restores the old set when a load fails.
 upatch tree
 -----------
 
-An index says which versions exist. It does not say which target should
-run what, or in which order. The upatch tree does.
+An index says which versions exist. The upatch tree says which target
+should run what, and in which order.
 
 The tree is an append-only, ordered list of operations. Each operation
 adds or deletes one upatch and carries a selector over the target's
@@ -260,7 +260,7 @@ Limits
 ------
 
 A signature proves who built a upatch and that it was not tampered with.
-It says nothing about whether the upatch is correct. The kernel's verifier
+It does not show that the upatch is correct. The kernel's verifier
 checks memory safety, and the rest is the author's responsibility.
 
 A signature does not expire. A target accepts any artifact that verifies

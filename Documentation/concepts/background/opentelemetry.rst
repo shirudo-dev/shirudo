@@ -197,8 +197,8 @@ Root on the target can therefore stop the timers, drain a map by running
 ``shirudo upatch map`` itself, point the keepalive at another collector
 when the signed config names none, or have the TPM quote a body of its
 own that reports ``ok`` with no refusals. A missing keepalive, or one at
-``ERROR``, is worth acting on. A keepalive that reports ``ok`` proves
-nothing.
+``ERROR``, is worth acting on. A keepalive that reports ``ok`` does not
+show that the target is healthy.
 
 Telemetry is the target's own account of itself. The evidence of what a
 target runs is the TPM-signed record that ``shirudo attest`` produces and
