@@ -474,8 +474,8 @@ every verdict, ``tampered`` included. Parse ``.status`` of
      - 1; 2 for a usage error.
    * - ``config``
      - 0; 1 when the configuration cannot be loaded or ``map_export``,
-       ``enroll`` or ``tls.classical_hosts`` is invalid; 2 for an unknown
-       option.
+       ``enroll``, ``tls.classical_hosts`` or ``tenant`` is invalid; 2 for
+       an unknown option.
    * - ``version``
      - 0; 2 for a usage error, ``--version-id`` with ``--json`` included.
 

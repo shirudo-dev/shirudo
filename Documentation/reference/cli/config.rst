@@ -77,8 +77,9 @@ Exit status
      - The configuration was printed and is valid.
    * - 1
      - ``/etc/shirudo/shirudo.conf`` exists and cannot be loaded, or the
-       printed ``map_export``, ``enroll`` or ``tls.classical_hosts``
-       settings are invalid. In the second case the configuration is still printed.
+       printed ``map_export``, ``enroll``, ``tls.classical_hosts`` or
+       ``tenant`` settings are invalid. In the second case the
+       configuration is still printed.
    * - 2
      - An option or an argument: ``config`` takes none.
 
