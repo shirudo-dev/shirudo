@@ -576,7 +576,8 @@ Package tree
    * - ``bpm-tree-selector``
      - ``tree_selector_kv_add()``, ``tree_selector_copy()``,
        ``tree_selector_free()``, ``tree_text()``
-     - 0 or 1 pairs, every limit, allocations allowed to fail
+     - 0 or 1 pairs with up to 16 values each, every pair limit,
+       allocations allowed to fail
      - ``-E2BIG`` exactly at the limit with nothing changed; a copy owns
        its arrays and leaves its source's as they were, a failed one
        holds nothing; text without controls

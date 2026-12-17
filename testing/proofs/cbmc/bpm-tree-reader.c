@@ -36,14 +36,14 @@ static void map_pair(void)
 	int n = LEN, n_pair = r->n_pair, max;
 	char *key = any_bytes(TEXT_MAX + 1);
 	bool known = false;
-	size_t i, j;
+	size_t i;
 	int ret;
 
 	m.n = &n;
 	m.max = max;
 	__CPROVER_assume(max >= 0 && n_pair >= 0 &&
 			 n_pair <= TREE_MAX_SELECTOR_VALUES && !key[TEXT_MAX] &&
-			 i < TREE_STRING_MAX && j < TREE_MAX_SELECTOR_VALUES);
+			 i < sizeof(r->pair));
 	if (LEN) {
 		kvs = __CPROVER_allocate(sizeof(*kvs), 0);
 		__CPROVER_assume(kvs && !kvs[0].key[TEXT_MAX]);
@@ -61,7 +61,9 @@ static void map_pair(void)
 			 "a new key with a value, below the limit");
 	__CPROVER_assert(n == LEN + 1 && !strcmp(kvs[LEN].key, key) &&
 			 kvs[LEN].n_values == n_pair &&
-			 kvs[LEN].values[j][i] == r->pair[j][i] && !r->n_pair,
+			 (i >= (size_t)n_pair * TREE_STRING_MAX ||
+			  ((const char *)kvs[LEN].values)[i] == ((const char *)r->pair)[i]) &&
+			 !r->n_pair,
 			 "the key with its values, the next pair empty");
 }
 
@@ -92,7 +94,11 @@ static void take_operation(void)
 		__CPROVER_assume(pub.operations);
 	}
 	__CPROVER_assume(s->n_kernel_release_prefix >= 0 &&
-			 s->n_kernel_build_id >= 0 && s->n_architecture >= 0 &&
+			 s->n_kernel_release_prefix <= TREE_MAX_SELECTOR_VALUES &&
+			 s->n_kernel_build_id >= 0 &&
+			 s->n_kernel_build_id <= TREE_MAX_SELECTOR_VALUES &&
+			 s->n_architecture >= 0 &&
+			 s->n_architecture <= TREE_MAX_SELECTOR_VALUES &&
 			 i < sizeof(o->id));
 	id = o->id[i];
 	whole = o->id[0] && o->op[0] && seq > 0 && o->operation_digest[0] &&

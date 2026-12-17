@@ -81,6 +81,9 @@ struct run {
 
 /* A part of a source's block of a name: its nodes, and what each holds. */
 struct part {
+	const struct run *run;
+	int	ops[OPS_MAX];
+	int	n_ops;
 	__u64	nodes[NODE_WORDS];
 	__u8	leaves[N_NODES];
 };
@@ -222,10 +225,24 @@ static struct tree_selector_kv *pair(struct tree_selector_kv **kvs, int *n,
 	return kv;
 }
 
+static void selector_value(char (**rows)[TREE_STRING_MAX], int *n,
+			   const char *v)
+{
+	char (*grown)[TREE_STRING_MAX];
+
+	if (*n >= TREE_MAX_SELECTOR_VALUES)
+		abort();
+	grown = xreallocarray(*rows, (size_t)*n, (size_t)*n + 1,
+			      sizeof(*grown));
+	if (!grown)
+		abort();
+	*rows = grown;
+	set(grown[(*n)++], sizeof(*grown), v);
+}
+
 static void value(struct tree_selector_kv *kv, const char *v)
 {
-	set(kv->values[kv->n_values], sizeof(kv->values[0]), v);
-	kv->n_values++;
+	selector_value(&kv->values, &kv->n_values, v);
 }
 
 static bool wide(const __u8 *b)
@@ -245,17 +262,15 @@ static void selector_of(struct tree_selector *s, const __u8 *b)
 
 	for (size_t i = 0; i < ARRAY_SIZE(prefixes); i++) {
 		if (b[1] >> i & 1)
-			set(s->kernel_release_prefix[s->n_kernel_release_prefix++],
-			    TREE_STRING_MAX, prefixes[i]);
+			selector_value(&s->kernel_release_prefix,
+				       &s->n_kernel_release_prefix, prefixes[i]);
 	}
 	for (size_t i = 0; i < ARRAY_SIZE(machines); i++) {
 		if (b[1] >> (4 + i) & 1)
-			set(s->architecture[s->n_architecture++],
-			    TREE_STRING_MAX, machines[i]);
+			selector_value(&s->architecture, &s->n_architecture, machines[i]);
 	}
 	if (b[1] & 0x40)
-		set(s->kernel_build_id[s->n_kernel_build_id++],
-		    TREE_STRING_MAX, BUILD_ID);
+		selector_value(&s->kernel_build_id, &s->n_kernel_build_id, BUILD_ID);
 	if (b[2] & 7) {
 		kv = pair(&s->kconfig, &s->n_kconfig, TREE_MAX_KCONFIG,
 			  "CONFIG_X");
@@ -341,21 +356,14 @@ static int follow(int held, bool add, __u8 payload)
 	return add ? payload : 0;
 }
 
-/* Whether the run's operations of name stop the sync of a node. */
-static bool run_stops(const struct run *run, int name)
+static bool run_goes(const struct run *run, int name, int node)
 {
-	for (int n = 0; n < N_NODES; n++) {
-		int held = 0;
+	int held = 0;
 
-		for (int i = 0; i < run->pub.n_operations; i++) {
-			if (run->name[i] == name && has_node(run->nodes[i], n))
-				held = follow(held, run->add[i],
-					      run->payload[i]);
-		}
-		if (held < 0)
-			return true;
-	}
-	return false;
+	for (int i = 0; i < run->pub.n_operations; i++)
+		if (run->name[i] == name && has_node(run->nodes[i], node))
+			held = follow(held, run->add[i], run->payload[i]);
+	return held >= 0;
 }
 
 static int close_part(const struct run *run, const int *ops, int n_ops,
@@ -364,6 +372,9 @@ static int close_part(const struct run *run, const int *ops, int n_ops,
 	struct part *p = &parts[n_parts];
 
 	memset(p, 0, sizeof(*p));
+	p->run = run;
+	p->n_ops = n_ops;
+	memcpy(p->ops, ops, (size_t)n_ops * sizeof(*ops));
 	for (int j = 0; j < n_ops; j++) {
 		for (int w = 0; w < NODE_WORDS; w++)
 			p->nodes[w] |= run->nodes[ops[j]][w];
@@ -381,10 +392,12 @@ static int close_part(const struct run *run, const int *ops, int n_ops,
  * unload on every node it reaches, cut where no node is reached on both
  * sides.
  */
-static int parts_of(const struct run *run, int name, int n_parts)
+static int parts_of(const struct run *run, int name, int n_parts,
+		    bool by_selector)
 {
 	__u64 before[NODE_WORDS] = {}, after[NODE_WORDS];
 	int kept[OPS_MAX], n_kept = 0, from = 0;
+	__u64 adds[NODE_WORDS] = {};
 	__u8 held[N_NODES] = {};
 	bool idle;
 
@@ -392,14 +405,20 @@ static int parts_of(const struct run *run, int name, int n_parts)
 		if (run->name[i] != name)
 			continue;
 		idle = !run->add[i];
-		for (int n = 0; idle && n < N_NODES; n++)
-			idle = !has_node(run->nodes[i], n) || !held[n];
+		if (by_selector)
+			idle = idle && !share_a_node(run->nodes[i], adds);
+		else
+			for (int n = 0; idle && n < N_NODES; n++)
+				idle = !has_node(run->nodes[i], n) || !held[n];
 		if (idle)
 			continue;
 		for (int n = 0; n < N_NODES; n++) {
 			if (has_node(run->nodes[i], n))
 				held[n] = leaves(run, i);
 		}
+		if (run->add[i])
+			for (int w = 0; w < NODE_WORDS; w++)
+				adds[w] |= run->nodes[i][w];
 		kept[n_kept++] = i;
 	}
 	for (int j = 0; j < n_kept; j++) {
@@ -429,6 +448,33 @@ static bool parts_alike(const struct part *a, const struct part *b)
 	return true;
 }
 
+/* Each node mask has an address of its own for its selector code. */
+static bool parts_equal(const struct part *a, const struct part *b)
+{
+	if (a->n_ops != b->n_ops)
+		return false;
+	for (int i = 0; i < a->n_ops; i++) {
+		int x = a->ops[i], y = b->ops[i];
+
+		if (a->run->nodes[x] != b->run->nodes[y] ||
+		    a->run->add[x] != b->run->add[y] ||
+		    a->run->payload[x] != b->run->payload[y])
+			return false;
+	}
+	return true;
+}
+
+static int follow_part(const struct part *p, int node, int held)
+{
+	for (int i = 0; i < p->n_ops; i++) {
+		int j = p->ops[i];
+
+		if (has_node(p->run->nodes[j], node))
+			held = follow(held, p->run->add[j], p->run->payload[j]);
+	}
+	return held;
+}
+
 /* The tree IDs of the sources, one of the six orders of a, b and c. */
 static const char *tree_id(int order, int k)
 {
@@ -448,44 +494,59 @@ struct oracle {
 	bool	defined[NAMES];
 	/* A selector of the name has the twelve labels. */
 	bool	wide[NAMES];
-	/* A source or the merged tree stops the sync of a node at the name. */
-	bool	stops[NAMES];
+	/* Both the held run and wanted block replay on this node. */
+	bool	goes[NAMES][N_NODES];
 	/* What a node holds of each name in the union, if defined. */
 	__u8	want[NAMES][N_NODES];
 };
 
 /*
- * unionOfNameB_defined: the union of a name is refused exactly when two
- * parts of its sources share a node and do not reach the same nodes and
- * leave each the same. Where it is defined, a node holds what the first
- * part that reaches it leaves it, or nothing.
+ * The generated selector fields have independent node axes. The wide
+ * keys are either all required or all absent from a selector, so their
+ * all-present and missing cases suffice to decide overlap here.
  */
 static void oracle_of_name(struct oracle *o, int name)
 {
-	int n_parts = 0;
+	int kept[OPS_MAX], n_parts = 0, n_kept = 0;
 
-	for (int r = 0; r < o->n_sources; r++) {
-		const struct run *run = run_of(o->by_rank[r]);
+	for (int k = 0; k < o->n_sources; k++) {
+		const struct run *run = run_of(k);
 
-		n_parts = parts_of(run, name, n_parts);
 		for (int i = 0; i < run->pub.n_operations; i++)
 			o->wide[name] |= run->name[i] == name && run->wide[i];
-		o->stops[name] |= run_stops(run, name);
 	}
-	o->stops[name] |= run_stops(run_of(-1), name);
-	o->defined[name] = true;
+	for (int r = 0; r < o->n_sources; r++)
+		n_parts = parts_of(run_of(o->by_rank[r]), name, n_parts,
+				   o->wide[name]);
 	for (int i = 0; i < n_parts; i++) {
-		for (int j = i + 1; j < n_parts; j++) {
-			if (share_a_node(parts[i].nodes, parts[j].nodes) &&
-			    !parts_alike(&parts[i], &parts[j]))
-				o->defined[name] = false;
+		const struct part *p = &parts[i];
+		bool twice = false;
+
+		for (int j = 0; j < n_kept && !twice; j++) {
+			const struct part *q = &parts[kept[j]];
+
+			if (!share_a_node(p->nodes, q->nodes))
+				continue;
+			twice = o->wide[name] ? parts_equal(p, q) :
+				parts_alike(p, q);
+			if (!twice)
+				return;
 		}
+		if (!twice)
+			kept[n_kept++] = i;
 	}
+	o->defined[name] = true;
 	for (int n = 0; n < N_NODES; n++) {
-		for (int i = n_parts; i-- > 0;) {
-			if (has_node(parts[i].nodes, n))
-				o->want[name][n] = parts[i].leaves[n];
+		int held = 0;
+
+		for (int i = 0; i < n_kept; i++) {
+			const struct part *p = &parts[kept[i]];
+
+			if (has_node(p->nodes, n))
+				o->want[name][n] = p->leaves[n];
+			held = follow_part(p, n, held);
 		}
+		o->goes[name][n] = held >= 0 && run_goes(run_of(-1), name, n);
 	}
 }
 
@@ -509,8 +570,8 @@ static struct event step_event(const struct oracle *o,
 /*
  * A node of each kind runs the merged tree's operations of a name, then
  * the steps of it: the last that reaches the node leaves it what the
- * union holds, and its sync stops only where a source or the merged tree
- * stops it.
+ * union holds, and replay succeeds where the wanted block and the held
+ * tree both replay.
  */
 static void steps_hold(const struct oracle *o,
 		       const struct tree_union_plan *plan)
@@ -544,7 +605,7 @@ static void steps_hold(const struct oracle *o,
 				sync = follow(sync, e.add, e.payload);
 			}
 			if (last != o->want[name][n] ||
-			    (sync < 0 && !o->stops[name]))
+			    (sync < 0 && o->goes[name][n]))
 				abort();
 		}
 	}
@@ -631,9 +692,8 @@ static int rank_of(const struct oracle *o, int source)
 
 /*
  * A refusal names an operation of two sources, the lower tree ID first,
- * of the first name in order whose union is not defined. On classes,
- * where no selector of the name has the twelve labels, the two share a
- * node; past them the union compares operations and refuses more.
+ * of the first name in order whose union is not defined. The two
+ * operations name the same upatch and share a node.
  */
 static void clash_holds(const struct oracle *o,
 			const struct tree_union_clash *c)
@@ -657,8 +717,6 @@ static void clash_holds(const struct oracle *o,
 		if (!o->defined[i])
 			abort();
 	}
-	if (o->wide[name])
-		return;
 	if (o->defined[name] ||
 	    !share_a_node(a->nodes[c->index_a], b->nodes[c->index_b]))
 		abort();

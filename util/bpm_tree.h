@@ -55,21 +55,18 @@ struct tree_kv {
 
 struct tree_selector_kv {
 	char key[TREE_STRING_MAX];
-	char values[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
+	char (*values)[TREE_STRING_MAX];
 	int n_values;
 };
 
+/* Owns only the value rows and pairs that were named. */
 struct tree_selector {
-	char kernel_release_prefix[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
+	char (*kernel_release_prefix)[TREE_STRING_MAX];
 	int n_kernel_release_prefix;
-	char kernel_build_id[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
+	char (*kernel_build_id)[TREE_STRING_MAX];
 	int n_kernel_build_id;
-	char architecture[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
+	char (*architecture)[TREE_STRING_MAX];
 	int n_architecture;
-	/*
-	 * Owned and sized to what a selector names: at their full limits,
-	 * every operation of a publication took 545 KiB for them.
-	 */
 	struct tree_selector_kv *kconfig;
 	int n_kconfig;
 	struct tree_selector_kv *labels;
@@ -79,8 +76,8 @@ struct tree_selector {
 /*
  * A new zeroed pair at the end of the n at *kvs, of at most max: 0 with
  * it in *kv, -E2BIG or -ENOMEM. tree_selector_copy() fills dst, which
- * holds no pairs, with copies of src's; tree_selector_free() releases
- * the pairs, and a zeroed selector holds none.
+ * owns no storage, with copies of the lists and pairs of src.
+ * tree_selector_free() releases that storage and empties the selector.
  */
 int tree_selector_kv_add(struct tree_selector_kv **kvs, int *n, int max,
 			 struct tree_selector_kv **kv);

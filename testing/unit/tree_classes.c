@@ -7,6 +7,7 @@
 
 #include "bpm_tree.h"
 #include "tools/shirudo-build/tree-classes.h"
+#include "tree-test.h"
 #include "unit.h"
 
 #define MANY ((struct tree_work){ .left = 1ULL << 32 })
@@ -23,8 +24,7 @@ static void pair(struct tree_selector_kv **kvs, int *n, const char *key,
 
 	ASSERT_EQ(tree_selector_kv_add(kvs, n, TREE_MAX_LABELS, &kv), 0);
 	set(kv->key, sizeof(kv->key), key);
-	set(kv->values[0], sizeof(kv->values[0]), value);
-	kv->n_values = 1;
+	tree_test_value(&kv->values, &kv->n_values, value);
 }
 
 /* The classes s matches, a 1 or a 0 for each class in order. */
@@ -56,13 +56,13 @@ static void the_wildcard_matches_every_class_and_the_last(void)
 	EXPECT_STREQ(reached(&tc, &every), "11");
 	tree_classes_free(&tc);
 	/* A node without a build ID is in the class of none. */
-	set(build.kernel_build_id[0], sizeof(build.kernel_build_id[0]), "a");
-	build.n_kernel_build_id = 1;
+	tree_test_value(&build.kernel_build_id, &build.n_kernel_build_id, "a");
 	sel[1] = &build;
 	ASSERT_EQ(tree_classes_init(&tc, sel, 2, &w), 0);
 	EXPECT_STREQ(reached(&tc, &build), "010");
 	EXPECT_STREQ(reached(&tc, &every), "111");
 	tree_classes_free(&tc);
+	tree_selector_free(&build);
 }
 
 /* The machines named, after the class of every other one. */
@@ -73,18 +73,16 @@ static void a_class_of_each_machine_and_one_of_the_rest(void)
 	struct tree_classes tc;
 	struct tree_work w = MANY;
 
-	set(x86.architecture[0], sizeof(x86.architecture[0]), "x86_64");
-	x86.n_architecture = 1;
-	set(others.architecture[0], sizeof(others.architecture[0]),
-	    "aarch64");
-	set(others.architecture[1], sizeof(others.architecture[1]),
-	    "riscv64");
-	others.n_architecture = 2;
+	tree_test_value(&x86.architecture, &x86.n_architecture, "x86_64");
+	tree_test_value(&others.architecture, &others.n_architecture, "aarch64");
+	tree_test_value(&others.architecture, &others.n_architecture, "riscv64");
 	ASSERT_EQ(tree_classes_init(&tc, sel, 2, &w), 0);
 	EXPECT_EQ(tc.n, 5);
 	EXPECT_STREQ(reached(&tc, &x86), "01000");
 	EXPECT_STREQ(reached(&tc, &others), "00110");
 	tree_classes_free(&tc);
+	tree_selector_free(&x86);
+	tree_selector_free(&others);
 }
 
 /* A release is in the class of the longest prefix it continues. */
@@ -95,18 +93,18 @@ static void a_class_of_each_release_prefix(void)
 	struct tree_classes tc;
 	struct tree_work w = MANY;
 
-	set(p61.kernel_release_prefix[0], TREE_STRING_MAX, "6.1");
-	set(p610.kernel_release_prefix[0], TREE_STRING_MAX, "6.10");
-	set(p615.kernel_release_prefix[0], TREE_STRING_MAX, "6.1.5");
-	p61.n_kernel_release_prefix = 1;
-	p610.n_kernel_release_prefix = 1;
-	p615.n_kernel_release_prefix = 1;
+	tree_test_value(&p61.kernel_release_prefix, &p61.n_kernel_release_prefix, "6.1");
+	tree_test_value(&p610.kernel_release_prefix, &p610.n_kernel_release_prefix, "6.10");
+	tree_test_value(&p615.kernel_release_prefix, &p615.n_kernel_release_prefix, "6.1.5");
 	ASSERT_EQ(tree_classes_init(&tc, sel, 3, &w), 0);
 	EXPECT_EQ(tc.n, 5);
 	EXPECT_STREQ(reached(&tc, &p61), "01010");
 	EXPECT_STREQ(reached(&tc, &p610), "00100");
 	EXPECT_STREQ(reached(&tc, &p615), "00010");
 	tree_classes_free(&tc);
+	tree_selector_free(&p61);
+	tree_selector_free(&p610);
+	tree_selector_free(&p615);
 }
 
 /*
@@ -159,6 +157,47 @@ static void more_than_the_most_classes_are_refused(void)
 	tree_selector_free(&s);
 }
 
+/* (2 + 1)^2 * (4 + 1) * (6 + 1) * (12 + 1) = 4095. */
+static void the_largest_class_table_has_room_for_the_blind_node(void)
+{
+	struct tree_selector s = {};
+	const struct tree_selector *sel[] = { &s };
+	struct tree_selector_kv *kv;
+	struct tree_classes tc;
+	struct tree_work w = MANY;
+	__u64 reach[TREE_CLASSES_MAX / 64];
+
+	for (int i = 0; i < 2; i++) {
+		tree_test_value(&s.kernel_release_prefix,
+				&s.n_kernel_release_prefix, i ? "6.2" : "6.1");
+		tree_test_value(&s.architecture, &s.n_architecture,
+				i ? "aarch64" : "x86_64");
+	}
+	for (int i = 0; i < 4; i++) {
+		char v[] = { (char)('a' + i), 0 };
+
+		tree_test_value(&s.kernel_build_id, &s.n_kernel_build_id, v);
+	}
+	for (int i = 0; i < 2; i++) {
+		ASSERT_EQ(tree_selector_kv_add(&s.labels, &s.n_labels,
+					       TREE_MAX_LABELS, &kv), 0);
+		set(kv->key, sizeof(kv->key), i ? "tier" : "site");
+		for (int j = 0; j < (i ? 12 : 6); j++) {
+			char v[] = { (char)('a' + j), 0 };
+
+			tree_test_value(&kv->values, &kv->n_values, v);
+		}
+	}
+	ASSERT_EQ(tree_classes_init(&tc, sel, 1, &w), 0);
+	EXPECT_EQ(tc.n, TREE_CLASSES_MAX);
+	EXPECT_EQ(tree_classes_words(&tc), ARRAY_SIZE(reach));
+	ASSERT_EQ(tree_classes_reach(&tc, &s, reach, &w), 0);
+	EXPECT_FALSE(reach[ARRAY_SIZE(reach) - 1] & (1ULL << 63));
+	EXPECT_TRUE(reach[ARRAY_SIZE(reach) - 1] & (1ULL << 62));
+	tree_classes_free(&tc);
+	tree_selector_free(&s);
+}
+
 static void classes_past_the_work_are_refused(void)
 {
 	struct tree_selector s = {};
@@ -166,11 +205,11 @@ static void classes_past_the_work_are_refused(void)
 	struct tree_classes tc;
 	struct tree_work w = { .left = 0 };
 
-	set(s.architecture[0], sizeof(s.architecture[0]), "x86_64");
-	set(s.architecture[1], sizeof(s.architecture[1]), "aarch64");
-	s.n_architecture = 2;
+	tree_test_value(&s.architecture, &s.n_architecture, "x86_64");
+	tree_test_value(&s.architecture, &s.n_architecture, "aarch64");
 	EXPECT_EQ(tree_classes_init(&tc, sel, 1, &w), -E2BIG);
 	EXPECT_TRUE(w.out);
+	tree_selector_free(&s);
 }
 
 static const struct unit_case cases[] = {
@@ -179,6 +218,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(a_class_of_each_release_prefix),
 	UNIT_CASE(a_field_of_each_key),
 	UNIT_CASE(more_than_the_most_classes_are_refused),
+	UNIT_CASE(the_largest_class_table_has_room_for_the_blind_node),
 	UNIT_CASE(classes_past_the_work_are_refused),
 	{}
 };

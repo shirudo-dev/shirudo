@@ -11,6 +11,7 @@
 #include "json.h"
 #include "malloc.h"
 #include "tools/shirudo-build/tree-snapshot.h"
+#include "tree-test.h"
 #include "unit.h"
 
 #define DIGEST "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -61,8 +62,7 @@ static void then(struct tree_publication *pub, const char *kind,
 					       &op->selector.n_labels,
 					       TREE_MAX_LABELS, &label), 0);
 		set(label->key, sizeof(label->key), "site");
-		label->n_values = 1;
-		set(label->values[0], sizeof(label->values[0]), site);
+		tree_test_value(&label->values, &label->n_values, site);
 	}
 	publish(pub, op);
 }
@@ -88,6 +88,8 @@ static void then_wide(struct tree_publication *pub, const char *id)
 					       TREE_MAX_LABELS, &label), 0);
 		longest(label->key, i);
 		label->n_values = TREE_MAX_SELECTOR_VALUES;
+		label->values = xcalloc(label->n_values, sizeof(*label->values));
+		ASSERT_FALSE(!label->values);
 		for (int v = 0; v < TREE_MAX_SELECTOR_VALUES; v++)
 			longest(label->values[v], v);
 	}
@@ -413,11 +415,9 @@ static void then_step(struct tree_publication *pub, struct step step)
 					       TREE_MAX_LABELS, &label), 0);
 		set(label->key, sizeof(label->key), "site");
 		if (step.sites & SITE_X)
-			set(label->values[label->n_values++],
-			    sizeof(label->values[0]), "x");
+			tree_test_value(&label->values, &label->n_values, "x");
 		if (step.sites & SITE_Y)
-			set(label->values[label->n_values++],
-			    sizeof(label->values[0]), "y");
+			tree_test_value(&label->values, &label->n_values, "y");
 	}
 	publish(pub, op);
 }
