@@ -201,6 +201,28 @@ Find the cause
         - The unload was measured, but the pins could not be removed.
           Apply the directive again.
 
+   Figure 1 shows the order behind these rows. A load pins before it
+   extends the register, so a failed archive copy or extend undoes it. An
+   unload extends before it removes the pins, so an unload that ends in
+   ``detach_failed`` is already measured.
+
+   .. figure:: /images/internals-register-lock.svg
+      :alt: Three lanes. A upatch load takes the lock, undoes what the
+            records do not cover, loads and attaches, pins, archives,
+            extends the register and appends to the eventlog, then lets the
+            lock go. An unload undoes, verifies its directive, compares the
+            payload, extends, appends, and only then removes the pins and
+            the archive. A revocation's purge reads the archive, checks its
+            signer, extends, appends, and removes the pins and the archive.
+            Markers show that a load stopped before its extend leaves pins
+            the next command undoes, that a failed archive or extend undoes
+            the load, that a failure between extend and append is a desync,
+            and that an unload stopped after its append leaves pins the
+            next command removes.
+
+      Figure 1. The steps of a load, an unload and a purge, the span each
+      holds the register lock, and what an interruption leaves.
+
 Read the verifier log
 ---------------------
 

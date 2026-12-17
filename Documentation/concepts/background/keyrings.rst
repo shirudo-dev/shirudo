@@ -184,6 +184,19 @@ adds the configuration verification certificate from the runtime image,
 seals the keyring and checks that it holds that certificate and nothing
 else.
 
+Figure 2 shows where each certificate comes from and which keyring takes
+it.
+
+.. figure:: /images/operate-key-trust.svg
+   :alt: The .bpf keyring holds the runtime image's primary certificate and
+         the config image's vouched certificates minus its revocations; the
+         .dm-verity keyring holds the runtime image's config certificates.
+         Tree publications verify against the active, non-revoked BPF
+         signers; package indexes use their repository certificate.
+
+   Figure 2. The keys a target trusts and the keyrings ``init`` builds from
+   them.
+
 ``shirudo init`` refuses a keyring it did not seal itself. For a
 keyring sealed empty because the boot lacked the parameter, it says to
 boot with the parameter. A keyring that another task restricted first,

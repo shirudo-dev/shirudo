@@ -278,6 +278,22 @@ document.
 Replay
 ------
 
+Figure 1 shows the register and the eventlog during one boot, and the
+replay that checks them.
+
+.. figure:: /images/concepts-register-chain.svg
+   :alt: In the TPM, the register goes from v0, 32 zero bytes, to v1, v2
+         and v3, each the SHA-256 of the previous value and an event
+         digest: d1 for init, d2 for upatch_load of foo, d3 for
+         upatch_unload of foo. Each event is also appended to
+         /var/lib/shirudo/eventlog as a line with its type, fields and
+         digest. attest verify derives d2 and d3 from their lines' fields,
+         folds d1 to d3 from 32 zero bytes and compares the result with v3,
+         which the TPM certified for the operator's nonce.
+
+   Figure 1. The register and the eventlog during one boot, and the replay
+   that checks them.
+
 ``shirudo status``, ``shirudo attest`` and the measuring commands select
 this boot's records the same way:
 

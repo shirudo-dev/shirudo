@@ -87,6 +87,23 @@ and device control, the network and the registries, a malicious
 collector, and the holder of a compromised signing key. The
 :ref:`adversaries <tm-adversaries>` section says what each can do.
 
+Figure 1 shows where these parties stand, where trust ends between them,
+and the boundary each threat of the :doc:`threat-model` crosses.
+
+.. figure:: /images/security-trust-boundaries.svg
+   :alt: The operator host and the verifier on the left, the untrusted
+         network with the registry and the collector in the middle, and the
+         target on the right with its TCB of runtime tasks, kernel and TPM
+         below the untrusted root processes and the sealed state. The
+         evidence box splits the TPM-signed quote and NV certification from
+         the target's own account. Threat IDs sit on the boundaries: T3,
+         T12 and T15 on the sealed state; T1, T2, T3, T4, T5, T6, T10, T11,
+         T13 and T14 on the TCB; T7 and T8 at the pull from the registry;
+         T9 on the evidence boundary.
+
+   Figure 1. Trust boundaries, the evidence boundary and the threats that
+   cross each.
+
 What shirudo assumes
 --------------------
 

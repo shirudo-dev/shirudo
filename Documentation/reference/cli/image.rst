@@ -118,6 +118,24 @@ Every command except ``status`` and ``image status`` is then refused
 until the next reboot.
 shirudo does not reboot the target.
 
+Figure 1 shows an update beside the boot activation of a staged config, and
+the span in which a stop leaves the activation pending.
+
+.. figure:: /images/internals-config-activation.svg
+   :alt: image stage verifies and caches a config and writes the next-boot
+         record; after a reboot by hand, init at boot selects the record's
+         target or the staged config. Both init and image update run the
+         same eight steps: verify, map, mount and check the candidate; read
+         the TPM's counts and the config PCR; record the selection pending;
+         extend the config PCR; read it back and compare; append to the
+         events; revoke keys and mount the config; record it complete. A
+         refusal before the pending record records nothing. A stop or
+         refusal from the pending record on leaves the selection pending,
+         and every command but status and image status refuses until the
+         next TPM boot, whose init records a fresh boot event.
+
+   Figure 1. Activating a config, live or at boot.
+
 image stage
 -----------
 

@@ -75,6 +75,18 @@ a note. A ``Verdict: OK`` then says only that the document is consistent
 in itself. Pin the keys at enrollment (:doc:`attest-challenge`) and always
 give the expected state.
 
+Figure 1 shows the four comparisons that tie what the target wrote about
+itself to what the TPM signed or the operator computed.
+
+.. figure:: /images/internals-attest-verify.svg
+   :alt: The eventlog replay must equal the certified register value; the
+         name computed from the init record must equal the certified name;
+         pcr_before extended by the anchor digest must equal the quoted PCR
+         9; the init event must equal the one attest predict computes.
+
+   Figure 1. What ``verify`` compares. Once the replay matches, the
+   ``init`` record's fields are the ones the TPM measured.
+
 :doc:`quote-check` checks a keepalive quote's signature and signer
 with the same functions as ``verify``, and fewer fields of the
 attestation key; its page lists the differences.

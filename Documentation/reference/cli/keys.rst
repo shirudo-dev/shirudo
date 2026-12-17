@@ -53,6 +53,19 @@ The keys directory is ``--keys-dir``, else ``$SHIRUDO_KEYS_DIR``, else
 always the runtime image's ``/run/shirudo/runtime/keys``, and the image
 gate refuses ``--keys-dir``.
 
+On a production target the trusted set comes from the runtime image and the
+signed config image, as Figure 1 shows.
+
+.. figure:: /images/operate-key-trust.svg
+   :alt: The .bpf keyring holds the runtime image's primary certificate and
+         the config image's vouched certificates minus its revocations; the
+         .dm-verity keyring holds the runtime image's config certificates.
+         Tree publications verify against the active, non-revoked BPF
+         signers; package indexes use their repository certificate.
+
+   Figure 1. The keys a target trusts and the keyrings ``init`` builds from
+   them.
+
 keys add
 --------
 

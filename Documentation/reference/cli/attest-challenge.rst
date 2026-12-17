@@ -69,6 +69,22 @@ Give the challenge to ``shirudo attest --challenge=<challenge>`` on the
 target. Its evidence then carries the recovered credential, and
 ``attest verify --expect-credential=<hex> --ak-name=<name>`` checks it.
 
+Figure 1 shows the whole exchange, from the first evidence to the
+credential the operator checks.
+
+.. figure:: /images/operate-attest-activation.svg
+   :alt: The operator sends a nonce; the target has the TPM create the
+         attestation key and the endorsement key and returns enroll.json.
+         The operator makes a challenge for an endorsement key it vouches
+         for and sends it with a second nonce. The TPM releases the
+         credential only to that attestation key under that endorsement
+         key, and the target returns answer.json. The operator verifies the
+         credential and records both names in its inventory.
+
+   Figure 1. Enrolling through credential activation. The TPM proves to the
+   operator that the attestation key (AK) is in it, under its endorsement
+   key (EK).
+
 Options
 -------
 

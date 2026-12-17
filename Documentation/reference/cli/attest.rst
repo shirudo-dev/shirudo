@@ -49,6 +49,24 @@ Description
 - the public areas and names of the attestation key and the endorsement
   key, and the endorsement certificate when the TPM holds one.
 
+Figure 1 shows one run, with the credential activation that ``--challenge``
+adds.
+
+.. figure:: /images/internals-attest-evidence.svg
+   :alt: The operator runs attest predict and sends a nonce, with a
+         credential challenge at enrollment. The target has the TPM create
+         the attestation key from its fixed template, activate the
+         credential when there is a challenge, certify the register with
+         the nonce, quote the PCRs over the opening signatures and certify
+         the register again over the quote signature. It returns an
+         evidence document with this boot's eventlog, the EK and the logs,
+         and the operator runs attest verify.
+
+   Figure 1. Collecting evidence, signed by the attestation key (AK) and
+   carrying the endorsement key (EK). The operator holds no TPM; the nonce,
+   the challenge and the document travel by whatever channel the operator
+   uses to reach the target.
+
 The attestation key is a fixed-template primary under the endorsement
 hierarchy. With ``--challenge``, ``attest`` activates the credential the
 operator made for that key and includes it, which proves that the key

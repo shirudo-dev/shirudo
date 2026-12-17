@@ -86,6 +86,24 @@ image gate refuses every command except ``status`` until the next reboot.
 The next boot restores the same archive. See
 :doc:`/operate/troubleshoot/troubleshooting`.
 
+Figure 1 splits these steps as :doc:`/operate/deploy/initialize` numbers
+them, adds the root run, and shows what a failure of the initrd run leaves
+in each band.
+
+.. figure:: /images/operate-init-timeline.svg
+   :alt: The initrd run in 14 steps: pre-flight and binding the state, the
+         bpffs, the runtime image and .dm-verity, the config, .bpf, labels
+         and eventlog, the LSM programs; then the runtime mount and a
+         second check of the config; then the config BOOT event,
+         revocations and the config mount, the upatch restore, the register
+         and completing the activation. A failure before the LSM programs
+         attach leaves lsm-off, one before the BOOT event image state
+         errors, one after it reboot-pending. After switch-root, the root
+         run only checks and adds no register event.
+
+   Figure 1. The steps of init in the initrd and on the root file system,
+   and what a failure of the initrd run leaves in each band.
+
 Pre-flight checks
 ~~~~~~~~~~~~~~~~~
 

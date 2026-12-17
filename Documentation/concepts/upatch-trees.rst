@@ -358,6 +358,26 @@ the target runs without it for the length of one sync.
 :doc:`/internals/upatch-trees` gives the order of the steps and what a
 stop between them leaves.
 
+Figure 4 shows a tree service moving a target from tree A to tree B.
+
+.. figure:: /images/internals-tree-leave.svg
+   :alt: A sequence of messages between a tree service, a registry, the
+         target's bpm tree sync, the files under /var/lib/shirudo/bpm and
+         the TPM. The sync sends its query with the AK name and the tenant
+         token and gets the assignment of tree B. It fetches B, which is
+         signed and accepts A, checks that B can be joined and scans what A
+         loaded, writing nothing. In a marked span it then writes
+         tree-leaving.json, unloads each upatch of A with a upatch_unload
+         event of reason tree_leave, extends the register with the
+         tree_leave event, writes tree-left.json, renames upatch-tree away
+         and removes it, writes the state.json of B with cursor 0 and
+         removes tree-leaving.json. A stop in that span is finished by the
+         next sync before it reads its subscription. The same run then
+         fetches B and measures a tree_op event for each operation it
+         applies.
+
+   Figure 4. A tree service moves a target from tree A to tree B.
+
 A target can come back to a tree it left, at a publication whose
 generation is not below the generation it left at and whose head is not
 below its cursor then. It keeps that mark for the 64 trees it left

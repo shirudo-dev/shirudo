@@ -40,6 +40,25 @@ no reboot:
 :doc:`/operate/run/deliver-packages` covers packages, and
 :doc:`/reference/cli/image` covers ``image update``.
 
+The table follows from where the settings live, which Figure 1 shows. The
+UKI pins the runtime image by its root hash, so a new runtime image takes a
+new UKI. A config image needs only a signature from a key the runtime image
+lists.
+
+.. figure:: /images/reference-config-chain.svg
+   :alt: The UKI, signed for Secure Boot, carries the initrd's bootstrap
+         with runtime.image, runtime.root_hash and tpm settings. Its root
+         hash pins the runtime image, whose runtime bootstrap holds
+         config.image, config.verification_key, config.pcr and the tpm and
+         tls settings, beside the config certificates. config.image selects
+         the config image and the certificates verify its signed root; the
+         config image holds eventlog and map_export settings, repositories,
+         the upatch tree, node labels and keys. The host file and the unit
+         environment files are not authenticated.
+
+   Figure 1. Where a target's settings come from, and what authenticates
+   each file.
+
 Before you begin
 ----------------
 

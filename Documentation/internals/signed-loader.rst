@@ -303,6 +303,27 @@ that records an unload that did not finish, never a detach the register
 does not know. A missing pin directory is ``already_unloaded`` and
 extends nothing.
 
+Figure 3 sets the steps of an unload beside those of a load and of a
+revocation's purge, with the span each holds the register lock and what a
+stop between two steps leaves.
+
+.. figure:: /images/internals-register-lock.svg
+   :alt: Three lanes. A upatch load takes the lock, undoes what the records
+         do not cover, loads and attaches, pins, archives, extends the
+         register and appends to the eventlog, then lets the lock go. An
+         unload undoes, verifies its directive, compares the payload,
+         extends, appends, and only then removes the pins and the archive.
+         A revocation's purge reads the archive, checks its signer,
+         extends, appends, and removes the pins and the archive. Markers
+         show that a load stopped before its extend leaves pins the next
+         command undoes, that a failed archive or extend undoes the load,
+         that a failure between extend and append is a desync, and that an
+         unload stopped after its append leaves pins the next command
+         removes.
+
+   Figure 3. The steps of a load, an unload and a purge, the span each
+   holds the register lock, and what an interruption leaves.
+
 Removing the pins detaches because a pin is the only reference shirudo
 keeps to a link, and the link detaches when its last reference goes.
 ``lsm/bpf`` refuses ``BPF_OBJ_GET`` and ``BPF_LINK_GET_FD_BY_ID`` to

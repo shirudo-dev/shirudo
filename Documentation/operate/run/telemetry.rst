@@ -47,6 +47,18 @@ timer starts it again 60 seconds after each run ends, the map-export
 timer 60 seconds after. ``shirudo-map-export.service`` runs only while
 ``/run/shirudo/bpffs/lsm_link`` exists.
 
+Figure 1 shows the path of each from the target to the collector.
+
+.. figure:: /images/background-telemetry-export.svg
+   :alt: Map snapshots pass from a BPF map through a serializer or direct
+         read and a signed decoder into OTLP JSON; the keepalive body,
+         quoted by the TPM, becomes a keepalive log; both are posted to a
+         collector.
+
+   Figure 1. Telemetry export. Two one-shot commands, each started by a
+   systemd timer, build OTLP JSON documents and post them to the collector.
+   Nothing on the target listens for connections.
+
 A keepalive and a ``bpm tree sync`` stall each other rather than run at
 once. Every target command holds the config operation lock for its whole
 run, and a sync holds it until its last operation is applied. A

@@ -93,6 +93,23 @@ certificate is not a setting: it is ``keys/cert.der`` on the runtime
 image.
 :doc:`/reference/configuration` lists every key.
 
+Figure 1 shows the chain these files form, from the UKI to the config
+image, and what authenticates each file.
+
+.. figure:: /images/reference-config-chain.svg
+   :alt: The UKI, signed for Secure Boot, carries the initrd's bootstrap
+         with runtime.image, runtime.root_hash and tpm settings. Its root
+         hash pins the runtime image, whose runtime bootstrap holds
+         config.image, config.verification_key, config.pcr and the tpm and
+         tls settings, beside the config certificates. config.image selects
+         the config image and the certificates verify its signed root; the
+         config image holds eventlog and map_export settings, repositories,
+         the upatch tree, node labels and keys. The host file and the unit
+         environment files are not authenticated.
+
+   Figure 1. Where a target's settings come from, and what authenticates
+   each file.
+
 Image files
 -----------
 
@@ -156,6 +173,22 @@ first, together with the secondary keyring when
 the platform keyring when
 ``CONFIG_DM_VERITY_VERIFY_ROOTHASH_SIG_PLATFORM_KEYRING`` is set, and the
 ``.dm-verity`` keyring last, once it is sealed and holds a key.
+
+Figure 2 shows that order beside the searches of the kernel's other
+signature checks.
+
+.. figure:: /images/background-keyring-search.svg
+   :alt: The keyrings .builtin_trusted_keys, .secondary_trusted_keys, which
+         links the builtin keyring and .machine, .platform, and .bpf and
+         .dm-verity, which init seals. A module signature searches the
+         secondary keyring; a kexec image the secondary, then the platform
+         keyring; BPF_PROG_LOAD the one keyring its keyring_id names, of
+         which lsm/bpf_prog_load admits only .bpf; a dm-verity root hash
+         the builtin or secondary keyring, then the platform keyring if
+         configured, then .dm-verity once sealed.
+
+   Figure 2. Which keyrings each of the kernel's signature checks searches,
+   in order.
 
 The runtime bootstrap lists the allowed config certificates through
 repeated ``config.verification_key`` entries, at most 16. The target
@@ -240,7 +273,7 @@ records, in step 1 and again in step 6, while the archive holds a file no
 signer can be read from. A boot enrolls no revoked key and leaves such a
 file for the restore to ignore, unless a pin directory or a jar of its
 name exists, as after an ``init`` run by hand in a boot that loaded
-upatches. :doc:`boot-flow` gives the boot order. Figure 1
+upatches. :doc:`boot-flow` gives the boot order. Figure 3
 shows the sequence, the two ways into it, and the span in which an
 interruption leaves the selection pending.
 
@@ -258,7 +291,7 @@ interruption leaves the selection pending.
          image status refuses until the next TPM boot, whose init records
          a fresh boot event.
 
-   Figure 1. Activating a config, live or at boot.
+   Figure 3. Activating a config, live or at boot.
 
 Next-boot selection
 -------------------
@@ -298,7 +331,7 @@ checks.
 Interrupted activation
 ----------------------
 
-An activation can stop after the pending record is on disk, as Figure 1
+An activation can stop after the pending record is on disk, as Figure 3
 shows, and shirudo does not try again within the same TPM boot. The node
 keeps running, with the guards and the loaded upatches it had; shirudo
 never reboots it.
