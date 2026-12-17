@@ -67,29 +67,30 @@
     \node[note, small] at (0,248) {node marked};
 
     \begin{scope}[small]
-      \node at (\sx{0}+8,61) {stored history, node\_ops};
+      \node at (\sx{0}+8,61) {stored history, \texttt{node\_ops}};
       \node at (\sx{600}+8,61) {601 to 700};
-      \node at (\sx{188}+10,85) {window of the newest record, to last\_seq};
+      \node at (\sx{188}+10,85)
+        {window of the newest record, to \texttt{last\_seq}};
       \node[note, anchor=base east] at (\sx{188}-8,85)
-        {base\_root at base\_seq};
+        {\texttt{base\_root} at \texttt{base\_seq}};
       \node[note] at (\sx{188}+10,113)
-        {compared: base\_root, then the code and root at each seq};
+        {compared: \texttt{base\_root}, then the code and root at each seq};
 
       \node at (\sx{0}+8,145) {stored};
       \node[note] at (\sx{100}+8,145) {unknown};
       \node at (\sx{188}+10,145) {added 189 to 700, after a gap row};
       \node at (\sx{188}+10,169) {window of the newest record};
       \node[note] at (\sx{0},195)
-        {gap row: code 0, the record's base\_root; checks 4 and 6
+        {gap row: code 0, the record's \texttt{base\_root}; checks 4 and 6
          read base and set unverified (gap)};
 
-      \node at (\sx{0}+8,229) {stored history, node\_ops};
+      \node at (\sx{0}+8,229) {stored history, \texttt{node\_ops}};
       \node at (\sx{188}+10,253) {window of the newest record};
       \node[color=fig-accent] at (\sx{412}+6,229)
         {code or root differs at 412};
       \node[note] at (\sx{0},280)
-        {nothing added; a mark in history\_contradictions; check 4 fails
-         until an operator clears it};
+        {nothing added; a mark in \texttt{history\_contradictions}; check 4
+         fails until an operator clears it};
     \end{scope}
   \end{scope}
 
