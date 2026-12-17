@@ -137,18 +137,31 @@ static bool selector_empty(const struct tree_selector *s)
 
 static void copy(void)
 {
+	char releases[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
+	char builds[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
+	char arches[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
 	char options[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
 	char values[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
 	struct tree_selector_kv option, label;
 	struct sample kconfig, labels;
 	struct probe p = any_probe();
 	struct tree_selector src = {}, dst;
+	char release = 0, build = 0, arch = 0;
 	int ret, e;
 
 	__CPROVER_assume(e >= 0 && e < LEN + !LEN);
 	src.n_kconfig = LEN;
 	src.n_labels = LEN;
 	if (LEN) {
+		src.kernel_release_prefix = releases;
+		src.kernel_build_id = builds;
+		src.architecture = arches;
+		src.n_kernel_release_prefix = LEN;
+		src.n_kernel_build_id = LEN;
+		src.n_architecture = LEN;
+		release = releases[0][p.i];
+		build = builds[0][p.i];
+		arch = arches[0][p.i];
 		pair(&option, options);
 		pair(&label, values);
 		src.kconfig = &option;
@@ -157,6 +170,10 @@ static void copy(void)
 		labels = sample(&src.labels[e], p);
 	}
 	ret = tree_selector_copy(&dst, &src);
+	__CPROVER_assert(!LEN || (releases[0][p.i] == release &&
+				  builds[0][p.i] == build &&
+				  arches[0][p.i] == arch),
+			 "the source keeps its selector values");
 	__CPROVER_assert(!LEN || (same(&src.kconfig[e], kconfig, p) &&
 				  same(&src.labels[e], labels, p)),
 			 "the source keeps its pairs");
@@ -166,6 +183,17 @@ static void copy(void)
 	}
 	__CPROVER_assert(dst.n_kconfig == LEN && dst.n_labels == LEN,
 			 "as many pairs");
+	__CPROVER_assert(dst.n_kernel_release_prefix == LEN &&
+			 dst.n_kernel_build_id == LEN && dst.n_architecture == LEN,
+			 "as many selector values");
+	__CPROVER_assert(!LEN ||
+			 (dst.kernel_release_prefix != src.kernel_release_prefix &&
+			  dst.kernel_build_id != src.kernel_build_id &&
+			  dst.architecture != src.architecture &&
+			  dst.kernel_release_prefix[0][p.i] == release &&
+			  dst.kernel_build_id[0][p.i] == build &&
+			  dst.architecture[0][p.i] == arch),
+			 "selector values copied into owned arrays");
 	__CPROVER_assert(!LEN || (dst.kconfig != src.kconfig &&
 				  dst.labels != src.labels &&
 				  dst.kconfig[e].values != src.kconfig[e].values &&

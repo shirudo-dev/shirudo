@@ -12,7 +12,7 @@ string-search		--unwind 8 LEN=0-5
 string-sanitize		--unwind 8 LEN=0-6
 hex			--unwind 12
 io-lines		--unwind 10
-io-append	--unwind 12 LEN=0-6
+io-append	--unwind 12 --unwindset write_complete.0:3,memchr.0:5 LEN=0-6
 attest-pcrs		--unwind 9
 attest-ek-name		--unwind 104 LEN=0,66-70,98-102
 attest-name-digest	--unwind 72 LEN=64-70
@@ -92,7 +92,7 @@ otel-header-fields	-D__NO_CTYPE --unwind 34 --unwindset strchr.0:17 LEN=32
 otel-retry-after	-D__NO_CTYPE --unwind 1 --unwindset response_header.0:33,response_header.1:33,otel_retry_after.0:131,otel_retry_after.1:131,delay.0:33,strlen.0:131,strncasecmp.0:13,long_line.0:143 LEN=32,142
 json-walk		-DJSON_MAX_DEPTH=2 --unwind 3 --unwindset string_end.0:2,code_unit.0:0,hex4.0:0,parse_string.0:1,parse_string.1:2,literal_end.0:4,json_text.0:3,json_text.1:3,utf8_width.0:1,parse_array.0:1,parse_object.0:1,parse_object.1:1,digits_end.0:3,digits.0:3,skip_ws.0:3,strlen.0:6,memcmp.0:1,memchr.0:3,strnlen.0:4 LEN=0-2
 json-limits		-DJSON_MAX_DEPTH=2 -DJSON_MAX_BYTES=24 --unwind 8
-json-field		--unwind 1 --unwindset digits_end.0:7,decimal.0:7,harness.0:7,skip_ws.0:7,parse_string.1:7,parse_string.0:4,hex4.0:0,utf8_width.0:4,parse_base.0:7,parse_base.1:7,digits.0:7,strnlen.0:4,strlen.0:6,memcmp.0:6 LEN=0-6
+json-field		--unwind 1 --unwindset model_emit_all.0:5,model_read.0:7,model_read.1:7,digits_end.0:7,decimal.0:7,harness.0:7,skip_ws.0:7,parse_string.1:7,parse_string.0:4,hex4.0:0,utf8_width.0:4,parse_base.0:7,parse_base.1:7,digits.0:7,strnlen.0:4,strlen.0:6,memcmp.0:6 LEN=0-6
 bpm-tar-octal		--unwind 13 LEN=8,12
 bpm-tar-header		--unwind 9 --unwindset bpm_tar_header_ok.0:513,windowed_header.0:513 --max-field-sensitivity-array-size 512 LEN=0,116,448
 bpm-archive-path	--unwind 12 LEN=0-10
@@ -101,6 +101,7 @@ bpm-semver-order	--unwind 9 --unwindset prerelease_compare.0:2,memchr.0:2,memcmp
 bpm-semver-transitive	--unwind 9 --unwindset prerelease_compare.0:2,memchr.0:2,memcmp.0:2,span_until.1:2
 bpm-semver-prerelease	--unwind 7
 bpm-oci-challenge	--unwind 18
+bpm-oci-challenge-default	--unwind 18 --unwindset strlen.0:25,memcmp.0:19
 bpm-oci-token		--unwind 18
 bpm-oci-header		--unwind 28
 bpm-oci-buffer		--malloc-may-fail --malloc-fail-null --unwind 18 LEN=0,3,8,12,15

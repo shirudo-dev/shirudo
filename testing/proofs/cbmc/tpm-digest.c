@@ -13,6 +13,28 @@
 #include "proof.h"
 #include "../../../util/tpm_wire.c"
 
+static bool check_nonce, nonce_called;
+static const __u8 *nonce_input, *nonce_cp;
+static size_t nonce_size, nonce_probe;
+static int nonce_result;
+static const char steps[] = {
+	'I', 'U', 'U', 'U', 'F', 'I', 'U', 'U', 'U', 'F',
+	'B', 'I', 'U', 'U', 'U', 'U', 'F',
+	'I', 'U', 'U', 'U', 'U', 'F', 'B',
+	'I', 'U', 'U', 'U', 'F', 'B', 'I', 'U', 'U', 'U', 'F',
+};
+
+static bool scripted;
+static size_t step, fail_step;
+static int script_error;
+
+static int script_step(char call)
+{
+	__CPROVER_assert(step < sizeof(steps) && steps[step] == call,
+			 "digest phase calls follow the expected order");
+	return step++ == fail_step ? script_error : 0;
+}
+
 static int any_result(void)
 {
 	int ret;
@@ -22,12 +44,36 @@ static int any_result(void)
 
 int sha256_init(struct sha256_ctx *ctx)
 {
+	if (scripted)
+		return script_step('I');
 	return any_result();
 }
 
 int sha256_update(struct sha256_ctx *ctx, const void *data, size_t len)
 {
+	const __u8 *bytes = data;
+	__u32 command = 0;
+
 	__CPROVER_assert(__CPROVER_r_ok(data, len), "hashes only its input");
+	if (scripted) {
+		if (step == 2 || step == 7)
+			command = TPM_CC_POLICY_NV_WRITTEN;
+		else if (step == 13)
+			command = TPM_CC_POLICY_PCR;
+		else if (step == 19)
+			command = TPM_CC_POLICY_OR;
+		else if (step == 26)
+			command = TPM_CC_POLICY_SIGNED;
+		else if (step == 32)
+			command = TPM_CC_POLICY_COMMAND_CODE;
+		if (command)
+			__CPROVER_assert(len == 4 && get_be32(bytes) == command,
+					 "policy phase uses its command code");
+		if (step == 3 || step == 8)
+			__CPROVER_assert(len == 1 && bytes[0] == (step == 3),
+					 "written branch precedes unwritten branch");
+		return script_step('U');
+	}
 	return any_result();
 }
 
@@ -35,6 +81,8 @@ int sha256_final(struct sha256_ctx *ctx, __u8 out[32])
 {
 	__CPROVER_assert(__CPROVER_w_ok(out, 32), "a digest's room");
 	__CPROVER_havoc_slice(out, 32);
+	if (scripted)
+		return script_step('F');
 	return any_result();
 }
 
@@ -44,10 +92,37 @@ void sha256_free(struct sha256_ctx *ctx)
 
 int sha256_buffer(const void *data, size_t len, __u8 out[32])
 {
+	const __u8 *bytes = data;
+	int ret;
+
 	__CPROVER_assert(__CPROVER_r_ok(data, len), "hashes only its input");
 	__CPROVER_assert(__CPROVER_w_ok(out, 32), "a digest's room");
+	if (check_nonce) {
+		nonce_called = true;
+		__CPROVER_assert(len == nonce_size + 4 + 32 +
+				 sizeof(TPM_NV_POLICY_REF) - 1,
+				 "nonce preimage length");
+		if (nonce_probe < nonce_size)
+			__CPROVER_assert(bytes[nonce_probe] == nonce_input[nonce_probe],
+					 "nonce preimage starts with nonce");
+		else if (nonce_probe < nonce_size + 4)
+			__CPROVER_assert(!bytes[nonce_probe], "zero expiration");
+		else if (nonce_probe < nonce_size + 36)
+			__CPROVER_assert(bytes[nonce_probe] ==
+					 nonce_cp[nonce_probe - nonce_size - 4],
+					 "nonce preimage includes cphash");
+		else
+			__CPROVER_assert(bytes[nonce_probe] ==
+					 TPM_NV_POLICY_REF[nonce_probe - nonce_size - 36],
+					 "nonce preimage ends with policy reference");
+	}
 	__CPROVER_havoc_slice(out, 32);
-	return any_result();
+	if (scripted)
+		return script_step('B');
+	ret = any_result();
+	if (check_nonce)
+		nonce_result = ret;
+	return ret;
 }
 
 int sha384_buffer(const void *data, size_t len, __u8 out[48])
@@ -160,8 +235,74 @@ static void names(void)
 				 "a nonce of 1 to 64 bytes");
 }
 
+static void digest_inputs(void)
+{
+	__u8 selection[TPM_PCR_SELECTION_LEN], *nonce = any_bytes(64);
+	__u8 *cp = digest(), *out = digest();
+	size_t len, probe;
+	__u32 mask;
+	int ret;
+
+	tpm_pcr_selection(mask, selection);
+	__CPROVER_assert(selection[0] == 0 && selection[1] == 0 &&
+			 selection[2] == 0 && selection[3] == 1 &&
+			 selection[4] == 0 && selection[5] == 11 &&
+			 selection[6] == 3 && selection[7] == (mask & 255) &&
+			 selection[8] == ((mask >> 8) & 255) &&
+			 selection[9] == ((mask >> 16) & 255),
+			 "PCR selection encodes the bank and mask");
+	__CPROVER_assume(len <= 65);
+	__CPROVER_assume(probe < len + 4 + 32 + sizeof(TPM_NV_POLICY_REF) - 1);
+	check_nonce = true;
+	nonce_input = nonce;
+	nonce_cp = cp;
+	nonce_size = len;
+	nonce_probe = probe;
+	ret = tpm_writer_auth_hash(nonce, len, cp, out);
+	__CPROVER_assert((len && len <= 64) ?
+			 nonce_called && ret == nonce_result :
+			 !nonce_called && ret == -EINVAL,
+			 "nonce bounds and hash result");
+	check_nonce = false;
+}
+
+static void policy_order(void)
+{
+	__u8 *a = digest(), *b = digest(), *out = digest();
+	__u8 *pub = any_bytes(TPM_NV_RSA_BYTES);
+	size_t failure;
+	int which, ret, error;
+
+	__CPROVER_assume(which >= 0 && which <= 2);
+	step = which == 0 ? 0 : which == 1 ? 17 : 23;
+	fail_step = failure;
+	__CPROVER_assume(error != 0);
+	script_error = error;
+	__CPROVER_assume(fail_step >= step && fail_step <= sizeof(steps));
+	scripted = true;
+	if (which == 0)
+		ret = tpm_register_policy(0, a, 1, pub, b, digest(), out);
+	else if (which == 1)
+		ret = tpm_register_policy_final(a, b, pub, out);
+	else
+		ret = tpm_policy_signed(a, pub, out);
+	scripted = false;
+	if (which == 2 && fail_step >= 30) {
+		__CPROVER_assert(step == 30 && !ret, "signed phases succeed");
+	} else if (fail_step == sizeof(steps)) {
+		__CPROVER_assert(step == sizeof(steps) && !ret,
+				 "all policy phases succeed");
+	} else {
+		__CPROVER_assert(step == fail_step + 1 &&
+				 ret == (steps[fail_step] == 'B' ? script_error : -EIO),
+				 "policy stops at the first error");
+	}
+}
+
 void harness(void)
 {
+	digest_inputs();
+	policy_order();
 	policies();
 	names();
 }

@@ -180,7 +180,8 @@ Strings, hex, paths and file I/O
        never failing
      - A line holding a line break or a NUL refused, the file unchanged;
        else the file cut back to its last line break, then the line and
-       one line break; a failed write or sync cut back to that line break
+       one line break; a failed write or sync cut back to that line break;
+       the exact call sequence and remaining bytes at each retry
    * - ``paths-bpffs-name``
      - ``upatch_bpffs_name()``, ``upatch_name_from_bpffs()``
      - Names up to 4 bytes, pin names up to 8
@@ -239,7 +240,8 @@ JSON
      - ``parse_value()`` into an integer, string or boolean field
      - Values of 0 to 6 bytes
      - An integer field takes exactly an ECMA-404 integer at its value; a
-       string fits its room; a boolean takes ``true`` or ``false``;
+       string matches the reader model's result, bytes and ending cursor;
+       a boolean takes ``true`` or ``false``;
        ``null`` gives no value
    * - ``json-string-model``
      - ``parse_string()``
@@ -476,9 +478,18 @@ Registry, index and package state
    * - ``bpm-oci-challenge``
      - ``parse_challenge()``
      - ``WWW-Authenticate`` values up to 17 bytes
-     - Outputs terminated in their buffers; only the whole token
-       ``Bearer`` as the scheme, with a realm; each value a quoted value
-       of the header.
+     - The exact result and output bytes match an independent parser;
+       outputs are terminated in their buffers; only the whole token
+       ``Bearer`` is accepted as the scheme, with a realm; each value is
+       quoted in the header.
+   * - ``bpm-oci-challenge-default``
+     - ``parse_challenge()``
+     - A Bearer scheme followed by up to 17 bytes, with capacities of 4096,
+       256 and 512 bytes and 18-byte modeled buffers
+     - The exact result and output bytes match an independent parser.
+       Concrete unknown-field inputs also check the C comma scans. The
+       Rust field-step model returns a suffix after a comma; C resumes at
+       the comma and has no corresponding field callback.
    * - ``bpm-oci-token``
      - ``token_from_body()``, ``token_from_reply()``
      - Answers up to 17 bytes, as text and as the bytes of a response,
@@ -583,8 +594,9 @@ Package tree
      - 0 or 1 pairs with up to 16 values each, every pair limit,
        allocations allowed to fail.
      - ``-E2BIG`` exactly at the limit with nothing changed; a copy owns
-       its arrays and leaves its source's as they were, a failed one
-       has every array NULL and every count 0; text without controls.
+       its arrays, copies their bytes and leaves its source's as they were;
+       a failed one has every array NULL and every count 0; text without
+       controls.
    * - ``bpm-tree-reader``
      - ``tree_map_pair()``, ``tree_take_operation()``,
        ``tree_publication_check()``
@@ -1049,7 +1061,9 @@ Attestation, event logs and TPM
      - Every reader state over an input of any size
      - Every read stays inside what is left, and what is left still ends
        at the input's end; a sized field lies inside the input and its
-       bound; a name is at most 34 bytes
+       bound; a fixed read accepts exactly its requested length, copies
+       those bytes and leaves its destination unchanged on failure; a
+       name is at most 34 bytes
    * - ``tpm-signature``
      - ``tpm_ecdsa_signature_parse()``
      - Every input
@@ -1098,7 +1112,9 @@ Attestation, event logs and TPM
      - Each reads only whole inputs and writes only its output; an object
        name has a public area of 4 bytes or more; an endorsement key's
        name is 34 bytes of SHA-256 or 50 of SHA-384, as its public area
-       says; a writer's authorization takes a nonce of 1 to 64 bytes
+       says; a writer's authorization takes a nonce of 1 to 64 bytes and
+       hashes its exact preimage; the PCR selection encodes its mask;
+       register policy phases run in order and stop at the first error
    * - ``tpm-kdf``
      - ``tpm_kdfa()``, ``tpm_kdfe()``, ``tpm_credential_protect()``
      - Every hash and AES key size, labels up to 66 bytes, outputs up to
@@ -1306,11 +1322,12 @@ Config activation and system inputs
        and no empty one but the last; every absolute path of plain
        components is accepted
    * - ``dm-names``
-     - ``dm_name_ok()``, ``dm_device()``
+     - ``dm_name_ok()``, ``dm_number()``, ``dm_device()``
      - Up to 7 bytes; names of 127 and 128 bytes, any 7 and then
        letters
      - A name exactly when 1 to 127 of ``[A-Za-z0-9._-]``, not ``.`` or
-       ``..``; a device as decimal major and minor
+       ``..``; a device as decimal major and minor; a decimal number's
+       exact value or ``-EINVAL`` with its output unchanged
    * - ``kernel-notes``
      - ``kernel_build_id_from_notes()``
      - Notes of 0 to 24, 28, 32, 36 and 40 bytes; of 80 and 84 bytes
