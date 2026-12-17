@@ -98,9 +98,9 @@ otel.otel_metrics_sum
    :ttl: One hour.
    :row-size: About 100 B per data point (estimate).
    :scale: One row per OTLP sum data point. At 10,000 nodes, one point per
-      node every 5 seconds is 7.2 million rows per hour.
-   :reference: About 720 MB for that reference fleet (estimate).
-   :bytes: 720000000
+      node a minute is 600,000 rows per hour.
+   :reference: About 60 MB for that reference fleet (estimate).
+   :bytes: 60000000
 
    Sum metrics, including the monotonic cumulative counters emitted by
    the current map decoders. Query adjacent cumulative samples to

@@ -365,8 +365,9 @@ Map export without a destination
 configured. With no ``map_export.json_path`` and no
 ``map_export.otel_endpoint``, every run reads every pinned map, drains
 the maps that have a serializer, and prints the dump to its standard
-output, which systemd writes to the journal. That happens every 5
-seconds, and drained records are gone for any later exporter.
+output, which systemd writes to the journal. That happens 60 seconds
+after each previous run, and drained records are gone for any later
+exporter.
 
 If nothing consumes map snapshots, stop the timer:
 

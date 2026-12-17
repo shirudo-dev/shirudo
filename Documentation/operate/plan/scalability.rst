@@ -118,8 +118,8 @@ Collectors
 
 With an endpoint configured, every target sends one keepalive a minute
 after the previous one ends, and one request per map of every loaded
-upatch 5 seconds after the previous export ends, about 12 a minute. A
-collector serves N targets with M exported maps each about N(12M + 1)
+upatch 60 seconds after the previous export ends, about one a minute.
+A collector serves N targets with M exported maps each about N(M + 1)
 requests a minute. A request waits 10 seconds by default and is retried
 3 times. See :doc:`/operate/run/telemetry`.
 

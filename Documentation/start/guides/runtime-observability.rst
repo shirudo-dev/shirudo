@@ -12,7 +12,7 @@ In this tutorial you collect what happens on a running target: which
 programs it executes, where it connects, which names it resolves and who
 reads its credential files. The ``kernel-obs`` upatch of
 :src:`upatches/kernel-obs/` records these in tables inside the kernel,
-the target exports the tables over OpenTelemetry every few seconds, and
+the target exports the tables over OpenTelemetry every minute, and
 you query the records in the collector's ClickHouse. Nothing on the
 target listens, and no agent runs between exports.
 
@@ -127,8 +127,8 @@ Publish and deliver kernel-obs
 
    Each map but ``watch_stat`` stands for one table in the upatch's BPF
    arena. ``shirudo-map-export.timer`` runs ``shirudo upatch map --all``
-   every 5 seconds, which drains every table through its serializer and
-   decoder and sends the records to the collector.
+   60 seconds after each previous run, which drains every table through
+   its serializer and decoder and sends the records to the collector.
 
 5. Load the tree into the backend and read the target's checks:
 
