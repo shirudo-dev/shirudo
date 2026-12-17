@@ -396,9 +396,10 @@ The body of a target with verdict ``ok`` that follows no tree:
 Keepalive document
 ------------------
 
-The keepalive of a target with verdict ``ok``, as the code builds it.
-Angle brackets mark values that vary, and the body string is shortened
-to its first keys:
+The test VM sent this keepalive to a collector on ``127.0.0.1``. It is
+printed with ``jq``, and the three base64 values of the quote are cut
+after 16 characters. The node has verdict ``ok``, follows no tree and
+has no upatch loaded:
 
 .. code-block:: json
 
@@ -407,26 +408,49 @@ to its first keys:
        {
          "resource": {
            "attributes": [
-             {"key": "service.name", "value": {"stringValue": "shirudo"}},
-             {"key": "service.version", "value": {"stringValue": "<version>"}},
-             {"key": "host.name", "value": {"stringValue": "<host>"}}
+             {
+               "key": "service.name",
+               "value": {
+                 "stringValue": "shirudo"
+               }
+             },
+             {
+               "key": "service.version",
+               "value": {
+                 "stringValue": "dcc65160f"
+               }
+             },
+             {
+               "key": "host.name",
+               "value": {
+                 "stringValue": "docs-outputs"
+               }
+             }
            ]
          },
          "scopeLogs": [
            {
-             "scope": {"name": "shirudo.keepalive", "version": "<version>"},
+             "scope": {
+               "name": "shirudo.keepalive",
+               "version": "dcc65160f"
+             },
              "logRecords": [
                {
-                 "timeUnixNano": "<ns>",
-                 "observedTimeUnixNano": "<ns>",
+                 "timeUnixNano": "1797524191620069488",
+                 "observedTimeUnixNano": "1797524191620069488",
                  "severityNumber": 9,
                  "severityText": "INFO",
                  "eventName": "shirudo.keepalive",
                  "body": {
-                   "stringValue": "{\"schema\":\"shirudo.keepalive/1\",\"boot_id\":\"<boot-id>\",\"version_id\":\"<version-id>\",...}"
+                   "stringValue": "{\"schema\":\"shirudo.keepalive/1\",\"boot_id\":\"8b984a54-ab93-414f-96d8-ec0f9ca48ba0\",\"version_id\":\"b0b5b3f50ea8efca9c0530ea08c589a8d511673a5b469450521a60ec8296fd7f\",\"config_root\":\"e7b3abb7ac491138c986131374201925cf36533de30dea11630098b5a54c962c\",\"kernel_release\":\"7.4-shirudo-ci-20261123\",\"image_id\":\"test-vm\",\"image_version\":\"233efb20569e\",\"image_root\":null,\"verdict\":\"ok\",\"cond\":21845,\"flags\":0,\"tamper\":[39,0,0,0,0,1,0,0,0,0,0,16,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"integrity\":[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],\"tree_id\":null,\"generation\":null,\"base_seq\":null,\"last_seq\":null,\"base_root\":null,\"projection_root\":null,\"mask\":null,\"set_sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\",\"count\":0,\"not_ok\":0}"
                  },
                  "attributes": [
-                   {"key": "shirudo.quote", "value": {"stringValue": "attest=<base64>;sig=<base64>;ak=<base64>"}}
+                   {
+                     "key": "shirudo.quote",
+                     "value": {
+                       "stringValue": "attest=/1RDR4AYACIAC3Eg...;sig=ABgADAAwEvD08rtH...;ak=ACMACwAFAHIAAAAQ..."
+                     }
+                   }
                  ]
                }
              ]
@@ -435,6 +459,39 @@ to its first keys:
        }
      ]
    }
+
+A backend reads these fields first, in the order of its checks
+(:doc:`/operate/backend/status`):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 74
+
+   * - Field
+     - What the backend reads in it
+   * - ``shirudo.quote``
+     - Checks 1 and 2. The quote must check against the body. The name
+       of the ``ak`` key identifies the node, and ``resetCount`` and
+       ``clock`` in ``attest`` decide which of its records is the newest.
+   * - ``verdict``, ``cond``, ``flags``
+     - Check 3. These values pass it: ``verdict`` ``ok``, ``cond``
+       ``21845``, which is ``0x5555``, every condition pair OK, and
+       ``flags`` 0.
+   * - ``tamper``
+     - Check 3. The backend compares the total, 56 here, with the total
+       of the first record of this boot that read the counters, not
+       with zero.
+   * - ``version_id``
+     - Check 3. It must be in ``shirudo.expected_builds``.
+   * - ``tree_id``
+     - ``null``: the node follows no tree, and checks 4 to 7 pass with
+       ``no tree``.
+   * - ``set_sha256``, ``count``
+     - The loaded set. ``count`` is 0, and ``set_sha256`` is the SHA-256
+       of no input.
+
+``host.name``, ``service.version`` and ``timeUnixNano`` are for display
+only.
 
 Related
 -------
