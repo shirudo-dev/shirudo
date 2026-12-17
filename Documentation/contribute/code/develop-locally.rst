@@ -529,7 +529,7 @@ target runs takes a new bundle and a new VM.
      operator$ make -C testing vm VM_NAME=dev LOCAL_STACK=0
 
   ``make -C testing vm`` rebuilds the bundle from your checkout and boots
-  a new VM, which takes about two minutes once the kernel and the disk
+  a new VM, which takes about 2 minutes once the kernel and the disk
   image exist. It refuses a name that still has state, hence
   ``vm-clean``. ``shirudo status`` on the target then prints a new
   ``Version ID``. The target accepts only the binary on its

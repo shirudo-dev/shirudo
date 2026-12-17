@@ -161,8 +161,8 @@ shirudo limits
    * - Eventlog
      - Readers accept at most 8 MiB, across all boots, and the log is never
        rotated. A load or an unload adds about 330 bytes plus the name,
-       and every boot adds its init record. 100 upatches with 20-character
-       names fill 8 MiB in about 600 boots.
+       and every boot adds its init record. With 100 upatches of
+       20-character names, the log fills 8 MiB in about 600 boots.
      - A load is undone as unmeasured (``tpm_error``), ``init`` stops,
        and status, replay and attestation fail. With
        ``eventlog.max_bytes`` set, loads, unloads and ``init`` refuse
@@ -209,7 +209,7 @@ without ``CAP_BPF``. What bounds a target is the attach point.
      - Constant
    * - ``fentry``, ``fexit``, ``fmod_ret``, ``lsm``
      - As many programs per kernel function as fit its trampoline image
-       of 4 KB, all four kinds together. On x86-64 that is 57 ``fentry``
+       of 4 KiB, all four kinds together. On x86-64 that is 57 ``fentry``
        or ``fexit`` programs or about 35 ``fmod_ret`` or ``lsm``
        programs, on arm64 about 33 of the latter. The attach of one
        more fails with ``E2BIG``. An ``lsm`` program counts on the

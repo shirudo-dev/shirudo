@@ -62,7 +62,7 @@ ML-DSA (FIPS 204)
 
 SLH-DSA (FIPS 205)
     A stateless hash-based signature scheme whose security rests only
-    on its hash function. Its signatures take 7856 to 49856 bytes, and
+    on its hash function. Its signatures take 7,856 to 49,856 bytes, and
     signing is slower. shirudo does not use it.
 
 Hybrid key exchange

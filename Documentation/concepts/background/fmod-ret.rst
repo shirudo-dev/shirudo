@@ -126,11 +126,11 @@ tolerate it. Without the scan, these are the targets somebody declared:
   with ``CONFIG_FUNCTION_ERROR_INJECTION``
 - functions a subsystem registers for return modification
 
-On one x86-64 kernel that comes to about 1,300 functions: 957 system
+On one x86-64 kernel that comes to about 1300 functions: 957 system
 call entry points, 312 ``security_*()`` functions and 21 others
 [#series]_. A bug is rarely in one of them or directly behind one. Of
 417 kernel fixes from one year that add a failing check to a function,
-the fixed function was a declared target in 1 % of the cases. The
+the fixed function was a declared target in 1% of the cases. The
 verifier does not restrict what a program returns on a declared target.
 
 Targets the kernel build finds
@@ -208,7 +208,7 @@ An instruction that loads a constant from -4095 to -1 into a register
 that is in the set behind it loads an error the function can return.
 One run answers the question for all constants of a function.
 
-A 32-bit move of -22 leaves 4294967274 in a 64-bit register. That is
+A 32-bit move of -22 leaves ``4294967274`` in a 64-bit register. That is
 an error for a function that returns ``int`` and a large number for one
 that returns ``long``, unless a sign extension follows. The analysis
 therefore tracks how each copy converts the value, and a constant that
@@ -301,7 +301,7 @@ One x86-64 configuration built with clang gets 12,096 tagged functions,
 the same configuration built with GCC 11,432, and an arm64 build 10,954
 [#series]_. A list is short. The functions of the clang build carry
 about 20,000 errors between them, fewer than two each, and a program
-picks from those. The tags add about 3 % to the size of BTF.
+picks from those. The tags add about 3% to the size of BTF.
 :doc:`/upatches/write/attach-kinds` shows how to print the tag of a
 function.
 
@@ -311,7 +311,7 @@ BTF and ftrace direct calls, ``CONFIG_DEBUG_INFO_BTF`` and
 C++17 compiler and the headers and libraries of LLVM 17 or later with
 the target of the kernel. The tool checks its table against the
 installed LLVM each time it starts and stops the build when the two
-disagree. It also stops the build when it cannot decode more than 1 %
+disagree. It also stops the build when it cannot decode more than 1%
 of the functions it scans in ``vmlinux``, or tags none.
 
 Check at load
@@ -354,7 +354,7 @@ Mitigation and hardening
 
 With the scan, most functions that validate input or dispatch a request
 are targets, in the subsystems where bugs are found. For the 417 fixes
-counted above, the fixed function is a target in 50 % of the cases
+counted above, the fixed function is a target in 50% of the cases
 [#series]_. That widens what a BPF program can do about a bug that has
 no LSM hook nearby.
 

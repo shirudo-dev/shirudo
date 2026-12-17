@@ -194,7 +194,7 @@ A config image holds:
   ``<fingerprint>.der``.
 
 The target validates the tree before it uses it: regular files and
-directories only, all on the image's device, at most 65536 entries and 32
+directories only, all on the image's device, at most 65,536 entries and 32
 levels. It opens everything below the image root through the root
 descriptor, never through a path string.
 

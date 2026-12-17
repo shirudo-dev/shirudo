@@ -1007,7 +1007,7 @@ signed config image.
        ran it, and an add again after a delete beside the add alone, a
        node of each site and of neither holding what the sources give
        it; refuses an add for both sites beside an add for each, and
-       past 4,096 classes of nodes refuses the add again, as it compares
+       past 4096 classes of nodes refuses the add again, as it compares
        operations; refuses a tree
        that merges none, a source replaced by a shorter tree and one
        whose history was rewritten, each with nothing written
@@ -1522,7 +1522,7 @@ snapshot a sealed segment leaves in
 :src:`tools/shirudo-build/tree-snapshot.c`: the adds no delete took
 back, a delete of some nodes kept with its add, a segment that is not
 the next one refused, a segment that is not sealed, with and without
-operations, the limit of 4,096 operations and the 8 MiB of its
+operations, the limit of 4096 operations and the 8 MiB of its
 document. One case goes through every run of up to four adds and
 deletes of two upatches, one of them under each selector of two sites:
 the snapshot holds the operations the format's rule keeps however the
@@ -1544,7 +1544,7 @@ pair either way round, a part of a block another source holds taken
 once, a merged tree's block taken by the parts of its sources,
 a delete no add before it meets on a node left out of its block,
 a delete that unloads nothing after its add left out, parts that load
-the same on every node taken once, a name of more than 4,096 classes
+the same on every node taken once, a name of more than 4096 classes
 taken by its selectors, an add for two sites refused beside an add for
 each, operations that share a node kept as one part,
 no step for a tree that holds the union, the
@@ -1569,7 +1569,7 @@ pair of their operations that share it. ``tree_classes`` covers the classes of n
 :src:`tools/shirudo-build/tree-classes.c`: the wildcard and a node
 ``uname()`` fails on, a class of each machine named and one of the
 rest, of each release prefix, of each value of each label key and
-kconfig option, and the limits of 4,096 classes and of the work.
+kconfig option, and the limits of 4096 classes and of the work.
 ``quote_check`` covers the rows of
 ``shirudo-quote-check`` in :src:`tools/quote-check/row.c`, on quotes a
 software P-384 key signs: every reject reason, the signer's qualified
@@ -1738,7 +1738,7 @@ against a ClickHouse container (:ref:`testing-backend`):
 
 The unit tests of :src:`tools/xtop/test/` cover how xtop turns the rows
 of those queries into nodes, shields, findings and images, the health
-percent, the roll-up by image, the status and severity of a shield, the
+percentage, the roll-up by image, the status and severity of a shield, the
 status of a finding, the commands that create a tree, the search of its
 tables and its ClickHouse client;
 ``make -C tools/xtop tests`` type-checks the
@@ -2114,7 +2114,7 @@ Parsers and units
 
 - The dm-verity superblock check in :src:`util/config_image.c` has no
   fuzz target. ``t5001`` covers truncation and unsupported fields.
-- 31 of the 80 modules in :src:`util/` have no unit suite of their own.
+- Of the 80 modules in :src:`util/`, 31 have no unit suite of their own.
 
 Related
 -------

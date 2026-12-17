@@ -310,7 +310,7 @@ session key that salts its TPM sessions, see `TPM commands`_.
      - 9.8 ms
      - 1
 
-Together they used 0.43 s of CPU time per minute in the test VM, 0.71 %
+Together they used 0.43 s of CPU time per minute in the test VM, 0.71%
 of one vCPU, in about 27 process starts, when the keepalive ran every
 5 seconds and sent no quote. Figure 3 shows that measurement, with the
 keepalive and map export timers taking most of it. The keepalive now
@@ -457,7 +457,7 @@ Per-upatch baseline
    * - Item
      - Cost
    * - Signed file
-     - 8.4 KiB for a upatch with one small program, 4,627 B of it the
+     - 8.4 KiB for a upatch with one small program, 4627 B of it the
        ML-DSA-87 signature. An unload directive is 9.1 KiB.
    * - Copies on disk
      - One in ``/var/lib/shirudo/upatches``. A upatch from a package also
@@ -517,7 +517,7 @@ measured in the same test VM:
        1 test program. 348,248 B of translated instructions, 184,460 B
        JIT-compiled.
    * - Maps
-     - 18. Its records live in one arena of up to 4,096 pages, 16 MiB with
+     - 18. Its records live in one arena of up to 4096 pages, 16 MiB with
        4 KiB pages, which it fills as it records.
    * - Load
      - 1.97 to 2.19 s, 1.42 to 1.47 s of it CPU time in the kernel.

@@ -128,13 +128,13 @@ with its next record.
 Set the retention
 -----------------
 
-``shirudo.rejected`` keeps a row for seven days. ``shirudo.keepalive``
+``shirudo.rejected`` keeps a row for 7 days. ``shirudo.keepalive``
 keeps a record for ``keepalive_retention_seconds`` of
 ``shirudo.settings`` after it was received, one hour by default. Nothing
 reads those records but an audit: the newest record of every node stays
 in ``keepalive_latest`` and the baseline of its boot in ``boot_first``,
 whatever this retention. A ClickHouse TTL cannot read a table, so a
-setting takes effect when the script applies it. To keep thirty days, at
+setting takes effect when the script applies it. To keep 30 days, at
 about 200 bytes a record:
 
 .. code-block:: sql
@@ -178,7 +178,7 @@ newest record. The baseline of a node's current boot therefore never
 expires, however long the boot runs and whether the node still sends or
 not; what the setting decides is how long the rows of the boots before
 it stay, which no check reads. The script refuses less than a day
-(86400), so that an hourly refresh that runs late cannot let a current
+(``86400``), so that an hourly refresh that runs late cannot let a current
 baseline go. The margin matters for one case: after the server was down,
 or the view stopped, for longer than the retention, a baseline can
 expire before the next refresh. Check 3 then compares with what is left:

@@ -135,8 +135,8 @@ shirudo.tree_pubs
    :manifest_digest: OCI manifest of this publication.
    :parent_manifest_digest: Previous publication's manifest; empty for the first.
    :head_seq: Seq of the last operation in this publication.
-   :segment_base_seq: The segment holds the operations after this seq. 0 for the first
-      segment.
+   :segment_base_seq: The segment holds the operations after this seq; 0
+      for the first segment.
    :segment_manifest_digest: The sealed segment before this one; empty for the first.
    :history_root: The tree's history root at segment_base_seq; 64 zeros for the first
       segment.

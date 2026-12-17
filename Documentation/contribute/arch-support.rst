@@ -54,11 +54,11 @@ Comparison
      - Included in the external kernel build
      - Included in the external kernel build
    * - BPF trampolines (``lsm``, ``fentry``, ``fexit``, ``fmod_ret``)
-     - As many programs per function as fit a 4 KB image: 57 ``fentry``
+     - As many programs per function as fit a 4 KiB image: 57 ``fentry``
        or ``fexit`` programs, about 35 of the other two kinds
-     - As many as fit a 4 KB image: about 33 ``lsm`` or ``fmod_ret``
+     - As many as fit a 4 KiB image: about 33 ``lsm`` or ``fmod_ret``
        programs
-     - As many as fit a 4 KB image, and only on a kernel built without
+     - As many as fit a 4 KiB image, and only on a kernel built without
        ``CONFIG_CFI``
    * - ``fmod_ret`` on functions the kernel build tags
        (``CONFIG_BPF_FMODRET_SCAN``)

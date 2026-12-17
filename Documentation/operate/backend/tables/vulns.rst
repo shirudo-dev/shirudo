@@ -8,7 +8,7 @@
 Exposure
 ========
 
-Every five minutes: which nodes run a vulnerable package or kernel, and
+Every 5 minutes: which nodes run a vulnerable package or kernel, and
 whether a upatch from their tree shields them. Packages come from the SBOM
 of the booted image, the kernel from kernel_release, the shield from the
 mask and node_ops.

@@ -486,7 +486,7 @@ snapshot <digest> of tree <id> at seq <n> cannot be read or is not the
 one its segment names``. A tree whose current segment starts past
 ``seq`` 0 and names no snapshot gets none from a seal.
 
-A tree holds at most 4,096 operations in effect. An append that would
+A tree holds at most 4096 operations in effect. An append that would
 leave more is refused with ``bpm tree append: tree <id> would have <n>
 operations in effect, past the limit of 4096; delete upatches it no
 longer needs from every node they reach first``, and nothing is
@@ -496,7 +496,7 @@ is that of the snapshot the current segment names and the segment's own
 operations, so an append that seals nothing reads that snapshot too.
 
 The snapshot is one JSON document of at most 8 MiB, about 2 KiB for
-each of 4,096 operations, and operations with long selectors fill it
+each of 4096 operations, and operations with long selectors fill it
 sooner: one whose selector names 64 labels of 16 values of 255 bytes
 takes 275 KiB. An append that would leave the tree with a longer
 snapshot is refused with ``bpm tree append: tree <id> would have a
@@ -616,7 +616,7 @@ snapshot holds them: the snapshot the source's current segment names
 and the operations of that segment. For a segment that names no
 snapshot it walks back through the sealed segments to the last one
 that names one, or to ``seq`` 0, and applies every segment after it;
-a source with more than 4,096 operations in effect is refused. The
+a source with more than 4096 operations in effect is refused. The
 order the tree names its sources in changes nothing.
 
 The union is taken one upatch name at a time. The operations a source
@@ -627,7 +627,7 @@ each of nodes they all select alike. A node's class is set by the
 longest release prefix they name that its kernel release continues, by
 its architecture, its build ID and its value of each ``kconfig`` option
 and label key where they name that value, and a node ``uname()`` fails
-on is a class of its own. A name whose selectors tell at most 4,096
+on is a class of its own. A name whose selectors tell at most 4096
 classes apart is taken by its classes, any other by its selectors.
 
 By its classes, a block leaves out a ``delete`` that finds nothing to
@@ -844,10 +844,10 @@ feed, in a member or upatch name all of them. ``info data`` refuses a
 printable ASCII, and without ``--json`` also a member or an enumerator,
 or spells a type through a function prototype or through a chain of
 more than 32 modifiers, pointers and arrays. Without ``--json`` it also
-refuses a ``.rodata`` whose types nest more than eight deep, typedefs
-and modifiers counted, or whose dump would print more than 1048576
+refuses a ``.rodata`` whose types nest more than 8 deep, typedefs
+and modifiers counted, or whose dump would print more than 1,048,576
 values; with ``--json``, one whose structs and arrays nest more than
-eight deep or whose JSON would exceed 8 MiB.
+8 deep or whose JSON would exceed 8 MiB.
 
 push
 ----

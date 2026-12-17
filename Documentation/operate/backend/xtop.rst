@@ -127,7 +127,7 @@ key the operator has recorded as a TPM's.
    * - ``SEEN``
      - How long ago the newest record was received.
 
-The summary line gives the health of the nodes shown: the percent of
+The summary line gives the health of the nodes shown: the percentage of
 them ``healthy``, so 100% when every node is healthy and 0% when none
 is. A stale node counts against it like an unhealthy one.
 
@@ -145,7 +145,7 @@ the nodes with one.
 
 ``t`` switches to one row per image id and version, with the ``role``
 labels of its members beside it, ``?`` for a member without one. A
-group's status is its worst member's, its health the percent of its
+group's status is its worst member's, its health the percentage of its
 members ``healthy``, its kernel ``mixed`` when its members differ, its
 tree the member furthest behind, or one whose head is not known when
 none is behind, its shields the sums over its members, and its exposure

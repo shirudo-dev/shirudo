@@ -116,7 +116,7 @@ Figure 1 shows the two paths from a target to a collector.
 
 ``shirudo-keepalive.timer`` runs ``shirudo status --otel``, and
 ``shirudo-map-export.timer`` runs ``shirudo upatch map --all``. Each
-timer starts its service five seconds after boot. The keepalive timer
+timer starts its service 5 seconds after boot. The keepalive timer
 starts it again a minute after the previous run finished, the map-export
 timer 60 seconds after.
 

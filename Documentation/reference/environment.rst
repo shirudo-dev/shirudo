@@ -173,7 +173,7 @@ per-signal variable takes precedence over the generic one. See
        ``OTEL_EXPORTER_OTLP_[<SIGNAL>_]CLIENT_KEY``
      - Client certificate and key, both or neither.
    * - ``OTEL_EXPORTER_OTLP_[<SIGNAL>_]TIMEOUT``
-     - Request timeout in milliseconds, 1 to 120000. Default 10000.
+     - Request timeout in milliseconds, 1 to 120000. Default ``10000``.
    * - ``AWS_REGION``, ``AWS_DEFAULT_REGION``
      - Region of ``map_export.s3_uri``, in this order. Default
        ``us-east-1``.

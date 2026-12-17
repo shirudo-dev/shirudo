@@ -141,7 +141,7 @@ Header
    * - 336
      - 4
      - ``log_buf_sz``
-     - Writers set 1048576. The target ignores the field and sizes its
+     - Writers set 1,048,576. The target ignores the field and sizes its
        verifier log at 16 MiB.
    * - 340
      - 4
@@ -596,7 +596,7 @@ variable parts:
      - Length of the GNU build ID, 1 to 64.
    * - +12
      - ``nr_offsets``
-     - Number of offsets, 1 to 1048576; exactly 1 for kinds 10 and 11.
+     - Number of offsets, 1 to 1,048,576; exactly 1 for kinds 10 and 11.
        For kind 14, one per site of the probe.
    * - +16
      - path
@@ -654,7 +654,7 @@ names:
        exactly one record.
    * - +4
      - ``nr_syms``
-     - Number of names, 1 to 1048576.
+     - Number of names, 1 to 1,048,576.
    * - +8
      - ``syms_len``
      - Length of the names that follow.
@@ -1152,7 +1152,7 @@ Limits
    * - GNU build ID
      - 1 to 64 bytes
    * - ``uprobe.multi`` or ``uretprobe.multi`` offsets per program
-     - 1 to 1048576
+     - 1 to 1,048,576
    * - Decoder source
      - 16 MiB per file
    * - Target verifier log

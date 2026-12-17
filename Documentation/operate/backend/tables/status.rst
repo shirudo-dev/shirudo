@@ -70,14 +70,14 @@ Views, functions and jobs
    and reason base or window.
 
 ``shirudo.node_ops_mv``
-   refreshable MV, every 1 minute, APPEND.
+   refreshable MV, every minute, APPEND.
 
    Appends to node_ops what each node's newest record adds past its stored
    history, folding roots once per distinct path. Skips nodes in
    history_conflicts or history_contradictions.
 
 ``shirudo.history_contradictions_mv``
-   refreshable MV, every 1 minute, APPEND.
+   refreshable MV, every minute, APPEND.
 
    Adds a mark to history_contradictions for each node and tree in
    history_conflicts that has none yet.
@@ -88,7 +88,7 @@ Views, functions and jobs
    node_ops (code 1) joined to tree_ops → node_sets.
 
 ``shirudo.node_status_mv``
-   refreshable MV, every 1 minute.
+   refreshable MV, every minute.
 
    Runs checks 1–7 for all nodes and replaces node_status.
 

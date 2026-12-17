@@ -490,7 +490,7 @@ Boot the interactive test VM, log in and stop it:
    $ make -C testing vm-ssh
    $ make -C testing vm-stop
 
-Run the fuzz targets for a minute each, or under AFL++ for ten minutes
+Run the fuzz targets for a minute each, or under AFL++ for 10 minutes
 each:
 
 .. code-block:: console

@@ -170,10 +170,10 @@ The config image accepts these keys:
        object. Requires ``map_export.otel_endpoint``. Default: empty.
    * - ``map_export.log_record_max_bytes``
      - Largest log record, 1 to 8388608 bytes, at most
-       ``map_export.otlp_max_bytes``. Default: 1048576.
+       ``map_export.otlp_max_bytes``. Default: ``1048576``.
    * - ``map_export.otlp_max_bytes``
      - Largest request body before compression, 1 to 8388608 bytes.
-       Default: 4194304.
+       Default: ``4194304``.
 
 The only other key the config image's ``shirudo.conf`` accepts is
 ``eventlog.max_bytes``. :doc:`/reference/configuration` lists
@@ -216,7 +216,7 @@ The target also reads these variables:
   ``OTEL_EXPORTER_OTLP_CLIENT_KEY`` for mutual TLS, both or neither
 - ``OTEL_EXPORTER_OTLP_COMPRESSION``: ``none`` or ``gzip``
 - ``OTEL_EXPORTER_OTLP_TIMEOUT``: milliseconds per attempt, 1 to 120000,
-  default 10000
+  default ``10000``
 - ``OTEL_EXPORTER_OTLP_PROTOCOL``: only ``http/json`` is accepted
 - ``AWS_REGION`` or ``AWS_DEFAULT_REGION``, ``AWS_ACCESS_KEY_ID``,
   ``AWS_SECRET_ACCESS_KEY``, ``AWS_SESSION_TOKEN``,

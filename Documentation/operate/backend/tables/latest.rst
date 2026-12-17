@@ -28,7 +28,7 @@ Views, functions and jobs
    checked → boot_first, aggregating per (ak_name, boot_id).
 
 ``shirudo.boot_first_keep_mv``
-   refreshable MV, every 1 hour, APPEND.
+   refreshable MV, every hour, APPEND.
 
    Rewrites the baseline of every node's current boot with last_used =
    now(), so the TTL only removes boots a node has left.

@@ -268,7 +268,7 @@ one that holds none.
        tree's snapshot at ``base.seq``, the operations of the segments
        before this one that are still in effect. ``manifest_digest`` is
        the digest of the snapshot's manifest and ``operations`` the
-       number of operations it holds, from 0 to 4,096; both are
+       number of operations it holds, from 0 to 4096; both are
        required. The CMS signature covers the key. A target reads it
        only to join the tree, see `Join through a snapshot`_.
    * - ``operations``
@@ -314,7 +314,7 @@ operations.
    * - ``history_root``
      - Required: that segment's ``base.history_root``.
    * - ``operations``
-     - Required. At most 4,096 operations as their segments hold them,
+     - Required. At most 4096 operations as their segments hold them,
        ``fixes`` included, each with its own ``seq`` and
        ``operation_digest``, in rising ``seq``, none above the
        snapshot's. A node reads past ``fixes`` here as it does in a

@@ -74,7 +74,7 @@ Transport
      - Refused.
    * - Timeout
      - Per attempt, ``OTEL_EXPORTER_OTLP_TIMEOUT`` in milliseconds, 1
-       to 120000, default 10000.
+       to 120000, default ``10000``.
    * - Success
      - HTTP ``200`` only, unless the response reports
        ``partialSuccess`` with ``rejectedLogRecords`` or
@@ -88,9 +88,9 @@ Transport
      - The response's ``Retry-After``, at most 30 seconds, else a
        random delay up to 250 ms doubled per retry, at most 4 s.
    * - Response size
-     - A response body over 65535 bytes fails the export.
+     - A response body over 65,535 bytes fails the export.
    * - Request size
-     - ``map_export.otlp_max_bytes``, default 4194304, at most
+     - ``map_export.otlp_max_bytes``, default ``4194304``, at most
        8388608, before compression. A larger document fails with
        ``E2BIG``.
 
@@ -145,7 +145,7 @@ services read them from ``/etc/shirudo/map-export.env``.
    * - ``OTEL_EXPORTER_OTLP_COMPRESSION``
      - ``none`` or ``gzip``
    * - ``OTEL_EXPORTER_OTLP_HEADERS``
-     - ``<name>=<value>[,<name>=<value>...]``, at most 16384 bytes.
+     - ``<name>=<value>[,<name>=<value>...]``, at most 16,384 bytes.
        Blanks around names and values are dropped and values are
        percent-decoded. Refused: a name that is not an HTTP token (RFC
        9110), a value that holds a control character other than tab

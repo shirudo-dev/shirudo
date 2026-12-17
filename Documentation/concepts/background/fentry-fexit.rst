@@ -113,7 +113,7 @@ A function has one trampoline for all its programs, of all four kinds.
 Each attach and detach generates a new image with the programs that
 are attached then, and ftrace switches the entry from the old image to
 the new one. The kernel frees an old image only when no task can still
-be in it. An image is at most 4 KB, and the kernel refuses an attach
+be in it. An image is at most 4 KiB, and the kernel refuses an attach
 whose image would be larger with ``E2BIG``. How many programs fit
 depends on the kind and the architecture: 57 ``fentry`` or ``fexit``
 programs on x86-64, and about 35 ``fmod_ret`` programs on x86-64 and
@@ -275,7 +275,7 @@ Limits
   :ref:`runs-the-kernel-skips` gives the cases.
 - Pointer arguments are not trusted. A read through one can yield 0 or
   data of an object that was freed meanwhile.
-- A function takes as many programs as fit its 4 KB image, shirudo's
+- A function takes as many programs as fit its 4 KiB image, shirudo's
   own included.
 
 Related

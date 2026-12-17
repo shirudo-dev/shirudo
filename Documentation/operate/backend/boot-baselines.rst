@@ -59,7 +59,7 @@ the time the boot started would remove the baseline of a boot that is
 still running:
 
 1. Day 0: a node boots with a total of 3. The baseline is 3.
-2. Day 30, with thirty days of retention: the TTL removes that row. The
+2. Day 30, with 30 days of retention: the TTL removes that row. The
    node is still up.
 3. Day 35: the total rises to 5, a rise of 2 that check 3 must fail.
 4. The oldest row the table still has for the boot is now a later one,
@@ -116,11 +116,11 @@ A reboot, step by step
 The setting
 -----------
 
-``boot_first_retention_seconds`` in ``shirudo.settings``, 2592000
-(thirty days) by default. A ClickHouse TTL cannot read a table, so
+``boot_first_retention_seconds`` in ``shirudo.settings``, ``2592000``
+(30 days) by default. A ClickHouse TTL cannot read a table, so
 :src:`tools/backend/sql/apply-retention.sh` applies a change, as it does
 for ``keepalive_retention_seconds``. The script refuses less than a day
-(86400), so that an hourly run that is late cannot let a current
+(``86400``), so that an hourly run that is late cannot let a current
 baseline go, and it checks both values before it changes either table.
 
 Cases to know
@@ -134,7 +134,7 @@ Cases to know
   retention. A current baseline can expire before the next run. Check
   3 then compares with what is left: the boot's oldest remaining row,
   or zero when none is left, so that counters above zero fail rather
-  than become the baseline. The thirty-day default is the margin for
+  than become the baseline. The 30-day default is the margin for
   this case.
 - After ``TPM2_Clear``. The node's new records sort before its old
   ones. Delete the node's rows as :doc:`maintain` says.

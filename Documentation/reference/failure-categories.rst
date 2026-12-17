@@ -385,7 +385,7 @@ every verdict, ``tampered`` included. Parse ``.status`` of
        unknown option.
    * - ``build``, ``keys vouch``, ``image build``, ``image verify``
      - The exit status of ``shirudo-build``: 0; 1 on failure; 2 for a
-       usage error. 127 when the helper is missing, not executable or
+       usage error; 127 when the helper is missing, not executable or
        ``SHIRUDO_BUILD`` is empty.
    * - ``init``
      - 0; 1 on any failure, the pre-flight included; 2 for an unknown

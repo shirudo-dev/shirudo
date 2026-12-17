@@ -160,7 +160,7 @@ to alert on.
       HAVING last_seen < now() - INTERVAL 10 MINUTE;
 
 #. Find targets that reported a verdict other than ``ok`` in the last
-   five minutes:
+   5 minutes:
 
    .. code-block:: sql
 

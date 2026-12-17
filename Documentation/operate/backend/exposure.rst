@@ -36,7 +36,7 @@ backend knows the rest. In :src:`tools/backend/sql/50-vulns.sql`:
      - MergeTree, ``ORDER BY (node_id, ak_name, vuln_id, package)``
      - One row per node and finding: what a UI reads.
    * - ``shirudo.node_vulns_mv``
-     - refreshable materialized view, every five minutes
+     - refreshable materialized view, every 5 minutes
      - Computes the rows for all nodes and replaces those of ``node_vulns`` in one step.
 
 ``shirudo.upatch_fixes``, which links an operation's upatch to the
@@ -85,8 +85,8 @@ days by default, is stale: the rows of the nodes on that image say so in
 ``sbom_stale``, see below. Its findings are still shown, because they are
 the newest known, and a node without findings reads ``unknown``, not
 ``none``, so an image whose scans stopped never reads as clean, also
-once the TTL has removed its findings after seven days. Keep the setting
-below seven days (604800) and scan more often than it allows; the job
+once the TTL has removed its findings after 7 days. Keep the setting
+below 7 days (``604800``) and scan more often than it allows; the job
 below runs daily.
 
 ``shirudo.kernel_vulns`` has ``vuln_id``, ``introduced`` and ``fixed``

@@ -110,7 +110,7 @@ The eventlog grows by one record for each boot, upatch load and unload,
 key revocation and tree operation. shirudo never rotates or truncates
 it, has no command to, and the seal stops root from doing it. In the
 test VM, the init record of a target with two certificates takes about
-2 KB and a load adds a few hundred bytes:
+2 KiB and a load adds a few hundred bytes:
 
 .. code-block:: console
 
@@ -120,13 +120,13 @@ test VM, the init record of a target with two certificates takes about
    ...
 
 Every command that reads the eventlog reads all of it, plus the pending
-record of the initrd, and refuses when the two exceed 8 MiB (8388608
+record of the initrd, and refuses when the two exceed 8 MiB (8,388,608
 bytes). ``eventlog.max_bytes`` in the signed config sets a lower cap: at
 the cap, ``upatch load`` and ``upatch unload``, and the package and tree
 commands built on them, refuse with ``eventlog_full``.
 ``init`` checks the same cap and the same read limit before it binds the
 register, so a target whose eventlog reaches either one fails ``init`` at
-every boot (:ref:`backup-recovery-init-failed`). At about 2 KB per boot,
+every boot (:ref:`backup-recovery-init-failed`). At about 2 KiB per boot,
 that takes a few thousand boots with no other events, and fewer with
 loads and tree operations.
 

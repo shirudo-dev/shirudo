@@ -109,7 +109,7 @@ target silent for longer drops out of the alert. A
 keepalive runs a minute after the previous run ends and may wait up to
 30 seconds for the config operation lock. A tree sync holds that lock
 for as long as it runs, and a keepalive that cannot take it sends
-nothing, so ten minutes without one spans several missed intervals and
+nothing, so 10 minutes without one spans several missed intervals and
 a sync of a few minutes. A target whose syncs take longer needs a longer
 window.
 

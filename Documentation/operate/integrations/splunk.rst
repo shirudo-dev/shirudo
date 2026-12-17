@@ -123,7 +123,7 @@ on.
    A target silent for longer than a day drops out of the search.
 
 #. Find targets that reported a verdict other than ``ok`` in the last
-   five minutes:
+   5 minutes:
 
    .. code-block:: text
 

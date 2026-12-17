@@ -884,7 +884,7 @@ it generates a loader.
        twice``
    * - ``kprobe.multi`` or ``kretprobe.multi`` with an empty name, a
        space, ``|``, a control or a non-ASCII byte in a name, a name of
-       512 bytes or more, or more than 1048576 names
+       512 bytes or more, or more than 1,048,576 names
      - ``invalid kprobe multi section '<section>'; expected a
        comma-separated list of 1 to 1048576 function names of at most
        511 bytes``

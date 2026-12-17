@@ -427,7 +427,7 @@ Config image
 ------------
 
 A config image is a directory tree of regular files and directories on
-one file system, at most 65536 entries and 32 levels deep. Symbolic
+one file system, at most 65,536 entries and 32 levels deep. Symbolic
 links, devices, FIFOs and sockets are refused with ``EPERM``.
 
 .. list-table::

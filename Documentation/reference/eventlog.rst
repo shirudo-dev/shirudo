@@ -361,7 +361,7 @@ Size limits
        ``upatch_unload`` records of a revocation or a leave are appended
        without this check.
    * - Reader cap, 8 MiB
-     - Readers load at most 8388608 bytes: the eventlog alone, and the
+     - Readers load at most 8,388,608 bytes: the eventlog alone, and the
        eventlog and the pending record together. Above that the replay
        fails. ``status`` then reports ``ChainIntact`` ``ALERT`` and the
        verdict ``tampered``, ``upatch load`` and ``upatch unload`` fail
@@ -369,7 +369,7 @@ Size limits
        ``attest`` fails rather than write evidence without the records.
 
 The eventlog grows across boots and shirudo never shortens it. Keep
-``eventlog.max_bytes`` at or below 8388608 so that a refusal with
+``eventlog.max_bytes`` at or below ``8388608`` so that a refusal with
 ``eventlog_full`` comes before the reader cap.
 
 Example

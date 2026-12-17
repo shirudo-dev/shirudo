@@ -46,7 +46,7 @@ What it does
   within the time a rollout may take, the upatches it has loaded are
   from the published tree, and its outcomes match the results
   expected of the node.
-- A table, ``node_vulns``, refreshed every five minutes, that says
+- A table, ``node_vulns``, refreshed every 5 minutes, that says
   which advisories affect each node's image and kernel and whether a
   published upatch shields it, which matches vulnerabilities to nodes
   from a standard SBOM.

@@ -141,7 +141,7 @@ and ``tenant.*`` keys.
    labels and further trusted keys go in the same tree.
    :doc:`/operate/run/deliver-packages` and :doc:`/operate/maintain/keys`
    describe them. The tree holds only regular files and directories, at
-   most 65536 entries and 32 levels deep.
+   most 65,536 entries and 32 levels deep.
 
 3. Build and sign the image:
 

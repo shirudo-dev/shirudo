@@ -115,7 +115,7 @@ Names
        their bytes.
    * - upatch name
      - The source file's basename without ``.bpf.c``, ``.bpf.o`` or ``.o``
-     - The Beefile cannot override it. 1 to 255 characters of
+     - The Beefile cannot override it. It has 1 to 255 characters of
        ``[A-Za-z0-9._-]``, each ``.`` counting as two, not starting with
        ``.``.
 

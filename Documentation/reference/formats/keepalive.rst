@@ -186,7 +186,7 @@ carries only the outcomes.
    * - ``cond``
      - integer
      - The first eight conditions of ``status``, two bits each, 0 to
-       65535.
+       65,535.
    * - ``flags``
      - integer
      - Bits that qualify what the body reports.

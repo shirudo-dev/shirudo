@@ -279,9 +279,11 @@ def triggered_by(view):
 
 def interval(text):
     m = re.match(r"every (\d+) (\w+)$", text)
-    if m and m.group(1) != "1":
-        return "every %s %ss" % m.groups()
-    return text
+    if not m:
+        return text
+    if m.group(1) == "1":
+        return "every %s" % m.group(2)
+    return "every %s %ss" % m.groups()
 
 
 def schema_of(env):

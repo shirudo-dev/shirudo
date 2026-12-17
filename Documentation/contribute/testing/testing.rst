@@ -496,8 +496,8 @@ leaves out the decoder's unit tests and fuzz target: LuaJIT's
 interpreter is assembly, which no sanitizer instruments, so the values
 it hands back would read as uninitialized. ASan and UBSan cover those.
 The ``MSan`` job of the ``Sanitizers`` workflow runs the same, the fuzz
-targets for 60 seconds on each push to ``main``, for ten seconds on a
-pull request, in which each still runs its seeds, and for ten minutes in
+targets for 60 seconds on each push to ``main``, for 10 seconds on a
+pull request, in which each still runs its seeds, and for 10 minutes in
 a run started by hand.
 
 MemorySanitizer sees what libc writes only through the functions it
@@ -552,7 +552,7 @@ like any new crash.
 
 The ``libFuzzer`` job of the ``Sanitizers`` workflow runs every target
 for 60 seconds on each push to ``main`` and each pull request, and for
-ten minutes in a run started by hand from the Actions page. Every run
+10 minutes in a run started by hand from the Actions page. Every run
 starts from the corpus the last push to ``main`` or run by hand kept in
 the Actions cache, and only those runs save it: a pull request keeps
 what it finds to itself. When a run fails, the inputs that crashed are
@@ -578,7 +578,7 @@ libFuzzer builds. Its compiler passes must be built for clang 23:
    $ PATH=$PWD/build/afl/bin:$PATH make -C testing afl AFL_SECONDS=600 \
          FUZZ_CORPUS=$PWD/build/fuzz-corpus
 
-``AFL_SECONDS`` is the time per target, ten minutes by default, and
+``AFL_SECONDS`` is the time per target, 10 minutes by default, and
 ``FUZZERS``, ``FUZZ_JOBS`` and ``FUZZ_CORPUS`` work as for
 ``make -C testing fuzz``. What AFL++ queued goes into the same kept
 corpus, which the next libFuzzer run merges down. A crash fails the run
@@ -586,7 +586,7 @@ and leaves its input in ``testing/fuzz/crash-afl-<target>-<n>``; the
 libFuzzer build of the target reproduces it like any other input.
 
 The ``afl-fuzz`` workflow, :src:`.github/workflows/afl.yml`, runs
-every target under AFL++ for ten minutes every night and in a run
+every target under AFL++ for 10 minutes every night and in a run
 started by hand, and saves its corpus on ``main``. Its run and the
 ``libFuzzer`` job each start from the newest corpus either kept, so
 that what one finds the other starts from. What crashed is in its
