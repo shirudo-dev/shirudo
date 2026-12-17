@@ -2586,7 +2586,7 @@ int cmd_status(int argc, const char **argv)
 				       a.otel ? &otel_opts : NULL);
 	if (a.otel && !otel_endpoint_configured && v->config_state &&
 	    v->config_state != -ENODEV)
-		pr_warn("status: no keepalive is sent: with the config activation %s, no export endpoint is known, since a config image is used only when its activation record vouches for it; OTEL_EXPORTER_OTLP_ENDPOINT in /etc/shirudo/map-export.env still names one",
+		pr_warn("status: no keepalive is sent: with the config activation %s, no export endpoint is known, since a config image is used only when its activation record vouches for it; OTEL_EXPORTER_OTLP_ENDPOINT in the config image's map-export.env still names one",
 			v->config_state == -EINPROGRESS ? "pending" :
 			"unverifiable");
 	if (a.json_stdout) {

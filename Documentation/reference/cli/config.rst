@@ -138,7 +138,8 @@ The command prints:
    # OTLP destinations leave the installed timer idle. Every emitted
    # map must carry a signed Lua decoder declaring log or metric.
    # OTEL headers, TLS material, and AWS credentials belong in
-   # /etc/shirudo/map-export.env for the systemd service.
+   # etc/shirudo/map-export.env of the config image, which the
+   # systemd services read.
    map_export.json_path =
    map_export.otel_endpoint =
    map_export.otel_insecure = false

@@ -120,7 +120,8 @@ int cmd_config(int argc, const char **argv)
 	       "# OTLP destinations leave the installed timer idle. Every emitted\n"
 	       "# map must carry a signed Lua decoder declaring log or metric.\n"
 	       "# OTEL headers, TLS material, and AWS credentials belong in\n"
-	       "# /etc/shirudo/map-export.env for the systemd service.\n");
+	       "# etc/shirudo/map-export.env of the config image, which the\n"
+	       "# systemd services read.\n");
 	printf("map_export.json_path = %s\n", cfg.map_export_json_path);
 	printf("map_export.otel_endpoint = %s\n",
 	       cfg.map_export_otel_endpoint);
