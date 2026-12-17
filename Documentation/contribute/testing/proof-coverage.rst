@@ -2748,5 +2748,5 @@ OpenSSL makes, ``build_package_load()`` writes the header of the policy
 labels between its libbpf calls, and ``collect_decoder_manifests()``
 picks the manifests out of ``.rodata``. The attach metadata is proved
 for the sections of a table, not for every section name: a kprobe or
-uprobe target of any bytes makes the reader's side of the proof too
-large, and no proof reaches a uprobe path at its 4095-byte limit.
+uprobe target of any bytes makes the proof of the reader too large, and
+no proof reaches a uprobe path at its 4095-byte limit.

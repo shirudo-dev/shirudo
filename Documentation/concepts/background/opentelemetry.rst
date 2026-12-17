@@ -18,11 +18,11 @@ cannot tell you.
 Why a standard format
 ---------------------
 
-A fleet's telemetry has to land in whatever the operator uses: a log
-store, a time-series database, a SIEM. A format of shirudo's own would
-need a receiver written for each of them. A target that served its data
-on request would need a listening socket and a process that stays
-running, both of which the agentless target avoids.
+A fleet's telemetry goes to the store the operator already uses, such as
+a log store, a time-series database or a SIEM. A format that only
+shirudo used would need a receiver written for each of them. A target
+that served its data on request would need a listening socket and a
+process that stays running, both of which the agentless target avoids.
 
 OpenTelemetry is a vendor-neutral specification for telemetry data and
 for the protocol that carries it. Collectors and many backends accept
@@ -189,10 +189,11 @@ bound to the TPM. The keepalive's quote shows that its body is unchanged
 since the attestation key signed it, and its clock orders the keepalives
 of one key. It does not show that the key lives in a genuine TPM, and
 the body is still what the target reports. The host name in a document
-is whatever the host reports. The credentials and the CA certificate for
-the collector come from the config image's ``map-export.env``, but root
-on the target can give the units other values with a drop-in, and
-``map_export.otel_insecure`` turns off certificate verification.
+is the one the target reports, which root can set. The credentials and
+the CA certificate for the collector come from the config image's
+``map-export.env``, but root on the target can give the units other
+values with a drop-in, and ``map_export.otel_insecure`` turns off
+certificate verification.
 
 Root on the target can therefore stop the timers, drain a map by running
 ``shirudo upatch map`` itself, point the keepalive at another collector

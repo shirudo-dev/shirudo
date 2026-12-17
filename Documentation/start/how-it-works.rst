@@ -68,7 +68,7 @@ Build and sign
 
    The same command with ``--unload`` builds the unload directive that
    removes the upatch later. :doc:`/concepts/background/bpf-signing`
-   explains the kernel's side of the scheme.
+   explains how the kernel checks the signature.
 
 Package and publish
 -------------------

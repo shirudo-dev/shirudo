@@ -2867,7 +2867,7 @@ U15 Certificates are fetched without a pin
    :Affects: ``tools/gen-initrd/install.sh --cert <url>`` and
       ``shirudo bpm key add oci://...``, which image mode refuses on a
       target.
-   :Consequence: The certificate installed is whatever the URL served.
+   :Consequence: The target installs any certificate the URL serves.
    :Status: Confirmed in code.
    :Meanwhile: Pass a local file after checking its fingerprint.
 

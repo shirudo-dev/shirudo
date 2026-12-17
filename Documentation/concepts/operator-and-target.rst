@@ -209,10 +209,15 @@ targets. An OCI registry holds what the operator publishes. A tree
 service tells each target which upatch tree it follows, an enrollment
 service enrolls each target's attestation key, and a backend receives
 the targets' telemetry (:doc:`/operate/run/services`,
-:doc:`/operate/backend/index`). shirudo ships the target's side of each
-exchange and none of the services. Your automation is whatever you reach
-your machines with: it runs on each target the commands that no timer
-runs, and copies the evidence a target collects to the operator host.
+:doc:`/operate/backend/index`). The target package holds the client of
+each connection to them, the commands of Table 2. You provide the
+registry, both services and the backend; the source tree holds an
+example backend in ``tools/backend/``. The tools you manage your
+machines with as root, which this page calls your automation, run
+``shirudo image update`` and ``shirudo attest`` on each target and
+reboot it into a new UKI, because no timer on the target does these
+steps. They also copy the evidence document that ``shirudo attest``
+writes to the operator host, where ``shirudo attest verify`` checks it.
 
 Figure 1 shows these parties. Each arrow points away from the party that
 opens the connection: the operator host pushes to the registry, and a

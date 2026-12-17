@@ -131,9 +131,9 @@ does not check the rest of the kernel configuration or the boot chain
 What you must do
 ----------------
 
-The deployer and the verifier each have a part that no code does for
-them. The :ref:`duties <tm-duties>` section lists it in full. The
-essentials:
+The deployer and the verifier each have duties that shirudo leaves to
+them. The :ref:`duties <tm-duties>` section lists them all, and these
+are the main ones:
 
 - Build and boot the kernel as :doc:`/operate/plan/hardening` describes.
 - Start every shirudo unit from the runtime image, and keep the units'
