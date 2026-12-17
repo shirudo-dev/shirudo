@@ -332,6 +332,13 @@ check of `Target acceptance`_ does not apply to it. The base and prefix
 checks hold the segment a walk reaches to the history the node
 processed.
 
+``<reference>`` may name a segment in place of a head: a publication
+with operations, or the first one, at ``seq`` 0. A node reads it as the
+open segment. It walks back from it, or joins through the snapshot the
+segment names at its base and then applies the segment's operations.
+``bpm tree append`` and ``bpm tree merge`` take it as the open segment
+as well, and sign its next generation and a head after it.
+
 Snapshot document
 -----------------
 

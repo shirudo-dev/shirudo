@@ -973,7 +973,11 @@ signed config image.
        that ``add``, reading the snapshot and no sealed segment, fetches
        none for an ``add`` without XDP classes either, and on a copy of
        the tree signed without snapshots fetches every sealed segment by
-       digest and refuses one that is not the one named.
+       digest and refuses one that is not the one named. With
+       ``stable`` at a segment that names its snapshot and no head after
+       it, an append goes on with that segment, a generation above it
+       with the same ``base``, and one that seals it tags it
+       ``segment-<k>`` unchanged.
    * - ``t7010-bpm-slow-registry``
      - A registry that trickles a package fast enough for the low-speed
        limit is cut off at the transfer's total deadline.
@@ -1247,6 +1251,17 @@ signed config image.
        ``tree_rejoin`` with the state and the eventlog unchanged. With
        generation 12 served again the node applies the tree to its head,
        with ``status`` ``ok``.
+   * - ``t7126-bpm-tree-old-layout``
+     - In ``functional/bpm-migrate/``, after ``t7124``. The reference
+       names a segment, not a head: it starts at seq 3, names the
+       snapshot there and holds a ``delete``. A node with no state of
+       that tree leaves the one it is on, fetches the segment and the
+       snapshot and not the sealed segment before them, applies the
+       snapshot's ``add`` and the segment's ``delete`` and records its
+       join at seq 3 and generation 8, with nothing loaded. The head
+       signed after that segment then moves the node to generation 9
+       with nothing applied and no event recorded, with ``status``
+       ``ok``.
    * - ``t7123-bpm-tree-limit``
      - In ``functional/bpm-limit/``, a separate VM, run only when the
        family is named. The test build lowers the upatches a target

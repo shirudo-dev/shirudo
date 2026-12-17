@@ -646,7 +646,10 @@ build_tree_segments_registry()
 	# The tree t7120 follows, in a repository of its own: bpm tree create
 	# publishes it without operations, and two appends add and delete
 	# the upatch this node takes. What create and each append leave stays
-	# as g1 to g3, and the segment each names as s1 to s3.
+	# as g1 to g3, and the segment each names as s1 to s3. Two appends
+	# more add it again and, with --segment-ops 3, delete it after a seal:
+	# s5 starts at seq 3 and names the snapshot there, which holds the
+	# add, as a publisher without heads left a tree, for t7126.
 	tree=(env -u BPM_OCI_CA_FILE -u BPM_OCI_USERNAME -u BPM_OCI_PASSWORD
 	      BPM_OCI_SCHEME=http REGISTRY_AUTH_FILE="$work/absent-auth.json"
 	      NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 SHIRUDO_BUILD="$builder"
@@ -663,6 +666,16 @@ build_tree_segments_registry()
 			"oci://127.0.0.1:$port/shirudo/empty" \
 			--keys-dir "$FIXTURE_WORK/trusted" \
 			--tree-id shirudo-test-empty --op "$op" >/dev/null ||
+			{ kill "$pid"; die "bpm tree append $op to the empty tree failed"; }
+		keep_publication "$empty" "$k"
+	done
+	for op in add delete; do
+		k=$((k + 1))
+		"${tree[@]}" append "$work/seg-match-1.0.0.bee" \
+			"oci://127.0.0.1:$port/shirudo/empty" \
+			--keys-dir "$FIXTURE_WORK/trusted" \
+			--tree-id shirudo-test-empty --op "$op" --segment-ops 3 \
+			>/dev/null ||
 			{ kill "$pid"; die "bpm tree append $op to the empty tree failed"; }
 		keep_publication "$empty" "$k"
 	done

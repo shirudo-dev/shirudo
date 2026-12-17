@@ -364,8 +364,10 @@ passes a pending operation the target no longer matches. ``t7118``,
 ``t7121`` and ``t7122`` leave a tree for a tree joined from its first
 segment or through a snapshot, the last from a tree the target cannot go
 on in. ``t7119`` stops a move after the leave, and ``t7124`` refuses a
-publication from before a leave when the target comes back. ``t9122``
-joins a tree and moves to another through the snapshot of each.
+publication from before a leave when the target comes back. ``t7126``
+joins through the snapshot of a segment the reference names in place of
+a head. ``t9122`` joins a tree and moves to another through the snapshot
+of each.
 
 Related
 -------

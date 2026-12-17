@@ -24,7 +24,9 @@
 # the sealed segments through the snapshot, an add a later segment
 # deleted no longer counts, and it fetches no sealed segment; on a tree
 # whose segments name no snapshot it fetches each by digest and verifies
-# it as a joining node does.
+# it as a joining node does. With stable at a segment that names its
+# snapshot and no head after it, an append goes on with that segment and
+# one that seals it tags it unchanged.
 # Needs clang, shirudo-build, python3 and an OpenSSL >= 3.5 (ML-DSA).
 
 cd "$(dirname "$0")/../.."
@@ -459,6 +461,71 @@ test_expect_success 'two trees of one repository each keep the snapshot their se
 	    s.snapshot(repo, doc, sealed["doc"]["operations"])
 	    named.add(doc["base"]["snapshot"]["manifest_digest"])
 	assert len(named) == 2, named
+	PY
+'
+
+# Put the open segment of ns/$1 at stable, without the head that named it,
+# the head's snapshot and the segment's segment-<hex> tag, as bpm tree
+# append left a tree before it signed a head after each append. Print the
+# digest of that segment.
+previous_layout() {
+	segments "$1" <<-\PY
+	import sys; sys.path.insert(0, sys.argv[1])
+	import pathlib, segments as s
+	repo = pathlib.Path(sys.argv[2]) / sys.argv[3]
+	seg = s.walk(repo)[-1]
+	head = seg["head"]
+	snap = head["doc"]["base"]["snapshot"]["manifest_digest"]
+	for name in (head["digest"], snap, "snapshot-" + snap[7:],
+	             "segment-" + seg["digest"][7:]):
+	    (repo / "manifests" / name).unlink()
+	(repo / "manifests" / "stable").write_bytes(seg["manifest"])
+	assert s.walk(repo)[-1]["head"] is None
+	print(seg["digest"])
+	PY
+}
+
+test_expect_success 'an append to a segment at stable that names its snapshot goes on with that segment' '
+	for k in 1 2 3; do
+		append t7009a prev --segment-ops 2 || exit 1
+	done &&
+	old=$(previous_layout prev) &&
+	append t7009a prev --segment-ops 2 &&
+	test ! -s "$WORK/err" &&
+	segments prev "$old" <<-\PY
+	import sys; sys.path.insert(0, sys.argv[1])
+	import pathlib, segments as s
+	repo = pathlib.Path(sys.argv[2]) / sys.argv[3]
+	old = s.segment(repo, sys.argv[4])["doc"]
+	chain = s.walk(repo)
+	assert len(chain) == 2, chain
+	new = chain[1]["doc"]
+	assert old["generation"] == 5 and old["base"]["seq"] == 2, old
+	assert new["parent_manifest_digest"] == sys.argv[4], new
+	assert new["generation"] == old["generation"] + 1, new
+	assert new["base"] == old["base"], new
+	assert new["operations"][:1] == old["operations"], new
+	assert [op["seq"] for op in new["operations"]] == [3, 4], new
+	assert chain[1]["head"]["doc"]["generation"] == 7, chain[1]["head"]
+	PY
+'
+
+test_expect_success 'an append that seals a segment at stable tags it with its bytes unchanged' '
+	old=$(previous_layout prev) &&
+	cp "$REG/ns/prev/manifests/stable" "$WORK/prev.manifest" &&
+	append t7009a prev --segment-ops 2 &&
+	cmp -s "$WORK/prev.manifest" "$REG/ns/prev/manifests/segment-2" &&
+	segments prev "$old" <<-\PY
+	import sys; sys.path.insert(0, sys.argv[1])
+	import pathlib, segments as s
+	repo = pathlib.Path(sys.argv[2]) / sys.argv[3]
+	chain = s.walk(repo)
+	assert len(chain) == 3 and chain[1]["digest"] == sys.argv[4], chain
+	new = chain[2]["doc"]
+	assert new["parent_manifest_digest"] == sys.argv[4], new
+	assert new["generation"] == chain[1]["doc"]["generation"] + 1, new
+	assert new["base"]["seq"] == 4, new
+	assert [op["seq"] for op in new["operations"]] == [5], new
 	PY
 '
 

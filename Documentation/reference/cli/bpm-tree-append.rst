@@ -54,7 +54,9 @@ that link them. Each append signs two generations: the next one of the
 open segment, which holds the new operations, uploaded under the tag
 ``segment-<hex>``, the 64 hex digits of its manifest's digest, and then
 the head that names it, which ``<reference>`` moves to. The digest the
-append prints is the head's. An append never splits its operations
+append prints is the head's. A ``<reference>`` that names a segment in
+place of a head, one with operations or the first publication at ``seq``
+0, names the open segment itself. An append never splits its operations
 across segments. Before it adds its ``n`` operations to the open
 segment, which holds ``c``, it seals that segment when ``c`` is at least
 ``--segment-ops`` or ``c + n`` exceeds 512, so a segment can hold up to
