@@ -27,8 +27,9 @@ void tree_fixes_free(struct tree_fixes **slots, size_t n);
  * effect, and kept, while a node can end with another set of upatches
  * for leaving it out: an add until a later delete of its upatch reaches
  * every node the add reaches, and a delete while an add of its upatch
- * before it is kept. A node that applies the kept operations in order
- * loads what one that applied every operation has loaded.
+ * before it is kept that tree_selectors_disjoint() does not tell apart
+ * from it. A node that applies the kept operations in order loads what
+ * one that applied every operation has loaded.
  *
  * segment is a sealed one or the one a reference names, which holds any
  * number of operations, none included: the snapshot at its head is then

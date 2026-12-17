@@ -300,9 +300,9 @@ static bool union_adds_meet(struct tree_work *w, const struct union_entry *e,
 
 /*
  * The n entries at e of one source's block, in place, without a delete
- * no add before it selects a node with: a snapshot keeps the delete of a
- * build the source replaced or took back while it keeps an add of the
- * name for other nodes, though no node has anything of it to unload.
+ * no add before it selects a node with. A snapshot holds no such delete,
+ * by the same test in run_keeps_add_before() of tree-snapshot.c, so this
+ * changes only a block that is not a snapshot's.
  */
 static size_t union_drop_idle(struct tree_work *w, struct union_entry *e,
 			      size_t n)

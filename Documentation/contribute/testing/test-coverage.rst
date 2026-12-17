@@ -941,9 +941,11 @@ signed config image.
        tagged ``snapshot-<hex>`` for its digest, which two trees of one
        repository each keep, keeps a ``delete`` that reaches some
        nodes of an ``add`` in the snapshot and drops both once one
-       reaches all, stops at a snapshot that is missing or not the one
-       named, refuses an append that would leave a snapshot longer than
-       8 MiB and takes the ``delete`` that empties it, carries
+       reaches all, drops a ``delete`` once every ``add`` left of its
+       upatch is for other nodes, stops at a snapshot that is missing
+       or not the one named, refuses an append that would leave a
+       snapshot longer than 8 MiB and takes the ``delete`` that empties
+       it, carries
        ``fixes`` and
        selectors across a seal, refuses a current segment that does not
        verify, refuses an XDP ``add`` whose class a live ``add`` of a
@@ -998,8 +1000,7 @@ signed config image.
        of one name included; takes a merged tree of two such payloads
        and the source of one of them, that payload once; takes a
        source that replaced a build on some nodes beside one that holds
-       the new build, though its snapshot keeps the delete of the old
-       one; deletes and
+       the new build; deletes and
        takes again what it holds of a name that changed, the newest
        add first, so that a node of any site follows the run and ends
        with what a node of the source holds; takes once, from the lower
@@ -1520,7 +1521,8 @@ missing or empty ``Premain-Class``, one outside the main section, and
 every truncation and byte flip of a jar. ``tree_snapshot`` covers the
 snapshot a sealed segment leaves in
 :src:`tools/shirudo-build/tree-snapshot.c`: the adds no delete took
-back, a delete of some nodes kept with its add, a segment that is not
+back, a delete of some nodes kept with its add, a delete left out once
+every add kept before it is for other nodes, a segment that is not
 the next one refused, a segment that is not sealed, with and without
 operations, the limit of 4,096 operations and the 8 MiB of its
 document. One case goes through every run of up to four adds and

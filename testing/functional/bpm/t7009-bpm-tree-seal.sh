@@ -11,7 +11,8 @@
 # own under a tag named for its digest, so that two trees of one
 # repository each keep theirs. An add that a delete took back from
 # every node leaves the snapshot with that delete, one that a delete took
-# back from some stays with it, and an append stops at a snapshot that
+# back from some stays with it, a delete leaves once every add left of
+# its upatch is for other nodes, and an append stops at a snapshot that
 # is not the one its segment names. An append that would leave a
 # snapshot longer than a node reads is refused, and one that deletes
 # what fills it is taken. An append is never split; fixes and
@@ -85,15 +86,17 @@ package() {
 }
 
 SITE_A='\n[upatches.tree.selector.labels]\nsite = ["a"]\n'
+SITE_B='\n[upatches.tree.selector.labels]\nsite = ["b"]\n'
 test_expect_success 'bpm build packages the upatches the appends publish' '
 	package t7009a "" \
 		"fixes = [\"EXAMPLE-0102\", \"EXAMPLE-0101\"]$SITE_A" t7009a &&
 	package t7009m "" "" t7009m1 t7009m2 t7009m3 &&
 	package t7009md "" "$SITE_A" t7009m1 &&
+	package t7009mb "" "$SITE_B" t7009m1 &&
 	package t7009xa 2 "$SITE_A" t7009xa &&
 	package t7009xb 2 "$SITE_A" t7009xb
 '
-for p in t7009a t7009m t7009md t7009xa t7009xb; do
+for p in t7009a t7009m t7009md t7009mb t7009xa t7009xb; do
 	[ -s "$WORK/$p-1.0.0.bee" ] || test_done
 done
 
@@ -364,6 +367,16 @@ test_expect_success 'a delete that reaches every node of an add leaves the snaps
 	chain = s.walk(pathlib.Path(sys.argv[2]) / "part")
 	assert chain[-1]["doc"]["base"]["snapshot"]["operations"] == 1, chain[-1]
 	PY
+'
+
+# The add for site b loads on no node the delete for site a reaches.
+test_expect_success 'a delete leaves the snapshot once every add left of its upatch is for other nodes' '
+	append t7009md apart --segment-ops 1 &&
+	append t7009mb apart --segment-ops 1 &&
+	append t7009md apart --segment-ops 1 --op delete &&
+	test "$(snapshot_ops apart)" = "1:add:t7009m1 2:add:t7009m1" &&
+	append t7009a apart --segment-ops 1 &&
+	test "$(snapshot_ops apart)" = "2:add:t7009m1"
 '
 
 test_expect_success 'a generation that seals nothing names the snapshot of its segment again' '

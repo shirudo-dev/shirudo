@@ -55,14 +55,16 @@ static bool run_add_live(const struct snapshot_run *run, int i)
 				   segment->operations, segment->n_operations);
 }
 
+/* An add kept before the delete at i may have loaded what it unloads. */
 static bool run_keeps_add_before(const struct snapshot_run *run, int i)
 {
-	const char *id = run_at(run, i)->id;
+	const struct tree_operation *delete = run_at(run, i);
 
 	for (int j = 0; j < i; j++) {
 		const struct tree_operation *op = run_at(run, j);
 
-		if (run->kept[j] && is_add(op) && !strcmp(op->id, id))
+		if (run->kept[j] && is_add(op) && !strcmp(op->id, delete->id) &&
+		    !tree_selectors_disjoint(&op->selector, &delete->selector))
 			return true;
 	}
 	return false;

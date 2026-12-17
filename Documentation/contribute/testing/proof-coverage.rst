@@ -1987,7 +1987,8 @@ Package tree
        ``bpm-tree-state-pairs`` and ``bpm-tree-state-options`` for the
        node's match, each on short selectors; the match of a kernel
        option against the config by review
-   * - ``Shirudo.TreeUnion``, ``run_mark()`` of
+   * - ``Shirudo.TreeUnion``, ``run_mark()`` and
+       ``run_keeps_add_before()`` of
        :src:`tools/shirudo-build/tree-snapshot.c`, and
        ``union_drop_idle()``, ``union_parts()``,
        ``union_by_selectors()`` and ``union_of_sources()`` of
@@ -1995,6 +1996,8 @@ Package tree
      - ``min_equiv``: a node loads from the operations a snapshot keeps
        the payload of each upatch that it loads from all of them;
        ``min_idem``: a snapshot of those operations keeps each of them;
+       ``min_noIdle``: it keeps no delete of a upatch whose selector
+       excludes that of every add it keeps of the upatch before it;
        ``union_defined_iff``: any number of trees have a union exactly
        when, of each upatch name, any two parts they keep are the same
        or met by no node together, a part being the operations of a
@@ -2022,8 +2025,8 @@ Package tree
        changes; ``union_replaced``,
        ``union_replaced_needs_dropIdle``: a tree that replaced a build
        on some nodes and kept another for others has a union with a
-       tree that holds the new build, which the delete of the old one
-       would refuse
+       tree that holds the new build, which the delete of the old one,
+       in a block that is no snapshot, would refuse
      - A node as ``Shirudo.TreeOverlap`` takes one; an operation as its
        ``op``, upatch name, ``payload_sha256`` and selector, and two
        operations whose digest of those four ``union_key()`` finds
@@ -2036,7 +2039,9 @@ Package tree
        selectors, past which the C refuses a union that the model
        makes
      - Review of ``minFrom`` against ``run_mark()``, whose test of an
-       add CBMC compares in ``bpm-tree-overlap-live``; the
+       add CBMC compares in ``bpm-tree-overlap-live`` and whose test of
+       a delete calls ``tree_selectors_disjoint()``, which
+       ``bpm-tree-overlap-model`` compares; the
        ``tree_snapshot`` unit case that goes through every run of up to
        four operations checks the same property of the C. Review of
        ``dropIdle`` against ``union_drop_idle()``, of

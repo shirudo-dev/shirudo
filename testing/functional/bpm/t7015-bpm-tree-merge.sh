@@ -18,15 +18,14 @@
 # written, sources that differ on a upatch for a node both select, a tree
 # that merges none, a source replaced by a shorter tree and one whose
 # history was rewritten. It takes two payloads of one upatch name when
-# no node is selected by both, and a source whose snapshot keeps the
-# delete of a build it replaced on some nodes beside one that holds the
-# new build. A node of any site follows a run that deletes what the tree
-# holds of a name and takes it again, as the deletes start from the
-# newest add. Deciding on classes of nodes, it takes once a canary one
-# source took back beside a source that never ran it, and an add again
-# after a delete beside the add alone, and refuses an add for both sites
-# beside an add for each; past 4,096 classes it compares operations and
-# refuses the add again.
+# no node is selected by both, and a source that replaced a build on
+# some nodes beside one that holds the new build. A node of any site
+# follows a run that deletes what the tree holds of a name and takes it
+# again, as the deletes start from the newest add. Deciding on classes
+# of nodes, it takes once a canary one source took back beside a source
+# that never ran it, and an add again after a delete beside the add
+# alone, and refuses an add for both sites beside an add for each; past
+# 4,096 classes it compares operations and refuses the add again.
 # Needs clang, shirudo-build, python3 and an OpenSSL >= 3.5 (ML-DSA).
 
 cd "$(dirname "$0")/../.."
@@ -556,8 +555,8 @@ test_expect_success 'a merged tree named as a source is taken by the parts of it
 		cmp - "$WORK/copies"
 '
 
-# The snapshot of i keeps the delete of z-old, as it holds z-a before it,
-# though no node of site b has anything of i to unload then.
+# The snapshot of i holds z-a and z-new alone: the delete took z-old back,
+# and z-a, the one add before it, loads on no node of site b.
 test_expect_success 'a source that replaced a build has a union with one that holds the new build' '
 	package t7015z "$(printf "$SITE[\"a\"]\n")
 " z-a one &&

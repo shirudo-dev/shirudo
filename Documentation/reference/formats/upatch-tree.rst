@@ -323,9 +323,10 @@ operations.
 An ``add`` is in effect until a later ``delete`` of the same ``id``
 reaches every node the ``add`` reaches, by the rule of the XDP class
 check in :doc:`/reference/cli/bpm`. A ``delete`` is in effect while the
-snapshot holds an earlier ``add`` of its ``id``: a node that the
-``add`` selects and the ``delete`` selects too must not keep the
-upatch. Every other operation is left out.
+snapshot holds an earlier ``add`` of its ``id`` whose selector does not
+exclude its own, by the same rule: a node that the ``add`` selects and
+the ``delete`` selects too must not keep the upatch. Every other
+operation is left out.
 
 ``bpm tree append`` refuses a snapshot whose manifest is not the one
 the segment names or is not in the form above, or whose ``tree_id``,

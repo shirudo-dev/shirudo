@@ -6,7 +6,8 @@ import Shirudo.TreeOverlap
 /-!
 A merged tree as the union of what its sources hold. `minFrom` follows
 `run_mark()` of tools/shirudo-build/tree-snapshot.c, the rule a snapshot
-keeps operations by, and `Tree.min` is the tree of what it keeps.
+keeps operations by, with `meetsAdd` for the test of a delete in
+`run_keeps_add_before()`, and `Tree.min` is the tree of what it keeps.
 `Tree.union` follows the union `tree_union_plan()` of
 tools/shirudo-build/tree-merge.c takes of any number of sources. For
 one upatch name the operations a source keeps are its block.
@@ -28,8 +29,9 @@ union whose comparisons of selectors pass `TREE_UNION_MAX_WORK`.
 `t.on n` is the payload of each upatch a node holds after the
 operations of `t`, and `s ≈ t` says that two trees load the same on
 every node. The theorems show that a snapshot's tree loads what the
-whole log does (`min_equiv`), which sources have a union
-(`union_defined_iff`), that a delete no add before it meets on a node
+whole log does (`min_equiv`) and keeps no delete that no add it keeps
+before it may share a node with (`min_noIdle`), which sources have a
+union (`union_defined_iff`), that a delete no add before it meets on a node
 is none of a source's units (`units_snoc_idle`) and changes nothing a
 node holds (`holds_dropIdle`), that a node holds of a union what its
 sources give it (`union_on`), and from the two that neither the order of the
@@ -162,18 +164,36 @@ whose selector covers the add's. -/
 def ends (add later : Op) : Bool :=
   later.delete && later.id == add.id && covers later.selector add.selector
 
+/-- The test of `run_keeps_add_before()`: one of `adds` is of the
+delete's upatch and `tree_selectors_disjoint()` does not tell its
+selector from the delete's. -/
+def meetsAdd (adds : List Op) (d : Op) : Bool :=
+  adds.any (fun a => a.id == d.id && !disjoint a.selector d.selector)
+
 /-- `run_mark()`: an add stays until a later delete ends it, a delete
-while an add of its upatch before it stays; `seen` names the upatches
-with such an add. -/
-def minFrom (seen : List Str) : List Op → List Op
+while an add of its upatch before it stays that may share a node with
+it; `seen` holds the adds that stay. -/
+def minFrom (seen : List Op) : List Op → List Op
   | [] => []
   | op :: rest =>
     if op.delete then
-      if op.id ∈ seen then op :: minFrom seen rest else minFrom seen rest
+      if meetsAdd seen op then op :: minFrom seen rest else minFrom seen rest
     else if rest.any (ends op) then minFrom seen rest
-    else op :: minFrom (op.id :: seen) rest
+    else op :: minFrom (op :: seen) rest
 
-theorem minFrom_subset (seen : List Str) (ops : List Op) (op : Op)
+/-- An add that reaches a node with a delete is one `meetsAdd` finds. -/
+theorem meetsAdd_of_reaches (n : Node) (id : Str) (adds : List Op) (a d : Op)
+    (ha : a ∈ adds) (hra : reaches n id a = true)
+    (hrd : reaches n id d = true) : meetsAdd adds d = true := by
+  simp only [reaches, Bool.and_eq_true, beq_iff_eq] at hra hrd
+  refine List.any_eq_true.2 ⟨a, ha, ?_⟩
+  simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true']
+  refine ⟨hra.1.trans hrd.1.symm, ?_⟩
+  cases hd : disjoint a.selector d.selector with
+  | false => rfl
+  | true => exact (disjoint_sound n _ _ hd ⟨hra.2, hrd.2⟩).elim
+
+theorem minFrom_subset (seen : List Op) (ops : List Op) (op : Op)
     (h : op ∈ minFrom seen ops) : op ∈ ops := by
   induction ops generalizing seen with
   | nil => simp [minFrom] at h
@@ -191,7 +211,7 @@ theorem minFrom_subset (seen : List Str) (ops : List Op) (op : Op)
         · exact List.mem_cons_self
         · exact List.mem_cons_of_mem _ (ih _ h)
 
-theorem last_minFrom_none (n : Node) (id : Str) (seen : List Str)
+theorem last_minFrom_none (n : Node) (id : Str) (seen : List Op)
     (ops : List Op) (h : last n id ops = none) :
     last n id (minFrom seen ops) = none := by
   rw [last_none_iff] at h ⊢
@@ -223,7 +243,7 @@ theorem last_add_not_ended (n : Node) (id : Str) (a : Op) (rest : List Op)
   rw [(last_none_iff n id rest).1 hr d hd] at this
   cases this
 
-theorem last_minFrom_add (n : Node) (id : Str) (ops : List Op) (seen : List Str)
+theorem last_minFrom_add (n : Node) (id : Str) (ops : List Op) (seen : List Op)
     (a : Op) (h : last n id ops = some a) (hadd : a.delete = false) :
     last n id (minFrom seen ops) = some a := by
   induction ops generalizing seen with
@@ -254,9 +274,10 @@ theorem last_minFrom_add (n : Node) (id : Str) (ops : List Op) (seen : List Str)
         rfl
 
 theorem last_minFrom_delete (n : Node) (id : Str) (ops : List Op)
-    (seen : List Str) (d : Op) (h : last n id ops = some d)
+    (seen : List Op) (d : Op) (h : last n id ops = some d)
     (hdel : d.delete = true) :
-    (id ∈ seen → last n id (minFrom seen ops) = some d) ∧
+    ((∃ a, a ∈ seen ∧ reaches n id a = true) →
+        last n id (minFrom seen ops) = some d) ∧
       says (last n id (minFrom seen ops)) = none := by
   induction ops generalizing seen with
   | nil => simp [last] at h
@@ -265,9 +286,12 @@ theorem last_minFrom_delete (n : Node) (id : Str) (ops : List Op)
     | some o =>
       have ho : o = d := by simpa [last, hr] using h
       subst ho
-      have keep : ∀ s, (id ∈ s → last n id (minFrom s rest) = some o) →
+      have keep : ∀ s : List Op,
+          ((∃ a, a ∈ s ∧ reaches n id a = true) →
+            last n id (minFrom s rest) = some o) →
           says (last n id (minFrom s rest)) = none → op.delete = true →
-          (id ∈ s → last n id (op :: minFrom s rest) = some o) ∧
+          ((∃ a, a ∈ s ∧ reaches n id a = true) →
+            last n id (op :: minFrom s rest) = some o) ∧
             says (last n id (op :: minFrom s rest)) = none := by
         intro s h1 h2 hop
         refine ⟨fun hs => last_cons_some n id op o _ (h1 hs), ?_⟩
@@ -286,21 +310,20 @@ theorem last_minFrom_delete (n : Node) (id : Str) (ops : List Op)
         · exact ih seen hr
         · cases hreach : reaches n id op with
           | true =>
-            have hid : op.id = id := by
-              simp only [reaches, Bool.and_eq_true, beq_iff_eq] at hreach
-              exact hreach.1
-            have hl := (ih (op.id :: seen) hr).1 (by simp [hid])
+            have hl := (ih (op :: seen) hr).1
+              ⟨op, List.mem_cons_self, hreach⟩
             exact ⟨fun _ => last_cons_some n id op o _ hl, by
               rw [last_cons_some n id op o _ hl]; simp [says, hdel]⟩
           | false =>
-            have ih' := ih (op.id :: seen) hr
-            have same : last n id (op :: minFrom (op.id :: seen) rest) =
-                last n id (minFrom (op.id :: seen) rest) := by
-              cases hx : last n id (minFrom (op.id :: seen) rest) with
+            have ih' := ih (op :: seen) hr
+            have same : last n id (op :: minFrom (op :: seen) rest) =
+                last n id (minFrom (op :: seen) rest) := by
+              cases hx : last n id (minFrom (op :: seen) rest) with
               | some o' => exact last_cons_some n id op o' _ hx
               | none => rw [last_cons_none n id op _ hx, hreach]; rfl
             rw [same]
-            exact ⟨fun hs => ih'.1 (List.mem_cons_of_mem _ hs), ih'.2⟩
+            exact ⟨fun ⟨a, ha, hra⟩ =>
+              ih'.1 ⟨a, List.mem_cons_of_mem _ ha, hra⟩, ih'.2⟩
     | none =>
       rw [last_cons_none n id op rest hr] at h
       cases hop : reaches n id op with
@@ -308,9 +331,6 @@ theorem last_minFrom_delete (n : Node) (id : Str) (ops : List Op)
       | true =>
         simp only [hop, ite_true, Option.some.injEq] at h
         subst h
-        have hid : op.id = id := by
-          simp only [reaches, Bool.and_eq_true, beq_iff_eq] at hop
-          exact hop.1
         have hx := last_minFrom_none n id seen rest hr
         simp only [minFrom, hdel, ite_true]
         split
@@ -318,7 +338,8 @@ theorem last_minFrom_delete (n : Node) (id : Str) (ops : List Op)
           exact ⟨fun _ => rfl, by simp [says, hdel]⟩
         · rename_i hns
           rw [hx]
-          exact ⟨fun hs => absurd (hid ▸ hs) hns, rfl⟩
+          exact ⟨fun ⟨a, ha, hra⟩ =>
+            absurd (meetsAdd_of_reaches n id seen a op ha hra hop) hns, rfl⟩
 
 /-- A node loads from the operations a snapshot keeps what it loads from
 all of them. -/
@@ -334,14 +355,14 @@ theorem holds_minFrom (n : Node) (id : Str) (ops : List Op) :
       rw [(last_minFrom_delete n id ops [] o h hd).2]
       simp [says, hd]
 
-theorem minFrom_idem (seen : List Str) (ops : List Op) :
+theorem minFrom_idem (seen : List Op) (ops : List Op) :
     minFrom seen (minFrom seen ops) = minFrom seen ops := by
   induction ops generalizing seen with
   | nil => rfl
   | cons op rest ih =>
     cases hd : op.delete with
     | true =>
-      by_cases hs : op.id ∈ seen
+      by_cases hs : meetsAdd seen op = true
       · have e : ∀ l, minFrom seen (op :: l) = op :: minFrom seen l :=
           fun l => by simp [minFrom, hd, hs]
         rw [e, e, ih]
@@ -355,7 +376,7 @@ theorem minFrom_idem (seen : List Str) (ops : List Op) :
           simp [minFrom, hd, he]
         rw [e, ih]
       | false =>
-        have hk : (minFrom (op.id :: seen) rest).any (ends op) = false := by
+        have hk : (minFrom (op :: seen) rest).any (ends op) = false := by
           rw [Bool.eq_false_iff]
           intro hany
           obtain ⟨d, hm, hend⟩ := List.any_eq_true.1 hany
@@ -363,7 +384,7 @@ theorem minFrom_idem (seen : List Str) (ops : List Op) :
           rw [he] at this
           cases this
         have e : ∀ l, l.any (ends op) = false →
-            minFrom seen (op :: l) = op :: minFrom (op.id :: seen) l :=
+            minFrom seen (op :: l) = op :: minFrom (op :: seen) l :=
           fun l hl => by simp [minFrom, hd, hl]
         rw [e rest he, e _ hk, ih]
 
@@ -782,6 +803,82 @@ theorem dropIdle_of_noIdle (adds ops : List Op) (h : noIdle adds ops = true) :
     | false =>
       simp only [noIdle, hd, Bool.false_eq_true, ite_false] at h
       simp [dropIdle, hd, ih _ h]
+
+/-- A block of what a snapshot keeps has no idle delete: `meetsAdd`
+found, for each delete it kept, an add of the block before it. `adds`
+are the adds of the name among `seen`. -/
+theorem noIdle_minFrom (id : Str) (seen adds ops : List Op)
+    (h : ∀ a, a ∈ adds ↔ a ∈ seen ∧ a.id = id) :
+    noIdle adds (block id (minFrom seen ops)) = true := by
+  induction ops generalizing seen adds with
+  | nil => rfl
+  | cons op rest ih =>
+    simp only [minFrom]
+    split
+    · rename_i hdel
+      split
+      · rename_i hm
+        cases hid : op.id == id with
+        | false =>
+          have : block id (op :: minFrom seen rest) =
+              block id (minFrom seen rest) := by simp [block, hid]
+          rw [this]
+          exact ih seen adds h
+        | true =>
+          have : block id (op :: minFrom seen rest) =
+              op :: block id (minFrom seen rest) := by simp [block, hid]
+          rw [this]
+          simp only [noIdle, hdel, ite_true, Bool.and_eq_true,
+            Bool.not_eq_true']
+          refine ⟨?_, ih seen adds h⟩
+          obtain ⟨a, ha, hmeet⟩ := List.any_eq_true.1 hm
+          simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true'] at hmeet
+          rw [Bool.eq_false_iff]
+          intro hap
+          simp only [apart, List.all_eq_true, List.mem_singleton] at hap
+          have := hap a ((h a).2 ⟨ha, hmeet.1.trans (beq_iff_eq.1 hid)⟩) op rfl
+          rw [hmeet.2] at this
+          cases this
+      · exact ih seen adds h
+    · split
+      · exact ih seen adds h
+      · rename_i hdel _
+        cases hid : op.id == id with
+        | false =>
+          have : block id (op :: minFrom (op :: seen) rest) =
+              block id (minFrom (op :: seen) rest) := by simp [block, hid]
+          rw [this]
+          refine ih (op :: seen) adds fun a => ?_
+          rw [h a, List.mem_cons]
+          constructor
+          · exact fun ⟨h1, h2⟩ => ⟨Or.inr h1, h2⟩
+          · rintro ⟨rfl | h1, h2⟩
+            · rw [beq_eq_false_iff_ne] at hid
+              exact absurd h2 hid
+            · exact ⟨h1, h2⟩
+        | true =>
+          have : block id (op :: minFrom (op :: seen) rest) =
+              op :: block id (minFrom (op :: seen) rest) := by
+            simp [block, hid]
+          rw [this]
+          simp only [noIdle, hdel, Bool.false_eq_true, ite_false]
+          refine ih (op :: seen) (adds ++ [op]) fun a => ?_
+          rw [List.mem_append, h a, List.mem_singleton, List.mem_cons]
+          constructor
+          · rintro (⟨h1, h2⟩ | rfl)
+            · exact ⟨Or.inr h1, h2⟩
+            · exact ⟨Or.inl rfl, beq_iff_eq.1 hid⟩
+          · rintro ⟨rfl | h1, h2⟩
+            · exact Or.inr rfl
+            · exact Or.inl ⟨h1, h2⟩
+
+/-- A snapshot keeps no delete of a upatch that no add it keeps of the
+upatch before it may share a node with: `dropIdle` leaves its blocks as
+they are. -/
+theorem min_noIdle (t : Tree) (id : Str) :
+    dropIdle [] (block id t.min.ops) = block id t.min.ops :=
+  dropIdle_of_noIdle [] _
+    (noIdle_minFrom id [] [] t.ops fun a => by simp)
 
 /-- More adds before make no delete idle. -/
 theorem noIdle_mono (adds adds' ops : List Op) (h : noIdle adds ops = true)
@@ -1834,12 +1931,12 @@ def deleteFor (payload arch : Nat) : Op :=
   ⟨true, [0], [payload], ⟨[], [], [[arch]], [], []⟩⟩
 
 /-- A source that holds build 1 on architecture 1 and went from build 2
-to build 3 on architecture 2. Its snapshot keeps the delete of build 2,
-as it keeps the add of build 1 before it. -/
+to build 3 on architecture 2. Its snapshot keeps neither build 2 nor the
+delete of it, which shares no node with the add of build 1 before it. -/
 def replaced : Tree :=
   ⟨[addFor 1 1, addFor 2 2, deleteFor 2 2, addFor 3 2]⟩
 
-example : replaced.min.ops = [addFor 1 1, deleteFor 2 2, addFor 3 2] := by
+example : replaced.min.ops = [addFor 1 1, addFor 3 2] := by
   decide
 
 /-- With a source that holds build 3 on architecture 2, the union of the
@@ -1849,10 +1946,12 @@ theorem union_replaced :
       some ⟨[addFor 1 1, addFor 3 2]⟩ := by
   decide
 
-/-- With the idle delete, the parts of the two snapshots differ on the
-nodes of architecture 2, and the two would be refused. -/
+/-- With the delete of build 2, which a block that is no snapshot may
+hold, the parts of the two differ on the nodes of architecture 2, and
+the two would be refused. -/
 theorem union_replaced_needs_dropIdle :
-    unionBlocks [] ([replaced.min, (Tree.mk [addFor 3 2]).min].flatMap
+    unionBlocks [] ([Tree.mk [addFor 1 1, deleteFor 2 2, addFor 3 2],
+      (Tree.mk [addFor 3 2]).min].flatMap
       fun s => parts (block [0] s.ops)) = none := by
   decide
 
