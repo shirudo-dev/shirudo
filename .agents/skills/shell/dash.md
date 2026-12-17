@@ -116,7 +116,7 @@ instead of ending. A `trap` naming a signal dash does not know prints
 - `dash -c '<snippet>'`, or a file run with `sh` where `/bin/sh` is
   dash. The interactive shell an agent works in is bash, often with
   `grep`, `find` or `clang` redefined (`type grep`), so a line that
-  works there proves nothing about the script.
+  works there does not show that it works in the script.
 - `dash -n <script>` reports only syntax errors: arrays, `<<<`,
   `function f {`. `[[`, `local`, `echo -e`, `$'...'`, `==` and `source`
   pass it and fail when the line runs.

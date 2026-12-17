@@ -45,8 +45,9 @@ prose they share.
   guess: find it in the code, the history or the report, or say what is
   still unclear.
 - A sentence that would fit any project ("improves maintainability and
-  robustness", "makes the code cleaner") says nothing. Name the effect:
-  which bug no longer happens, which call got cheaper, by how much.
+  robustness", "makes the code cleaner") states no fact about the
+  change. Name the effect: which bug no longer happens, which call got
+  cheaper, by how much.
 - Use the precise term where one exists, and the mechanism where the
   reader needs it: "the verifier rejects the program", not "the kernel
   may not accept it". A warning names the behavior ("the load fails
@@ -140,9 +141,9 @@ prose they share.
   "robust", "seamless", "comprehensive", "crucial", "pivotal", "vital",
   "landscape", "ecosystem", "testament", "foster", "empower",
   "streamline", "elevate", "unlock", "holistic", "journey", "realm". A
-  technical sense stays: a CBMC harness, a mutex unlock. Swapping the
-  word for a synonym fixes nothing; rewrite the sentence so it states
-  its fact.
+  technical sense stays: a CBMC harness, a mutex unlock. A synonym in
+  its place leaves the sentence without a fact; rewrite the sentence so
+  it states its fact.
 - Do not inflate: an ordinary fact is not "a key part of", "plays a
   crucial role in" or "a significant step toward" anything.
 - A figure where a claim belongs ("root keeps the moment", "rides
@@ -166,7 +167,7 @@ prose they share.
 - Say the relation: "associated with", "related to", "in terms of" and
   "with respect to" hide it.
 - Name the source or leave the claim out: "it is widely known" and
-  "experts agree" vouch for nothing.
+  "experts agree" name no source the reader can check.
 - No marketing: "powerful", "blazing fast", "elegant", "best-in-class".
   A security claim names its mechanism and its limit, never "secure",
   "tamper-proof" or "guarantees" alone.

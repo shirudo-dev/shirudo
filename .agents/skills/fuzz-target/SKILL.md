@@ -69,8 +69,9 @@ testing/fuzz/fuzz-<name> testing/fuzz/crash-<name>-<hash>
 PATH=$PWD/build/afl/bin:$PATH make -C testing afl FUZZERS=<name>  # AFL++
 ```
 
-A new target needs nothing more for AFL++: `make -C testing afl` builds
-every `fuzz-*.c` with `afl-clang-fast` as it is. A failure leaves its
+A new target needs no further rule or file for AFL++:
+`make -C testing afl` builds every `fuzz-*.c` with `afl-clang-fast` as
+it is. A failure leaves its
 input in `testing/fuzz/crash-<name>-*`, or `crash-afl-<name>-<n>` from
 AFL++, which git ignores. Fix the parser, or the harness when the property was wrong,
 add the input to the corpus when it shows a case the seeds do not, and

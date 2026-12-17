@@ -88,13 +88,14 @@ without root, and `proofs.sh install-headers` installs with `sudo` on
 Ubuntu the headers of libcurl, libelf, OpenSSL, tpm2-tss and zlib the
 harnesses include.
 
-`run.sh -r` proves nothing. It has CBMC look for an input that reaches
-each assertion the harness files state and fails on one that none
-reaches, which holds whatever the code does. It leaves out an assertion
-of `false` and the ones `testing/proofs/cbmc/unreached.list` names with
-why, and it runs with a proof every other one that compiles the same
-harness files. Run it on a proof you add or change; CI does not, and
-without a name it takes hours of CPU.
+`run.sh -r` proves no property of the code. It has CBMC look for an
+input that reaches each assertion the harness files state and fails on
+one that none reaches, which holds whatever the code does. It leaves out
+an assertion of `false` and the ones
+`testing/proofs/cbmc/unreached.list` names with why, and it runs with a
+proof every other one that compiles the same harness files. Run it on a
+proof you add or change; CI does not, and without a name it takes hours
+of CPU.
 
 A real bug is fixed in a separate commit, with the proof that found it
 or a unit test, and the proof commit follows.

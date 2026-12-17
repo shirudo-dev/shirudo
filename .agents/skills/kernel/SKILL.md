@@ -50,7 +50,7 @@ A pull request or push that changes `kernel/`,
 x86-64 and arm64 and run its VM tests on that x86-64 build
 (`.github/scripts/select-test-kernel.sh`). Every other run downloads
 the artifact `kernel-artifact.sh` pins, so a change to the pin alone
-builds nothing. On a pull request the same change makes
+builds no kernel. On a pull request the same change makes
 `.github/workflows/build-production-kernel.yml` check the production
 configuration for x86-64, arm64 and riscv64 (`--config-only`); the
 workflow builds the production packages only every night and on

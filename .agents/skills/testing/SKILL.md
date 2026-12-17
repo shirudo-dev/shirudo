@@ -107,7 +107,7 @@ runs the same suite through `.github/scripts/tests.sh`, as root.
   kernel and moving the pin are the `kernel` skill's.
 - The bundle builds in the build container (`testing/container/`) from
   a copy of the files git sees in the checkout, tracked and untracked but
-  not ignored, so uncommitted changes are tested; edit nothing until the
+  not ignored, so uncommitted changes are tested; edit no file until the
   copy is made. The first build makes the image, with network access,
   and the static target dependencies, which takes minutes; say so.
 - With `BUILD_CONTAINER=0` the bundle builds in the checkout itself: edit
@@ -137,7 +137,7 @@ environment and limits of the user manager, not the shell's. The
 families build the host tier on the host, and so does the bundle with
 `BUILD_CONTAINER=0`; pass on the `PATH` and `LD_LIBRARY_PATH` a host
 with an older OpenSSL or clang than the tree needs for that. `end2end`
-builds nothing on the host and needs neither. Check that `systemctl
+builds no code on the host and needs neither. Check that `systemctl
 --user show -p DefaultLimitMEMLOCK` reads `infinity`, the unlimited
 `ulimit -l` a VM goal needs.
 
@@ -155,7 +155,7 @@ systemd-run --user --pipe --same-dir --wait --collect \
   `systemctl --user stop run-u<N>.service` with the name `systemd-run`
   prints, then stops everything the run started.
 - Run `vm-stop` and `vm-clean` the same way. `vm-ssh` and `vm-console`
-  need the terminal and signal nothing; run them from the shell.
+  need the terminal and send no signal; run them from the shell.
 - A leftover `swtpm` dies the same way, by PID:
   `systemd-run --user --wait --collect --quiet kill <pid>...`. A
   `pkill -f <pattern>` also matches the shell whose command line

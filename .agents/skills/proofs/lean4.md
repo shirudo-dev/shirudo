@@ -12,10 +12,11 @@
    with a variant of the model that drops one part of it and a theorem
    that the property then breaks, as `undo_pass_needs_lock` of
    `UpatchLoad.lean` does for the lock and `retry_extends_twice` of
-   `ConfigActivation.lean` for a retried extension: one that holds with
-   the step and without it says nothing of the step. Where the
-   hypotheses of a theorem could exclude every case, give a witness
-   that they hold of one, as `passes_witness` of `AttestReplay.lean`.
+   `ConfigActivation.lean` for a retried extension: a property that
+   holds with the step and without it does not show that the step is
+   needed. Where the hypotheses of a theorem could exclude every case,
+   give a witness that they hold of one, as `passes_witness` of
+   `AttestReplay.lean`.
 5. Link the model to the C with a CBMC proof where one is cheap, as
    `string-number-model` does; otherwise the coverage page says it
    follows the C by review.

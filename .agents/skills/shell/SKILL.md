@@ -72,7 +72,7 @@ or `((...))`, and the tree's sh scripts do without `local` too, all but
   or starts with `-n`. `printf '%s\n' "$out"` prints it as it is.
 - `[[` is a command dash cannot find: in an `if` its status 127 reads as
   false and the script runs on. `((x = 1))` parses as two nested
-  subshells and sets nothing.
+  subshells and does not set `x`.
 - `cmd &>"$f"` starts `cmd` in the background and empties `$f`. Write
   `cmd >"$f" 2>&1`.
 - `set -e` is off in an `if` or `while` condition, on either side of

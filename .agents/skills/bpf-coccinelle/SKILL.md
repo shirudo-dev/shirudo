@@ -14,9 +14,9 @@ that one function shows:
 | Rule | Reports |
 |---|---|
 | `bpf_map_rmw` | a load, add and store through a value other CPUs share: a non-per-CPU map value, inode, socket or cgroup storage |
-| `bpf_check_then_insert` | a lookup that finds nothing, then an insert with `BPF_ANY` |
+| `bpf_check_then_insert` | a lookup that finds no entry, then an insert with `BPF_ANY` |
 | `bpf_cas_unchecked` | a compare-and-swap whose result nobody reads |
-| `bpf_publish` | `WRITE_ONCE()` of a pointer, which orders nothing before it |
+| `bpf_publish` | `WRITE_ONCE()` of a pointer, which does not order the earlier stores before it |
 | `bpf_user_double_fetch` | two reads of the same user address |
 | `bpf_map_use_after_delete` | a read through a lookup's pointer after a delete from that map |
 
@@ -41,8 +41,8 @@ done
 
 ## Make sure the file was parsed
 
-A function Coccinelle cannot parse is skipped without a word, and a rule
-that saw nothing reports nothing. When a file is new or uses new macros,
+A function Coccinelle cannot parse is skipped without a word, and no
+rule reports a match in it. When a file is new or uses new macros,
 check it parses:
 
 ```sh

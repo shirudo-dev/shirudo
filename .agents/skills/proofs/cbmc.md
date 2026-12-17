@@ -45,13 +45,13 @@
 - Only a local left uninitialized is any value. A `static` or global
   object of a harness is zeros, as in C: a table meant to be any table
   takes each entry from a local, or the proof runs on the one empty
-  table and holds of nothing else.
+  table and shows the property for no other table.
 - State the contract, not the implementation: which inputs are accepted,
   that every offset or pointer returned lies inside the input, that a
-  refusal writes nothing, that output reads back. Proving the code equal
-  to a reference that computes the same arithmetic is hard for the SAT
-  solver and proves little more: an exact value check belongs on short
-  inputs only.
+  refusal writes no byte of the output, that output reads back. Proving
+  the code equal to a reference that computes the same arithmetic is
+  hard for the SAT solver and proves little more: an exact value check
+  belongs on short inputs only.
 - Prefer a harness that holds for inputs of every size: when the code
   reads a fixed-size part, give it exactly that many bytes and leave the
   size it is told symbolic, as `upatch-header.c` does.

@@ -107,7 +107,7 @@ images name and keeps the request in `<dir>/<name>.json`), and the
   prints `1..0 # SKIP` with `required target test was skipped`. Its
   `test_skip_all` lines catch a VM that lacks a tool or fixture, which
   should fail the family. For a kernel feature the test VM's kernel
-  lacks, run a case that needs nothing and guard the feature's case
+  lacks, run the cases that do not need it and guard the feature's case
   with an `if`, as `t6153-xfs-attrmulti.sh` does for XFS.
 - Read a tamper counter before and after, from `"$SHIRUDO_BIN" status
   --json` under `tamper_attempts.counters`, and compare with `-gt` or
@@ -180,10 +180,11 @@ are the ones the harness adds or makes worse.
   removing it empties the real `/run`. `cleanup()` in
   `t6120-umount-above.sh` unmounts the tree and removes it only when
   `$W/run` is no longer a mount point.
-- `sync && echo 2 >/proc/sys/vm/drop_caches` evicts the seal's
-  directory marks. The entry hooks read the label again, so eviction
-  must open nothing: `t6115` and `t6118` try a rename after each
-  eviction to show it. It is no way to plant an entry in sealed state.
+- `sync && echo 2 >/proc/sys/vm/drop_caches` evicts the seal's directory
+  marks. The entry hooks read the label again, so the seal refuses after
+  an eviction what it refused before. `t6115` and `t6118` try a rename
+  after each eviction to show it. It is no way to plant an entry in
+  sealed state.
 - A `BUILD_CONTAINER` exported in the shell fails a case of `t1007`,
   which reads the default from `make -n`. Run the host tier without it.
 
@@ -223,7 +224,7 @@ skill).
    `result/verity/<test>.sh.log` one test's output, `result/status` the
    guest's exit status. A failed run keeps its disks and copies its logs
    to `build/test-vm/logs/<vm>/`.
-4. Fix and run the family again. While a family runs, edit nothing and
+4. Fix and run the family again. While a family runs, edit no file and
    start no second run in the checkout: a run whose inputs changed
    rebuilds the bundle under the running guest, whose fixtures vanish
    mid-test (`No such file or directory` under `/mnt/shirudo-bundle`).

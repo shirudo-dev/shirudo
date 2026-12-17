@@ -34,7 +34,7 @@ the names and the shape of the code, without a comment.
 - The plain construct beats the clever one. Where the clever one is
   needed for correctness or speed, that need is the why worth a comment.
 - A comment that restates the code means the code should change: rename
-  or split until the comment says nothing new, then drop it.
+  or split until the code says what the comment says, then drop it.
 
 Instead of
 
@@ -98,7 +98,7 @@ Name a file for what it holds, as its neighbors are named, and give it
 one job: a file that grows a second one is split, and the second goes
 where its kind lives. A new directory is a structural decision taken
 only when no existing one fits; the commit that adds it says why, and
-moves nothing else along the way.
+moves no other file along the way.
 
 ## Comments
 
@@ -120,8 +120,8 @@ follows the `writing` skill.
   prints; never history or narration of the change ("added for",
   "was", "used by", "fix for", "new helper to"), which goes in the
   commit message; never code commented out.
-- Drop a comment that carries nothing only in the lines the change adds
-  or touches. Leave the comments of code the change does not touch
+- Drop a comment that repeats the code, but only in the lines the change
+  adds or touches. Leave the comments of code the change does not touch
   alone, even where you would write them shorter.
 - A function's contract goes above its declaration in the header, and
   only when the prototype does not tell it: what it returns on which
@@ -191,7 +191,7 @@ Worth writing:
   the literal is too large, not at run time on a path nobody tests.
 - `xstrdup()` copies a string and `xstrndup(s, n)` at most its first
   `n` bytes: a prefix, or a bounded copy of what already is a string.
-  Both end the copy at a NUL and say nothing, which is wrong for bytes
+  Both end the copy at a NUL without an error, which is wrong for bytes
   that come with a length: those become a string through
   `span_to_str()`, into `len + 1` bytes from `xmalloc()`, which refuses
   the NUL. `xfree(p, size)` and `xstrfree()` scrub before they free.

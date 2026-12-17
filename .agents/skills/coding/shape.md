@@ -241,9 +241,9 @@ review.
 - Before adding an annotation or a check that warns, a `__must_check`, a
   Coccinelle rule or an analyzer, fix its existing users in the commits
   before it.
-- Print nothing nobody will act on. A warning users cannot respond to
-  teaches them that warnings are normal, and then they miss the real
-  one.
+- Print no message that nobody will act on. A warning users cannot
+  respond to teaches them that warnings are normal, and then they miss
+  the real one.
 - Delete rather than keep: a helper with no caller, a variant that is
   dangerous or unused, a debug check that never caught anything, an
   optimization nobody measured to pay off. Disallow what has no reason

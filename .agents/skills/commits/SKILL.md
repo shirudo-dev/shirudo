@@ -40,7 +40,7 @@ workflow `container:` fields and `docker run` commands.
    Developer's Certificate of Origin, and that line is left to the
    human who reviews and submits the work.
 6. Check the commits, and reword until `check-style.sh` and the `awk`
-   line pass and `check-dco.sh` reports nothing but the missing
+   line pass and `check-dco.sh` reports only the missing
    `Signed-off-by:`:
 
    ```sh

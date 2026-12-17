@@ -44,7 +44,7 @@ sleepable programs. When the code is correct only under one model, its
 | Updates of shared values | `__sync_fetch_and_add()` and its kin on a value other CPUs share |
 | Inserting a missing key | `BPF_NOEXIST`, and on `-EEXIST` look it up again |
 | Using a value after deleting its entry | read or copy the value first |
-| Compare-and-swap | check every result; a failed one changes and orders nothing |
+| Compare-and-swap | check every result; a failed one writes no memory and orders no access |
 | Publishing a record | `__atomic_store_n(&p, v, __ATOMIC_RELEASE)` or a value-returning atomic, never `WRITE_ONCE()`; read through `READ_ONCE()` and an address dependency, or a load-acquire where the index is compared with a constant first |
 | Switching buffers | expect writes into the half being drained |
 | Reading user memory twice | read it once |
