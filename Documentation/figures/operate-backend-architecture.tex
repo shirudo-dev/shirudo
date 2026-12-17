@@ -1,0 +1,105 @@
+% SPDX-License-Identifier: BSD-2-Clause
+% Copyright (c) 2026 Authors of shirudo
+%
+% The parts of the example backend: targets send keepalives and map
+% exports to the collector, which writes them to ClickHouse, where each
+% keepalive's quote is checked and node_status and node_vulns are
+% refreshed; jobs load the reference tables from outside data, and xtop
+% reads the result (operate/backend/index.rst).
+\documentclass[tikz,dvisvgm]{standalone}
+\usepackage{shirudo-figure}
+
+% A job: center line, name.
+\newcommand\figjob[2]{%
+  \draw[box] (300,#1-13) rectangle (440,#1+13);
+  \node[mono, anchor=base] at (370,#1+4) {#2};
+  \draw[flow] (440,#1) -- (468,#1);}
+
+% An input of a job: center line, what it is.
+\newcommand\figinput[2]{%
+  \draw[flow] (20,#1) -- (298,#1);
+  \node[small, note, anchor=base west] at (20,#1-6) {#2};}
+
+\begin{document}
+\begin{tikzpicture}[box/.append style={rounded corners=3bp}]
+  \useasboundingbox (0,0) rectangle (840,562);
+
+  % Target, collector, and the path of a keepalive in ClickHouse.
+  \draw[box] (10,20) rectangle (170,120);
+  \draw[box] (270,20) rectangle (420,120);
+  \draw[frame] (455,10) rectangle (830,488);
+  \draw[box] (470,44) rectangle (605,100);
+  \draw[box] (640,44) rectangle (815,100);
+  \draw[box] (640,126) rectangle (815,186);
+  \draw[box] (640,212) rectangle (815,252);
+  \draw[box] (640,278) rectangle (815,318);
+  \draw[box] (470,130) rectangle (605,476);
+  \draw[box] (640,510) rectangle (815,552);
+
+  \draw[flow] (170,62) -- (268,62);
+  \draw[flow] (170,84) -- (268,84);
+  \draw[flow] (420,62) -- (468,62);
+  \draw[flow] (420,84) -- (468,84);
+  \draw[flow] (605,62) -- (638,62);
+  \foreach \y in {100, 186, 252}
+    \draw[flow] (727,\y) -- (727,\y+24);
+  \draw[flow] (605,232) -- (638,232);
+  \draw[flow] (605,298) -- (638,298);
+  \draw[flow] (727,488) -- (727,508);
+
+  \begin{scope}[every node/.append style={anchor=base west}]
+    \node[title] at (22,42) {Target};
+    \node[title] at (282,42) {Collector};
+    \node[title] at (467,32) {ClickHouse};
+    \node[title] at (300,150) {Jobs};
+    \node[title] at (652,528) {xtop};
+    \foreach \x/\y/\t in {22/66/status -{}-otel, 22/88/upatch map -{}-all,
+        282/104/otelcol.yaml, 480/66/otel\_logs, 480/88/otel\_metrics\_*,
+        650/66/shirudo-quote-check, 650/146/keepalive,
+        650/162/keepalive\_latest, 650/178/{rejected, boot\_first},
+        650/229/node\_status, 650/295/node\_vulns,
+        480/166/tree\_pubs, 480/180/tree\_ops, 480/194/upatch\_fixes,
+        480/259/sbom\_images, 480/273/sbom\_vulns, 480/306/label\_sets,
+        480/344/tenants, 480/377/enrollments, 480/391/nodes,
+        480/424/shield\_catalog, 480/464/expected\_builds}
+      \node[mono] at (\x,\y) {\t};
+    \begin{scope}[small, note]
+      \node at (22,110) {started by systemd timers};
+      \node at (282,66) {OpenTelemetry,};
+      \node at (282,82) {OTLP over HTTPS};
+      \node at (650,88) {as \texttt{tpm\_quote\_check}};
+      \node at (650,245) {every minute};
+      \node at (650,311) {every 5 minutes};
+      \node at (480,148) {reference tables};
+      \node at (652,544) {terminal view};
+      \node[anchor=base east] at (719,502) {HTTP, port 8123};
+      \node[anchor=base] at (219,56) {keepalive};
+      \node[anchor=base] at (219,98) {map export};
+    \end{scope}
+  \end{scope}
+
+  % The jobs and what each loads from.
+  \figinput{176}{OCI registry, by \texttt{bpm tree show}}
+  \figjob{176}{tree-ingest}
+  \draw[flow] (20,214) -- (148,214);
+  \node[small, note, anchor=base west] at (20,208) {CycloneDX SBOM};
+  \draw[box] (150,201) rectangle (250,227);
+  \node[mono, anchor=base] at (200,218) {sbom-put};
+  \draw[flow] (250,214) -- (298,214);
+  \draw[box] (300,201) rectangle (440,227);
+  \node[small, anchor=base] at (370,218) {SBOM store};
+  \draw[flow] (370,227) -- (370,247);
+  \figinput{262}{advisory database of Trivy}
+  \figjob{262}{sbom-scan}
+  \figinput{302}{label sets}
+  \figjob{302}{labels-put}
+  \figinput{340}{tenant names}
+  \figjob{340}{tenants-put}
+  \figinput{380}{records of a builder}
+  \figjob{380}{enroll-put}
+  \figinput{420}{catalog of \texttt{put-shields}}
+  \figjob{420}{shields-put}
+  \figinput{460}{\texttt{version\_id} or binary}
+  \figjob{460}{put-shirudo-build}
+\end{tikzpicture}
+\end{document}
