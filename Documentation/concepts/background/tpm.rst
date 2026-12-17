@@ -268,11 +268,11 @@ not sent as a plaintext password. Register reads and signing use empty
 authorization values. Even reads that require no permission use an authenticated
 session, so a proxy cannot substitute the returned values.
 
-Extending the register starts a new authenticated policy session in the TPM.
-shirudo uses policy commands in that session to satisfy the register's write
-policy.  The TPM checks that the session's policy digest matches the register's
-policy and that its restrictions hold when executing the extension.  shirudo
-uses these commands:
+Extending the register starts a new authenticated policy session in the
+TPM. shirudo uses policy commands in that session to satisfy the
+register's write policy. The TPM checks that the session's policy digest
+matches the register's policy and that its restrictions hold when
+executing the extension. shirudo uses these commands:
 
 - ``TPM2_PolicyNvWritten`` requires an unwritten index for the first
   extension, or an already written index for later extensions.

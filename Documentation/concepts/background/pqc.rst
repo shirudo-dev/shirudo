@@ -93,7 +93,7 @@ Where the industry is
   ML-KEM-1024 and ML-DSA-87, with LMS and XMSS for firmware signing,
   and schedules software and firmware signing to use only CNSA 2.0
   algorithms by 2030 [#cnsa]_.
-- OpenSSL 3.5, released on April 8, 2025 and supported until April
+- OpenSSL 3.5, released on April 8, 2025, and supported until April
   2030, implements ML-KEM, ML-DSA and SLH-DSA, prefers hybrid groups,
   and sends ``X25519MLKEM768`` and ``X25519`` key shares by default
   [#openssl]_.
