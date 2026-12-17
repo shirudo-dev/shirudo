@@ -1891,6 +1891,8 @@ Coverage by area
      - ``t3001``, ``t3011``, ``t5002``, ``t5006``, ``t5008``. Unit:
        ``hex``, ``json``, ``string``. Every fuzz target
 
+.. _coverage-by-threat:
+
 Coverage by threat
 ------------------
 

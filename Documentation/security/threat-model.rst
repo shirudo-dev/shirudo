@@ -2926,6 +2926,7 @@ Related
 
 - :doc:`security-model` for the short version
 - :doc:`tamper-counters` for every counter and its hooks
+- :ref:`coverage-by-threat` for the tests that exercise each threat
 - :doc:`cryptography` for every algorithm and where it is used
 - :doc:`/internals/enforcement`, :doc:`/internals/seal`,
   :doc:`/internals/signed-loader` and
