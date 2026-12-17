@@ -57,7 +57,7 @@ Evidence
        PCR in ``pcr_mask``, in increasing order: the values the quote
        covers.
    * - ``ak``
-     - The attestation key: ``public``, its ``TPM2B_PUBLIC`` area, and
+     - The attestation key: ``public``, its ``TPMT_PUBLIC`` area, and
        ``name``, its TPM name.
    * - ``ek``
      - The endorsement key: ``type``, ``ecc-p384`` or ``rsa``,
