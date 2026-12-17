@@ -19,7 +19,8 @@ verification procedure in :doc:`/operate/run/attest`.
 
 Every target needs a TPM 2.0 with an active SHA-256 PCR bank. There is
 no unmeasured mode. The :term:`operator host` does not use a TPM.
-Table 1 lists the TPM objects shirudo uses.
+Table 1 lists the TPM objects shirudo uses, and `How the commands use
+the keys`_ shows which command uses which.
 
 .. list-table:: Table 1. TPM objects shirudo uses
    :header-rows: 1
@@ -461,6 +462,48 @@ the operator host, ``attest verify --expect-credential`` compares it.
 Together with the attribute checks on the AK, this shows that the key
 that signed the evidence is a restricted key fixed in the TPM that holds
 the EK.
+
+How the commands use the keys
+-----------------------------
+
+:ref:`Figure 2 <tpm-keys-figure>` puts the objects of Table 1 together
+with the commands that use them. The writer key alone authorizes a
+change to the register. The AK reports the register's value and cannot
+change it, and the EK vouches for the AK and signs nothing.
+
+.. _tpm-keys-figure:
+
+.. figure:: /images/background-tpm-keys.svg
+   :alt: The operator host holds attest challenge and attest verify. In
+         the TPM, the manufacturer's CA signs the EK certificate, which
+         describes the EK. The EK releases the challenge's secret only to
+         the AK, the AK certifies the register and quotes the PCRs, and
+         the NV writer key signs each extension of the register, whose
+         anchor is in PCR 9.
+
+   Figure 2. The keys at work: (1) a change extends the register under
+   the writer key's signature, (2) a challenge reaches the AK only
+   through the EK, (3) the AK certifies the register and quotes the
+   PCRs, (4) the operator verifies the evidence.
+
+1. Every upatch load and unload, tree operation and key revocation
+   extends the register. The NV writer key signs the authorization of
+   each extension for ``TPM2_PolicySigned``, and the TPM refuses an
+   extension without it. Neither the AK nor the EK takes part.
+2. At enrollment, ``shirudo attest challenge`` on the operator host, or
+   an enrollment service, encrypts a secret to the EK for the AK's Name.
+   It vouches for the EK first, by the certificate's chain to the
+   issuers ``--ek-ca`` names or by the name ``--ek-name`` pins. On the
+   target, the TPM decrypts the secret with the EK and releases it only
+   for that AK.
+3. ``shirudo attest`` has the AK certify the register and quote the
+   PCRs, PCR 9 with the register's anchor among them, and returns the
+   evidence.
+4. ``shirudo attest verify`` checks the AK's signatures, that the AK is
+   the one pinned at enrollment, and that the register and the PCRs hold
+   the values the operator expects.
+
+The session key salts the HMAC and policy sessions of every command.
 
 Reset count and clock
 ---------------------
