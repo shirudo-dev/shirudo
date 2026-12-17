@@ -511,7 +511,7 @@ publication.
    * - Key
      - Value
    * - ``tree_id``
-     - The source's tree ID, another than the merged tree's, named once.
+     - The source's tree ID, other than the merged tree's, named once.
        At most 16 sources.
    * - ``endpoint``
      - ``oci://<registry>/<repository>`` the source is published at,
