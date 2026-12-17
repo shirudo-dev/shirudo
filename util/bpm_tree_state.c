@@ -761,17 +761,21 @@ int tree_left_write(const struct tree_left *left)
 	return ret;
 }
 
-int tree_left_add(struct tree_left *left, const struct tree_leaving *l)
+int tree_left_add(struct tree_left *left, const struct tree_leaving *l,
+		  struct tree_left_mark *dropped)
 {
 	struct tree_left_mark mark = {};
 	int i = left_find(left, l->tree_id);
 
+	*dropped = (struct tree_left_mark){};
 	if (strscpy(mark.tree_id, l->tree_id, sizeof(mark.tree_id)) < 0)
 		return -EINVAL;
-	if (i >= 0)
+	if (i >= 0) {
 		mark = left->marks[i];
-	else if (left->n == TREE_LEFT_MAX)
+	} else if (left->n == TREE_LEFT_MAX) {
+		*dropped = left->marks[0];
 		i = 0;
+	}
 	/* Out of its place, or the oldest out of a full record. */
 	if (i >= 0) {
 		memmove(&left->marks[i], &left->marks[i + 1],

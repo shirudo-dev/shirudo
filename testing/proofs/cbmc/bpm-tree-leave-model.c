@@ -641,8 +641,10 @@ int tree_left_read(struct tree_left *out)
 	return fail_here() ? -EIO : 0;
 }
 
-int tree_left_add(struct tree_left *left, const struct tree_leaving *l)
+int tree_left_add(struct tree_left *left, const struct tree_leaving *l,
+		  struct tree_left_mark *dropped)
 {
+	*dropped = (struct tree_left_mark){};
 	return 0;
 }
 

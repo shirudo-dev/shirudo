@@ -375,7 +375,8 @@ void tree_leaving_emit(struct json_emit *e, const struct tree_leaving *l);
  *
  * tree_left_read() gives an empty record without the file.
  * tree_left_add() adds the leave l as the last mark, raising the mark of
- * a tree left before and dropping the first one of a full record. And
+ * a tree left before and dropping the first one of a full record into
+ * *dropped, whose tree_id is otherwise empty. And
  * tree_left_allows() is 0 for a publication the node may join, and
  * -ERANGE for one of a tree it left at a later generation or past its
  * head.
@@ -396,7 +397,8 @@ struct tree_left {
 int tree_left_parse(const char *body, size_t len, struct tree_left *out);
 int tree_left_read(struct tree_left *out);
 int tree_left_write(const struct tree_left *left);
-int tree_left_add(struct tree_left *left, const struct tree_leaving *l);
+int tree_left_add(struct tree_left *left, const struct tree_leaving *l,
+		  struct tree_left_mark *dropped);
 int tree_left_allows(const struct tree_left *left,
 		     const struct tree_publication *pub);
 

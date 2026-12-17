@@ -1042,11 +1042,12 @@ message and under ``leaving`` of its report, and makes none.
 ``tree_id``, ``generation`` and ``last_seq``, the highest of each when it
 left a tree more than once, in the order of each tree's last leave. It
 holds at most 64 trees: a node that leaves a 65th drops the mark of the
-tree it left longest ago, and joins that tree later as one it was never
-on, at whichever signed publication it is served. The node keeps the
-file for good: without the state it dropped, the mark is what refuses a
-publication from before the leave when the node joins the tree again,
-at the check of the leave and at every sync after it.
+tree it left longest ago, with a line that names that tree and the
+generation and seq it was left at, and joins that tree later as one it
+was never on, at whichever signed publication it is served. The node
+keeps the file for good: without the state it dropped, the mark is what
+refuses a publication from before the leave when the node joins the tree
+again, at the check of the leave and at every sync after it.
 
 :doc:`/reference/files` lists every file shirudo keeps.
 

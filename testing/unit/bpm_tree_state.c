@@ -396,6 +396,7 @@ static void left_tree_refuses_an_older_rejoin(void)
 	static struct tree_left left, back;
 	static struct tree_publication pub;
 	struct tree_leaving l = { .generation = 5, .last_seq = 12 };
+	struct tree_left_mark dropped;
 
 	use_tree();
 	ASSERT_EQ(tree_left_read(&left), 0);
@@ -404,7 +405,8 @@ static void left_tree_refuses_an_older_rejoin(void)
 	EXPECT_EQ(tree_left_allows(&left, &pub), 0);
 
 	strscpy_literal(l.tree_id, "fleet-base");
-	ASSERT_EQ(tree_left_add(&left, &l), 0);
+	ASSERT_EQ(tree_left_add(&left, &l, &dropped), 0);
+	EXPECT_STREQ(dropped.tree_id, "");
 	ASSERT_EQ(tree_left_write(&left), 0);
 	ASSERT_EQ(tree_left_read(&back), 0);
 	ASSERT_EQ(back.n, 1);
@@ -426,7 +428,8 @@ static void left_tree_refuses_an_older_rejoin(void)
 	/* A second leave of the tree raises its mark and never lowers it. */
 	l.generation = 3;
 	l.last_seq = 20;
-	ASSERT_EQ(tree_left_add(&back, &l), 0);
+	ASSERT_EQ(tree_left_add(&back, &l, &dropped), 0);
+	EXPECT_STREQ(dropped.tree_id, "");
 	EXPECT_EQ(back.n, 1);
 	EXPECT_EQ(back.marks[0].generation, 5);
 	EXPECT_EQ(back.marks[0].last_seq, 20);
@@ -436,15 +439,18 @@ static void left_tree_refuses_an_older_rejoin(void)
 /* A full record drops the tree left longest ago, never the leave. */
 static void left_trees_drop_the_oldest(void)
 {
-	static struct tree_left left;
+	static struct tree_left left, back;
 	static struct tree_publication pub;
 	struct tree_leaving l = { .generation = 5, .last_seq = 12 };
+	struct tree_left_mark dropped;
 	int i;
 
+	use_tree();
 	for (i = 0; i < TREE_LEFT_MAX; i++) {
 		ASSERT_TRUE(strsprintf(l.tree_id, sizeof(l.tree_id), "tree-%d",
 				       i) > 0);
-		ASSERT_EQ(tree_left_add(&left, &l), 0);
+		ASSERT_EQ(tree_left_add(&left, &l, &dropped), 0);
+		EXPECT_STREQ(dropped.tree_id, "");
 	}
 	EXPECT_EQ(left.n, TREE_LEFT_MAX);
 	EXPECT_STREQ(left.marks[0].tree_id, "tree-0");
@@ -452,7 +458,8 @@ static void left_trees_drop_the_oldest(void)
 	strscpy_literal(l.tree_id, "tree-0");
 	l.generation = 7;
 	l.last_seq = 3;
-	ASSERT_EQ(tree_left_add(&left, &l), 0);
+	ASSERT_EQ(tree_left_add(&left, &l, &dropped), 0);
+	EXPECT_STREQ(dropped.tree_id, "");
 	EXPECT_EQ(left.n, TREE_LEFT_MAX);
 	EXPECT_STREQ(left.marks[0].tree_id, "tree-1");
 	EXPECT_STREQ(left.marks[TREE_LEFT_MAX - 1].tree_id, "tree-0");
@@ -460,7 +467,10 @@ static void left_trees_drop_the_oldest(void)
 	EXPECT_EQ(left.marks[TREE_LEFT_MAX - 1].last_seq, 12);
 	/* One more tree takes the place of tree-1, which is forgotten. */
 	strscpy_literal(l.tree_id, "one-more");
-	ASSERT_EQ(tree_left_add(&left, &l), 0);
+	ASSERT_EQ(tree_left_add(&left, &l, &dropped), 0);
+	EXPECT_STREQ(dropped.tree_id, "tree-1");
+	EXPECT_EQ(dropped.generation, 5);
+	EXPECT_EQ(dropped.last_seq, 12);
 	EXPECT_EQ(left.n, TREE_LEFT_MAX);
 	EXPECT_STREQ(left.marks[0].tree_id, "tree-2");
 	EXPECT_STREQ(left.marks[TREE_LEFT_MAX - 2].tree_id, "tree-0");
@@ -471,6 +481,17 @@ static void left_trees_drop_the_oldest(void)
 	EXPECT_EQ(tree_left_allows(&left, &pub), -ERANGE);
 	publication_of(&pub, "tree-2", 4, 12);
 	EXPECT_EQ(tree_left_allows(&left, &pub), -ERANGE);
+
+	/* The file keeps the order, so the next drop is still the oldest. */
+	ASSERT_EQ(tree_left_write(&left), 0);
+	ASSERT_EQ(tree_left_read(&back), 0);
+	ASSERT_EQ(back.n, TREE_LEFT_MAX);
+	EXPECT_STREQ(back.marks[0].tree_id, "tree-2");
+	EXPECT_STREQ(back.marks[TREE_LEFT_MAX - 1].tree_id, "one-more");
+	strscpy_literal(l.tree_id, "two-more");
+	ASSERT_EQ(tree_left_add(&back, &l, &dropped), 0);
+	EXPECT_STREQ(dropped.tree_id, "tree-2");
+	drop_tree();
 }
 
 static int left(const char *doc, struct tree_left *out)

@@ -4405,15 +4405,20 @@ static int tree_leave_measure(const struct tree_leaving *l)
 /* The mark that refuses an older publication of l's tree to a rejoin. */
 static int tree_leave_mark(const struct tree_leaving *l)
 {
+	struct tree_left_mark dropped;
 	struct tree_left *left;
 	int ret;
 
 	ret = tree_left_load(&left);
 	if (ret)
 		return ret;
-	ret = tree_left_add(left, l);
+	ret = tree_left_add(left, l, &dropped);
 	if (!ret)
 		ret = tree_left_write(left);
+	if (!ret && dropped.tree_id[0])
+		pr_warn("bpm tree sync: the node has left %d other trees since tree %s, so it no longer keeps that tree's mark: a rejoin of tree %s is not refused a publication older than generation %lld and seq %lld",
+			TREE_LEFT_MAX, dropped.tree_id, dropped.tree_id,
+			(__s64)dropped.generation, (__s64)dropped.last_seq);
 	xfree(left, sizeof(*left));
 	return ret;
 }

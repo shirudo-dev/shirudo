@@ -2664,9 +2664,14 @@ R28 A tree service is trusted with the choice of a tree
    no tree yet takes whichever signed tree it names, an old or an empty
    one included. Between trees that accept each other it can move a
    target back and forth, and each move unloads what the left tree
-   loaded and adds records to the eventlog (:ref:`U6 <tm-u6>`). It can
-   answer ``unassigned`` or not at all. The target then stays on its
-   tree with what the tree loaded and applies no operation appended to
+   loaded and adds records to the eventlog (:ref:`U6 <tm-u6>`). A
+   target keeps the marks of the 64 trees it left last, so a service
+   that moves it through 64 other trees after it left one can then send
+   it back to that tree at any signed publication of it, one older than
+   the target left it at included; the leave that drops the mark prints
+   a line that names the tree. It can answer ``unassigned`` or not at
+   all. The target then stays on its tree with what the tree loaded and
+   applies no operation appended to
    it meanwhile, though the registry holds it, as with a registry that
    withholds (:ref:`R8 <tm-r8>`). It does not go on from the assignment
    it last had. ``shirudo-bpm-tree-sync.timer`` asks the service again
