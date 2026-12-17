@@ -520,4 +520,3 @@ Next steps
 - :doc:`/reference/formats/bpm-formats` for the index and package
   formats
 - :doc:`/reference/formats/upatch-tree` for the tree format
-  formats
