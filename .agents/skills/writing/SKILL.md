@@ -78,6 +78,17 @@ prose they share.
   "a keepalive that reports `ok` does not show that the target is
   healthy". A plain statement of scope stays, with its object named:
   "without an endpoint it sends no telemetry".
+- Every noun names something the reader can point to, and every verb
+  has an actor that can act. A first draft puts placeholders there that
+  give the clause a final-sounding end: a quantifier as the object
+  ("signs nothing", "before it changes anything", "and none of the
+  services"), an event as the actor ("the first refusal ends the
+  call"), an abstraction for a role ("the target's side of each
+  exchange"), a set given by what it is not or by "whatever", an aside
+  that hides its rule ("in a fixed order"), a bare "one" or "another",
+  and "this is what" pointing back. Ask of each noun "which one?" and of
+  each verb "who does it?", and where the sentence cannot answer, name
+  it. The rules below give the rewrite for each form.
 - A clause that ends on a verb with "nothing" as its object ("signs
   nothing", "changes nothing", "fails and writes nothing") reads as
   generated, and "nothing" leaves the reader to work out what is not
@@ -305,7 +316,7 @@ added() { git diff -U0 "$@" | grep '^+[^+]'; }
 added | grep -n -i -E \
 	"\b(delve|underscor|showcas|intricate|meticulous|commendable|notably|additionally|enhanc|insights?\b|nuanced|leverag|robust|seamless|comprehensive|crucial|pivotal|vital|landscape|ecosystem|testament|foster|empower|streamlin|elevat|holistic|journey|realm)|serves as|acts as|functions as|performs the|worth noting|importantly|note that|in order to|\b(simply|just|easily|obviously|please)\b|, (ensuring|highlighting|reflecting|underscoring)| -- | — |\bnot (just|only)\b|in short|overall,|all tests pass|unexpected behavior|\ban ``?upatch"
 added | grep -n -i -E \
-	"(proves?|says|shows|tells|gains|worth) nothing|only (as good|as useful|worth as much) as|[a-z]'s to [a-z]+\b|\b(rides|launder|papers? over|on the word of|earns? its|keeps the moment)|\bof (its|their|your) own\b|\b(for|with|to|of|than) (another|the other)[.,:;)]|, in an? (fixed|given|set|certain|specific|defined|known) (order|way|manner),|\b(refusal|failure|error|mismatch|denial|miss) (ends|stops|decides|settles|aborts|wins)\b|\b[a-z]{2,}(s|ed) nothing\b|\bdo(es)? nothing\b|\bis whatever\b|\band none of the [a-z]+[.,;]|[a-z]s that no [a-z]+ (runs|starts|does|takes)\b|'s side of (each|every|the)\b"
+	"(proves?|says|shows|tells|gains|worth) nothing|only (as good|as useful|worth as much) as|[a-z]'s to [a-z]+\b|\b(rides|launder|papers? over|on the word of|earns? its|keeps the moment)|\bof (its|their|your) own\b|\b(for|with|to|of|than) (another|the other)[.,:;)]|, in an? (fixed|given|set|certain|specific|defined|known) (order|way|manner),|\b(refusal|failure|error|mismatch|denial|miss) (ends|stops|decides|settles|aborts|wins)\b|\b[a-z]{2,}(s|ed) nothing\b|\bdo(es)? nothing\b|\bis whatever\b|\band none of the [a-z]+[.,;]|[a-z]s that no [a-z]+ (runs|starts|does|takes)\b|'s side of (each|every|the)\b|\b(load|change|write|check|send|read|sign|verify|do)(s|es)? (anything|everything)\b|\b(nothing|none) else\b|\bnone of (it|them)[.,;]|\b(this|that) is (what|why)\b"
 added | grep -n -i -E \
 	"\bonly [a-z]+s? (when|if|by|for)\b|, (since|as (it|they|the|a|an|no|this|that)) |\b(towards|labelled|modelled|signalled|nonzero|nonempty|preflight|rerun|keypair|hostnames|filenames|user space|at runtime)\b|\b(is|are|was|be) proven\b|[0-9] ?(KB|MB|GB|kB)\b|\b[0-9]+[kM] |~ ?[0-9]|[0-9] %|\bevery 1 [a-z]"
 added | awk '/^\+(=+|-+|~+)$/ && p ~ / [A-Z][a-z]/ {print p} {p = $0}'
