@@ -89,6 +89,10 @@ system have no effect while a config image is active.
    * - Installed packages
      - ``/var/lib/shirudo/bpm/state.json``
      - ``bpm install``, ``bpm upgrade``, ``bpm uninstall``
+   * - A package's data, such as the watch list of ``kernel-obs``
+     - ``const`` variables of the package's signed upatches
+     - A new version from ``bpm config update`` on the operator host,
+       see :doc:`/upatches/publish/publishing`
 
 While a config image is active, the target refuses local changes to
 these inputs. ``bpm config register add`` exits 1 with ``bpm config

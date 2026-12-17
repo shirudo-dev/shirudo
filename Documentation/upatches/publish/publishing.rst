@@ -170,6 +170,56 @@ entries selectors that exclude each other, such as different values of
 one label, or append the ``delete`` of the earlier upatch first.
 :doc:`/reference/cli/bpm` has the exact rule.
 
+Change a package's configuration
+--------------------------------
+
+A target reads no settings of a package. What a package lets you set is
+data in its signed upatches. Each ``[[upatches.rodata]]`` entry of the
+Beefile turns an input file, such as the ``watch.list`` of
+``kernel-obs``, into the value of a ``const`` variable
+(:doc:`/reference/formats/beefile`). ``bpm config update`` builds the
+next version of the package with other inputs, without compiling it:
+
+1. Write the new input file.
+
+2. Build the next version on the version you published:
+
+   .. code-block:: console
+
+      operator$ shirudo bpm config update \
+          --base-package <name>-<version>.bee --version <next-version> \
+          --rodata-input <input>=<path> --keys-dir <keys-dir>
+
+   ``<input>`` is the input's file name up to the first dot, ``watch``
+   for ``watch.list``, and ``<path>`` your file. ``<next-version>`` is
+   greater than ``<version>``. The command runs the Beefile's ``update``
+   command for each input, signs each upatch with such an input again,
+   with a new unload directive, and prints the path of
+   ``<name>-<next-version>.bee``, which it writes into the current
+   directory.
+
+   For a base package in a registry, pass its reference and the digest
+   ``bpm push`` printed for it, ``--base-package
+   oci://<registry>/<namespace>/<name>:<version> --base-digest
+   sha256:<digest>``. Without ``--file``, the command runs the Beefile
+   and the updater that the base package carries, on the operator host.
+   ``--file <package-dir>/Beefile`` runs those of your package directory
+   instead.
+
+3. Push the new version, as `Push it to a repository`_ says. Targets
+   that installed the package upgrade to it at the next run of their
+   timer. For the tree, append the ``delete`` of the old version and
+   then the ``add`` of the new version, as `Append it to the tree`_
+   says.
+
+The value has to fit the variable, whose size the compiled object fixes.
+For a list that needs more room, ``kernel-obs``'s updater fails with
+``trie needs <n> nodes; object holds <m>``, and ``bpm config update``
+with ``converter failed for .rodata symbol <symbol>``. Such a list needs
+a new build. For ``kernel-obs``, run ``make lists`` in the package
+directory after you edit the list, which sizes the variables for it, and
+build the package with ``bpm build``.
+
 Merge trees
 -----------
 
