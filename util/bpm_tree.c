@@ -755,6 +755,45 @@ int tree_operation_digest(const struct tree_operation *op,
 	return ret;
 }
 
+/* An emitter with room for pub's operations and extra bytes more. */
+static int tree_emit_start(struct json_emit *e,
+			   const struct tree_publication *pub, size_t extra)
+{
+	size_t cap = 4096 + extra;
+	char *body;
+
+	for (int i = 0; i < pub->n_operations; i++)
+		cap += tree_operation_bound(&pub->operations[i]);
+	body = xmalloc(cap);
+	if (!body)
+		return -ENOMEM;
+	*e = (struct json_emit){
+		.buf = body, .cap = cap, .max = JSON_MAX_BYTES + 1,
+	};
+	return 0;
+}
+
+/*
+ * Hands the document over, or frees it on ret or a failed emit. The
+ * readers, tree_parse() and tree_snapshot_parse(), take JSON_MAX_BYTES
+ * at most.
+ */
+static int tree_emit_finish(struct json_emit *e, int ret, char **out,
+			    size_t *out_len)
+{
+	if (!ret)
+		ret = e->err;
+	if (!ret && e->len > JSON_MAX_BYTES)
+		ret = -E2BIG;
+	if (ret) {
+		xfree(e->buf, e->cap);
+		return ret;
+	}
+	*out = e->buf;
+	*out_len = e->len;
+	return 0;
+}
+
 /*
  * Serialise a publication in the field order every publisher has used:
  * schema, tree_id, generation, parent_manifest_digest (when any), accepts
@@ -768,20 +807,13 @@ int tree_emit_publication(const struct tree_publication *pub,
 			  char **out, size_t *out_len)
 {
 	struct json_emit e;
-	size_t cap = 4096;
-	char *body;
-	int ret = 0;
+	int ret;
 
-	for (int i = 0; i < pub->n_operations; i++)
-		cap += tree_operation_bound(&pub->operations[i]);
 	/* A tree ID needs no escape: its bytes, two quotes and a comma. */
-	cap += (size_t)pub->n_accepts * (TREE_STRING_MAX + 3);
-	body = xmalloc(cap);
-	if (!body)
-		return -ENOMEM;
-	e = (struct json_emit){
-		.buf = body, .cap = cap, .max = JSON_MAX_BYTES + 1,
-	};
+	ret = tree_emit_start(&e, pub,
+			      (size_t)pub->n_accepts * (TREE_STRING_MAX + 3));
+	if (ret)
+		return ret;
 	json_obj_open(&e);
 	json_kv_int(&e, "schema", pub->schema);
 	json_kv_string(&e, "tree_id", pub->tree_id);
@@ -820,18 +852,7 @@ int tree_emit_publication(const struct tree_publication *pub,
 	json_kv_int(&e, "seq", pub->head_seq);
 	json_obj_close(&e);
 	json_obj_close(&e);
-	if (!ret)
-		ret = e.err;
-	/* tree_parse() takes JSON_MAX_BYTES at most. */
-	if (!ret && e.len > JSON_MAX_BYTES)
-		ret = -E2BIG;
-	if (ret) {
-		xfree(e.buf, e.cap);
-		return ret;
-	}
-	*out = e.buf;
-	*out_len = e.len;
-	return 0;
+	return tree_emit_finish(&e, ret, out, out_len);
 }
 
 int tree_snapshot_emit(const struct tree_publication *snap,
@@ -839,18 +860,11 @@ int tree_snapshot_emit(const struct tree_publication *snap,
 		       char **out, size_t *out_len)
 {
 	struct json_emit e;
-	size_t cap = 4096;
-	char *body;
-	int ret = 0;
+	int ret;
 
-	for (int i = 0; i < snap->n_operations; i++)
-		cap += tree_operation_bound(&snap->operations[i]);
-	body = xmalloc(cap);
-	if (!body)
-		return -ENOMEM;
-	e = (struct json_emit){
-		.buf = body, .cap = cap, .max = JSON_MAX_BYTES + 1,
-	};
+	ret = tree_emit_start(&e, snap, 0);
+	if (ret)
+		return ret;
 	json_obj_open(&e);
 	json_kv_int(&e, "schema", 1);
 	json_kv_string(&e, "tree_id", snap->tree_id);
@@ -861,18 +875,7 @@ int tree_snapshot_emit(const struct tree_publication *snap,
 		ret = tree_emit_operation(&e, snap, i, extra);
 	json_arr_close(&e);
 	json_obj_close(&e);
-	if (!ret)
-		ret = e.err;
-	/* tree_snapshot_parse() takes JSON_MAX_BYTES at most. */
-	if (!ret && e.len > JSON_MAX_BYTES)
-		ret = -E2BIG;
-	if (ret) {
-		xfree(e.buf, e.cap);
-		return ret;
-	}
-	*out = e.buf;
-	*out_len = e.len;
-	return 0;
+	return tree_emit_finish(&e, ret, out, out_len);
 }
 
 int tree_operation_validate(const struct tree_operation *op)
