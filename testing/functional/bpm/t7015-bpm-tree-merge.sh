@@ -321,7 +321,7 @@ test_expect_success 'tree merge has its own help, with examples' '
 '
 
 test_expect_success 'tree merge extends a merged tree alone' '
-	merge_refused 1 "a merges no tree; bpm tree append extends it" \
+	merge_refused 1 "a merges no tree; \`shirudo bpm tree append\` extends it" \
 		"$A" --tree-id a &&
 	merge_refused 1 "$C:stable holds tree c, not a" "$C" --tree-id a &&
 	merge_refused 1 "oci://$REGISTRY/ns/absent:stable holds no publication" \

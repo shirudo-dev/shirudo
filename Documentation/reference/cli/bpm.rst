@@ -706,7 +706,8 @@ repository under the tag ``unload-<id>-<payload16>`` and holds to the
 ``add``'s name and whole payload digest; a tag that is missing or names
 another directive fails the run with ``bpm tree merge:
 <repository>:<tag> is not the directive that unloads <name> as tree
-<id> holds it at seq <n>; bpm tree append publishes it with the add``.
+<id> holds it at seq <n>; `shirudo bpm tree append` publishes it with
+the add``.
 An ``add`` passes the XDP device class check of ``tree append`` against
 the merged tree.
 

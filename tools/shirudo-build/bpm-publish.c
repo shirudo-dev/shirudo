@@ -3505,7 +3505,7 @@ static int tree_merge_unload_artifact(struct tree_append *ta,
 	bpm_buffer_free(&manifest);
 	bpm_buffer_free(&blob);
 	if (ret)
-		publish_err("bpm tree merge: %s:%s is not the directive that unloads %s as tree %s holds it at seq %lld; bpm tree append publishes it with the add",
+		publish_err("bpm tree merge: %s:%s is not the directive that unloads %s as tree %s holds it at seq %lld; `shirudo bpm tree append` publishes it with the add",
 			    add->artifact.repository, tag, add->id, ta->pub.tree_id,
 			    (long long)add->seq);
 	return ret;
@@ -3623,7 +3623,7 @@ static int tree_merge_head(struct tree_append *ta)
 	if (ret < 0)
 		return ret;
 	if (ret) {
-		publish_err("bpm tree merge: %s:%s holds no publication; bpm tree create --merge-from makes a merged tree",
+		publish_err("bpm tree merge: %s:%s holds no publication; `shirudo bpm tree create --merge-from` makes a merged tree",
 			    ta->repo_ref, ta->reference);
 		return -ENOENT;
 	}
@@ -3634,7 +3634,7 @@ static int tree_merge_head(struct tree_append *ta)
 	if (ret)
 		return ret;
 	if (!ta->merge->n_sources) {
-		publish_err("bpm tree merge: %s merges no tree; bpm tree append extends it",
+		publish_err("bpm tree merge: %s merges no tree; `shirudo bpm tree append` extends it",
 			    ta->pub.tree_id);
 		return -EINVAL;
 	}
