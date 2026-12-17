@@ -14,8 +14,9 @@ A Beefile describes a package: its name, the files it ships, the upatches
 reads ``<context>/Beefile``, or the file given with ``--file``, and treats
 the directory that holds it as the package directory. Every path in the
 Beefile is relative to that directory. The package archives the Beefile
-unchanged as its ``Beefile`` member. :doc:`/reference/cli/bpm` lists the
-command options and :doc:`bpm-formats` the archive format.
+unchanged as its ``Beefile`` member. :doc:`/reference/cli/bpm-build` and
+:doc:`/reference/cli/bpm-tree-append` list the command options and
+:doc:`bpm-formats` the archive format.
 
 Overview
 --------
@@ -694,8 +695,9 @@ Related
 
 - :doc:`/upatches/publish/publishing` for building, pushing and appending
   a package
-- :doc:`/reference/cli/bpm` for ``bpm build``, ``bpm tree append`` and
-  ``bpm config update``
+- :doc:`/reference/cli/bpm-build`
+- :doc:`/reference/cli/bpm-tree-append`
+- :doc:`/reference/cli/bpm-config` for ``bpm config update``
 - :doc:`bpm-formats` for the archive and the index
 - :doc:`upatch-tree` for the tree the ``[upatches.tree]`` entries
   publish to

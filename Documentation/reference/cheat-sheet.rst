@@ -186,28 +186,28 @@ Packages and the tree
 ---------------------
 
 Build ``kernel-obs-1.0.0.bee`` from its Beefile with :doc:`bpm build
-<cli/bpm>`:
+<cli/bpm-build>`:
 
 .. code-block:: console
 
    operator$ shirudo bpm build upatches/kernel-obs --version 1.0.0 --keys-dir ~/shirudo-keys
 
 List the upatches and directives in a package with :doc:`bpm info
-<cli/bpm>`:
+<cli/bpm-pull>`:
 
 .. code-block:: console
 
    operator$ shirudo bpm info upatches ./kernel-obs-1.0.0.bee --all
 
 Print the fingerprint of the certificate in a package with :doc:`bpm key
-<cli/bpm>`:
+<cli/bpm-key>`:
 
 .. code-block:: console
 
    operator$ shirudo bpm key fingerprint ./kernel-obs-1.0.0.bee
 
 Publish a package and add it to the registry's signed index with
-:doc:`bpm push <cli/bpm>`:
+:doc:`bpm push <cli/bpm-build>`:
 
 .. code-block:: console
 
@@ -217,29 +217,29 @@ Add ``--new-index`` for the first package of a namespace, which has no
 index yet.
 
 Build the next version with a new ``.rodata`` input with :doc:`bpm config
-update <cli/bpm>`. ``watch`` names the Beefile input ``watch.list``:
+update <cli/bpm-config>`. ``watch`` names the Beefile input ``watch.list``:
 
 .. code-block:: console
 
    operator$ shirudo bpm config update --base-package ./kernel-obs-1.0.0.bee --version 1.0.1 --rodata-input watch=./watch.list --keys-dir ~/shirudo-keys
 
 Publish a signed tree that holds no operation yet with :doc:`bpm tree
-create <cli/bpm>`:
+create <cli/bpm-tree-create>`:
 
 .. code-block:: console
 
    operator$ shirudo bpm tree create oci://quay.io/example/tree --tree-id <tree-id> --keys-dir ~/shirudo-keys
 
 Append a package's tree entries to the signed tree with :doc:`bpm tree
-append <cli/bpm>`. ``<package>`` is a built package whose Beefile has
-``[upatches.tree]`` entries:
+append <cli/bpm-tree-append>`. ``<package>`` is a built package whose
+Beefile has ``[upatches.tree]`` entries:
 
 .. code-block:: console
 
    operator$ shirudo bpm tree append <package> oci://quay.io/example/tree --tree-id <tree-id> --keys-dir ~/shirudo-keys
 
 Retract them on another tree reference with :doc:`bpm tree append
-<cli/bpm>`:
+<cli/bpm-tree-append>`:
 
 .. code-block:: console
 
@@ -247,7 +247,8 @@ Retract them on another tree reference with :doc:`bpm tree append
 
 Publish a merged tree that takes its operations from two trees, and
 bring it up to date after an append to either, with :doc:`bpm tree
-create and bpm tree merge <cli/bpm>`:
+create <cli/bpm-tree-create>` and :doc:`bpm tree merge
+<cli/bpm-tree-merge>`:
 
 .. code-block:: console
 
@@ -255,7 +256,7 @@ create and bpm tree merge <cli/bpm>`:
    operator$ shirudo bpm tree merge oci://quay.io/example/merged --tree-id <merged-tree-id> --keys-dir ~/shirudo-keys
 
 Refresh the indexes and upgrade, as ``shirudo-bpm-repo-update.timer``
-does, with :doc:`cli/bpm`:
+does, with :doc:`bpm repo update and bpm upgrade <cli/bpm-install>`:
 
 .. code-block:: console
 
@@ -263,27 +264,28 @@ does, with :doc:`cli/bpm`:
    target# shirudo bpm upgrade
 
 Install a pinned version from a registered repository with :doc:`bpm
-install <cli/bpm>`:
+install <cli/bpm-install>`:
 
 .. code-block:: console
 
    target# shirudo bpm install example/kernel-obs@1.0.0
 
 Install directly from a registry reference with :doc:`bpm install
-<cli/bpm>`:
+<cli/bpm-install>`:
 
 .. code-block:: console
 
    target# shirudo bpm install oci://quay.io/example/kernel-obs:1.0.0
 
-List and remove installed packages with :doc:`cli/bpm`:
+List and remove installed packages with :doc:`bpm list and bpm
+uninstall <cli/bpm-install>`:
 
 .. code-block:: console
 
    target# shirudo bpm list
    target# shirudo bpm uninstall kernel-obs
 
-Preview a tree sync with :doc:`bpm tree sync <cli/bpm>`:
+Preview a tree sync with :doc:`bpm tree sync <cli/bpm-tree-sync>`:
 
 .. code-block:: console
 

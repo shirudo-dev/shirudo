@@ -321,12 +321,14 @@ Before you answer:
 4. Before you assign a target a tree other than the one it follows,
    publish the other tree with ``--accept-from <the-tree-it-follows>``,
    at ``bpm tree create`` or at a ``bpm tree append``
-   (:doc:`/reference/cli/bpm`). The target leaves its tree only for a
-   publication that lists that tree in ``accepts``, and otherwise fails
-   the sync under ``leave_check`` with ``tree <tree-id> does not accept
-   nodes from tree <tree-id>``. A target that follows no tree yet takes
-   any signed tree you name. A target goes back to a tree it left only
-   at a publication no older than the one it left the tree at.
+   (:doc:`/reference/cli/bpm-tree-create`,
+   :doc:`/reference/cli/bpm-tree-append`). The target leaves its tree
+   only for a publication that lists that tree in ``accepts``, and
+   otherwise fails the sync under ``leave_check`` with ``tree <tree-id>
+   does not accept nodes from tree <tree-id>``. A target that follows no
+   tree yet takes any signed tree you name. A target goes back to a tree
+   it left only at a publication no older than the one it left the tree
+   at.
 
 5. Name only registries you trust with the targets' registry
    credentials. The target presents the credentials of

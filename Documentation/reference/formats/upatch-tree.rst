@@ -181,7 +181,8 @@ Registry objects
        remove it.
 
 ``bpm tree append`` adds to the current segment or seals it and starts
-the next, as Figure 2 shows; :doc:`/reference/cli/bpm` gives the rule.
+the next, as Figure 2 shows; :doc:`/reference/cli/bpm-tree-append`
+gives the rule.
 
 .. figure:: /images/reference-tree-append.svg
    :alt: Two cases of appending three operations. When the segment
@@ -322,11 +323,11 @@ operations.
 
 An ``add`` is in effect until a later ``delete`` of the same ``id``
 reaches every node the ``add`` reaches, by the rule of the XDP class
-check in :doc:`/reference/cli/bpm`. A ``delete`` is in effect while the
-snapshot holds an earlier ``add`` of its ``id`` whose selector does not
-exclude its own, by the same rule: a node that the ``add`` selects and
-the ``delete`` selects too must not keep the upatch. Every other
-operation is left out.
+check in :doc:`/reference/cli/bpm-tree-append`. A ``delete`` is in
+effect while the snapshot holds an earlier ``add`` of its ``id`` whose
+selector does not exclude its own, by the same rule: a node that the
+``add`` selects and the ``delete`` selects too must not keep the upatch.
+Every other operation is left out.
 
 ``bpm tree append`` refuses a snapshot whose manifest is not the one
 the segment names or is not in the form above, or whose ``tree_id``,
@@ -531,12 +532,12 @@ merged tree itself, up to 8 deep. No tree merges itself through its
 sources. ``bpm tree append`` refuses a merged tree.
 
 ``bpm tree merge`` appends the operations that bring the tree to the
-union of what its sources hold; :doc:`/reference/cli/bpm` gives the
-rule. Most are copies of one operation of a source: the same ``op``,
-``id``, ``selector``, ``artifact`` and ``fixes``, with the merged tree's
-next ``seq`` and the ``operation_digest`` that follows from it.
-``artifact.repository`` still names the source's repository, where the
-target fetches the artifact. ``from`` names the original:
+union of what its sources hold; :doc:`/reference/cli/bpm-tree-merge`
+gives the rule. Most are copies of one operation of a source: the same
+``op``, ``id``, ``selector``, ``artifact`` and ``fixes``, with the
+merged tree's next ``seq`` and the ``operation_digest`` that follows
+from it. ``artifact.repository`` still names the source's repository,
+where the target fetches the artifact. ``from`` names the original:
 
 .. list-table::
    :header-rows: 1
@@ -1186,6 +1187,8 @@ Related
 - :doc:`bpm-formats` for packages and the repository index
 - :doc:`keepalive` for what a node reports of its walk
 - :doc:`/upatches/publish/publishing`
-- :doc:`/reference/cli/bpm` for ``bpm tree create``, ``append``, ``sync``
-  and ``show``
+- :doc:`/reference/cli/bpm-tree-create`
+- :doc:`/reference/cli/bpm-tree-append`
+- :doc:`/reference/cli/bpm-tree-sync`
+- :doc:`/reference/cli/bpm-tree-show`
 - :doc:`/reference/configuration` for the tree settings

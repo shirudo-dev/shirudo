@@ -168,7 +168,7 @@ device runs one native XDP program and the second load would stop every
 such node's ``tree sync``. Give each class to one upatch, give the two
 entries selectors that exclude each other, such as different values of
 one label, or append the ``delete`` of the earlier upatch first.
-:doc:`/reference/cli/bpm` has the exact rule.
+:doc:`/reference/cli/bpm-tree-append` has the exact rule.
 
 Change a package's configuration
 --------------------------------
@@ -252,7 +252,7 @@ runs, the merged tree lags its sources. It fails before it publishes
 anything when two sources hold a upatch for a node both select, and not
 the same operations of it. Delete the upatch from one of them, or narrow
 its selector. ``bpm tree append`` refuses a merged tree: append to a
-source instead. :doc:`/reference/cli/bpm` has the exact rules.
+source instead. :doc:`/reference/cli/bpm-tree-merge` has the exact rules.
 
 Back out a bad version
 ----------------------
@@ -391,7 +391,7 @@ snapshot, the operations still in effect where the sealed segment ends,
 tagged ``snapshot-<hex>``. The new segment names it by digest, and a
 target that joins the tree fetches it in place of the sealed segments.
 Figure 1 shows the namespace this leaves, without the snapshots, and
-:doc:`/reference/cli/bpm` the exact rule.
+:doc:`/reference/cli/bpm-tree-append` the exact rule.
 
 .. figure:: /images/reference-tree-registry.svg
    :alt: One registry namespace holds a package repository with its

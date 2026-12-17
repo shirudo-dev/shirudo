@@ -229,4 +229,5 @@ Next steps
   upatch tree.
 - :doc:`/operate/run/deliver-packages` registers repositories in the signed
   config and lets the timers keep targets up to date.
-- :doc:`/reference/cli/bpm` describes every ``shirudo bpm`` command.
+- :doc:`/reference/cli/bpm` lists every ``shirudo bpm`` command and
+  links its page.

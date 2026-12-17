@@ -10,11 +10,11 @@ Package and index formats
 
 shirudo publishes packages (``.bee`` files) to an OCI registry and lists
 them in a signed repository index. The operator writes them with ``bpm
-build`` and ``bpm push`` (see :doc:`/reference/cli/bpm`). The target reads
-them with ``bpm repo update``, ``bpm install`` and ``bpm upgrade``. The
-Beefile a package is built from is in :doc:`beefile`, the ``.upatch``
-files inside in :doc:`upatch-format`, and the upatch tree, which
-publishes single upatches of a package, in :doc:`upatch-tree`.
+build`` and ``bpm push`` (see :doc:`/reference/cli/bpm-build`). The
+target reads them with ``bpm repo update``, ``bpm install`` and ``bpm
+upgrade``. The Beefile a package is built from is in :doc:`beefile`, the
+``.upatch`` files inside in :doc:`upatch-format`, and the upatch tree,
+which publishes single upatches of a package, in :doc:`upatch-tree`.
 
 CBMC proves the target's readers of these formats within the bounds
 :doc:`/contribute/testing/proof-coverage` lists: the tar headers and

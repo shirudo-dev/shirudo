@@ -243,7 +243,8 @@ which takes its operations from the trees named and which `tree append`
 refuses: `tree merge` brings it to the union of what its sources hold,
 whatever order they are named in, and fails while two sources hold one
 upatch name with other operations for a node both select.
-`Documentation/reference/cli/bpm.rst` lists their options.
+`bpm-build.rst` and the `bpm-tree-*.rst` pages of
+`Documentation/reference/cli/` list their options.
 It refuses an `add` whose XDP programs select a device class another
 upatch of the tree selects on the same nodes, in any segment: give each
 class to one upatch, or the two entries selectors that exclude each

@@ -452,7 +452,8 @@ Related
 - :doc:`/reference/configuration` for the settings the services
   read
 - :doc:`/reference/cli/init`, :doc:`/reference/cli/status`,
-  :doc:`/reference/cli/upatch-map` and :doc:`/reference/cli/bpm` for the
-  commands the services run
+  :doc:`/reference/cli/upatch-map`, :doc:`/reference/cli/bpm-install`
+  and :doc:`/reference/cli/bpm-tree-sync` for the commands the services
+  run
 - :doc:`/operate/deploy/boot-integration` for installing the units with the
   runtime image

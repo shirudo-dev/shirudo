@@ -202,7 +202,7 @@ as root with the runtime image's binary (:ref:`runtime-invocation`).
        current directory, over a file of that name. A refusal prints
        ``bpm build: <reason>``, such as ``bpm build: <file> is not a
        valid Beefile``, and exits 1.
-     - :doc:`/reference/cli/bpm`
+     - :doc:`/reference/cli/bpm-build`
    * - New ``.rodata`` inputs of a package
      - ``shirudo bpm config update`` on the operator host
      - It checks that your key signed the base package, runs the
@@ -211,7 +211,7 @@ as root with the runtime image's binary (:ref:`runtime-invocation`).
        directory. When an ``update`` command fails, as for a value that
        does not fit its variable, it prints ``bpm config update:
        converter failed for .rodata symbol <symbol>`` and exits 1.
-     - :doc:`/reference/cli/bpm`
+     - :doc:`/reference/cli/bpm-config`
    * - A built package
      - ``shirudo bpm info`` on any host
      - ``bpm info`` prints the package's ``README.md``, ``bpm info
@@ -219,7 +219,7 @@ as root with the runtime image's binary (:ref:`runtime-invocation`).
        ``.rodata`` of one member, decoded through its BTF types. None of
        them checks the package signature. They read an ``oci://``
        reference from the registry into memory.
-     - :doc:`/reference/cli/bpm`
+     - :doc:`/reference/cli/bpm-pull`
    * - A ``.upatch`` file
      - ``shirudo upatch info`` on any host
      - It parses the file and prints its name, type, payload digest,
@@ -237,7 +237,7 @@ as root with the runtime image's binary (:ref:`runtime-invocation`).
        registry as it was. A refusal prints ``bpm tree show: <error>``,
        ``Key was rejected by service`` for a signature that does not
        verify, and exits 1.
-     - :doc:`/reference/cli/bpm`
+     - :doc:`/reference/cli/bpm-tree-show`
    * - What a target's next tree sync would apply
      - ``shirudo bpm tree sync --dry-run`` on that target
      - It asks the tree service when the subscription names one, fetches
@@ -249,7 +249,7 @@ as root with the runtime image's binary (:ref:`runtime-invocation`).
        ``leaving``. It applies no operation and makes no leave. After a
        failed check, the report holds ``"result":"failed"`` and the
        ``phase`` that failed, and the command exits 1.
-     - :doc:`/reference/cli/bpm`
+     - :doc:`/reference/cli/bpm-tree-sync`
    * - A kernel, or a host before its first boot with enforcement
      - ``shirudo init --check-only`` on that host
      - It runs the pre-flight checks of ``init`` against the running
