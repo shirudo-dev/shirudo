@@ -512,37 +512,73 @@ A TPM keeps a clock and two counters, the reset count and the restart
 count. Which of them a power transition moves depends on how the
 operating system shut the TPM down before it: ``TPM2_Shutdown(STATE)``
 asks the TPM to save its state, and the next ``TPM2_Startup`` either
-restores it or starts clear. Table 2 lists the three cases.
+restores it or starts clear. Table 2 sets the power transitions side by
+side: what each changes in the TPM and what shirudo does afterwards.
 
-.. list-table:: Table 2. TPM startups and what they change
+.. list-table:: Table 2. Power transitions, what they change in the TPM
+   and what shirudo does
    :header-rows: 1
-   :widths: 22 18 22 38
+   :widths: 21 9 9 9 9 43
 
    * - Event
-     - Counts
-     - PCRs and register
+     - Reset count
+     - Restart count
+     - PCRs
+     - Register
      - shirudo
    * - Reboot: TPM reset, ``Startup(CLEAR)`` without a saved state
-     - Reset count up, restart count to 0
-     - Both cleared
-     - ``init`` binds the register anew from the initrd.
+     - Up
+     - To 0
+     - Cleared
+     - Cleared
+     - ``init`` binds the register anew from the initrd and completes a
+       pending config activation.
+   * - TPM reset without a reboot
+     - Up
+     - To 0
+     - Cleared
+     - Cleared
+     - The config record belongs to another TPM boot. Every command that
+       reads target state, except ``status`` and ``image``, refuses with
+       ``ESTALE``, ``status`` reports ``tampered``, and extensions fail
+       with ``tpm_error``. A manual ``init`` binds the register from the
+       root file system, which a verifier that requires an initrd
+       binding rejects.
+   * - Hibernation
+     - Kept
+     - Kept
+     - Kept
+     - Kept
+     - Refused from ``init`` on: ``lsm/locked_down`` refuses the kernel's
+       hibernation check, and ``lsm/file_open`` the write of the
+       ``HibernateLocation`` EFI variable.
    * - Resume from hibernation: TPM restart, ``Startup(CLEAR)`` after
        ``Shutdown(STATE)``
-     - Restart count up
-     - Both cleared
-     - Refused from ``init`` on, through ``lsm/locked_down``. Should a
-       restart happen anyway, the reset count says the TPM boot goes on:
-       extensions fail with ``tpm_error``, commands refuse with
-       ``EUCLEAN`` as the config PCR no longer holds its replay, and
-       ``init`` neither records a config boot event nor binds the
-       register again, until a reboot.
-   * - Resume from sleep: TPM resume, ``Startup(STATE)`` after
+     - Kept
+     - Up
+     - Cleared
+     - Cleared
+     - Should a restart happen anyway, for example from firmware that
+       sends ``Startup(CLEAR)`` on resume from sleep, the reset count
+       says the TPM boot goes on. Extensions fail with ``tpm_error``,
+       commands refuse with ``EUCLEAN`` as the config PCR no longer
+       holds its replay, and ``init`` neither records a config boot
+       event nor binds the register again, until a reboot.
+   * - Resume from sleep (S3): TPM resume, ``Startup(STATE)`` after
        ``Shutdown(STATE)``
-     - Restart count up
-     - Both restored
+     - Kept
+     - Up
+     - Restored
+     - Restored
      - The TPM boot goes on: commands run as before, a pending config
        activation stays pending and ``init`` records nothing, until a
        reboot. A command the suspend interrupts refuses.
+
+``TPM2_Clear`` sets the reset count back to zero, and shirudo handles it
+as a TPM reset without a reboot (:doc:`/internals/boot-flow`). It does
+not change the attestation key, so a cleared target stays enrolled.
+:doc:`/operate/maintain/backup-recovery` says what to do after a TPM
+reset or restart without a reboot.
 
 ``TPM2_ReadClock`` reads the counts, and every quote and certification
 carries them. For keys outside the
