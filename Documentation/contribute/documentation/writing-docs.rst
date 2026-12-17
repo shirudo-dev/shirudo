@@ -100,9 +100,10 @@ section of its program, ``lsm/`` or ``lsm.s/``, a proof by its name in
 :src:`testing/proofs/cbmc/proofs.list` or its Lean 4 module, and add
 ``:Proofs:`` only where a proof covers the check the threat rests on.
 Every LSM program of :src:`bpf/` stands in the ``:Enforced at:`` field
-of some threat, one that refuses nothing after the others with what it
-does, and every tamper counter in a ``:Counters:`` field. ``make -C
-Documentation check`` verifies all of this against the tree.
+of some threat, and a program that refuses no operation stands after the
+programs that refuse, with what it does. Every tamper counter stands in
+a ``:Counters:`` field. ``make -C Documentation check`` verifies all of
+this against the tree.
 
 Every entry of the threat model has a label, ``tm-`` followed by its ID
 in lowercase, such as ``tm-r17`` or ``tm-adv-b``. Cite an entry on any

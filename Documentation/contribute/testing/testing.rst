@@ -2019,14 +2019,15 @@ since its findings would change with every database CI could fetch.
 With them it runs the job with Trivy and checks what does not depend on
 the database.
 
-The stub quote checker verifies nothing. It reads the checker's rows and
-prints the checker's answers, steered by fields that only look like
-base64: ``attest`` is ``<reset_count>/<clock>/<body_sha256>``, ``sig`` is
-``good`` or anything else for ``bad_signature``, and ``ak`` is any text.
-With ``SHIRUDO_QUOTE_CHECK=<path>`` the runner installs that program
-instead. It has to run inside the container, so it needs the libraries
-it links there. A test named ``<name>-stub`` feeds quotes in the stub's
-form and is skipped then.
+The stub quote checker checks no quote and no signature. It reads the
+checker's rows and prints the checker's answers, steered by fields that
+only look like base64: ``attest`` is
+``<reset_count>/<clock>/<body_sha256>``, ``sig`` is ``good`` or anything
+else for ``bad_signature``, and ``ak`` is any text. With
+``SHIRUDO_QUOTE_CHECK=<path>`` the runner installs that program instead.
+It has to run inside the container, so it needs the libraries it links
+there. A test named ``<name>-stub`` feeds quotes in the stub's form and
+is skipped then.
 
 .. _testing-xtop:
 

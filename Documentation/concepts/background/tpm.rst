@@ -469,7 +469,10 @@ How the commands use the keys
 :ref:`Figure 2 <tpm-keys-figure>` puts the objects of Table 1 together
 with the commands that use them. The writer key alone authorizes a
 change to the register. The AK reports the register's value and cannot
-change it, and the EK vouches for the AK and signs nothing.
+change it. The EK cannot sign, because it is a decryption key. The TPM
+uses it to decrypt the secret that ``shirudo attest challenge``
+encrypted to it, and releases the secret only for the AK the challenge
+names, which shows that the AK is in the same TPM as the EK.
 
 .. _tpm-keys-figure:
 

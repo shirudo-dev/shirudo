@@ -231,7 +231,7 @@ packages, with the binaries under ``/usr/local`` unless you set
 Before a target enforces
 ------------------------
 
-Installing ``shirudo-target`` protects nothing by itself. A target
+Installing ``shirudo-target`` starts no enforcement. A target
 enforces once it boots through the shirudo initrd with everything that
 ``init`` verifies there:
 

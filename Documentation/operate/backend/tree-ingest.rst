@@ -51,10 +51,10 @@ JSON values, not lines. A tree that was never sealed is one segment, so
 the output of ``bpm tree show`` without ``--walk`` for it is read the
 same way.
 
-The job verifies nothing itself and trusts its input for that reason:
-feed it only what ``bpm tree show`` printed, and keep a stored output
-where nobody else can write. It checks only that the segments join up:
-the first has ``base.seq`` 0 and neither
+The job checks no signature and trusts its input. Feed it only what
+``bpm tree show`` printed, which checks the signatures, and keep a
+stored output where nobody else can write. It checks only that the
+segments join up: the first has ``base.seq`` 0 and neither
 ``base.segment_manifest_digest`` nor ``base.history_root``; every later
 one has both, at least one operation, the same ``tree_id``, a
 ``base.seq`` equal to the ``head.seq`` of the one before, a

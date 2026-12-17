@@ -104,8 +104,8 @@ the reason.
      - ``malformed``
    * - 6
      - The signature verifies over the SHA-384 of the ``attest`` bytes
-       with the key in ``ak``. A key that is no point of the curve
-       verifies nothing.
+       with the key in ``ak``. With a key that is not a point on the
+       curve, no signature verifies.
      - ``bad_signature``
    * - 7
      - The qualifying data of the quote equals ``body_sha256``.
@@ -127,12 +127,12 @@ Compared with attest verify
 ``shirudo attest verify`` and this program check a signature and its
 signer with the same two functions of :src:`util/tpm_wire.c`,
 ``tpm_attest_verify()`` and ``tpm_attest_signer()``: the ECDSA signature
-over the SHA-384 of the ``attest`` bytes, where a key that is no point
-of the curve verifies nothing, and the signer as the key's qualified
-name under the endorsement hierarchy, compared in constant time. Both
-parse the key with the same ``TPMT_PUBLIC`` parser, which refuses a
-curve other than NIST P-384 and an ECDSA hash other than SHA-384. What
-each asks of the key and how it reports differ:
+over the SHA-384 of the ``attest`` bytes, which fails for every
+signature when the key is not a point on the curve, and the signer as
+the key's qualified name under the endorsement hierarchy, compared in
+constant time. Both parse the key with the same ``TPMT_PUBLIC`` parser,
+which refuses a curve other than NIST P-384 and an ECDSA hash other than
+SHA-384. What each asks of the key and how it reports differ:
 
 .. list-table::
    :header-rows: 1
