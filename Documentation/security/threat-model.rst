@@ -1864,6 +1864,144 @@ Each residual risk is known and bounded, and each says how an operator
 detects it. Several stay silent on the target and show only in
 evidence a verifier checks.
 
+The table lists every residual risk with the way an operator detects
+that it happened. The entries below explain them.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 7 40 53
+
+   * - ID
+     - Residual risk
+     - How an operator detects it
+   * - R1
+     - :ref:`Unload runs in userspace, and directives are reusable <tm-r1>`
+     - Every application is an unload event in the register, with the
+       reason ``key_revoke`` or ``tree_leave`` where no directive was
+       applied.
+   * - R2
+     - :ref:`The command interface of the runtime binary is the boundary
+       <tm-r2>`
+     - Loads and unloads are measured, and a signal that stops a command
+       counts as ``SealSignal``. Drains, a stop by the kernel and lock
+       holding: none.
+   * - R3
+     - :ref:`Pins depend on the mount tree <tm-r3>`
+     - A mount over the pins: ``status`` reports the LSM as not attached,
+       and ``upatch load`` and ``upatch unload`` refuse as ``tampered``
+       with ``lsm_detached``. Changed mount attributes or propagation:
+       none.
+   * - R4
+     - :ref:`Config PCR writers are not authenticated <tm-r4>`
+     - None reliable.
+   * - R5
+     - :ref:`The boot chain and process memory stay trusted <tm-r5>`
+     - None.
+   * - R6
+     - :ref:`A failed or skipped init leaves the target unprotected
+       <tm-r6>`
+     - ``status`` reports the LSM as not attached, and attestation fails
+       without an init record.
+   * - R7
+     - :ref:`The boot window before init <tm-r7>`
+     - ``attest verify`` with ``--expect-bind-pcr`` set to the initrd's
+       values rejects a binding after the initrd. What a process in the
+       initrd attached: none.
+   * - R8
+     - :ref:`Registry withholding and replay <tm-r8>`
+     - Compare the payloads and tree operations that ``attest verify``
+       certifies with what you published, and the pushed index with your
+       releases.
+   * - R9
+     - :ref:`Classical pieces <tm-r9>`
+     - None.
+   * - R10
+     - :ref:`Endorsement key trust <tm-r10>`
+     - None.
+   * - R11
+     - :ref:`The anchor shares PCR 9 <tm-r11>`
+     - A note from ``attest verify``, a failure with ``--strict-anchor``.
+   * - R12
+     - :ref:`A process before init can bind first <tm-r12>`
+     - ``init`` warns when it rebinds the register, and ``attest verify``
+       with ``--expect-bind-pcr=9`` rejects what changed PCR 9.
+   * - R13
+     - :ref:`Revocation reaches a target only through a config <tm-r13>`
+     - A ``key_revoke`` event in the register for a live revocation; after
+       a boot, the init event's certificate list.
+   * - R14
+     - :ref:`Configs roll back <tm-r14>`
+     - ``attest verify`` with ``--expect-config-root`` and
+       ``--expect-config-pcr``.
+   * - R16
+     - :ref:`Any artifact ever signed loads at any time <tm-r16>`
+     - The load is measured, and ``attest verify`` with an expected state
+       sees it.
+   * - R17
+     - :ref:`Telemetry has no proof of origin <tm-r17>`
+     - None on the target: only ``attest verify`` is evidence.
+   * - R18
+     - :ref:`BPF outside the gates <tm-r18>`
+     - None.
+   * - R19
+     - :ref:`Raw device and offline writes bypass the seal <tm-r19>`
+     - Across a reboot, a changed upatch fails its signature at restore,
+       and the init event measures what loads. Package, tree and config
+       selection state: none.
+   * - R20
+     - :ref:`The TPM owner password is not a secret on the target <tm-r20>`
+     - An undefined register: ``status`` reports ``degraded`` with ``no
+       register bound this boot``, and every measuring command refuses
+       until the next TPM reset. Other uses of the owner hierarchy: none.
+   * - R21
+     - :ref:`upatches can be neutralized by changing their targets
+       <tm-r21>`
+     - A replaced probed file or an uncovered XDP device:
+       ``BinariesCovered`` or ``XdpCovered`` warns and the verdict, which
+       the keepalive carries, is ``degraded``. After a reboot onto a
+       replaced binary, ``attest verify`` fails when you name the upatch.
+       An unloaded module: none.
+   * - R22
+     - :ref:`Labeled inodes are interchangeable <tm-r22>`
+     - A bind over the state root in ``init``'s namespace: every command
+       refuses the state as foreign. A bind in a namespace root creates:
+       none.
+   * - R23
+     - :ref:`Policy labels follow the inode <tm-r23>`
+     - ``BinariesCovered`` lists a signed file without its label's bit,
+       with the verdict ``degraded``, which the keepalive carries. None in
+       the evidence.
+   * - R24
+     - :ref:`A Java agent reaches only the JVMs its options reach <tm-r24>`
+     - The ``java-watch`` upatch lists the running JVMs with the agent jars
+       each opened; without it, ``jcmd <pid> VM.command_line``.
+   * - R25
+     - :ref:`ML-DSA-87 and SHA-2 as single points of failure <tm-r25>`
+     - None.
+   * - R26
+     - :ref:`An enrollment service is trusted with enrollment <tm-r26>`
+     - The service's records and its log.
+   * - R27
+     - :ref:`Self-enrollment takes input from the network with seal
+       authority <tm-r27>`
+     - ``shirudo.nodes`` in the backend and the enrollment service's
+       records.
+   * - R28
+     - :ref:`A tree service is trusted with the choice of a tree <tm-r28>`
+     - The keepalive names the tree a target follows, and the evidence
+       carries a ``tree_leave`` event for every tree it left.
+   * - R29
+     - :ref:`Tree sync takes an answer from the network with runtime
+       authority <tm-r29>`
+     - The ``assignment_`` phases of a failed sync in the journal, and the
+       warning of a leave that reads its tree again.
+   * - R30
+     - :ref:`No node checks a snapshot against the segments it stands for
+       <tm-r30>`
+     - ``bpm tree show --walk`` prints every segment. A joined node's
+       evidence holds a ``tree_op`` event for each snapshot operation it
+       applied, and its keepalive names ``join_seq``.
+
 .. _tm-r1:
 
 R1 Unload runs in userspace, and directives are reusable
