@@ -46,15 +46,14 @@ that an earlier sync recorded, as step 1 says, and otherwise exits with
    attestation key and the token of its tenant, which
    ``tenant.token_file`` of ``shirudo.conf`` names
    (:doc:`/reference/configuration`), to the service and reads the tree
-   ID, the repository
-   and the reference from the answer
+   ID, the repository and the reference from the answer
    (:doc:`/reference/formats/tree-service`). They take the place of the
-   file's from there on, with one difference: the target leaves its
-   tree for the one the service names only when that tree's publication
-   lists the target's tree in ``accepts``. A service that answers
+   file's from there on, with one difference: the target leaves its tree
+   for the one the service names only when that tree's publication lists
+   the target's tree in ``accepts``. A service that answers
    ``unassigned`` ends the sync with exit status 0, a message and a
-   report whose ``assigned`` is false, and nothing is unloaded. A
-   service that cannot be reached fails the sync, and the target keeps
+   report whose ``assigned`` is false, and the target unloads no upatch.
+   A service that cannot be reached fails the sync, and the target keeps
    what it has loaded.
 #. It fetches the publication, refuses one of another tree than the
    file's ``tree_id`` names, when it names one, and checks the
@@ -79,8 +78,11 @@ that an earlier sync recorded, as step 1 says, and otherwise exits with
    (``etc/shirudo/node.labels`` of the config image, or
    ``/etc/shirudo/node.labels``), it fetches and verifies the artifact,
    loads (``add``) or unloads (``delete``) it, extends the register with
-   a tree event and records the new projection root. Every new
-   operation, matched or not, gets its line in ``outcomes``.
+   a tree event and records the new projection root. It measures an
+   ``add`` whose kprobe target module is not loaded without loading it,
+   records it as ``skipped: module not loaded`` and counts it in
+   ``module_skipped`` of the report. Every new operation, matched or
+   not, gets its line in ``outcomes``.
 #. It prints a JSON report to standard output, or to ``--report``,
    also when it fails.
 
@@ -91,16 +93,13 @@ are in :doc:`/reference/formats/upatch-tree`; both limits are to be
 revisited on live clusters.
 
 With ``--dry-run``, it reports which operations would apply and applies
-none: it fetches and checks every segment of a walk, but neither
-records a segment nor writes a line for a new operation, and reports
-the recorded ``last_seq``. It still drops the leftovers in ``outcomes``
-and completes an operation left in progress. A leave it would make or
-finish it reports in a message and under ``leaving`` of the report, and
-makes none of it: that report counts no operation, because the dry run does
+none of them. It fetches and checks every segment of a walk, but records
+no segment, writes no line for a new operation and reports the recorded
+``last_seq``. It still drops the leftovers in ``outcomes`` and completes
+an operation left in progress. It reports a leave it would make or
+finish in a message and under ``leaving`` of the report, without making
+the leave. That report counts no operation, because the dry run does
 not go on to the tree the target would join.
-An ``add`` whose kprobe target
-module is not loaded is skipped and recorded as ``skipped: module not
-loaded``.
 
 Exit status
 -----------
