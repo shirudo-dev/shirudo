@@ -146,13 +146,16 @@ package:
 ```sh
 shirudo bpm config update \
 	--base-package oci://registry.example.com/shirudo/kernel-obs:0.1.0 \
+	--base-digest sha256:<digest> \
 	--version 0.1.1 \
 	--rodata-input watch=./customer/watch.list
 ```
 
-Pass `-f ./upatches/kernel-obs/Beefile` to use the local Beefile
-and updater files instead. The target receives only the newly signed
-upatch and never runs the updater.
+`<digest>` is the manifest digest `bpm push` printed for 0.1.0. The
+command refuses an `oci://` base package without it, and one whose
+manifest has another digest. Pass `--file ./upatches/kernel-obs/Beefile`
+to use the local Beefile and updater files instead. The target receives
+only the newly signed upatch and never runs the updater.
 
 ## Read the tables
 
