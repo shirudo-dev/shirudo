@@ -2013,9 +2013,9 @@ Most of these attacks are open threats in
 - ``attest verify`` run without ``--ak-name`` or without any
   expectation of the state.
 - An environment that steers an authorized shirudo process, such as
-  ``BPM_OCI_SCHEME``, ``BPM_OCI_CA_FILE``, proxy variables,
-  ``SSLKEYLOGFILE``. ``t6136`` covers the dynamic
-  loader's variables only.
+  ``BPM_OCI_SCHEME``, ``BPM_OCI_CA_FILE`` and proxy variables.
+  ``t6136`` covers the dynamic loader's variables and the refused
+  variables that name a file.
 - Removing an empty sealed directory, ``chattr`` on sealed files, POSIX
   ACLs on them, and a hard link of a labeled inode into an unsealed
   directory. ``t6118`` covers hard links into sealed directories only.
