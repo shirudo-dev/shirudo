@@ -545,8 +545,8 @@ static const struct help keys_help = {
 	.summary = "Show the key material this host holds: the certificate "
 		   "and signing key of\nthe keys directory, the trusted set "
 		   "a target enrolls, and the .bpf and\n.dm-verity keyrings "
-		   "init froze. Changes nothing, on an operator host or a\n"
-		   "target.",
+		   "init froze. Showing them writes no file and changes no\n"
+		   "keyring, on an operator host or a target.",
 	.sections   = keys_help_sections,
 	.n_sections = ARRAY_SIZE(keys_help_sections),
 	.footer  = "Examples:\n"

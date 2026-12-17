@@ -3839,7 +3839,7 @@ enum bpm_tree_sync_opt {
 
 static const struct opt_spec bpm_tree_sync_opts[] = {
 	[TREE_SYNC_DRY_RUN] = { "--dry-run", 0, 0, NULL,
-		"say what would change and change nothing" },
+		"say what would change without changing it" },
 	[TREE_SYNC_REPORT] = { "--report", 0, 0, "<path>",
 		"write the JSON report there; - is standard output" },
 };

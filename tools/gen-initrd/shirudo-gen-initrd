@@ -137,7 +137,7 @@ check_initrd()
 		missing=1
 	fi
 	if ! grep -q -i -E -- 'tpm' <<<"$listing"; then
-		say "note: $img names nothing TPM-related; the kernel must have the TPM driver built in"
+		say "note: no file name in $img contains tpm; the kernel must have the TPM driver built in"
 	fi
 	[ "$missing" = 0 ] || die "$img is not a shirudo initrd; regenerate it"
 	say "$img holds shirudo, the certificate and shirudo-initrd.service"

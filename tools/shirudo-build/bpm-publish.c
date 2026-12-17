@@ -2541,14 +2541,14 @@ static const struct help tree_create_help = {
 		      "[options]",
 	.summary    = "Publish the first generation of a signed tree at "
 		      "<repository>:<ref>,\nwithout operations: a target "
-		      "that follows it loads nothing until bpm tree\nappend "
-		      "adds one. A reference that holds a publication is "
-		      "refused. The key\ndefaults to --keys-dir, "
-		      KEYS_DIR_ENV " or " KEYS_DIR ". With --merge-from the "
-		      "tree is a merged tree:\nit takes its operations from "
-		      "the trees named, each read at <ref> and signed\nby "
-		      "the same key, and bpm tree append refuses it.\nRuns "
-		      "on the operator host.",
+		      "that follows it loads no upatch until bpm\ntree "
+		      "append adds an operation. A reference that holds a "
+		      "publication is\nrefused. The key defaults to "
+		      "--keys-dir, " KEYS_DIR_ENV " or\n" KEYS_DIR ". With "
+		      "--merge-from the tree is a merged tree: it\ntakes its "
+		      "operations from the trees named, each read at <ref> "
+		      "and signed\nby the same key, and bpm tree append "
+		      "refuses it.\nRuns on the operator host.",
 	.sections   = tree_create_sections,
 	.n_sections = ARRAY_SIZE(tree_create_sections),
 	.footer	    = "Examples:\n"
@@ -3005,12 +3005,12 @@ static const struct help tree_merge_help = {
 		      "[options]",
 	.summary    = "Bring the merged tree at <repository>:<ref> to the "
 		      "union of what its\nsources hold, and sign the next "
-		      "generation. The run fails before it\npublishes "
-		      "anything when two sources hold a upatch for a node "
-		      "both\nselect, and not the same operations of it. A "
-		      "tree that already holds\nthe union gets nothing "
-		      "published. The key defaults to --keys-dir,\n"
-		      KEYS_DIR_ENV " or " KEYS_DIR ". Runs on the operator "
+		      "generation. The run fails before it\npublishes a "
+		      "generation when two sources hold a upatch for a node "
+		      "both\nselect, and not the same operations of it. When "
+		      "the tree already holds\nthe union, the run publishes "
+		      "no generation. The key defaults to\n--keys-dir, "
+		      KEYS_DIR_ENV " or " KEYS_DIR ".\nRuns on the operator "
 		      "host.",
 	.sections   = tree_merge_sections,
 	.n_sections = ARRAY_SIZE(tree_merge_sections),
