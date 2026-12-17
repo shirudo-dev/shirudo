@@ -54,8 +54,11 @@ Before you begin
   image.
 - The BPF signing certificate and the config signing key, created as
   described in :doc:`/operate/maintain/keys`. They may be the same key.
-- Tooling to build and sign a UKI for Secure Boot, for example systemd's
-  ``ukify``.
+- A Secure Boot signing key, an RSA key in PEM form, and its
+  certificate, on a host you trust to sign what the target boots. On
+  Debian and Ubuntu the packages ``systemd-ukify``, ``systemd-boot-efi``
+  and ``sbsigntool`` install the tools that `Build and sign the UKI`_
+  runs there. The steps use ``ukify`` as systemd 256 documents it.
 
 On the operator host, put the generators and the helper where the
 commands below find them:
@@ -367,8 +370,15 @@ The generator also says that the kernel command line lacks
 ``bpf.keyring_unsealed=1`` and ``dm_verity.keyring_unsealed=1`` when the
 running kernel was booted without them. The next step adds them.
 
+.. _build-uki:
+
 Build and sign the UKI
 ----------------------
+
+The UKI bundles systemd's stub, the kernel, the initrd and the command
+line into one EFI executable, and the Secure Boot signature covers all
+four (:doc:`/concepts/background/boot`). Build it on the host that holds
+your Secure Boot signing key, the operator host in most deployments.
 
 1. Print the kernel parameters the initrd needs:
 
@@ -377,18 +387,109 @@ Build and sign the UKI
       target# shirudo-gen-initrd --print-cmdline
       bpf.keyring_unsealed=1 dm_verity.keyring_unsealed=1
 
-2. Copy the initrd and the kernel image of ``<kernel-release>`` to the
-   host that holds your Secure Boot signing key, the operator host in
-   most deployments. There, build a UKI from them and a command line that
-   carries both parameters, and sign it for Secure Boot.
+2. Write the command line of the UKI, starting from the one the target
+   runs, without the ``BOOT_IMAGE=`` entry a boot loader adds:
 
-   Without the parameters the kernel seals both keyrings empty at boot,
-   and init fails. The command line also needs ``bpf`` in the ``lsm=``
-   list, unless ``CONFIG_LSM`` has it already, and the settings from
-   :doc:`/operate/plan/hardening`.
+   .. code-block:: console
 
-3. Copy the signed UKI to the target's EFI system partition and make it
-   the default boot entry.
+      target# sed 's/^BOOT_IMAGE=[^ ]* //' /proc/cmdline > cmdline.txt
+
+   Edit ``cmdline.txt``. Add both parameters of step 1 where they are
+   missing, ``bpf`` to the ``lsm=`` list unless the kernel's
+   ``CONFIG_LSM`` has it, and the settings of
+   :doc:`/operate/plan/hardening`, which also removes ``resume=``. The
+   production kernel sets ``CONFIG_LSM="bpf"``
+   (:doc:`/operate/deploy/production-kernel`). Without the two parameters
+   the kernel seals both keyrings empty at boot, and init fails.
+
+3. Copy these files from the target to the signing host:
+
+   - ``/boot/vmlinuz-<kernel-release>``;
+   - ``/boot/initrd-shirudo-<kernel-release>.img``;
+   - ``cmdline.txt``;
+   - ``/etc/os-release``, which names the target's distribution in the
+     UKI.
+
+4. On the signing host, build the UKI:
+
+   .. code-block:: console
+
+      $ ukify build --linux=vmlinuz-<kernel-release> \
+          --initrd=initrd-shirudo-<kernel-release>.img \
+          --cmdline=@cmdline.txt --os-release=@os-release \
+          --uname=<kernel-release> \
+          --output=shirudo-<kernel-release>.unsigned.efi
+
+   ``--cmdline=@`` and ``--os-release=@`` read a file; without
+   ``--os-release`` the UKI names the signing host's distribution.
+   ``ukify`` takes the stub for the architecture of the host it runs on,
+   from ``/usr/lib/systemd/boot/efi/``. For a target of another
+   architecture, pass ``--efi-arch`` and ``--stub`` with the stub of the
+   target's architecture.
+
+5. Sign the UKI:
+
+   .. code-block:: console
+
+      $ sbsign --key <sb-key> --cert <sb-cert> \
+          --output shirudo-<kernel-release>.efi \
+          shirudo-<kernel-release>.unsigned.efi
+
+   ``<sb-key>`` is the Secure Boot private key and ``<sb-cert>`` its
+   certificate, both PEM files. ``ukify build`` can run ``sbsign`` itself
+   when you add ``--secureboot-private-key=<sb-key>`` and
+   ``--secureboot-certificate=<sb-cert>`` to step 4.
+
+6. Check the signature and the sections:
+
+   .. code-block:: console
+
+      $ sbverify --cert <sb-cert> shirudo-<kernel-release>.efi
+      Signature verification OK
+      $ ukify inspect shirudo-<kernel-release>.efi
+
+   ``ukify inspect`` prints the name, size and SHA-256 of each section,
+   and the text of ``.cmdline``, ``.osrel`` and ``.uname``. Check that
+   ``.cmdline`` holds the command line of step 2.
+
+7. Copy the signed UKI to the target, and install it on the EFI system
+   partition:
+
+   .. code-block:: console
+
+      target# install -D -m 0644 shirudo-<kernel-release>.efi \
+          <esp>/EFI/Linux/shirudo-<kernel-release>.efi
+
+   ``<esp>`` is the mount point of the EFI system partition, for
+   example ``/boot/efi``.
+
+8. Make the UKI the default boot entry. systemd-boot lists every UKI in
+   ``/EFI/Linux/`` itself: ``bootctl list`` shows each entry with its
+   ID, and ``bootctl set-default <id>`` makes one the default. GRUB
+   needs an entry that starts the UKI. The AWS image script
+   :src:`infra/aws/packer/scripts/configure-shirudo-initrd.sh` writes
+   it to ``/etc/grub.d/41_shirudo_uki``, mode ``0755``:
+
+   .. code-block:: sh
+
+      #!/bin/sh
+      cat <<'GRUB_EOF'
+      menuentry 'shirudo UKI (<kernel-release>)' {
+          insmod part_gpt
+          insmod fat
+          search --no-floppy --fs-uuid --set=root <esp-uuid>
+          chainloader /EFI/Linux/shirudo-<kernel-release>.efi
+      }
+      GRUB_EOF
+
+   ``<esp-uuid>`` is what ``grub-probe --target=fs_uuid <esp>`` prints.
+   Set ``GRUB_DEFAULT=saved`` in ``/etc/default/grub``, and make the
+   entry the default:
+
+   .. code-block:: console
+
+      target# update-grub
+      target# grub-set-default 'shirudo UKI (<kernel-release>)'
 
 The UKI must boot through systemd's stub, so that
 ``systemd-pcrphase-initrd.service`` measures the ``enter-initrd`` phase
@@ -400,6 +501,35 @@ No other unit may seal ``.bpf`` or ``.dm-verity`` before
 ``shirudo-initrd.service`` runs, for example systemd's
 ``systemd-keyring-setup`` where your systemd ships it. Init refuses a
 keyring that another task restricted, and fails.
+
+Enroll the Secure Boot certificate
+----------------------------------
+
+The firmware, or shim, starts the UKI only when it trusts the
+certificate that signed it. Enroll it once per target, in one of two
+ways that :doc:`/concepts/background/boot` describes.
+
+- In the firmware's signature database ``db``, through the firmware's
+  setup, or for a cloud instance with the image where the provider
+  takes Secure Boot keys (:ref:`tpm-cloud-providers`).
+- As a Machine Owner Key, when the target boots through shim. Convert
+  the certificate to DER and import it on the target:
+
+  .. code-block:: console
+
+     $ openssl x509 -in <sb-cert> -outform DER -out sb-cert.der
+     target# mokutil --import sb-cert.der
+
+  ``mokutil`` asks for a password for this request. At the next boot,
+  shim's ``MokManager`` asks on the console to confirm the enrollment,
+  with that password. Afterwards ``mokutil --test-key sb-cert.der``
+  reports the key as enrolled, and ``mokutil --sb-state`` whether Secure
+  Boot is on.
+
+  When shim exports ``MokListTrustedRT``, the kernel also accepts
+  modules signed with a Machine Owner Key, as :ref:`Build the
+  production kernel <module-signing-key>` describes. Whoever holds the
+  Secure Boot key can then load kernel code on the target as well.
 
 .. _runtime-invocation:
 

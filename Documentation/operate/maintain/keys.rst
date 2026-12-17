@@ -93,6 +93,11 @@ table lists every key.
      - Kernel modules, live patch modules included, which run as kernel
        code outside shirudo's checks. See :ref:`Build the production
        kernel <module-signing-key>`.
+   * - Secure Boot signing certificate
+     - The firmware's signature database ``db``, or shim's Machine Owner
+       Key list.
+     - The UKI, which carries the kernel, the initrd with init and the
+       command line. See :ref:`Boot integration <build-uki>`.
    * - Repository index certificates
      - ``etc/shirudo/bpm/keys/`` in the config image, named by
        ``key_file`` in ``etc/shirudo/bpm/registries.d/``.

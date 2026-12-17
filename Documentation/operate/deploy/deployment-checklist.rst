@@ -111,7 +111,8 @@ Prepare the target
    * - 17
      - UKI built with ``bpf.keyring_unsealed=1`` and
        ``dm_verity.keyring_unsealed=1`` on its command line, signed for
-       Secure Boot and installed as the default entry.
+       Secure Boot with a certificate in the firmware's ``db`` or shim's
+       MOK list, and installed as the default entry.
      - :doc:`/operate/deploy/boot-integration`
 
 Boot and enroll

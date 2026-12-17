@@ -168,9 +168,10 @@ it.
       target# shirudo-gen-initrd --check /boot/initrd-shirudo-<kernel-release>-2.img
 
 5. Build and sign a UKI from the kernel, this initrd and the same command
-   line, and install it as the default boot entry. Keep the previous UKI
-   as a second entry, and keep the previous runtime image where its UKI
-   expects it.
+   line, as :ref:`Boot integration <build-uki>` describes, under a file
+   name the previous UKI does not use. Install it as the default boot
+   entry. Keep the previous UKI as a second entry, and keep the previous
+   runtime image where its UKI expects it.
 
 6. Reboot:
 
@@ -245,8 +246,9 @@ canary target before you upgrade the fleet.
    bootstrap file.
 
 6. Build and sign a UKI from the new kernel, this initrd and the same
-   command line. Install it as the default entry and keep the previous
-   kernel's UKI as a second entry.
+   command line, as :ref:`Boot integration <build-uki>` describes.
+   Install it as the default entry and keep the previous kernel's UKI as
+   a second entry.
 
 7. Reboot:
 
