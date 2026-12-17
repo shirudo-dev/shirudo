@@ -181,6 +181,6 @@ int bpm_tree_fetch_snapshot_document(struct bpm_oci_client *c,
 				     const char *repository,
 				     const struct tree_publication *pub,
 				     struct tree_publication *snap,
-				     struct bpm_buffer *document);
+				     struct bpm_buffer *document) __must_check;
 
 #endif /* SHIRUDO_BPM_PACKAGE_H */
