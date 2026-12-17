@@ -200,8 +200,9 @@ tree sync
 ``etc/shirudo/bpm/upatch-tree.conf`` of the config image, or
 ``/etc/shirudo/bpm/upatch-tree.conf`` without one, names (``endpoint``
 and ``reference``), or the one a tree service names when the file's
-``endpoint`` is ``shirudo://``. Without that file it exits with 0 at
-once, without reading its options.
+``endpoint`` is ``shirudo://``. Without that file it finishes a leave
+that an earlier sync recorded, as step 1 says, and otherwise exits with
+0 without reading its options.
 
 #. It finishes a leave that an earlier sync recorded in
    ``/var/lib/shirudo/bpm/tree-leaving.json`` and did not finish, also

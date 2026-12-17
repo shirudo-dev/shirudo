@@ -579,7 +579,8 @@ Tree subscription
 
 ``etc/shirudo/bpm/upatch-tree.conf`` in the config image, or
 ``/etc/shirudo/bpm/upatch-tree.conf`` on a host without one. Without the
-file, ``bpm tree sync`` syncs no tree.
+file, ``bpm tree sync`` only finishes a leave that an earlier sync
+recorded.
 
 .. list-table::
    :header-rows: 1
