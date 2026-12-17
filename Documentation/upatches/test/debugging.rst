@@ -46,6 +46,30 @@ Get the report
    :doc:`/reference/failure-categories` defines every category and the
    exit status of each command.
 
+   The test fixture ``shirudo-test-fmod-ret-unlisted`` attaches
+   ``fmod_ret`` to ``vfs_fallocate()``. The kernel of the test VM has no
+   BTF tag for that function, so its load fails:
+
+   .. code-block:: console
+
+      target# shirudo upatch load --report=- shirudo-test-fmod-ret-unlisted.upatch
+      upatch load: signed loader accepted, keyring 613867975, 124 instructions
+      upatch: the signed loader returned -22
+      upatch: runtime log of the signed loader, 125 bytes, the first 4096:
+      vfs_fallocate() is not modifiable
+      processed 0 insns (limit 0) max_states_per_insn 0 total_states 0 peak_states 0 mark_read 0
+
+      {"schema":1,"result":"failed","op":"upatch_load","phase":"payload_load","errno":22,"errno_name":"EINVAL","category":"verifier_rejected","message":"inner loader returned error","verifier_log":"vfs_fallocate() is not modifiable\nprocessed 0 insns (limit 0) max_states_per_insn 0 total_states 0 peak_states 0 mark_read 0\n","loader_return":-22,"upatch":{"path":"shirudo-test-fmod-ret-unlisted.upatch","name":"shirudo-test-fmod-ret-unlisted","payload_sha256":"68c045ef493593c4ac5081aee956127ae46c91a2b48467f0ba75e44f72581a44"},"kernel":{"release":"7.4-shirudo-ci-20261123"},"tpm":null}
+
+   The log lines on standard error come first, and the report is the
+   last line. The first log line says the signature verified and the
+   loader ran. In the report, ``phase`` is ``payload_load``, so a load
+   the loader made failed, ``category`` is ``verifier_rejected`` and
+   ``errno_name`` is ``EINVAL``. For that category, read
+   ``verifier_log`` and ``loader_return`` next, as step 4 says. Look up
+   the last line of the verifier log that names a cause, here
+   ``vfs_fallocate() is not modifiable``, in the table of step 5.
+
    For a upatch that a package or the tree delivered, the same failure
    is in the journal:
 
