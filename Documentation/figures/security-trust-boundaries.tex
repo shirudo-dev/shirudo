@@ -3,10 +3,18 @@
 %
 % The trust boundaries of a deployment: the operator host and the
 % verifier, the untrusted network with its registry and collector, the
-% target with its TCB, and the evidence that crosses to the verifier
+% target with its TCB, and the evidence that crosses to the verifier,
+% with each threat of the threat model on the boundary it crosses
 % (security/threat-model.rst).
 \documentclass[tikz,dvisvgm]{standalone}
 \usepackage{shirudo-figure}
+
+% A threat's ID on the boundary it crosses: left edge, vertical center
+% and ID.
+\newcommand\figthreat[3]{%
+  \node[anchor=west, fill=fig-accent, text=fig-on, rounded corners=3bp,
+    minimum width=21bp, minimum height=12bp, font=\figsmall\bfseries]
+    at (#1,#2) {#3};}
 
 \begin{document}
 \begin{tikzpicture}
@@ -77,6 +85,14 @@
   \draw[flow] (443,270) -- (387,245);
   \draw[flow] (445,410) -- (402,410);
   \draw[flow] (230,410) -- (212,410);
+  \foreach \t [count=\i from 0] in {T1,T2,T3,T4,T5,T6,T10,T11,T13,T14}
+    {\figthreat{440+32*\i}{190}{\t}}
+  \foreach \t [count=\i from 0] in {T3,T12,T15}
+    {\figthreat{660+32*\i}{115}{\t}}
+  \figthreat{330}{184}{T7}
+  \figthreat{362}{184}{T8}
+  \figthreat{368}{392}{T9}
+
   \begin{scope}[note, small]
     \node[anchor=base west] at (214,76) {push};
     \node[anchor=base west] at (376,165) {pull};

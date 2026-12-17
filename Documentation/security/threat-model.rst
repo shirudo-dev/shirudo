@@ -47,7 +47,9 @@ Every entry has a stable ID that commits, issues and other pages cite:
    * - D1 to D12
      - Deferred mitigations that are in scope.
 
-Each threat is explained in prose and then summarized in a fact box.
+Figure 1 in `Trust boundaries`_ places each threat on the boundary it
+crosses. Each threat is explained in prose and then summarized in a
+fact box.
 The box has these fields:
 
 - Adversary: who mounts the threat
@@ -475,7 +477,11 @@ Assets
 Trust boundaries
 ----------------
 
-Figure 1 shows the parties and where trust ends.
+Figure 1 shows the parties, where trust ends, and the boundary each
+threat crosses. Root's attacks cross into the sealed state or into the
+target's TCB, the delivery path crosses from the network into the
+target, and a target that misreports its state crosses the evidence
+boundary.
 
 .. figure:: /images/security-trust-boundaries.svg
    :alt: The operator host and the verifier on the left, the untrusted
@@ -483,9 +489,13 @@ Figure 1 shows the parties and where trust ends.
          the target on the right with its TCB of runtime tasks, kernel
          and TPM below the untrusted root processes and the sealed
          state. The evidence box splits the TPM-signed quote and NV
-         certification from the target's own account.
+         certification from the target's own account. Threat IDs sit on
+         the boundaries: T3, T12 and T15 on the sealed state; T1, T2,
+         T3, T4, T5, T6, T10, T11, T13 and T14 on the TCB; T7 and T8 at
+         the pull from the registry; T9 on the evidence boundary.
 
-   Figure 1. Trust boundaries and the evidence boundary.
+   Figure 1. Trust boundaries, the evidence boundary and the threats
+   that cross each.
 
 The target's trusted computing base (TCB) is the kernel with its
 configuration and command line (:ref:`A1 <tm-a1>`, :ref:`A4 <tm-a4>`,
