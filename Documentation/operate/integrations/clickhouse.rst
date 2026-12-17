@@ -100,9 +100,12 @@ Check the data
 
    ``Body`` holds the keepalive body, the JSON string the target's TPM
    quoted, and the queries read its keys with ``JSONExtract`` and its
-   kin. :doc:`/reference/cli/status` lists the keys. A target sends a
-   keepalive every minute, so each target shows up within a minute or
-   two of the restart.
+   kin. :doc:`/reference/cli/status` lists the keys. Root on the target
+   can have its TPM quote a body it wrote, so each key shows what the
+   target reported (:ref:`R17 <tm-r17>` in
+   :doc:`/security/threat-model`). A target sends a keepalive every
+   minute, so each target shows up within a minute or two of the
+   restart.
 
 #. Show the last verdict of every target and when it last reported:
 

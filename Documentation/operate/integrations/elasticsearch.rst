@@ -95,7 +95,9 @@ works in queries.
 A keepalive's body is a string, the JSON object the target's TPM quoted,
 so it lands in ``body.text``. The queries below take the keys they need
 out of it with ``GROK``; :doc:`/reference/cli/status` lists the keys,
-which always come in the same order.
+which always come in the same order. Root on the target can have its
+TPM quote a body it wrote, so each key shows what the target reported
+(:ref:`R17 <tm-r17>` in :doc:`/security/threat-model`).
 
 Check the data
 --------------

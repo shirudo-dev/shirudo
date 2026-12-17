@@ -112,7 +112,9 @@ Check the data
    keepalive's body is a string, the JSON object the target's TPM
    quoted, and becomes the log line: the line filter keeps the
    keepalives and ``json`` takes keys out of them.
-   :doc:`/reference/cli/status` lists the keys.
+   :doc:`/reference/cli/status` lists the keys. Root on the target can
+   have its TPM quote a body it wrote, so each key shows what the target
+   reported (:ref:`R17 <tm-r17>` in :doc:`/security/threat-model`).
 
 #. List the keepalives of one target:
 

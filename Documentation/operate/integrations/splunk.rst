@@ -73,7 +73,9 @@ Set up the exporter
    the event name. A keepalive's body is a string, the JSON object the
    target's TPM quoted, so the event is that text, and the searches
    below take the keys they need out of it with ``rex``;
-   :doc:`/reference/cli/status` lists the keys.
+   :doc:`/reference/cli/status` lists the keys. Root on the target can
+   have its TPM quote a body it wrote, so each key shows what the target
+   reported (:ref:`R17 <tm-r17>` in :doc:`/security/threat-model`).
 
 #. Restart the collector.
 
