@@ -294,6 +294,8 @@ Add a repository
 
 .. _deliver-packages-config-update:
 
+.. _deliver-packages-change-config:
+
 Change the signed config
 ------------------------
 

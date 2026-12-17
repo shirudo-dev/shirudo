@@ -12,7 +12,9 @@ A production target starts shirudo from an authenticated initrd, before
 any workload runs. The initrd verifies a dm-verity runtime image that
 holds the trusted ``shirudo`` binary, and a signed config image that
 holds the settings you may change later. This page takes one target
-from operator keys to a verified first boot.
+from operator keys to a verified first boot. For Amazon EC2,
+:doc:`ec2-target-image` builds an image with these files from the
+project's CI artifacts, without a Secure Boot signature.
 
 Figure 1 shows what you build on which host and where each file goes.
 :doc:`/internals/boot-flow` explains what happens at boot, and

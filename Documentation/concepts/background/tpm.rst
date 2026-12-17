@@ -658,10 +658,11 @@ supports.
    0
 
 On Amazon Web Services, the Packer build of :src:`infra/aws/packer`
-makes a target AMI for NitroTPM, and ``shirudo attest enroll`` has the
-``aws`` provider, for which an enrollment service vouches for the EK
-through the EC2 API, as :doc:`/operate/run/attest` describes. With no
-certificate, ``--ek-ca`` has nothing to check.
+makes a target AMI for NitroTPM
+(:doc:`/operate/deploy/ec2-target-image`), and ``shirudo attest enroll``
+has the ``aws`` provider, for which an enrollment service vouches for
+the EK through the EC2 API, as :doc:`/operate/run/attest` describes.
+With no certificate, ``--ek-ca`` has nothing to check.
 
 On Google Cloud, shirudo reads the P-384 certificate first, then the
 RSA 2048 one, and leaves the P-256 EK alone. With the RSA 2048
