@@ -152,7 +152,7 @@ described below, proves where another key lives.
 ``shirudo attest`` reads the EK certificate, the P-384 one at
 ``0x01C00016`` first, and creates the EK of the certificate's type, the
 P-384 one from the TCG high-range template and the RSA 2048 one from
-the low-range one. If no certificate is found it creates the P-384 EK.
+the low-range one. If no certificate is found, it creates the P-384 EK.
 It leaves the P-256 EK alone.
 The :term:`evidence` carries the EK's public area and the certificate.
 ``shirudo attest challenge`` checks that the public area is the

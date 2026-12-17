@@ -2088,7 +2088,7 @@ R21 upatches can be neutralized by changing their targets
    ``degraded``.
    That entry lasts for the boot; from the next boot on only the loaded
    set shows that the upatch is missing, so an operator who reads the
-   verdict alone does not see it. Before a reboot the evidence does not
+   verdict alone does not see it. Before a reboot, the evidence does not
    show a replaced file: the register records the load, not the file its
    probes are in, and ``attest verify`` gives the verdict it gave
    before. ``status`` shows it: its ``BinariesCovered`` check compares
@@ -2464,7 +2464,7 @@ U9 init can rebind the register after hiding this boot's record
    :Affects: The one-binding-per-reset rule (T5).
    :Consequence: ``init`` decides whether it bound the register this
       boot from the eventlog and the boot ID it reads by path in its
-      mount namespace. When it finds no record it undefines and
+      mount namespace. When it finds no record, it undefines and
       redefines the register under the current PCR values (R22). Once
       the earlier init record is dropped from the document, the evidence
       of such a binding passes every check except a pin of the binding

@@ -136,7 +136,7 @@ The destination belongs in the signed config image, in
 
    The first line says that the settings come from the authenticated
    config image. This target's config names no destination yet, so
-   ``map_export.otel_endpoint`` is empty. After your update it shows
+   ``map_export.otel_endpoint`` is empty. After your update, it shows
    your collector.
 
 The config image accepts these keys:

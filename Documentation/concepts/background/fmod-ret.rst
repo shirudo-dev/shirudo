@@ -10,7 +10,7 @@ fmod_ret attachments
 
 A bug in the kernel stays reachable until a kernel with the fix boots,
 and for a production machine that reboot can be days or weeks away.
-Until then it matters whether user space can still reach the code with
+Until then, it matters whether user space can still reach the code with
 the bug. A BPF program attached as ``fmod_ret`` can close the way to it
 at one kernel function. It runs before the function, looks at the
 arguments and either lets the call proceed or fails it with an error.

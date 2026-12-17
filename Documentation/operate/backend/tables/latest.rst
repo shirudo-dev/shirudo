@@ -79,8 +79,8 @@ shirudo.keepalive_latest
       against kernel_vulns via kver().
    :image_id: OS image the node says it booted. Joins to sbom_images.
    :image_version: Version of that image.
-   :image_root: Verity root of the image. When it matches the SBOM's root the binding
-      is verified.
+   :image_root: Verity root of the image. When it matches the SBOM's
+      root, the binding is verified.
    :verdict: The node's own overall verdict. Check 3 requires ok.
    :cond: Condition pairs, two bits each. Check 3 requires the low eight pairs
       to read 0x5555 (all OK).

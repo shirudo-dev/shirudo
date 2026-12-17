@@ -214,7 +214,7 @@ where ``init`` stopped, the brackets of Figure 1:
   through the config boot event: ``shirudo.service`` runs ``init``
   again, which starts the boot event, the restore and the binding over
   from the root file system.
-- Once the selection is pending: it stays pending. ``shirudo.service``
+- Once the selection is pending, it stays pending. ``shirudo.service``
   refuses with the activation pending, and every target command except
   ``shirudo status`` and ``shirudo image status`` refuses until a
   reboot.

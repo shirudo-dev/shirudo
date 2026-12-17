@@ -168,7 +168,7 @@ carries the writer's signature for that one extension.
 .. figure:: /images/internals-register-binding.svg
    :alt: Before the guards attach, init creates the endorsement key and
          the NV writer and freezes their names in the identity map.
-         After the restore it reads the TPM's reset count, which decides
+         After the restore, it reads the TPM's reset count, which decides
          whether this boot's register is already bound, reads PCRs 9
          and 11, computes the policy, the index's two names and the
          anchor, defines the index, satisfies the init branch with

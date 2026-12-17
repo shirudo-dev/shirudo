@@ -1323,7 +1323,7 @@ verity image; the backend's own tests cover ``verified`` and
 In phase 5 of Figure 1, ``host.sh`` checks node B: its evidence
 verifies against the names its builder recorded, it loaded no upatch
 while it was prepared, its attestation key differs from node A's and
-its labels are ``role=core``. Before phase 6 it checks that the fresh
+its labels are ``role=core``. Before phase 6, it checks that the fresh
 edge node is labelled ``role=edge``, and that
 the keepalive body each node printed while it was prepared, in
 ``result/keepalive.json`` of its state directory, names the image above

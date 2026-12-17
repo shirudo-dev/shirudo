@@ -152,7 +152,7 @@ node_vulns
    * - ``applied_seq``, ``applied_op``
      - Where the node is: the ``seq`` of the newest operation of that upatch the node has applied, which is one at or below its ``last_seq``, and whether it is an ``add`` or a ``delete``. 0 and empty when the node has applied none.
    * - ``next_seq``, ``next_op``
-     - Where the tree is: the newest operation of that upatch in the node's tree. When the node is up to date they equal ``applied_seq`` and ``applied_op``; something is coming when ``next_seq`` is above ``applied_seq``.
+     - Where the tree is: the newest operation of that upatch in the node's tree. When the node is up to date, they equal ``applied_seq`` and ``applied_op``; something is coming when ``next_seq`` is above ``applied_seq``.
    * - ``next_shields``
      - Whether the operation ``next_seq`` names is an ``add`` linked to the advisory in ``upatch_fixes``: false when it is a ``delete`` or an ``add`` that drops the link, and false when no upatch is linked. A ``shielded`` row with ``next_shields`` false loses its shield when the node reaches ``next_seq``.
    * - ``shield_link``

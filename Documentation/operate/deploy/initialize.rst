@@ -61,7 +61,7 @@ Figure 1 shows the steps of both runs in order, and the three bands that
          register and completing the activation. A failure before the
          LSM programs attach leaves lsm-off, one before the BOOT event
          image state errors, one after it reboot-pending. After
-         switch-root the root run only checks and adds no register event.
+         switch-root, the root run only checks and adds no register event.
 
    Figure 1. The steps of init in the initrd and on the root file system,
    and what a failure of the initrd run leaves in each band.

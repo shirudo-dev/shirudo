@@ -323,7 +323,8 @@ TPM reset or restarted without a reboot
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The activation journal records the TPM's reset count, which only a TPM
-reset or ``TPM2_Clear`` changes. When it changes while the system runs:
+reset or ``TPM2_Clear`` changes. When it changes while the system runs,
+the following happens:
 
 - Every command that reads target state, except ``status`` and
   ``image``, prints ``<command>: image state: Stale file handle`` and
