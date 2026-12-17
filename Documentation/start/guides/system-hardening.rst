@@ -5,19 +5,17 @@
 :page-type: Tutorial
 :audience: Operators, upatch authors
 
-Sandbox Vulnerable Apache
-=========================
+Sandbox a vulnerable Apache server
+==================================
 
-In this tutorial we put Apache in an application sandbox to reduce lateral
-movement and privilege escalations inside the network and host if the
-php2shell or other vulnerabilities were leveraged to gain control of the
-process. To sandbox the application the example scopes two
-operations: first executes only the programs listed in the policy, second
-connects only to the networks specified in the policy. This is the example
-case the policy engine can also be further leveraged to scope privileged
-operations, such as user namespaces, mounts, and file access. We then
-simulate an attacker attempting to upload a php script and connect to a
-remote server, in this case 1.1.1.1:80.
+In this tutorial you put Apache in an application sandbox. If PHP2Shell
+or another vulnerability gives an attacker control of the server
+process, the sandbox limits what the attacker can do with it, on the
+host and in the network. Its rules decide which programs the server
+executes, which networks it connects to and which files it may create
+or write. You then request a script on the site that does what an
+attacker would do next: plant a PHP script, run a command and connect
+to a server on the internet, 1.1.1.1 port 80.
 
 The sandbox is the ``app-sandbox`` upatch of :src:`upatches/app-sandbox/`,
 built with rules you write, published as a package and delivered through the
