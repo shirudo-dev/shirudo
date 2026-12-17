@@ -1028,7 +1028,7 @@ An authorized process is protected against being taken over:
   without authority (``SealSignal``) and lets it through: root can stop
   a command (:ref:`R2 <tm-r2>`, :ref:`U17 <tm-u17>`), and the count
   shows that it did. A command resets its file size and CPU time limits
-  and disarms its interval timers when it starts, since exec keeps them
+  and disarms its interval timers when it starts, because exec keeps them
   and the kernel would signal it by them, and ``lsm/task_setrlimit``
   refuses another task a change of its limits (``SealRlimit``,
   ``t6156``).
