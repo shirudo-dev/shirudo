@@ -777,7 +777,6 @@ Limits
   is not provided; a verifier must check the approved config root and
   boot measurements. See :doc:`/security/threat-model`.
 
-
 Next steps
 ----------
 
