@@ -117,6 +117,118 @@ writable by group or others, and each symbolic link on the path root's.
 A link of root's to the distribution's CA certificates passes;
 :ref:`trusted-files` gives the rules.
 
+.. _registry-requirements:
+
+Registry requirements
+---------------------
+
+``bpm`` reaches the registry through the OCI distribution API over
+HTTPS. The operator host does so for ``bpm push`` and ``bpm tree
+create``, ``append``, ``merge`` and ``show``, and the target for ``bpm
+repo update``, ``install``, ``upgrade`` and ``tree sync``. A registry
+for production use has to meet what this section lists.
+
+The registry speaks TLS 1.3 and offers one of the hybrid key exchange
+groups ``SecP384r1MLKEM1024``, ``X25519MLKEM768`` and
+``SecP256r1MLKEM768``. shirudo offers no other TLS version and no other
+group, so the handshake with a registry that has none of them fails.
+Only a host that ``tls.classical_hosts`` names may use ``secp384r1``,
+``secp521r1`` or ``X25519`` instead (:doc:`/security/cryptography`). The
+registry's certificate chains to one of the host's certificate
+authorities, which the static target binary reads from
+``/etc/ssl/certs/ca-certificates.crt`` and ``/etc/ssl/certs``, or to the
+first certificate of ``BPM_OCI_CA_FILE``. These rules hold for the
+registry, for its token service, which is HTTPS for an HTTPS registry,
+and for each host a download is redirected to. ``BPM_OCI_SCHEME=http``
+turns TLS off for all of them, credentials included.
+
+The endpoint is ``oci://<host>[:<port>]``, without a path, so the
+registry serves the API under ``/v2/`` at the root of that host and
+port. ``bpm`` never deletes, lists tags or reads the referrers API. It
+makes these requests and no others:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 34 26
+
+   * - Request
+     - Use
+     - Answer expected
+   * - ``GET /v2/<repository>/manifests/<reference>``
+     - Read a manifest by tag or by digest, with ``Accept:
+       application/vnd.oci.image.manifest.v1+json``
+     - 2xx, or 404 when there is none
+   * - ``GET /v2/<repository>/blobs/<digest>``
+     - Read a document, a signature, a package or a upatch
+     - 2xx, or 404 when there is none
+   * - ``HEAD /v2/<repository>/blobs/<digest>``
+     - Find out, before a push, whether a blob is there
+     - 2xx when it is, 404 when it is not
+   * - ``POST /v2/<repository>/blobs/uploads/``
+     - Start the upload of a blob
+     - 202 with a ``Location`` header
+   * - ``PUT <location>`` with ``digest=<digest>`` added to its query
+     - Upload the whole blob in one request, as
+       ``application/octet-stream``
+     - 201
+   * - ``PUT /v2/<repository>/manifests/<reference>``
+     - Write a manifest by tag or by digest, as
+       ``application/vnd.oci.image.manifest.v1+json``
+     - 2xx
+
+Any other status fails the request. The registry answers 404 for a
+manifest or a blob that does not exist, after authentication. A push
+asks for each blob before it uploads it, and ``bpm push --new-index``,
+the first ``bpm tree append`` of a tree and the seal of a segment learn
+from a 404 that the index, the tree or the segment's tag does not exist
+yet.
+
+The manifests are OCI image manifests, schema version 2. All but the
+manifest of a package carry an ``artifactType``, and the manifest that
+carries a package's certificate has a ``subject`` that names the
+package's manifest.
+:doc:`/reference/formats/bpm-formats` and
+:doc:`/reference/formats/upatch-tree` give their media types. The
+registry accepts these and serves each manifest and blob byte for byte
+as it was pushed, because shirudo compares its SHA-256 with the digest
+that names it.
+
+A blob download follows at most 5 redirects, to HTTPS alone from an
+HTTPS registry, and sends the ``Authorization`` header to the registry's
+host only. Manifest requests and uploads follow none. The ``Location``
+of an upload is a path, or a URL with the scheme, host and port of the
+endpoint, and ``bpm`` refuses any other URL. A request fails when
+its connection is not up within 30 seconds, when it receives less than
+1 byte a second for 60 seconds, or after 60 seconds and 1 more second
+for every 128 KiB the request may carry. A package is at most 256 MiB,
+and every other blob and every manifest at most 16 MiB.
+
+A registry that answers without a 401 needs no credentials. To a 401
+with a ``Bearer`` challenge, ``bpm`` asks the token service its
+``realm`` names, with the challenge's ``service`` and ``scope`` and with
+the user name and password as Basic credentials when it has them, and
+takes ``token``, or else ``access_token``, from the JSON answer.
+``BPM_OCI_BEARER_TOKEN`` takes the place of that answer. To a 401 with
+a ``Basic`` challenge it sends the user name and password. It then sends
+the request once more with the credentials, and refuses any other
+challenge. Every request starts without credentials, and each
+``Bearer`` challenge fetches a new token, so a token service answers
+once for each request ``bpm`` makes.
+
+The user name and password come from ``BPM_OCI_USERNAME`` and
+``BPM_OCI_PASSWORD``, or else from an auth file in ``config.json``
+form, of which ``bpm`` reads only the ``auth`` member of the entry for
+the endpoint's ``<host>[:<port>]``. It runs no credential helper.
+:doc:`/reference/environment` lists the variables and where the auth
+file is looked for. ``registries.d`` holds no credentials. On a target,
+they come from ``/etc/shirudo/bpm/environment``, as `What is configured
+where`_ says. Targets only read, so credentials with pull access are
+enough for them. The operator host pushes to the package repositories,
+to ``<namespace>/bpm-index`` and to the tree repositories.
+
+The registry keeps :ref:`the tags that a retention policy must keep
+<publishing-retention>`, sealed segments and snapshots included.
+
 Before you begin
 ----------------
 
@@ -124,7 +236,9 @@ Before you begin
   the runtime binary (:ref:`unit-drop-ins`).
 - On the target, ``shirudo`` stands for the runtime image's binary,
   ``/run/shirudo/runtime/usr/bin/shirudo`` (:ref:`runtime-invocation`).
-- A package published to a repository (:doc:`/start/guides/publish-package`).
+- A package published to a repository
+  (:doc:`/start/guides/publish-package`) in a registry that meets
+  `Registry requirements`_.
 - On the operator host, the source directory of the target's config
   image and the key that signs config images.
 

@@ -26,7 +26,8 @@ Before you begin
 - A package directory with a Beefile, as :doc:`/reference/formats/beefile`
   describes, whose
   upatches you have tested, as :doc:`/upatches/test/testing` describes.
-- Push access to an OCI registry. shirudo reads credentials from
+- Push access to an OCI registry that meets
+  :ref:`registry-requirements`. shirudo reads credentials from
   ``BPM_OCI_USERNAME`` and ``BPM_OCI_PASSWORD``, ``BPM_OCI_BEARER_TOKEN``,
   ``REGISTRY_AUTH_FILE`` or the Docker configuration, and an extra CA
   from ``BPM_OCI_CA_FILE``. :doc:`/reference/environment` lists them.
