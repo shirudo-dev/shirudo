@@ -1352,6 +1352,110 @@ static int tree_new_id(const char *tree_id, const char *package,
 #define TREE_APPEND_DOWNLOAD	"/tmp/shirudo-bpm-append-XXXXXX"
 
 /* One bpm tree append or create, filled in by its steps in turn. */
+/*
+ * A document of the tree ready to push, and the manifest that names it
+ * with that manifest's digest, all known before anything is pushed: a
+ * publication with its signature, or a snapshot without one.
+ */
+struct tree_document {
+	const char	*media;
+	char		*doc;
+	size_t		doc_len;
+	__u8		*sig;
+	size_t		sig_len;
+	char		*manifest;
+	size_t		manifest_len;
+	char		digest[BPM_MAX_DIGEST];
+};
+
+static void tree_document_free(struct tree_document *d)
+{
+	sig_free(d->sig);
+	xfree(d->doc, d->doc_len);
+	xfree(d->manifest, BPM_TREE_MANIFEST_CAP);
+	*d = (struct tree_document){};
+}
+
+/* The descriptor a registry gives a blob of these bytes. */
+static int tree_describe_layer(const void *data, size_t len, const char *media,
+			       struct bpm_descriptor *layer)
+{
+	*layer = (struct bpm_descriptor){ .size = (__s64)len };
+	bpm_copy_string(layer->media, sizeof(layer->media), media);
+	return bpm_sha256_digest(data, len, layer->digest,
+				 sizeof(layer->digest));
+}
+
+static int tree_document_digest(struct tree_document *d)
+{
+	return bpm_sha256_digest(d->manifest, d->manifest_len, d->digest,
+				 sizeof(d->digest));
+}
+
+/* The manifest of a signed publication and its digest. */
+static int tree_document_publication(struct tree_document *d)
+{
+	struct bpm_descriptor doc_layer, sig_layer;
+	int ret;
+
+	d->media = BPM_TREE_MEDIA;
+	d->manifest = xmalloc(BPM_TREE_MANIFEST_CAP);
+	if (!d->manifest)
+		return -ENOMEM;
+	ret = tree_describe_layer(d->doc, d->doc_len, d->media, &doc_layer);
+	if (!ret)
+		ret = tree_describe_layer(d->sig, d->sig_len,
+					  BPM_TREE_SIG_MEDIA, &sig_layer);
+	if (!ret)
+		ret = bpm_tree_manifest(&doc_layer, &sig_layer, d->manifest,
+					BPM_TREE_MANIFEST_CAP, &d->manifest_len);
+	return ret ? ret : tree_document_digest(d);
+}
+
+/* The manifest of a snapshot document and its digest. */
+static int tree_document_snapshot(struct tree_document *d)
+{
+	struct bpm_descriptor doc_layer;
+	int ret;
+
+	d->media = BPM_TREE_SNAPSHOT_MEDIA;
+	d->manifest = xmalloc(BPM_TREE_MANIFEST_CAP);
+	if (!d->manifest)
+		return -ENOMEM;
+	ret = tree_describe_layer(d->doc, d->doc_len, d->media, &doc_layer);
+	if (!ret)
+		ret = bpm_tree_snapshot_manifest(&doc_layer, d->manifest,
+						 BPM_TREE_MANIFEST_CAP,
+						 &d->manifest_len);
+	return ret ? ret : tree_document_digest(d);
+}
+
+/*
+ * Push the layers of d, then its manifest under tag, which must come
+ * back with the digest d was described with.
+ */
+static int tree_document_push(struct bpm_oci_client *c, const char *repository,
+			      const struct tree_document *d, const char *tag)
+{
+	struct bpm_descriptor layer;
+	char digest[BPM_MAX_DIGEST];
+	int ret;
+
+	ret = bpm_oci_push_blob(c, repository, d->doc, d->doc_len, d->media,
+				&layer);
+	if (!ret && d->sig)
+		ret = bpm_oci_push_blob(c, repository, d->sig, d->sig_len,
+					BPM_TREE_SIG_MEDIA, &layer);
+	if (!ret)
+		ret = bpm_oci_put_manifest(c, repository, tag,
+					   (const __u8 *)d->manifest,
+					   d->manifest_len, digest,
+					   sizeof(digest));
+	if (!ret && strcmp(digest, d->digest))
+		ret = -EKEYREJECTED;
+	return ret;
+}
+
 struct tree_append {
 	/* The command, as its messages name it. */
 	const char		*cmd;
@@ -1395,16 +1499,13 @@ struct tree_append {
 	/*
 	 * The tree's snapshot at the base of pub, when have_snapshot: a
 	 * tree whose segments name none has none. After a seal, also its
-	 * document and manifest, to upload.
+	 * document, to upload.
 	 */
 	struct tree_publication	snapshot;
 	/* The fixes of its operations, TREE_MAX_LIVE_OPS entries. */
 	struct tree_fixes	**snapshot_fixes;
 	bool			have_snapshot;
-	char			*snapshot_doc;
-	size_t			snapshot_doc_len;
-	char			*snapshot_manifest;
-	size_t			snapshot_manifest_len;
+	struct tree_document	snapshot_out;
 	struct tree_fixes	**fixes;
 	size_t			n_fixes;
 	/* The trees pub merges, and the copy each of its operations is. */
@@ -1417,10 +1518,8 @@ struct tree_append {
 	struct tree_upload	*uploads;
 	int			n_uploads;
 	int			appended;
-	char			*payload;
-	size_t			payload_len;
-	__u8			*sig;
-	size_t			sig_len;
+	/* pub, signed. */
+	struct tree_document	out;
 };
 
 static bool package_digest_ok(const char *digest)
@@ -1742,38 +1841,24 @@ static int tree_append_base_snapshot(struct tree_append *ta,
 /* The document and manifest of ta->snapshot, named in the new segment. */
 static int tree_append_describe_snapshot(struct tree_append *ta)
 {
-	struct bpm_descriptor layer = {};
-	size_t len;
 	int ret;
 
 	ret = tree_snapshot_emit_fixes(&ta->snapshot, ta->snapshot_fixes,
-				       &ta->snapshot_doc,
-				       &ta->snapshot_doc_len);
+				       &ta->snapshot_out.doc,
+				       &ta->snapshot_out.doc_len);
 	if (ret == -E2BIG)
 		publish_err("%s: the snapshot of tree %s at seq %lld is longer than %u bytes, so the segment after it cannot name one",
 			    ta->cmd, ta->snapshot.tree_id,
 			    (long long)ta->snapshot.base_seq, JSON_MAX_BYTES);
+	if (!ret)
+		ret = tree_document_snapshot(&ta->snapshot_out);
 	if (ret)
 		return ret;
-	bpm_copy_string(layer.media, sizeof(layer.media),
-			BPM_TREE_SNAPSHOT_MEDIA);
-	layer.size = (__s64)ta->snapshot_doc_len;
-	ret = bpm_sha256_digest(ta->snapshot_doc, ta->snapshot_doc_len,
-				layer.digest, sizeof(layer.digest));
-	if (ret)
-		return ret;
-	ta->snapshot_manifest = xmalloc(BPM_TREE_MANIFEST_CAP);
-	if (!ta->snapshot_manifest)
-		return -ENOMEM;
-	ret = bpm_tree_snapshot_manifest(&layer, ta->snapshot_manifest,
-					 BPM_TREE_MANIFEST_CAP, &len);
-	if (ret)
-		return ret;
-	ta->snapshot_manifest_len = len;
 	ta->pub.snapshot_operations = ta->snapshot.n_operations;
-	return bpm_sha256_digest(ta->snapshot_manifest, len,
-				 ta->pub.snapshot_manifest_digest,
-				 sizeof(ta->pub.snapshot_manifest_digest));
+	bpm_copy_string(ta->pub.snapshot_manifest_digest,
+			sizeof(ta->pub.snapshot_manifest_digest),
+			ta->snapshot_out.digest);
+	return 0;
 }
 
 /* The snapshot at the head of the segment the run seals. */
@@ -2314,12 +2399,12 @@ static int tree_append_sign(struct tree_append *ta)
 			    ta->cmd, ta->pub.tree_id);
 		return -EINVAL;
 	}
-	ret = tree_emit_publication(&ta->pub, &extra, &ta->payload,
-				    &ta->payload_len);
-	if (ret)
-		return ret;
-	return sign_detached(ta->payload, ta->payload_len, ta->key, ta->cert,
-			     &ta->sig, &ta->sig_len);
+	ret = tree_emit_publication(&ta->pub, &extra, &ta->out.doc,
+				    &ta->out.doc_len);
+	if (!ret)
+		ret = sign_detached(ta->out.doc, ta->out.doc_len, ta->key,
+				    ta->cert, &ta->out.sig, &ta->out.sig_len);
+	return ret ? ret : tree_document_publication(&ta->out);
 }
 
 static int tree_upload_artifacts(struct tree_append *ta)
@@ -2346,28 +2431,18 @@ static int tree_upload_artifacts(struct tree_append *ta)
 static int tree_push_snapshot(struct tree_append *ta)
 {
 	char tag[sizeof("snapshot-") + SHA256_DIGEST_STR_SIZE];
-	const char *hex = ta->pub.snapshot_manifest_digest;
-	struct bpm_descriptor layer;
-	char digest[BPM_MAX_DIGEST];
+	const char *hex = ta->snapshot_out.digest;
 	int ret;
 
-	if (!ta->snapshot_manifest)
+	if (!ta->snapshot_out.manifest)
 		return 0;
 	if (!str_skip_prefix(&hex, "sha256:"))
 		return -EINVAL;
 	ret = strsprintf(tag, sizeof(tag), "snapshot-%s", hex);
 	if (ret < 0)
 		return ret;
-	ret = bpm_oci_push_blob(&ta->c, ta->repository, ta->snapshot_doc,
-				ta->snapshot_doc_len, BPM_TREE_SNAPSHOT_MEDIA,
-				&layer);
-	if (!ret)
-		ret = bpm_oci_put_manifest(&ta->c, ta->repository, tag,
-					   (const __u8 *)ta->snapshot_manifest,
-					   ta->snapshot_manifest_len, digest,
-					   sizeof(digest));
-	if (!ret && strcmp(digest, ta->pub.snapshot_manifest_digest))
-		ret = -EKEYREJECTED;
+	ret = tree_document_push(&ta->c, ta->repository, &ta->snapshot_out,
+				 tag);
 	if (ret)
 		publish_err("%s: cannot put the snapshot of tree %s at seq %lld",
 			    ta->cmd, ta->pub.tree_id, (long long)ta->pub.base_seq);
@@ -2376,47 +2451,26 @@ static int tree_push_snapshot(struct tree_append *ta)
 
 static int tree_push_document(struct tree_append *ta)
 {
-	struct bpm_descriptor config, payload_layer, sig_layer;
+	struct bpm_descriptor config;
 	char empty_config[] = "{}";
-	size_t manifest_len;
-	char digest[72];
-	char *manifest;
 	int ret;
 
 	ret = bpm_oci_push_blob(&ta->c, ta->repository, empty_config,
 				strlen(empty_config), BPM_EMPTY_CONFIG_MEDIA,
 				&config);
-	if (ret)
-		return ret;
-	ret = bpm_oci_push_blob(&ta->c, ta->repository, ta->payload,
-				ta->payload_len, BPM_TREE_MEDIA, &payload_layer);
-	if (ret)
-		return ret;
-	ret = bpm_oci_push_blob(&ta->c, ta->repository, ta->sig, ta->sig_len,
-				BPM_TREE_SIG_MEDIA, &sig_layer);
-	if (ret)
-		return ret;
-	manifest = xmalloc(BPM_TREE_MANIFEST_CAP);
-	if (!manifest)
-		return -ENOMEM;
-	ret = bpm_tree_manifest(&payload_layer, &sig_layer, manifest,
-				BPM_TREE_MANIFEST_CAP, &manifest_len);
 	if (!ret && ta->sealed)
 		ret = tree_tag_sealed(&ta->c, ta->repository, ta->parent);
 	if (!ret)
 		ret = tree_push_snapshot(ta);
 	if (!ret)
-		ret = bpm_oci_put_manifest(&ta->c, ta->repository,
-					   ta->reference,
-					   (const __u8 *)manifest, manifest_len,
-					   digest, sizeof(digest));
-	if (!ret) {
-		printf("oci://%s/%s:%s %s\n", ta->c.registry, ta->repository,
-		       ta->reference, digest);
-		bpm_copy_string(ta->pushed, sizeof(ta->pushed), digest);
-	}
-	xfree(manifest, BPM_TREE_MANIFEST_CAP);
-	return ret;
+		ret = tree_document_push(&ta->c, ta->repository, &ta->out,
+					 ta->reference);
+	if (ret)
+		return ret;
+	printf("oci://%s/%s:%s %s\n", ta->c.registry, ta->repository,
+	       ta->reference, ta->out.digest);
+	bpm_copy_string(ta->pushed, sizeof(ta->pushed), ta->out.digest);
+	return 0;
 }
 
 static int tree_append_publish(struct tree_append *ta)
@@ -2457,8 +2511,7 @@ static int tree_append_run(struct tree_append *ta)
 
 static void tree_append_free(struct tree_append *ta)
 {
-	sig_free(ta->sig);
-	xfree(ta->payload, ta->payload_len);
+	tree_document_free(&ta->out);
 	if (ta->op)
 		tree_selector_free(&ta->op->selector);
 	xfree(ta->op, sizeof(*ta->op));
@@ -2475,8 +2528,7 @@ static void tree_append_free(struct tree_append *ta)
 	tree_publication_free(&ta->pub);
 	tree_publication_free(&ta->snapshot);
 	tree_fixes_free(ta->snapshot_fixes, TREE_MAX_LIVE_OPS);
-	xfree(ta->snapshot_doc, ta->snapshot_doc_len);
-	xfree(ta->snapshot_manifest, BPM_TREE_MANIFEST_CAP);
+	tree_document_free(&ta->snapshot_out);
 	tree_publication_free(ta->sealed);
 	xfree(ta->sealed, sizeof(*ta->sealed));
 	bpm_build_spec_free(ta->spec);
