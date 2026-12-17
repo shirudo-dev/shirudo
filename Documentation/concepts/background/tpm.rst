@@ -309,7 +309,7 @@ Register binding
 ----------------
 
 The register records what shirudo did. Root on
-the :term:`target` must not be able to add events of its own, delete the
+the :term:`target` must not be able to add events, delete the
 register and start a fresh history, or initialize the register later
 in the boot process. An NV index alone stops none of this: root can define
 an index, write it and delete it. We combine the policy assertions

@@ -93,7 +93,7 @@ carries the interval's start, the number of records, the ``overflow`` and
 which a decoder uses to turn record timestamps into wall-clock time.
 
 A serializer is named after a map, and the builder requires that map to
-exist. When all tables live in one arena, a table has no map of its own,
+exist. When all tables live in one arena, a table has no map,
 so ``kernel-obs`` declares a one-entry array map per table, ``exec``,
 ``net`` and the others, to carry the name the serializer, the decoder and
 the operator use.

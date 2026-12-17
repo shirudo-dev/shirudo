@@ -678,7 +678,7 @@ them.
 Next steps
 ----------
 
-- :doc:`guides/first-upatch` writes a upatch of your own.
+- :doc:`guides/first-upatch` writes a small upatch.
 - :doc:`guides/publish-package` ships a upatch through an Open Container
   Initiative (OCI) registry.
 - :doc:`guides/attest-target` enrolls the target's TPM and verifies its

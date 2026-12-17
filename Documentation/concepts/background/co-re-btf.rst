@@ -40,8 +40,8 @@ function prototypes. clang emits BTF for a BPF object compiled with
 per-instruction information: function and line records and the CO-RE
 relocations described below.
 
-A kernel built with ``CONFIG_DEBUG_INFO_BTF`` carries BTF for all of its
-own types and exposes it at ``/sys/kernel/btf/vmlinux``. With
+A kernel built with ``CONFIG_DEBUG_INFO_BTF`` carries BTF for all its
+types and exposes it at ``/sys/kernel/btf/vmlinux``. With
 ``CONFIG_DEBUG_INFO_BTF_MODULES``, each module's types appear under
 ``/sys/kernel/btf/`` too. The verifier uses this vmlinux BTF to type-check
 accesses through kernel pointers in tracing and LSM programs, and CO-RE

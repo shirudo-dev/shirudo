@@ -11,7 +11,7 @@ Overhead
 What shirudo uses on a target: files, memory, CPU time, TPM commands,
 network traffic and disk writes. The base platform is what every target
 pays with no upatch loaded. Each upatch adds a fixed cost on top of it,
-and the cost of its own programs and maps, which depends on how the
+and the cost of its programs and maps, which depends on how the
 upatch is written.
 
 Sizes and limits come from the code and the build. Times and memory peaks
@@ -324,7 +324,7 @@ counts, plus the quote below, which the measurement does not include.
    Figure 3. CPU time of the four timers per minute, with no upatch
    loaded.
 
-To read the CPU time of a timer's last run on your own target:
+To read the CPU time of a timer's last run on a target:
 
 .. code-block:: console
 
@@ -440,7 +440,7 @@ upatches
 --------
 
 A upatch costs the target in two ways: a fixed cost that shirudo adds
-for every upatch, whatever it does, and the cost of its own programs and
+for every upatch, whatever it does, and the cost of its programs and
 maps. shirudo limits neither how many programs and maps a upatch brings
 nor how often the kernel runs them. The verifier bounds a single program
 run, not the work a upatch does on a hook that fires for every open or
@@ -532,8 +532,8 @@ measured in the same test VM:
        minute into the journal. The amount follows what its maps hold.
 
 Figure 4 sets the hook time kernel-obs adds beside that of the guards.
-On ``fork()`` and ``execve()`` it more than doubles the BPF time: it runs
-a program of its own on each hook they pass, ``task_alloc``,
+On ``fork()`` and ``execve()`` it more than doubles the BPF time: it
+runs one more program on each hook they pass, ``task_alloc``,
 ``bprm_check_security``, ``file_open``, ``mmap_file`` and
 ``file_mprotect``.
 

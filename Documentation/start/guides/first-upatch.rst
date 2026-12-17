@@ -8,7 +8,7 @@
 Your first upatch
 =================
 
-In this tutorial you write a small upatch of your own: a BPF program that
+In this tutorial you write a small upatch: a BPF program that
 counts the calls of a kernel function in a map. You build and sign it,
 load it on the test target, read the count and unload it again.
 

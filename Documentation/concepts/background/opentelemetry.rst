@@ -57,7 +57,7 @@ Every record belongs to a resource, the entity that produced it,
 described by resource attributes such as ``service.name`` and
 ``host.name``. Within a resource, records are grouped by instrumentation
 scope, the name and version of the code that produced them. Each record
-then has attributes of its own.
+then has further attributes.
 
 The structure of a request follows that grouping. A logs request holds
 ``resourceLogs``, each with a ``resource`` and its ``scopeLogs``, each
@@ -196,8 +196,8 @@ verification.
 
 Root on the target can therefore stop the timers, drain a map by running
 ``shirudo upatch map`` itself, point the keepalive at another collector
-when the signed config names none, or have the TPM quote a body of its
-own that reports ``ok`` with no refusals. A missing keepalive, or one at
+when the signed config names none, or have the TPM quote a body it wrote
+that reports ``ok`` with no refusals. A missing keepalive, or one at
 ``ERROR``, is worth acting on. A keepalive that reports ``ok`` does not
 show that the target is healthy.
 

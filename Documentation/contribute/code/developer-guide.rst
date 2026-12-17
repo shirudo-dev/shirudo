@@ -62,7 +62,7 @@ Install OpenSSL 3.5
 
 The build probe's hint names Ubuntu 26.04 and Fedora 43 as the first
 releases that ship OpenSSL 3.5. Ubuntu 24.04 ships 3.0. On an older
-distribution, build OpenSSL into a prefix of its own the way
+distribution, build OpenSSL into a separate prefix the way
 :src:`.github/scripts/vm-toolchain.sh` does for CI:
 
 1. Download and unpack the release:
@@ -408,7 +408,7 @@ Project layout
        ``tree create``, ``tree append``, ``tree show`` and ``config
        update``.
    * - :src:`tools/quote-check/`
-     - ``shirudo-quote-check``, a program of its own that checks
+     - ``shirudo-quote-check``, a separate program that checks
        keepalive quotes with the TPM parsers of :src:`util/tpm_wire.c`.
        No other binary links it.
    * - :src:`tools/gen-image/`
@@ -435,7 +435,7 @@ Project layout
    * - :src:`upatches/`
      - The shipped packages: ``kernel-obs`` with its Beefile, and the
        three ``kernel-cve`` detectors and the ``kernel-cve``
-       mitigation, each with its own.
+       mitigation, each with a Beefile.
    * - :src:`systemd/`
      - Unit and timer templates for the target.
    * - :src:`completion/`

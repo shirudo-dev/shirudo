@@ -59,7 +59,7 @@ pipeline fills itself or with :doc:`sbom-put`. Nothing in the backend fills
    * - Column
      - Value
    * - ``tenant``
-     - The tenant the image was stored for, empty for none. A node reads only the images of its own tenant.
+     - The tenant the image was stored for, empty for none. A node reads only the images of its tenant.
    * - ``image_id``, ``image_version``
      - The image, as its build and the keepalive name it.
    * - ``image_root``

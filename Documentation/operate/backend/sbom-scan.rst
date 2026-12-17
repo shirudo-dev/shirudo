@@ -53,8 +53,8 @@ another image, and an image built without verity has ``-`` in the path
 and an empty ``image_root``. An image of no tenant has ``-`` for its
 tenant and an ``image.json`` without ``tenant``, or with an empty one.
 The same key under two tenants is two images, and a node reads only
-those of its own tenant: one tenant's SBOM never says what another
-tenant's nodes run. The tenant is a name as :doc:`tenants-put` loads it,
+those of its tenant: one tenant's SBOM never says what another tenant's
+nodes run. The tenant is a name as :doc:`tenants-put` loads it,
 ``image_id`` and ``image_version`` are 1 to 255 characters of
 ``[A-Za-z0-9._~+-]`` that do not start with a dot, and the root is 64
 lowercase hex digits. With ``--tenant <tenant>`` the job reads only that

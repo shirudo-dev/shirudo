@@ -315,7 +315,7 @@ signed config image.
        ``uprobe`` and ``uretprobe`` loads that run once, report their
        location by the signed target path and unload.
    * - ``t3108-status-many``
-     - In ``functional/upatch-many/``, a VM of its own: ``status --json``
+     - In ``functional/upatch-many/``, a separate VM: ``status --json``
        with eighty loaded upatches lists all of them.
    * - ``t3109-policy-labels``
      - A loaded upatch labels executable and ordinary files, ORing
@@ -620,7 +620,7 @@ signed config image.
    * - ``t5105-verity-interruption``
      - An interruption after measurement blocks changes and attestation
    * - ``t5106-verity-revocation-boot``
-     - In ``functional/image-reboot/``, a VM of its own that boots
+     - In ``functional/image-reboot/``, a separate VM that boots
        twice. A staged config that revokes a signer is activated by the
        next boot from the initrd: the signer is not enrolled, the archive
        of the upatch it signed is purged and not restored, and a load it
@@ -975,8 +975,8 @@ signed config image.
        holds a publication, its own, another tree's or another key's,
        and one whose manifest is served without a layer, a tree that
        accepts itself and its usage errors, each without writing to the
-       registry; another reference of the repository takes a tree of its
-       own; ``bpm tree append`` extends the tree from sequence number 1
+       registry; another reference of the repository takes a different
+       tree; ``bpm tree append`` extends the tree from sequence number 1
        and carries its ``accepts`` list.
    * - ``t7015-bpm-tree-merge``
      - ``bpm tree create --merge-from`` publishes a merged tree whose
@@ -1037,7 +1037,7 @@ signed config image.
        match, syncs with the outcomes, state and tree eventlog of the
        same operations without it.
    * - ``t7108-bpm-tree-segments``
-     - In ``functional/bpm-segments/``, a VM of its own, so that the node
+     - In ``functional/bpm-segments/``, a separate VM, so that the node
        starts without a tree, on a tree ``bpm tree append --segment-ops
        2`` published and a bundle that lowers the walk limits to 4 and 6
        operations. A new node joins through the snapshot its segment
@@ -1098,7 +1098,7 @@ signed config image.
        ``delete`` takes the agent and the options out under a
        ``java_unload``.
    * - ``t7113-bpm-tree-pending-passed``
-     - In ``functional/bpm-pending/``, a VM of its own, on the tree
+     - In ``functional/bpm-pending/``, a separate VM, on the tree
        ``t7108`` walks: a sync stopped after ``pending.json`` and before
        the measure, under labels that select the operation, and a sync
        under labels that select none, which passes it and leaves its
@@ -1134,7 +1134,7 @@ signed config image.
        tree named is taken, and a ``tree_id`` that is no tree ID is
        refused before any fetch.
    * - ``t7118-bpm-tree-leave``
-     - In ``functional/bpm-migrate/``, a VM of its own. A node without a
+     - In ``functional/bpm-migrate/``, a separate VM. A node without a
        tree is refused, under ``tree_identity``, a publication of
        another tree than the one named. A node that follows a tree
        stays on it under a subscription without ``tree_id``; a dry run
@@ -1223,7 +1223,7 @@ signed config image.
        generation 6 served again the node applies the tree to its head,
        with ``status`` ``ok``.
    * - ``t7123-bpm-tree-limit``
-     - In ``functional/bpm-limit/``, a VM of its own, run only when the
+     - In ``functional/bpm-limit/``, a separate VM, run only when the
        family is named. The test build lowers the upatches a target
        holds from 4096 to 96, and the tree adds 97. A node that follows
        it loads 96; the sync stops at the last add under
@@ -2115,7 +2115,7 @@ Parsers and units
 
 - The dm-verity superblock check in :src:`util/config_image.c` has no
   fuzz target. ``t5001`` covers truncation and unsupported fields.
-- Of the 80 modules in :src:`util/`, 31 have no unit suite of their own.
+- Of the 80 modules in :src:`util/`, 31 have no dedicated unit suite.
 
 Related
 -------

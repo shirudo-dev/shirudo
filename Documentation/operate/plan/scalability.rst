@@ -220,7 +220,7 @@ without ``CAP_BPF``. What bounds a target is the attach point.
      - No limit per tracepoint.
      -
    * - ``kprobe``, ``kretprobe``, ``uprobe``, ``uretprobe``
-     - No limit per site; every attachment is a perf event of its own.
+     - No limit per site; every attachment is one more perf event.
      -
    * - ``uprobe.multi``, ``uretprobe.multi``
      - 1,048,576 offsets per link, which shirudo also enforces.

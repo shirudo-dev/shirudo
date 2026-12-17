@@ -115,8 +115,8 @@ Watch what a JVM accepts
    The server's key is an EC P-256 key, in a key manager of the JDK's
    default algorithm, ``SunX509``.
 
-4. Start a client that keeps running, as a service of a user manager of
-   its own:
+4. Start a client that keeps running, as a service of a separate user
+   manager:
 
    .. code-block:: console
 

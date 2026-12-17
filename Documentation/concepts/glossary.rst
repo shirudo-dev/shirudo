@@ -83,8 +83,8 @@ it.
       Beefile: a gzip-compressed tar archive with the Beefile, the
       package's upatches and unload directives, its ``README.md``, the
       signing certificate and a record of the build environment. The
-      package carries no signature of its own. A repository's signed index
-      lists its digest, and each upatch inside is signed. See
+      package itself is not signed. A repository's signed index lists
+      its digest, and each upatch inside is signed. See
       :doc:`/concepts/upatches-and-packages`.
 
    challenge

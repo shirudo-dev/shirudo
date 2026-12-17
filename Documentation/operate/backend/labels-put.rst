@@ -100,7 +100,7 @@ node's tree sync matches for as long as the node runs that image. A node
 that boots another image takes that image's set, or none. Name a node by
 its ``node_id``, the name :doc:`maintain` gives it, to add labels its
 image does not have, and so that they stay with it when it gets a new
-key; name it by its ``ak_name`` to give one key labels of its own. A name
+key; name it by its ``ak_name`` to give labels to one key alone. A name
 no node has yet keeps its set until one has it.
 
 What it refuses

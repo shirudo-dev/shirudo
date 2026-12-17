@@ -125,7 +125,7 @@ shirudo.tree_pubs
      anything. One generation already loaded under a different manifest
      digest refuses the whole run, and nothing loads.
    - A tree is a tenant's: the same tree_id in two tenants is two trees,
-     and a node is held only against the tree of its own tenant, here, in
+     and a node is held only against the tree of its tenant, here, in
      tree_ops and in upatch_fixes.
 
    :tenant: The tenant the job loaded the tree for, empty for none; the

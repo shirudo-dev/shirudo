@@ -235,8 +235,8 @@ For a labeled inode, these operations need runtime authority:
 
 Setting or removing the attribute ``security.bpf.shirudo`` itself, or
 ``security.bpf.shirudo.policy``, needs runtime authority on every inode,
-labeled or not (``SealLabel``), so root cannot label an inode of its own
-as shirudo's.
+labeled or not (``SealLabel``), so root cannot label an inode it made as
+shirudo's.
 
 The directories above the state root are not labeled, since root makes
 entries in ``/var/lib`` freely, but renaming one would move the sealed

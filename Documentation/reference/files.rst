@@ -246,7 +246,7 @@ the label as foreign. In the initrd, ``init`` binds
      - What an enrollment service enrolled this target as: the
        attestation key's name, the node ID, the ``enroll.url`` of the
        service and a digest of the tenant token, one per line, the
-       digest under a tag of its own, never the token's plain SHA-256,
+       digest under a dedicated tag, never the token's plain SHA-256,
        which a backend may keep to check the token. ``attest enroll`` sends nothing
        while it names the TPM's attestation key, the configured service
        and the configured token, and ``status`` reports it. Removing it makes the target enroll again.

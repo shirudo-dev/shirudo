@@ -299,7 +299,7 @@ The upatches this boot measured are folded from the records the register
 vouches for, which the undo pass of ``upatch load`` and ``upatch
 unload``, ``upatch reconcile`` and the ``UpatchesMeasured`` condition of
 ``status`` read. Root can replace a boot ID read by path in a mount
-namespace of its own, so they select the boot by the TPM instead:
+namespace it creates, so they select the boot by the TPM instead:
 
 - They start at the last ``init`` record whose ``nv_name`` is the name
   of the live index and whose ``tpm_reset_count`` is the TPM's reset
@@ -338,8 +338,8 @@ file system adopts it: it appends each pending line that this boot's
 part of the eventlog does not already hold, then removes the pending
 file. Any other append adopts a pending record first. Every reader
 takes the pending record only from a ``/run/shirudo`` that carries the
-seal label, and only when the file carries it too: a ``/run`` of root's
-making, in a mount namespace of its own, cannot carry it.
+seal label, and only when the file carries it too: a ``/run`` that root
+makes in a mount namespace it creates cannot carry it.
 
 Size limits
 -----------

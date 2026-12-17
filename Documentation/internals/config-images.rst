@@ -114,7 +114,7 @@ An image is four files with a common prefix:
     read one for the runtime image.
 
 The target parses the superblock and checks the sizes of both files
-against it; it builds no hash tree of its own. ``shirudo image build``
+against it; it builds no hash tree. ``shirudo image build``
 and ``shirudo image verify`` on the operator use ``veritysetup``.
 
 Mapping and checking an image

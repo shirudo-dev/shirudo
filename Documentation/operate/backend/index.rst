@@ -58,7 +58,7 @@ that the body is what one key signed, not that the key lives in a
 genuine TPM, so every node reads ``untrusted`` until you enroll its key
 (:doc:`maintain`) and insert ``enrolled`` for its ``ak_name``
 into ``shirudo.nodes``. Neither says that the body is true: root on a
-target can have its TPM quote a body of its own, so
+target can have its TPM quote a body it wrote, so
 ``healthy`` is the target's own account until ``shirudo attest verify``
 confirms it (R17 of :doc:`/security/threat-model`).
 

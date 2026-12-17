@@ -243,7 +243,7 @@ enrolls, so that you can revoke the primary later and keep signing
 upatches and tree publications. Include it in the first config or stage
 that config on an existing target and reboot when appropriate.
 
-1. Create the standby key in a directory of its own:
+1. Create the standby key in a separate directory:
 
    .. code-block:: console
 

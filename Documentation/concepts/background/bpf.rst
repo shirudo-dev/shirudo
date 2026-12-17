@@ -74,7 +74,7 @@ Loading a program does not run it. A program runs once it is attached to
 a hook: the entry or exit of a kernel function, an LSM hook, a
 tracepoint, a kprobe, the packet path of a cgroup or a netfilter hook.
 
-The attachment is a kernel object of its own, a BPF link. Userspace
+The attachment is another kernel object, a BPF link. Userspace
 creates it with ``BPF_LINK_CREATE`` or, for some tracing and LSM
 programs, with ``BPF_RAW_TRACEPOINT_OPEN``. While the link exists, the
 program runs at the hook. When the last reference to the link goes away,

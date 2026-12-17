@@ -2089,7 +2089,7 @@ Package tree
        that ``covers`` accepts; ``defined_perm``, ``defined_dup``,
        ``defined_congr``, ``defined_flat``, ``specOn_flat``: the order
        of the sources, a source named twice, a source replaced by a tree
-       that loads the same and a union named in place of its own sources
+       that loads the same and a union named in place of its sources
        change neither whether the union is defined nor what it loads;
        ``union_realizes``: a tree ``Tree.union`` makes loads that union;
        ``union_incomplete``, ``union_canary``, ``union_readd``:
@@ -2378,7 +2378,7 @@ upatch format, metadata, and writers
        unlabeled archive files and brings files back; an archive file a
        boot removes without a record, for a revoked key before the
        restore or for a uprobe target that is missing or another build
-       during it, goes in a step of its own, at any time. For
+       during it, goes in a separate step, at any time. For
        ``replay_differs`` the idealized hash of ``register_injective``;
        for the undo pass, which reads the set only when this boot's
        records fold to the register's value, those records taken as the

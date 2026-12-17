@@ -106,7 +106,7 @@ Build on the operator host
    Like every shirudo command, it locks its memory first, so it needs
    ``CAP_IPC_LOCK`` or a large enough ``RLIMIT_MEMLOCK``.
 
-3. Build the new runtime image under a prefix of its own:
+3. Build the new runtime image under a separate prefix:
 
    .. code-block:: console
 

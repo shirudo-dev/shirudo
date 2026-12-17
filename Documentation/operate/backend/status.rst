@@ -507,7 +507,7 @@ and whatever boot it comes from, and it fails check 4 even for a node
 whose record check 4 otherwise skips (``no tree``, ``no mask``,
 ``publication unknown``). It holds only under the tenant it was set
 under: the node's records under another tenant are held against that
-tenant's history, whose trees are trees of their own.
+tenant's history, whose trees are separate trees.
 A new boot does not clear it, since a node that lies once can reboot,
 and nor does a gap.
 

@@ -83,7 +83,7 @@ Stateless operator
 
 The operator writes only its keypair (``shirudo genkey``) and the
 artifacts and reports the caller names. It keeps no caches, no state
-files, no logs of its own and no record of targets.
+files, no logs and no record of targets.
 
 An operator host can then be rebuilt from the key alone, and there is no
 operator state to tamper with or to leak. Every expectation a verifier
@@ -115,7 +115,7 @@ One algorithm means no negotiation and no downgrade. A key that anchors
 a fleet's trust has to outlive hardware generations, so it gets the
 largest margin of the post-quantum parameter sets, for about 2 KiB more
 per signature than the smallest. The kernel verifies ML-DSA natively, so
-the target needs no code of its own for it.
+the target needs no code for it.
 
 The costs: OpenSSL 3.5 or later on both sides, ``CONFIG_CRYPTO_MLDSA``
 in the target kernel, and signatures of several kilobytes. TPM evidence
@@ -237,8 +237,8 @@ A tree key the node never parses
 
 The node's parser of a tree publication, ``tree_parse()``, skips an
 operation's ``fixes``. ``bpm tree append`` carries each earlier
-operation's ``fixes`` into the next generation from a second read of
-its own over the previous publication's bytes, with the JSON reader of
+operation's ``fixes`` into the next generation from a second read of the
+previous publication's bytes, with the JSON reader of
 :src:`util/json.c`, in the operator's helper. The shared emitter,
 ``tree_emit_publication()``, takes an optional callback that adds keys
 after an operation's ``artifact``, and one that adds keys to the

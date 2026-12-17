@@ -76,7 +76,7 @@ Kernel command line
 The command line configures the kernel before any userspace runs, and
 some parameters change security properties. ``lsm=``, for example,
 selects which LSMs run, and a list without ``bpf`` leaves no BPF LSM
-for shirudo to attach to. shirudo needs two parameters of its own:
+for shirudo to attach to. shirudo needs two more parameters:
 ``bpf.keyring_unsealed=1`` and ``dm_verity.keyring_unsealed=1``. They
 leave the kernel's ``.bpf`` and ``.dm-verity`` keyrings open until
 ``shirudo init`` enrolls its certificates and seals them, see

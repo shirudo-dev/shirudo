@@ -10,8 +10,7 @@ Export to ClickHouse
 
 Store the keepalives and map snapshots of your targets in ClickHouse,
 through the OpenTelemetry Collector's ClickHouse exporter. The exporter
-writes OTLP logs to one table and each kind of metric to a table of its
-own.
+writes OTLP logs to one table and metrics to one table per kind.
 
 This is a do-it-yourself example to get started from, not an
 integration that shirudo ships or maintains. Adapt retention, access

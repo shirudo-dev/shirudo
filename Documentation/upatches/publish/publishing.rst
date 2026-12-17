@@ -121,20 +121,20 @@ Append it to the tree
    before it holds any. The command fetches the current
    publication at ``<tree>:stable`` and verifies its signature against
    your certificate. For every entry it checks that the artifact is a
-   load directive whose upatch name equals the entry's ``id``, pushes the
-   artifact as an artifact of its own, and appends an operation with the
-   entry's selector and, when the entry has one, its ``fixes`` list. It
-   also pushes the package's unload directive of that build, tagged
-   ``unload-<id>-<hex>``, so that a merged tree can delete the ``add``
-   without the package. It then signs the next generation, which names
-   the previous publication's digest as its parent, and prints the
+   load directive whose upatch name equals the entry's ``id``, pushes
+   the artifact as a separate OCI artifact, and appends an operation
+   with the entry's selector and, when the entry has one, its ``fixes``
+   list. It also pushes the package's unload directive of that build,
+   tagged ``unload-<id>-<hex>``, so that a merged tree can delete the
+   ``add`` without the package. It then signs the next generation, which
+   names the previous publication's digest as its parent, and prints the
    tree's reference and new digest. Every earlier operation goes into
    the new generation as it was, its ``fixes`` included.
 
    A repository without a publication starts a new tree at generation 1,
    with the id ``--tree-id`` gives, else the package name at ``stable``
    and ``<package>-<reference>`` at another reference, so that a canary
-   tree has an id of its own. To extend an existing tree, ``--tree-id``
+   tree has a different id. To extend an existing tree, ``--tree-id``
    must name the id it has, from your own records: a registry that serves
    another tree your key signs at that reference is refused. ``--reference
    <ref>`` publishes to another tag than ``stable``, such as a canary

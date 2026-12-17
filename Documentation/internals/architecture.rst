@@ -17,7 +17,7 @@ Problem
 -------
 
 A target runs BPF that its operator ships as signed upatches, and root on
-the target must not be able to run BPF of its own, remove what the
+the target must not be able to run any other BPF, remove what the
 operator installed without a record, or rewrite the record. Root can issue
 every system call, so none of these properties can rest on a userspace
 process that root could stop, trace or bypass. We put each decision into

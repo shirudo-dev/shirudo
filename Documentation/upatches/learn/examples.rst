@@ -12,7 +12,7 @@ The tree ships packages under :src:`upatches/`: ``kernel-obs``, a
 complete observability package with arena tables, serializers, decoders
 and generated ``.rodata``, in ``kernel-cve`` three small CVE
 detectors exported from a mitigation campaign and one CVE mitigation,
-each a package of its own, ``app-sandbox``, which enforces with
+each a separate package, ``app-sandbox``, which enforces with
 policy labels and generated ``.rodata``, ``tls-pqc-kex``, which
 changes what a function of a userspace library answers in the tasks
 its policy labels select, ``java-pqc-tls``, a Java agent, and
@@ -150,7 +150,7 @@ app-sandbox
      - ``app-sandbox``, from :src:`upatches/app-sandbox/Beefile`
    * - upatch
      - ``app-sandbox``, built from ``app-sandbox.bpf.c``: twelve ``lsm``
-       programs and no state of its own
+       programs and no state
    * - Policy labels
      - one ``[[upatches.policy]]`` table per sandbox, ``apache`` and
        ``php-fpm``, each a bit and the executables that put a task in
@@ -294,7 +294,7 @@ default ``SSLContext`` as well, and rewrites the two
 ``SSLContext.getInstance`` overloads that take a provider so that code
 pinning ``SunJSSE`` gets it too. BouncyCastle loads at the JVM's first
 TLS use, so a JVM that never uses TLS does not pay for it. BouncyCastle
-and ASM load through a class loader of their own, so they cannot clash
+and ASM load through a separate class loader, so they cannot clash
 with the application's copies.
 
 The agent decides the key exchange. It leaves certificates and the
@@ -352,5 +352,5 @@ generation, and the serializer reads it as a seqlock reader.
 Related
 -------
 
-- :doc:`/upatches/learn/kernel-fix-tutorial` to write a detector of your own
+- :doc:`/upatches/learn/kernel-fix-tutorial` to write a detector
 - :doc:`/reference/formats/beefile` for the keys both Beefiles use

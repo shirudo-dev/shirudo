@@ -11,7 +11,7 @@ Test memory ordering with blitmus
 `blitmus <https://github.com/puranjaymohan/blitmus>`_ turns a litmus
 test, the notation of the kernel's memory model for a pattern of
 concurrent accesses, into BPF programs. It runs each process of the test
-on a CPU of its own through ``BPF_PROG_TEST_RUN`` and counts how often
+on a separate CPU through ``BPF_PROG_TEST_RUN`` and counts how often
 the outcome the test asks about occurs. The accesses go through the same
 BPF JIT as a upatch's, on real hardware, so a run on each architecture
 a upatch targets shows whether the ordering its programs rely on holds

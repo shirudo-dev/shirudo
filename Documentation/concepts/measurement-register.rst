@@ -129,7 +129,7 @@ lists the events.
        that key signed
      - The revoked certificate's digest
 
-A revocation applied at boot is not an event of its own. The ``init``
+A revocation applied at boot is not a separate event. The ``init``
 event covers the certificates that remain trusted.
 
 Boot restore adds exactly one event, the ``init`` event, however many

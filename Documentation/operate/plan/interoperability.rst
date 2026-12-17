@@ -235,7 +235,7 @@ systemd-keyring-setup
 
 :Mechanism: systemd 263 adds ``systemd-keyring-setup``. It runs in the
    initrd before ``shirudo-initrd.service`` and again on the root file
-   system, enrolls certificates of its own, and seals ``.bpf``,
+   system, enrolls its own certificates, and seals ``.bpf``,
    ``.dm-verity`` and ``.fs-verity`` with a chain restriction, also when
    it has no certificate to enroll. ``init`` enrolls the config
    certificate and the BPF signers itself and seals both keyrings against
@@ -309,7 +309,7 @@ Shutdown initramfs and soft reboot
    root storage that is consistent once ``systemd-shutdown`` has
    remounted it read-only. Do not place a tree at ``/run/nextroot``:
    change the root file system with a full reboot, which also gives the
-   new root a boot of its own to be measured in. Count the shutdown's
+   new root a boot to be measured in. Count the shutdown's
    ``BpffsMount`` into the baseline of your hosts.
 
 Module loading and kernel live patching
@@ -414,8 +414,8 @@ Containers and Kubernetes
 
 :BPF: The gates apply in every namespace. ``BPF_TOKEN_CREATE`` is refused
    (``BpfCommand``), so a bpffs mounted with ``delegate_cmds=`` and its
-   kin gives a container nothing. A container may mount a bpffs of its
-   own, but nothing can be pinned there (``ObjPin``).
+   kin gives a container nothing. A container may mount another bpffs,
+   but nothing can be pinned there (``ObjPin``).
 :Device rules: On cgroup v2, container runtimes and systemd enforce
    device access with ``BPF_PROG_TYPE_CGROUP_DEVICE`` programs, and their
    loads are refused (``LoadNotLoader``). How a runtime reacts is up to

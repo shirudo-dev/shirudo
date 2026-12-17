@@ -212,7 +212,7 @@ shirudo.node_status
      Each means something only if the ones before it passed.
    - Check 7 compares an enrolled node with enrolled nodes only: untrusted
      keys cost nothing to make. It compares a node with the nodes of its
-     own tenant only.
+     tenant only.
    - Checks 4 to 7 pass with a reason when the node cannot be held
      against a tree: no tree, no mask, or publication unknown (ingest is
      behind).

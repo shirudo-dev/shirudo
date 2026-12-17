@@ -112,9 +112,9 @@ reaches with the file table locked, is such a function.
 
 Other functions free or initialize an object of the caller before they
 return an error, and a skip leaves that undone as well. Callers add
-assumptions of their own. One ignores the result because the function
-cannot fail on its path. Another takes a particular error for a request
-to retry.
+further assumptions. One ignores the result because the function cannot
+fail on its path. Another takes a particular error for a request to
+retry.
 
 The kernel therefore admits ``fmod_ret`` only on functions known to
 tolerate it. Without the scan, these are the targets somebody declared:
@@ -400,9 +400,9 @@ Who can fail kernel calls is a question of who can load BPF. On a
 shirudo target, the ``lsm/bpf`` and ``lsm/bpf_prog_load`` programs admit
 only signed loaders (see :doc:`bpf-signing` and :doc:`bpf-lsm`). An
 ``fmod_ret`` program therefore reaches the kernel only inside a upatch
-the operator signed, and root on the target cannot attach one of its
-own. The load extends the measurement register as every upatch load
-does, so evidence shows which mitigations a target runs.
+the operator signed, and root on the target cannot attach one it wrote.
+The load extends the measurement register as every upatch load does, so
+evidence shows which mitigations a target runs.
 
 Whether a function is a target depends on the target's kernel. A kernel
 built without the scan offers the declared targets only. A upatch for

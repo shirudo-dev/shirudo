@@ -80,8 +80,7 @@ Start the services and the target
    CA the ``OCI:`` line names. A VM that the quickstart booted before works
    as well: run ``make stack-up`` alone. :ref:`local-dev-stack`
    describes each ``make`` target of this stack, and
-   :doc:`/operate/backend/set-up` sets the backend up on a host of your
-   own.
+   :doc:`/operate/backend/set-up` sets the backend up on a host you run.
 
 2. Open a root shell on the target, in which ``shirudo`` runs the
    runtime binary:

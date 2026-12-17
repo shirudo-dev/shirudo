@@ -54,7 +54,7 @@ shirudo.sbom_images
 
    - Only an image with state ok has findings in sbom_vulns.
    - An image is its tenant's: the same key under two tenants is two rows,
-     and a node reads only the images of its own tenant.
+     and a node reads only the images of its tenant.
    - A node's SBOM is the one with the node's own image_root if present,
      else the newest build of that id and version that has one.
 

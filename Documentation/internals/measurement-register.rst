@@ -355,16 +355,16 @@ Lock between extend and append
 ------------------------------
 
 The register and the eventlog advance together only while one process at
-a time extends and appends. Two measuring commands that each held a lock
-of their own could interleave extend, extend, append, append, and leave a
-log that replays the events in the other order. Every measuring command,
-a upatch load or unload, a live revocation and a tree operation,
-therefore holds the register lock at least from its extension to its
-append: an ``flock`` on the root of the private bpffs,
+a time extends and appends. Two measuring commands that each held a
+separate lock could interleave extend, extend, append, append, and leave
+a log that replays the events in the other order. Every measuring
+command, a upatch load or unload, a live revocation and a tree
+operation, therefore holds the register lock at least from its extension
+to its append: an ``flock`` on the root of the private bpffs,
 ``/run/shirudo/bpffs``. That directory is the same inode in every mount
 namespace, and root can neither mount over it nor add an entry to it,
 whereas root could cover a lock file beside the eventlog with another
-labeled inode in a namespace of its own. A command opens the directory,
+labeled inode in a namespace it creates. A command opens the directory,
 reads the identity record pinned in it and checks that the directory
 lies on the device the record names before it locks. Figure 3 shows the
 three that change the loaded set, which hold it longer, the order of
@@ -410,7 +410,7 @@ revocation's scan with one another key signed leaves it in place.
 
 The undo removes what the records do not cover, so the records it reads
 must be the register's and nobody else's. The boot ID and the eventlog
-are paths, which root binds over in a mount namespace of its own. The
+are paths, which root binds over in a mount namespace it creates. The
 undo therefore takes the boot from the TPM, the last ``init`` record
 whose ``nv_name`` and ``tpm_reset_count`` are the live index's name and
 the TPM's reset count, derives every record's digest from its fields,

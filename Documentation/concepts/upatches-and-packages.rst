@@ -129,7 +129,7 @@ artifacts and directives under ``upatches/``, the package's ``README.md``
 when it has one, the signing certificate ``cert.der``, a
 ``build-environment.json`` and the extra files.
 
-A package carries no signature of its own. A repository's signed index
+A package itself is not signed. A repository's signed index
 lists its digest, and every upatch inside carries its own signature, which
 the kernel checks at load. A package installed from a direct ``oci://``
 reference bypasses the index, and then only the upatch signatures protect
@@ -171,10 +171,10 @@ should run what, and in which order.
 The tree is an append-only, ordered list of operations. Each operation
 adds or deletes one upatch and carries a selector over the target's
 architecture, kernel release prefix, kernel build ID, kernel configuration
-values and node labels. ``shirudo bpm tree append`` pushes each upatch as
-an OCI manifest of its own and publishes the next generation of the list,
-the tree publication, as a JSON document with a detached CMS signature.
-Each generation names the one it replaces.
+values and node labels. ``shirudo bpm tree append`` pushes each upatch
+as a separate OCI manifest and publishes the next generation of the
+list, the tree publication, as a JSON document with a detached CMS
+signature. Each generation names the one it replaces.
 
 A target subscribes to a tree through its config image, which names the
 tree's repository or a tree service that says which tree the target

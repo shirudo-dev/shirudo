@@ -20,7 +20,7 @@ A signature gate on program loads is not enough on its own. Root could
 leave the gate in place and remove what makes it work: unlink the pin
 that keeps a link attached, unmount the bpffs that holds the pins, write
 a map that a guard reads, unlink the certificate from the keyring, extend
-the measurement register with an event of its own choosing, trace the
+the measurement register with an event it chooses, trace the
 process that holds authority, or boot another kernel by kexec with this
 boot's TPM state. Each of these is an ordinary system call that root is
 allowed to make.

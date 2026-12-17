@@ -542,7 +542,7 @@ shared classes, and nothing is published. A Java upatch selects no class.
   names (:doc:`/reference/formats/upatch-tree`), which holds every
   operation in effect at the segment's base, and fetches no sealed
   segment. A ``delete`` in the current segment withdraws an ``add`` of
-  the snapshot as it does one of its own segment.
+  the snapshot as it does one of the current segment.
 - A tree whose segments name no snapshot is walked instead: the append
   fetches each sealed segment by its digest, as a target that joins
   such a tree does, and checks that it verifies against
@@ -627,7 +627,7 @@ each of nodes they all select alike. A node's class is set by the
 longest release prefix they name that its kernel release continues, by
 its architecture, its build ID and its value of each ``kconfig`` option
 and label key where they name that value, and a node ``uname()`` fails
-on is a class of its own. A name whose selectors tell at most 4096
+on is one more class. A name whose selectors tell at most 4096
 classes apart is taken by its classes, any other by its selectors.
 
 By its classes, a block leaves out a ``delete`` that finds nothing to
@@ -669,7 +669,7 @@ when no operation of one selects a node an operation of another
 selects, and any other pair is refused with the same message. A canary
 taken back and a build added again are refused there.
 
-A merged tree named as a source holds the parts of its own sources, so
+A merged tree named as a source holds the parts of its sources, so
 the run refuses or takes it as it would those sources in its place.
 
 The union counts what it compares, so that a run ends in bounded time
@@ -698,7 +698,7 @@ name in byte order, and appends the difference:
 
 A copy has the same ``op``, ``id``, ``selector``, ``artifact`` and
 ``fixes`` as the source's operation, the merged tree's next ``seq``, a
-digest of its own and a ``from`` that names the source's operation; the
+new digest and a ``from`` that names the source's operation; the
 artifact stays in the source's repository. A ``delete`` the run makes
 has no ``from``. Its artifact is the unload directive ``tree append``
 published with the ``add``, which the run fetches from the ``add``'s

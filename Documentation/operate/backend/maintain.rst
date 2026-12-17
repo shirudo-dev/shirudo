@@ -63,8 +63,7 @@ but ``trust``, and no row lowers it again: a key that is no longer
 trusted, such as one whose TPM was replaced, shows up under a new
 ``ak_name``, which starts ``untrusted``. ``enrolled`` says who signed,
 not that what they signed is true: a node's root can have its TPM quote
-a body of its own, so only ``shirudo attest verify`` confirms its
-state.
+a body it wrote, so only ``shirudo attest verify`` confirms its state.
 
 Rename a node
 -------------

@@ -874,7 +874,7 @@ upatch command exited with status <status>``:
    * - ``tree_status_write``
      - The per-operation status file cannot be written.
    * - ``operation_apply``
-     - An operation fails at a step without a phase of its own above.
+     - An operation fails at a step that no row above names.
 
 Related
 -------

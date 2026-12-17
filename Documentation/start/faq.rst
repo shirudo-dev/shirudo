@@ -131,7 +131,7 @@ Does shirudo send data anywhere?
 Only to the endpoints you set up and configure. The operator host pushes
 what you publish to the registry you name, and a target pulls from that
 registry and sends telemetry to the collector you name, as in the
-end-to-end pipeline above. That collector can run in your own local
+end-to-end pipeline above. That collector can run in your local
 network. With none configured, shirudo sends nothing.
 :doc:`/operate/plan/overhead` lists each request a target makes.
 
@@ -237,8 +237,8 @@ does not do.
 How does shirudo differ from a BPF policy engine such as Tetragon?
 ------------------------------------------------------------------
 
-Tetragon describes what to trace and enforce in a policy language of its
-own, TracingPolicy, written in YAML. Its agent loads its own BPF
+Tetragon describes what to trace and enforce in a dedicated policy
+language, TracingPolicy, written in YAML. Its agent loads its own BPF
 programs and configures them from those policies, which it takes at
 runtime from policy files or its command-line client on any Linux host,
 and on Kubernetes also from custom resources. It assumes root is

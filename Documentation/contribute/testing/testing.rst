@@ -264,7 +264,7 @@ A shell test is named ``t<F><K><NN>-<what>.sh``:
 - ``F`` is the numbered family. A family may have multiple named
   directories when tests need separate VM suites.
 - ``K`` is ``0`` for an operator test, which runs on the build host
-  without root, a kernel or a TPM of its own, and ``1`` for a target
+  without root, a guest kernel or a TPM, and ``1`` for a target
   test, which runs as root in the family's VM against an initialized
   target.
 - ``NN`` orders the tests of a family and kind, and is the order they
@@ -293,7 +293,7 @@ A shell test is named ``t<F><K><NN>-<what>.sh``:
      - ``functional/upatch/``, ``functional/upatch-many/``
      - The ``.upatch`` container, attach metadata, decoders,
        serializers, signed policy labels, load, unload and ``upatch get``;
-       ``upatch-many`` boots a VM of its own for the eighty upatches
+       ``upatch-many`` boots a separate VM for the eighty upatches
        ``t3108`` loads, which CI boots beside ``upatch``'s
    * - 4
      - ``functional/tpm/``
@@ -302,9 +302,9 @@ A shell test is named ``t<F><K><NN>-<what>.sh``:
    * - 5
      - ``functional/image/``, ``functional/image-reboot/``
      - Runtime and config images, settings, keys, activation,
-       revocation and interruption; ``image-reboot`` boots a VM of its
-       own twice, for what only the next boot does with a config and
-       with the archived upatches
+       revocation and interruption; ``image-reboot`` boots a separate VM
+       twice, for what only the next boot does with a config and with
+       the archived upatches
    * - 6
      - ``functional/tamperproof/``, ``functional/labels/``
      - Attacks on the admission and BPF command policy, bpffs, the
@@ -315,7 +315,7 @@ A shell test is named ``t<F><K><NN>-<what>.sh``:
        ``functional/bpm-pending/``, ``functional/bpm-migrate/``,
        ``functional/bpm-limit/``
      - Package commands, Beefile policy labels, publishing and the
-       upatch tree; ``bpm-segments`` boots a VM of its own, whose node
+       upatch tree; ``bpm-segments`` boots a separate VM, whose node
        starts without a tree, for the walk through a tree's segments
        and the keepalive window over them, ``bpm-pending`` one for
        a pending operation a later segment no longer holds, and
@@ -1252,8 +1252,8 @@ commands that page gives, and writes their names to ``tpm-names`` and to
 ``enroll.json``, the file :doc:`/operate/backend/enroll-put` loads, in the
 VM's state directory. As the vTPM's maker, it also writes an
 endorsement certificate for the endorsement key to the P-384 index of
-the TCG profile, ``0x01C00016``, signed with SHA-384 by a CA of its own
-on P-384 whose key it throws away, and leaves the CA's certificate in
+the TCG profile, ``0x01C00016``, signed with SHA-384 by a CA it creates
+on P-384, whose key it throws away, and leaves the CA's certificate in
 ``ek-ca.pem`` beside the names. ``host.sh`` copies both files beside the
 node's SSH key and verifies node B's evidence against those names with
 ``--require-p384-ek``, never against the names the evidence carries,
@@ -1304,8 +1304,8 @@ guests at most.
 stops them and boots a second pair with the same config images, and it
 starts the registry again without a volume, so that it holds no tree
 and ``shirudo/pipeline-tree`` begins anew. The registry keeps nothing
-else that a later step needs, and the second pair needs no config image
-of its own. The pair boots once the first has stopped, so two guests
+else that a later step needs, and the second pair needs no separate
+config image. The pair boots once the first has stopped, so two guests
 still run at most; their boot costs the tier two more boots. ``t9123``
 and ``t9124`` need two such nodes of different roles as well, and get a
 third and a fourth pair the same way.
@@ -1725,7 +1725,7 @@ no tree, without the backend, and its output is
 #. builds ``net-guard`` for every node, ``xfs-fix`` 1.1.0 for
    ``role=core`` and 1.0.0 for ``role=edge``, and ``net-audit``, a copy
    of ``net-guard`` under another name, for ``role=core``, each with a
-   program name of its own and so another payload;
+   different program name and so another payload;
 #. appends ``net-guard`` to the tree ``site-edge`` and ``xfs-fix``
    1.1.0 to the tree ``site-core``, and creates ``shirudo/pipeline-tree``
    as the tree ``merged`` with ``--merge-from`` both. The merged tree
@@ -1784,7 +1784,7 @@ Central or its mirror unless the checkout holds them, and ``badDecoder.jar``,
    with each, on SunJSSE, the first with ``X25519MLKEM768``, which the
    node's JDK negotiates itself. ``pqcTlsServer.jar`` as the server takes
    OpenSSL clients of the same four kinds. A probe started as a service
-   of a user manager of its own, which keeps running, takes every server
+   of a separate user manager, which keeps running, takes every server
    too;
 #. publishes the shield with :src:`tools/put-shields`, from a copy of
    the package without its ``build.sh``, so that the jar of the operator
@@ -2099,7 +2099,7 @@ A case left out of the table is an unused static function, which fails
 the build. Each case runs in a child process with a 60-second limit, so
 a crash, a sanitizer report or a hang fails that case alone.
 ``unit_skip()`` skips a case with a reason. The suite links the util
-objects from an archive and needs no build rule of its own. A suite for
+objects from an archive and needs no separate build rule. A suite for
 code outside :src:`util/`, as ``quote_check`` is for
 :src:`tools/quote-check/row.c`, names the object it links in
 ``UNIT_OBJS`` in :src:`Makefile.shirudo`.
@@ -2156,7 +2156,7 @@ Write a shell test
       $ make -C testing functional/<family>
 
 A target test finds loaded only what its family loaded, because each
-family boots a VM of its own. ``require_loaded <fixture>`` loads a
+family boots a separate VM. ``require_loaded <fixture>`` loads a
 signed fixture from the bundle unless it is loaded. State under
 ``/var/lib/shirudo`` is sealed, so a test cannot remove it, and the
 tests of a family see what the earlier ones left there.

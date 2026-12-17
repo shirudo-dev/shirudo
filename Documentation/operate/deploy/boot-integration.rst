@@ -317,7 +317,7 @@ earlier drop-in names. To install it:
        /etc/systemd/system/shirudo.service.d/runtime.conf
    target# systemctl daemon-reload
 
-A drop-in or override of your own keeps every ``ExecStart=`` on the
+A drop-in or override you add keeps every ``ExecStart=`` on the
 runtime image's binary. A shirudo binary outside the image has no
 runtime authority on an enforcing target, and shirudo refuses it before
 it does anything.
@@ -348,8 +348,8 @@ Build the initrd
    ``shirudo-initrd.service`` enabled, the TPM drivers and the dm-verity,
    loop and ext4 modules.
 
-   With ``--bootstrap-conf`` or ``--cert``, the generator runs dracut with
-   a configuration of its own and ignores ``/etc/dracut.conf`` and
+   With ``--bootstrap-conf`` or ``--cert``, the generator runs dracut
+   with its own configuration and ignores ``/etc/dracut.conf`` and
    ``/etc/dracut.conf.d/``. Pass further dracut options after ``--``.
 
 2. Check the result:

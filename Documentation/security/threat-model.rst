@@ -455,8 +455,8 @@ image (T3). Direct exec of the image's ELF loader grants none.
 
 The operator TCB is the operator host, the signing key, clang/LLVM,
 libbpf, ``veritysetup`` and ``mkfs.ext4`` (A12). The verifier is a
-party of its own: it trusts the TPM's signatures and the values it
-pinned, and nothing the target says about itself.
+separate party: it trusts the TPM's signatures and the values it pinned,
+and nothing the target says about itself.
 
 Outside both are the OCI registries, the network, the collectors, their
 TLS certificates, and whatever remote access an administrator uses. A
@@ -549,7 +549,7 @@ Threats addressed
 T1 Loading unsigned BPF
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-Root's most direct move is to load a BPF program of its own: a kprobe,
+Root's most direct move is to load a BPF program it wrote: a kprobe,
 an LSM program that allows what shirudo refuses, a program that writes
 kernel data. The kernel would allow it, since root holds ``CAP_BPF`` and
 ``CAP_SYS_ADMIN``. Capabilities cannot tell root from shirudo, so the
@@ -615,7 +615,7 @@ pin in a bpffs or an open descriptor. shirudo's commands exit after each
 operation, so the pins in the private bpffs at ``/run/shirudo/bpffs`` are
 the only lasting references to the enforcement links and the upatch
 links. After a refused load, root's next move is to drop those
-references, or to take one of its own that outlives them.
+references, or to take another reference that outlives them.
 
 ``lsm/bpf`` refuses to every userspace caller, shirudo included, the
 commands that detach or replace a link or a program:
@@ -1074,7 +1074,7 @@ shirudo, root without runtime authority can neither create nor fill a
 metadata map, and the signed bytes as instructions alone end in data no
 instruction reaches, which the verifier refuses.
 
-An unload directive is a signed loader of its own and goes through the
+An unload directive is itself a signed loader and goes through the
 same ``BPF_PROG_LOAD``. Before it removes anything, shirudo compares the
 payload digest recorded on the upatch's pin directory, in the xattr
 ``security.bpf.shirudo.payload`` that only authorized tasks can change
@@ -1306,7 +1306,7 @@ applied one are not the ones it processed, by the history root its
 root at its base. It takes a publication only under the manifest that
 ``bpm tree append`` writes for its two layers, byte for byte, so that the
 manifest digest it records and a successor names follows from the signed
-layers: a registry that serves them under a manifest of its own, which
+layers: a registry that serves them under a different manifest, which
 would leave a node with one digest refusing the other for good, is
 refused before the node records anything. A node behind the segment the tag names walks back
 through the sealed segments by digest, each signed and naming the one
@@ -1645,7 +1645,7 @@ T14 Substituting the TPM
 shirudo reaches the TPM through a device node it opens by path. In image
 mode it accepts only a device TCTI, by default ``device:/dev/tpmrm0``,
 set in the authenticated bootstrap settings. Root can put another
-device at that path in a mount namespace of its own, an emulator for
+device at that path in a mount namespace it creates, an emulator for
 instance, and the emulator would answer every check that compares
 public values, since the index name, the policy and the reset count are
 in the readable init record.
@@ -1682,7 +1682,7 @@ T15 Installing an unsigned Java agent
 
 A Java upatch installs a jar that every JVM started with shirudo's
 options loads as an agent, with the JVM's privileges. Root who could
-install a jar of its own there, change the installed one, or have a BPF
+install another jar there, change the installed one, or have a BPF
 artifact taken for a Java one, or the reverse, would run code the
 operator never signed under a name the register records as signed.
 
@@ -2016,16 +2016,16 @@ R17 Telemetry has no proof of origin
    the key to an endorsement key, and a backend treats every node as
    ``untrusted`` until an operator, a builder's records or an
    enrollment service (R26) has done that. Nor does it vouch
-   for the body: root on the target can have the TPM quote a body of
-   its own. ``host.name`` is the target's host name, and the
-   credentials come from files root reads. ``map_export.otel_insecure``
-   turns certificate verification off. Root can withhold, drain or
-   forge telemetry. Only ``attest verify`` is evidence.
+   for the body: root on the target can have the TPM quote a body it
+   wrote. ``host.name`` is the target's host name, and the credentials
+   come from files root reads. ``map_export.otel_insecure`` turns
+   certificate verification off. Root can withhold, drain or forge
+   telemetry. Only ``attest verify`` is evidence.
 
    The example backend files a keepalive under the tenant its key
    enrolled into, and under none for a key that has not enrolled. Only
    the quote ties a record to its key, and so to its tenant. Check 7
-   holds a node only against the nodes of its own tenant, so the records
+   holds a node only against the nodes of its tenant, so the records
    of one tenant's nodes do not make another tenant's node an outlier. A
    tree is loaded for one tenant, and the checks and ``node_vulns`` hold
    a node only against its own tenant's tree, so another tenant's
@@ -2157,8 +2157,8 @@ R21 upatches can be neutralized by changing their targets
 R22 Labeled inodes are interchangeable
    The label carries no identity. Any labeled inode passes shirudo's
    checks at any sealed path, and ``lsm/sb_mount`` does not guard the
-   file system that holds ``/var/lib/shirudo``. In a mount namespace of
-   its own, root can bind one labeled inode over another sealed path for
+   file system that holds ``/var/lib/shirudo``. In a mount namespace it
+   creates, root can bind one labeled inode over another sealed path for
    a shirudo command it runs there. U9 is one consequence; others are a
    hidden eventlog, which makes measuring commands fail, and package or
    tree state read from the wrong file. This is a reading of the code
@@ -2228,7 +2228,7 @@ R24 A Java agent reaches only the JVMs its options reach
    The options that name the agents are
    ``/run/environment.d/shirudo.conf``, which is not sealed, and which
    systemd's user managers read. Root can change or remove it, set
-   ``JAVA_TOOL_OPTIONS`` for a JVM of its own, or start one without a
+   ``JAVA_TOOL_OPTIONS`` for a JVM it starts, or start one without a
    user manager, and a JVM running when the agent loads keeps the agents
    it started with. A user manager reads the options when it starts: one
    started before a load starts its JVMs without the agent until it

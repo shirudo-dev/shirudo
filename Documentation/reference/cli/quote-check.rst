@@ -10,9 +10,9 @@ shirudo-quote-check
 
 Check keepalive quotes without a TPM. A keepalive quote is a
 ``TPM2_Quote`` that selects no PCR and carries the SHA-256 of a keepalive
-body as its qualifying data. ``shirudo-quote-check`` is a program of its
-own, not a ``shirudo`` command. A telemetry backend runs it as a filter:
-rows in, one verdict per row out.
+body as its qualifying data. ``shirudo-quote-check`` is a separate
+program, not a ``shirudo`` command. A telemetry backend runs it as a
+filter: rows in, one verdict per row out.
 
 Runs on: a backend host, installed by the operator package as
 ``$(bindir)/shirudo-quote-check``. Requires: nothing. It reads no file,

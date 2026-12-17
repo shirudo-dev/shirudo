@@ -153,7 +153,7 @@ Challenge
        point of an ECDH exchange with the P-384 key.
 
 The target refuses a challenge whose ``ak_name`` or ``ek.name`` is not
-that of its own keys before it asks the TPM to activate it.
+that of its keys before it asks the TPM to activate it.
 
 Example
 -------

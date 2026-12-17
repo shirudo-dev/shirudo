@@ -274,7 +274,7 @@ A ``uprobe`` program may also write the registers of the task in
 the instruction pointer. When it changed the instruction pointer, the
 kernel continues the task there and does not run the probed instruction.
 The ``tls-pqc-kex`` package (:doc:`/upatches/learn/examples`) returns
-from a function that way, with a result of its own. The kernel refuses
+from a function that way, with a result it chooses. The kernel refuses
 a ``kprobe`` program that writes a register.
 
 The builder resolves the function as libbpf does, refusing a name that
@@ -638,8 +638,8 @@ from a veth with fewer rx queues than its peer has tx queues, and
 ``ERANGE`` from a driver whose MTU is too large. The journal names the
 driver's own errno.
 
-An XDP program with no device to attach to still loads: a pin of its
-own, ``xdp_prog_<i>``, keeps it. Boot restore attaches the same way:
+An XDP program with no device to attach to still loads: a program pin,
+``xdp_prog_<i>``, keeps it. Boot restore attaches the same way:
 it skips what a load skips and fails where a load fails, and ``init``
 then stops with the register unbound. A device that a upatch restored
 before this one holds fails the restore like any other, also one that
@@ -774,7 +774,7 @@ a reconcile pass exits 1.
        the device it was made for``
      - Failed
      - Failed
-     - No condition of its own
+     - No separate condition
    * - The device changed or went away during the attach
      - none
      - ``xdp: skipping <device> (ifindex <n>): <reason>``

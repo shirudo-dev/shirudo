@@ -93,7 +93,7 @@ Causes
    - You ran a copy of the binary other than the runtime image's, for
      example the one a package installed under ``/usr/bin``. The LSM
      refuses it the identity pin, which also counts as ``ObjGet``.
-   - A drop-in or override of your own runs a binary outside the
+   - A drop-in or override you added runs a binary outside the
      runtime image.
    - The message follows ``tpm: not the TPM init bound (session key
      name differs)``: the TPM that answers is not the TPM ``init`` bound
@@ -324,7 +324,8 @@ Causes
      applied a tree operation.
    - Something changed the register outside shirudo.
 
-   The target cannot tell you which, and its own report is not proof.
+   The target cannot tell you which, and root can change what it
+   reports.
 
 Action
    Do not repeat the command with the value the message prints. Keep the

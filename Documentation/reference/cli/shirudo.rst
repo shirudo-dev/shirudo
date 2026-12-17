@@ -133,7 +133,7 @@ prints the command list and exits with 2.
 command names one per line, ``<command> --list-cmds`` the subcommands
 of a group, and ``shirudo help <command> --list-cmds`` the subcommands
 ``help`` takes after that command. Bash completion reads them from
-there. A group and ``help`` have no options of their own:
+there. A group and ``help`` have no options to list:
 ``--list-opts`` on them prints nothing and exits with 0.
 
 Option forms

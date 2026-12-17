@@ -309,7 +309,7 @@ Next steps
 - :doc:`/operate/integrations/index` has collector recipes for
   ClickHouse, Elasticsearch, Grafana and Splunk.
 - :doc:`/upatches/write/maps-arenas-serializers` and
-  :doc:`/upatches/write/decoders` explain how a upatch of your own
-  exports its state.
+  :doc:`/upatches/write/decoders` explain how a upatch you write exports
+  its state.
 - :doc:`live-patching` and :doc:`system-hardening` use the same tree
   for shields and for a sandbox.

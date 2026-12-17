@@ -117,8 +117,8 @@ developers of frontier AI models have disclosed discoveries that affect
 the security of some cryptography in use. It names no algorithm. The
 agencies assess that the recent advances "do not present an immediate
 and widespread threat to that cryptography". Amazon, Anthropic, Apple,
-Cloudflare, Google, Microsoft, OpenAI and Oracle said in a statement of
-their own that they support the government's guidance to move to NIST's
+Cloudflare, Google, Microsoft, OpenAI and Oracle said in a separate
+statement that they support the government's guidance to move to NIST's
 post-quantum standards and to accelerate the migration [#schneier]_.
 
 The NSA advised an immediate transition to post-quantum cryptography

@@ -125,8 +125,8 @@ job's user needs ``SELECT`` on ``shirudo.tree_pubs`` and
 When to run it
 --------------
 
-That is yours to choose; the job is one shot and keeps no state of its
-own, so both of these work, also together:
+That is yours to choose; the job is one shot and keeps no state, so both
+of these work, also together:
 
 - *On a timer.* Run it every minute or so for each tree, from cron or a
   systemd timer. A run that finds nothing new costs one fetch and one
