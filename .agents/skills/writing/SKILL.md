@@ -1,6 +1,6 @@
 ---
 name: writing
-description: "Writes and edits shirudo's prose so that it reads as an engineer wrote it for another: pages, commit messages, code comments, program messages and help, skills and pull request text. Covers saying the point instead of building up to it, letting the content set the shape, plain words and verbs, plain formatting, leaving out talk about the text itself, the tree's own wording rules, what a rewrite never touches, and a grep over the changed lines. Use whenever writing or reviewing prose in shirudo, and before a page, a commit message, a comment or a help text is handed over."
+description: "Writes and edits shirudo's prose so that it reads as an engineer wrote it for another: pages, commit messages, code comments, program messages and help, skills and pull request text. Covers saying the point instead of building up to it, letting the content set the shape, plain words and verbs, grammar and punctuation, numbers and units, plain formatting, leaving out talk about the text itself, the tree's wording rules, what a rewrite never touches, and a grep over the changed lines. Use whenever writing or reviewing prose in shirudo, and before a page, a commit message, a comment or a help text is handed over."
 ---
 
 # Writing
@@ -31,7 +31,7 @@ prose they share.
    command, path, link and quoted line exactly as it was. A draft that
    is mostly filler is rewritten from the facts, not polished.
 5. Run the greps of "Check" on the changed lines, then judge each hit
-   in a pass of its own, and reread the changed paragraphs as their
+   in a separate pass, and reread the changed paragraphs as their
    reader would. The text is done when every sentence carries a fact
    and every hit left has a reason.
 
@@ -99,6 +99,9 @@ prose they share.
   run of them all the same length: two steps of one thought join with
   "because", "so" or "but". Break a long block with a list only where
   the reader scans it.
+- A paragraph makes one point. A block that makes several is split
+  where the point changes, and a sentence that lists more than a
+  handful of items becomes a list.
 - A how-to talks to its reader, "run", "you"; a rewrite that turns it
   into an impersonal summary loses that.
 
@@ -126,8 +129,12 @@ prose they share.
   field, such as race window or trust anchor, stays.
 - Name who can act, not whose it is: "root can edit the log", not "the
   log is root's to edit".
+- "Of its own" goes ("a VM of its own", "in a mount namespace of its
+  own"): write the fact, "a separate VM", "in a new mount namespace".
+  Drop "own" where it only adds weight, and keep it where it marks a
+  contrast: "its own tenant's tree", not another tenant's.
 - A participle tail that only adds weight (", ensuring that ...",
-  ", highlighting ...", ", reflecting ...") becomes its own sentence
+  ", highlighting ...", ", reflecting ...") becomes a separate sentence
   with an actor, or goes.
 - Say the relation: "associated with", "related to", "in terms of" and
   "with respect to" hide it.
@@ -140,6 +147,51 @@ prose they share.
   variety makes the reader wonder whether a second thing is meant.
 - Leave out filler: "simply", "just", "easily", "obviously", "please",
   "in order to" (write "to").
+
+## Grammar and punctuation
+
+- "Only" goes right before what it limits: "the TPM answers only when
+  the key is in it", not "only answers when".
+- A reason takes "because". "Since" also means "from the time that",
+  and "as" mostly means "in the way that" in these texts. A contrast
+  where "while" could mean "at the same time" takes "whereas".
+- "That" without commas picks the thing out; ", which" adds a fact
+  about it, and a "which" about a whole action takes the comma too.
+  Keep a clause next to the noun it belongs to.
+- An opening participle or infinitive belongs to the subject: "When
+  the kernel boots with it, the keyring starts open", not "Booted with
+  it, the keyring starts open".
+- "A" or "an" goes by sound, before a literal too: "a ``upatch_load``
+  event", "an LSM".
+- No comma before the last "and" or "or" of a list, unless the last
+  item contains an "and" or the items are clauses: "the tamper and
+  integrity counters, and every upatch's links". Items that hold commas
+  are separated by semicolons.
+- A comma follows an opening "if", "when", "once" or "because" clause.
+  An appositive takes commas: "Copy Fail (CVE-2026-31431), a
+  vulnerability in". A compound modifier before its noun takes a hyphen:
+  "kernel-based example", "open-source project".
+- A colon follows a complete sentence, which "It checks:" and "one
+  of:" are not. Name what follows, or let the list finish the sentence.
+
+## Numbers and units
+
+- KiB, MiB and GiB for powers of two, KB, MB and GB for powers of ten,
+  with a space before the unit: "4 KiB", "86 GB".
+- Four digits stay bare, five or more take commas: 4096, 1,048,576. A
+  value the reader types, a setting's default for one, is a literal.
+- A numeral before a unit, time included: "5 seconds", "every 5
+  minutes", but "every minute", never "every 1 minute". Write "432
+  million" and "600,000", not "432M" or "600k", and "about", not "~".
+- No numeral at the start of a sentence. "%" follows its numeral
+  without a space, "0.71%", and the noun is "percentage".
+- A measured number says how it was measured and gives the spread, with
+  no more digits than the measurement supports.
+- A less familiar abbreviation is spelled out at its first use on the
+  page that owns the term and on the start pages; the glossary lists
+  them all.
+- A product name is written as the product writes it: GCC, clang,
+  Docker, Podman, tpm2-tss, systemd.
 
 ## Plain formatting
 
@@ -171,13 +223,18 @@ prose they share.
 - No placeholder and no guess: a value you could not check is checked
   or left out, never filled in with a plausible one.
 
-## The tree's own rules
+## The tree's rules
 
 - "shirudo", "upatch" and "upatches" are always lowercase, at the start
   of a sentence or a heading too: write them lowercase there or
   rephrase, never capitalize. A word all in capitals, such as the table
   header UPATCH, is the one exception. "a upatch", never "an upatch".
-- American English: initialize, behavior, license, enroll.
+- American English: initialize, behavior, license, enroll, labeled,
+  modeled, toward, forward; "proved" after "is" or "was", "proven" only
+  before a noun. The tree writes afterwards, userspace, file system,
+  pre-flight, non-zero, re-run, key pair, host name, file name and
+  lowercase, and "at run time" for the phase, because "runtime" names
+  shirudo's runtime.
 - No extra "the" before a generic noun: "for kernel and userspace
   applications", not "for the kernel and userspace applications";
   "bugs that remain", not "the bugs that remain".
@@ -191,14 +248,14 @@ prose they share.
 
 Code, inline literals, commands, options, paths, URLs, link targets,
 frontmatter, test and function names, and quoted program output, which
-keeps its own words even where they break these rules. A rewrite keeps
+keeps its words even where they break these rules. A rewrite keeps
 every fact, number, version and claim. It never drops a specific detail
 to read smoother, and never adds one that was not checked.
 
-Over-correction is its own failure: a text stripped of its qualifiers,
+Over-correction is a failure too: a text stripped of its qualifiers,
 its specifics or the reader's "you" reads smoother and says less. One
-pattern alone proves nothing, people write "crucial" too, and no
-detector or score decides whether a text is done.
+pattern alone does not make a text generated, people write "crucial"
+too, and no detector or score decides whether a text is done.
 
 ## Check
 
@@ -208,19 +265,22 @@ question, not a verdict:
 ```sh
 added() { git diff -U0 "$@" | grep '^+[^+]'; }
 added | grep -n -i -E \
-	"\b(delve|underscor|showcas|intricate|meticulous|commendable|notably|additionally|enhanc|insights?\b|nuanced|leverag|robust|seamless|comprehensive|crucial|pivotal|vital|landscape|ecosystem|testament|foster|empower|streamlin|elevat|holistic|journey|realm)|serves as|acts as|functions as|performs the|worth noting|importantly|note that|in order to|\b(simply|just|easily|obviously|please)\b|, (ensuring|highlighting|reflecting|underscoring)| -- | — |\bnot (just|only)\b|in short|overall,|all tests pass|unexpected behavior|\ban upatch"
+	"\b(delve|underscor|showcas|intricate|meticulous|commendable|notably|additionally|enhanc|insights?\b|nuanced|leverag|robust|seamless|comprehensive|crucial|pivotal|vital|landscape|ecosystem|testament|foster|empower|streamlin|elevat|holistic|journey|realm)|serves as|acts as|functions as|performs the|worth noting|importantly|note that|in order to|\b(simply|just|easily|obviously|please)\b|, (ensuring|highlighting|reflecting|underscoring)| -- | — |\bnot (just|only)\b|in short|overall,|all tests pass|unexpected behavior|\ban ``?upatch"
 added | grep -n -i -E \
-	"(proves?|says|shows|tells|gains|worth) nothing|only (as good|as useful|worth as much) as|[a-z]'s to [a-z]+\b|\b(rides|launder|papers? over|on the word of|earns? its|keeps the moment)"
+	"(proves?|says|shows|tells|gains|worth) nothing|only (as good|as useful|worth as much) as|[a-z]'s to [a-z]+\b|\b(rides|launder|papers? over|on the word of|earns? its|keeps the moment)|\bof (its|their|your) own\b"
+added | grep -n -i -E \
+	"\bonly [a-z]+s? (when|if|by|for)\b|, (since|as (it|they|the|a|an|no|this|that)) |\b(towards|labelled|modelled|signalled|nonzero|nonempty|preflight|rerun|keypair|hostnames|filenames|user space|at runtime)\b|\b(is|are|was|be) proven\b|[0-9] ?(KB|MB|GB|kB)\b|\b[0-9]+[kM] |~ ?[0-9]|[0-9] %|\bevery 1 [a-z]"
 added | awk '/^\+(=+|-+|~+)$/ && p ~ / [A-Z][a-z]/ {print p} {p = $0}'
 added | grep -n -E '\bShirudo|\bUpatch|^\+(Summary|Changes|Testing):?$'
 added | grep -n -P '[^\x00-\x7F]'
 ```
 
-The second grep finds verdicts, sayings, figures and possession in
-place of an actor. The `awk` line prints a page heading in title case;
-a proper name such as Linux trips it too. The last grep finds every
-byte outside ASCII: a name or a quoted string keeps its letters, a
-symbol becomes a word. For a commit message, pipe `git log -1
---format=%B` into the same greps in place of `added`. Then read the
-text once more as its reader: whether a sentence is needed is a
-judgment the grep cannot make.
+The second grep finds verdicts, sayings, figures, possession in place of
+an actor and "of its own", the third the grammar, spelling and units of
+the sections above; a manner "as" or a decimal size is a fair hit. The
+`awk` line prints a page heading in title case; a proper name such as
+Linux trips it too. The last grep finds every byte outside ASCII: a name
+or a quoted string keeps its letters, a symbol becomes a word. For a
+commit message, pipe `git log -1 --format=%B` into the same greps in
+place of `added`. Then read the text once more as its reader: whether a
+sentence is needed is a judgment the grep cannot make.
