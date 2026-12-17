@@ -911,8 +911,7 @@ static bool tree_base_valid(const struct tree_publication *pub)
 	if (!pub->base_seq)
 		return !pub->segment_manifest_digest[0] &&
 		       !pub->history_root[0];
-	return pub->n_operations > 0 &&
-	       !sha256_digest_decode(pub->segment_manifest_digest, digest) &&
+	return !sha256_digest_decode(pub->segment_manifest_digest, digest) &&
 	       !hex_decode(pub->history_root, digest, sizeof(digest));
 }
 
@@ -1099,6 +1098,12 @@ int tree_publication_expected(const struct tree_publication *pub,
 	return tree_id[0] && strcmp(pub->tree_id, tree_id) ? -EINVAL : 0;
 }
 
+/*
+ * A predecessor that starts where succ starts holds no operation. The
+ * walk's limit counts seqs, so it would not stop a chain of those, and
+ * tree_publication_check() lets any publication past the first be empty:
+ * this check is what bounds the walk.
+ */
 int tree_segment_precedes(const struct tree_publication *pred,
 			  const char *pred_manifest_digest,
 			  const struct tree_publication *succ)
@@ -1107,6 +1112,7 @@ int tree_segment_precedes(const struct tree_publication *pred,
 	    strcmp(succ->segment_manifest_digest, pred_manifest_digest) ||
 	    strcmp(pred->tree_id, succ->tree_id) ||
 	    pred->head_seq != succ->base_seq ||
+	    pred->base_seq >= succ->base_seq ||
 	    pred->generation >= succ->generation)
 		return -ERANGE;
 	return 0;

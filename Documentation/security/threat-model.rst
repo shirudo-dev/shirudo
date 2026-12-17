@@ -1417,8 +1417,11 @@ would leave a node with one digest refusing the other for good, is
 refused before the node records anything. A node behind the segment the tag names walks back
 through the sealed segments by digest, each signed and naming the one
 before it, up to a limit of 65,536 operations, or 1,048,576 for a node
-that has processed none, so a registry can neither splice another
-history in nor keep a node walking without end. A node that has
+that has processed none. Each segment it passes must start before the
+one after it, which a segment without operations cannot, so the walk
+fetches at most one segment per operation of that distance. A registry
+can neither splice another history in nor keep a node walking without
+end. A node that has
 processed no operation joins through the snapshot its segment names
 and fetches no sealed segment. The signed publication names the
 snapshot's manifest by digest and its number of operations, and the

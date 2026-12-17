@@ -237,10 +237,10 @@ int tree_snapshot_of(const struct tree_publication *snap,
  * -EKEYREJECTED for a digest that does not match. A publication names a
  * well-formed parent digest if any, and its operations run from
  * base_seq + 1 to head_seq, or head_seq is base_seq without them. A
- * segment past the first, base_seq above 0, holds an operation or more
- * and names a well-formed sealed predecessor digest and history root,
- * and may name a snapshot by a well-formed digest, of TREE_MAX_LIVE_OPS
- * operations at most; the first names none of them: 0 or -EINVAL.
+ * segment past the first, base_seq above 0, names a well-formed sealed
+ * predecessor digest and history root, and may name a snapshot by a
+ * well-formed digest, of TREE_MAX_LIVE_OPS operations at most; the first
+ * names none of them: 0 or -EINVAL.
  *
  * tree_publication_verify() makes those checks of a publication, and that
  * its tree ID is a name the node can record: 0 or the first failure, with
@@ -259,8 +259,8 @@ int tree_snapshot_of(const struct tree_publication *snap,
  *
  * tree_segment_precedes() is the check of one step of that walk: pred,
  * whose manifest hashed to pred_manifest_digest, is the sealed segment
- * succ names, of the same tree, ending where succ starts and of a lower
- * generation. 0 or -ERANGE.
+ * succ names, of the same tree, ending where succ starts, starting before
+ * it and of a lower generation. 0 or -ERANGE.
  */
 #define TREE_FOLLOWS_WALK 1
 

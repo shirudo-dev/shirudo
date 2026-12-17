@@ -273,8 +273,10 @@ one that holds none.
        only to join the tree, see `Join through a snapshot`_.
    * - ``operations``
      - Required. At most 512. Each ``seq`` is one more than the previous
-       one, and the first is ``base.seq + 1``. At least one when
-       ``base.seq`` is above 0.
+       one, and the first is ``base.seq + 1``. May be empty. A segment
+       that a walk passes through holds at least one, see `Walk`_, so
+       past ``base.seq`` 0 only the publication ``<reference>`` names
+       can be empty.
    * - ``head.seq``
      - Required. The ``seq`` of the last operation, or ``base.seq`` when
        there is none. Below 2\ :sup:`63` - 1.
@@ -638,9 +640,9 @@ forward, as Figure 1 shows. It keeps the manifest digest, ``base.seq``,
    exceeds the walk limit (``E2BIG``), see `Limits`_, then fetches
    ``manifests/<base.segment_manifest_digest>``. The sealed segment must
    pass checks 1 to 3 above, hash to that digest, have the same
-   ``tree_id``, end at its successor's ``base.seq`` and have a lower
-   ``generation`` (``ERANGE``). A segment the registry does not serve
-   refuses the sync; the node never skips ahead.
+   ``tree_id``, end at its successor's ``base.seq``, start before it and
+   have a lower ``generation`` (``ERANGE``). A segment the registry does
+   not serve refuses the sync; the node never skips ahead.
 #. Oldest first, the node fetches each sealed segment again by its
    digest and checks it as before, then runs checks 4 to 9 and applies
    it as above. The segment ``<reference>`` names, which the walk holds,
@@ -1085,8 +1087,11 @@ Limits
 
 A walk past its limit refuses the sync with ``E2BIG`` before it fetches
 a sealed segment, see `Walk`_. The bound is on the distance from the
-node's last applied ``seq``, not on the size of the tree. A node that
-has applied no operation of the tree holds no upatch of it yet and is
+node's last applied ``seq``, not on the size of the tree. Every segment
+the walk fetches starts before the one after it, so the walk fetches at
+most one segment per ``seq`` of that distance, whatever the registry
+serves. A node that has applied no operation of the tree holds no upatch
+of it yet and is
 joining, so it gets the higher limit; a running node walks holding the
 bpm lock, which stops its keepalive, and gets the lower one. A higher
 limit only allows more verified fetches and never makes a node accept

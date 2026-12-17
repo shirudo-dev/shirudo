@@ -696,7 +696,7 @@ static void publication_verifies_as_sync_does(void)
 
 /*
  * A segment past the first names its sealed predecessor and the history
- * root at its base and holds an operation; the first names neither.
+ * root at its base, with operations or none; the first names neither.
  */
 static void segment_names_its_base(void)
 {
@@ -730,6 +730,8 @@ static void segment_names_its_base(void)
 	EXPECT_EQ(tree_publication_check(&pub), 0);
 	pub.n_operations = 0;
 	pub.head_seq = 2;
+	EXPECT_EQ(tree_publication_check(&pub), 0);
+	pub.segment_manifest_digest[0] = '\0';
 	EXPECT_EQ(tree_publication_check(&pub), -EINVAL);
 
 	ops[0].seq = 1;
@@ -839,7 +841,10 @@ static void segment_asks_for_a_walk(void)
 	EXPECT_EQ(tree_publication_follows(&pub, &state, "m8"), -EINVAL);
 }
 
-/* One step back: the sealed segment the successor names, right before it. */
+/*
+ * One step back: the sealed segment the successor names, right before it
+ * and holding an operation, behind a successor with operations or none.
+ */
 static void segment_precedes_its_successor(void)
 {
 	struct tree_publication pred = { .generation = 3, .base_seq = 0,
@@ -866,6 +871,12 @@ static void segment_precedes_its_successor(void)
 	pred.generation = 5;
 	EXPECT_EQ(tree_segment_precedes(&pred, SEALED, &succ), -ERANGE);
 	pred.generation = 1;
+	EXPECT_EQ(tree_segment_precedes(&pred, SEALED, &succ), 0);
+	pred.base_seq = 2;
+	EXPECT_EQ(tree_segment_precedes(&pred, SEALED, &succ), -ERANGE);
+	pred.base_seq = 1;
+	EXPECT_EQ(tree_segment_precedes(&pred, SEALED, &succ), 0);
+	succ.head_seq = 2;
 	EXPECT_EQ(tree_segment_precedes(&pred, SEALED, &succ), 0);
 	succ.base_seq = 0;
 	pred.head_seq = 0;

@@ -149,7 +149,6 @@ int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 	if (!tree_publication_check(&pub) &&
 	    (!pub.segment_manifest_digest[0] != !pub.base_seq ||
 	     !pub.history_root[0] != !pub.base_seq ||
-	     (pub.base_seq && !pub.n_operations) ||
 	     (pub.snapshot_manifest_digest[0] && !pub.base_seq) ||
 	     !tree_segment_precedes(&pub, pub.segment_manifest_digest, &pub)))
 		abort();

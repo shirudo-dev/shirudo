@@ -132,7 +132,14 @@ only by that argument, not by proof; `walk_same_ops` shows that the
 segments apply the operations the unsegmented tree applies, in its order,
 with the same records. The base check and the prefix check of the walk
 only refuse more; the model leaves them out, as it does the digest
-checks.
+checks. `walk_within` shows that the walk ends: `tree_walk_back()`
+fetches a segment only while the one after it starts past the cursor,
+and `tree_segment_precedes()` accepts it only when it starts before that
+one, so the walk fetches no more segments than there are seqs from the
+cursor to the base of the tag's publication, which `tree_walk_within()`
+limits. A publication may hold no operation at any base, and
+`walk_unbounded_at_any_base` shows that without that comparison a walk
+over such publications has no length the seqs bound.
 
 A node without a state joins a tree through the snapshot its publication
 names, when it names one (`tree_join()`). It applies the snapshot's
@@ -3121,6 +3128,84 @@ theorem walk_same_ops (sel : Op I D → Bool) :
     simp only [List.cons_append, List.filter_cons, List.filter_append]
     simp only [Write.core, Bool.false_eq_true, ↓reduceIte]
     rw [c1, w1, d1]
+
+/-- One step back of `tree_walk_back()` as `tree_segment_precedes()` checks
+it, without the digests and the tree ID: the predecessor ends where its
+successor starts, starts before it and is of a lower generation. -/
+def Precedes (pred succ : Pub T M I D) : Prop :=
+  pred.headSeq = succ.baseSeq ∧ pred.baseSeq < succ.baseSeq ∧
+    pred.generation < succ.generation
+
+/-- The publications a walk back from `succ` fetches, newest first, with `P`
+the check of each step: `tree_walk_back()` fetches the predecessor of a
+publication only while that publication starts past the cursor `last`,
+and keeps it only when `P` holds. -/
+def Walk (P : Pub T M I D → Pub T M I D → Prop) (last : Int) :
+    Pub T M I D → List (Pub T M I D) → Prop
+  | _, [] => True
+  | succ, pred :: rest => last < succ.baseSeq ∧ P pred succ ∧ Walk P last pred rest
+
+/-- A walk fetches no more publications than there are seqs from the cursor
+to the base of the publication it starts from. `tree_walk_within()` holds
+that distance to `TREE_MAX_WALK_OPS`, or `TREE_MAX_JOIN_OPS` from a cursor
+of 0, before the first fetch, so the walk stops whatever the registry
+serves, empty publications included. -/
+theorem walk_within (last : Int) :
+    ∀ (succ : Pub T M I D) (segs : List (Pub T M I D)),
+      Walk Precedes last succ segs →
+        segs.length = 0 ∨ last + segs.length ≤ succ.baseSeq
+  | _, [], _ => by simp
+  | succ, pred :: rest, h => by
+    simp only [Walk, Precedes] at h
+    obtain ⟨hl, ⟨_, hb, _⟩, hw⟩ := h
+    have := walk_within last pred rest hw
+    simp only [List.length_cons]
+    omega
+
+/-- The step without its base comparison: what `tree_segment_precedes()`
+checks of the seqs and the generation when a predecessor may start where
+its successor starts. -/
+def PrecedesAtAnyBase (pred succ : Pub T M I D) : Prop :=
+  pred.headSeq = succ.baseSeq ∧ pred.generation < succ.generation
+
+/-- A checked publication of no operation at seq 1, of generation `g`. -/
+def emptyAt (g : Nat) : Pub Unit Unit Unit Unit := ⟨(), (g : Int), none, 1, [], 1⟩
+
+/-- The publications of generations `n - 1` down to 0 of `emptyAt`. -/
+def emptyChain : Nat → List (Pub Unit Unit Unit Unit)
+  | 0 => []
+  | n + 1 => emptyAt n :: emptyChain n
+
+theorem emptyAt_checked (g : Nat) : Checked (emptyAt g) := by
+  simp [Checked, emptyAt]
+
+theorem emptyChain_checked : ∀ n, ∀ p ∈ emptyChain n, Checked p
+  | 0 => by simp [emptyChain]
+  | n + 1 => by
+    simp only [emptyChain, List.forall_mem_cons]
+    exact ⟨emptyAt_checked n, emptyChain_checked n⟩
+
+theorem emptyChain_walk :
+    ∀ n, Walk PrecedesAtAnyBase 0 (emptyAt n) (emptyChain n) ∧
+      (emptyChain n).length = n
+  | 0 => by simp [Walk, emptyChain]
+  | n + 1 => by
+    obtain ⟨h, hl⟩ := emptyChain_walk n
+    refine ⟨?_, by simp [emptyChain, hl]⟩
+    simp only [emptyChain, Walk, PrecedesAtAnyBase]
+    exact ⟨by simp [emptyAt], ⟨rfl, by simp only [emptyAt]; omega⟩, h⟩
+
+/-- Without the base comparison the seqs do not bound a walk: from a
+checked publication one seq past the cursor, checked publications of no
+operation at that seq make a walk of every length, which only the
+generation of the first bounds. -/
+theorem walk_unbounded_at_any_base (n : Nat) :
+    ∃ (succ : Pub Unit Unit Unit Unit) (segs : List (Pub Unit Unit Unit Unit)),
+      Checked succ ∧ (∀ p ∈ segs, Checked p) ∧
+        Walk PrecedesAtAnyBase 0 succ segs ∧ succ.baseSeq = 1 ∧
+          segs.length = n :=
+  ⟨emptyAt n, emptyChain n, emptyAt_checked n, emptyChain_checked n,
+    (emptyChain_walk n).1, rfl, (emptyChain_walk n).2⟩
 
 end walk
 

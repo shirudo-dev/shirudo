@@ -213,11 +213,11 @@ static void check(void)
 	runs = LEN ? first == base + 1 && head == first : head == base;
 	__CPROVER_assert(ret == 0 || ret == -EINVAL, "0 or -EINVAL");
 	__CPROVER_assert(!ret == (parent && runs && accepts_distinct(&pub) &&
-				  snapshot && (base ? LEN && named : !keys)),
+				  snapshot && (base ? named : !keys)),
 			 "a parent that is none or a digest, accepted trees "
 			 "that are tree IDs of other trees, each once, the "
 			 "first segment without the segment keys, a later one "
-			 "with an operation and both keys accepted, a snapshot "
+			 "with both keys accepted, a snapshot "
 			 "only past the first with an accepted digest and a "
 			 "valid operation count, and "
 			 "operations from the base to the head");

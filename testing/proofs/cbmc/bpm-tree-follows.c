@@ -15,7 +15,8 @@
  * finds exactly a tree the publication lists among the up to two it
  * accepts nodes from. And tree_segment_precedes(), one
  * step of that walk, which accepts exactly the segment the successor
- * names, of its tree, ending at its base and of a lower generation. And
+ * names, of its tree, ending at its base, starting before it and of a
+ * lower generation. And
  * tree_walk_within(), the limit of that walk, which allows exactly
  * TREE_MAX_JOIN_OPS operations back from 0 and TREE_MAX_WALK_OPS from any
  * other cursor. Strings are of up to two bytes.
@@ -120,11 +121,13 @@ static void precedes_the_successor(void)
 		!strcmp(succ.segment_manifest_digest, digest) &&
 		!strcmp(pred.tree_id, succ.tree_id) &&
 		pred.head_seq == succ.base_seq &&
+		pred.base_seq < succ.base_seq &&
 		pred.generation < succ.generation;
 	__CPROVER_assert(ret == 0 || ret == -ERANGE, "0 or -ERANGE");
 	__CPROVER_assert(!ret == named,
 			 "exactly the earlier segment of the tree that the "
-			 "successor names, ending at its base");
+			 "successor names, ending at its base and starting "
+			 "before it");
 }
 
 static void walks_within_the_limit(void)

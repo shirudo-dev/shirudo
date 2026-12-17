@@ -1060,8 +1060,6 @@ static bool checked_pub(const struct tree_publication *p)
 	if (!p->base_seq && (p->segment_manifest_digest[0] ||
 			     p->history_root[0]))
 		return false;
-	if (p->base_seq && !n)
-		return false;
 	if (!p->snapshot_manifest_digest[0] ? p->snapshot_operations != 0 :
 	    !p->base_seq || p->snapshot_operations < 0 ||
 	    p->snapshot_operations > TREE_MAX_LIVE_OPS)
@@ -1119,6 +1117,7 @@ static bool precedes(const struct tree_publication *pred, const char *m,
 	       !strcmp(succ->segment_manifest_digest, m) &&
 	       !strcmp(pred->tree_id, succ->tree_id) &&
 	       pred->head_seq == succ->base_seq &&
+	       pred->base_seq < succ->base_seq &&
 	       pred->generation < succ->generation;
 }
 

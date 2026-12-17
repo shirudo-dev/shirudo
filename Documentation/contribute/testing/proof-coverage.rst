@@ -707,7 +707,8 @@ Package tree
        none accepts any. A publication accepts nodes from exactly the
        trees it lists, of up to two. A step of the walk accepts
        exactly the segment the successor names, of its tree, ending at
-       its base and of a lower generation. The walk is allowed exactly
+       its base, starting before it and of a lower generation. The walk
+       is allowed exactly
        ``TREE_MAX_JOIN_OPS`` operations back from 0 and
        ``TREE_MAX_WALK_OPS`` from any other cursor, and a negative number
        is ``-EINVAL``.
@@ -1935,10 +1936,15 @@ Package tree
        its operations, apply the operations of the tree taken as one
        publication, in its order, with the same ``pending.json``,
        register, tree eventlog and outcomes writes, and end at the same
-       cursor and projection root; ``history_reach``, ``history_inv``: a
-       node that left any number of trees is a node its syncs since the
-       last leave reach from before a first sync, so each of the above
-       holds between two leaves
+       cursor and projection root; ``walk_within``: a walk whose every
+       step passes ``tree_segment_precedes()`` fetches no more segments
+       than there are seqs from the cursor to the base it starts from,
+       and ``walk_unbounded_at_any_base``: without the base comparison,
+       checked publications of no operation make a walk of every length
+       from one seq past the cursor; ``history_reach``,
+       ``history_inv``: a node that left any number of trees is a node
+       its syncs since the last leave reach from before a first sync, so
+       each of the above holds between two leaves
      - A sync that walks is taken as one sync per segment, which it is
        but for the state each segment but the last writes at its end, a
        pending record an earlier segment passed, which stays to the next
@@ -1961,7 +1967,8 @@ Package tree
        node after one, whose outcomes record starts at the snapshot's
        seq, and with the state a leave writes for such a join
      - CBMC, all run in CI: ``bpm-tree-follows`` for
-       ``tree_publication_follows()``; ``bpm-tree-sync-model`` and its
+       ``tree_publication_follows()`` and for ``tree_segment_precedes()``
+       against ``Precedes``; ``bpm-tree-sync-model`` and its
        two-operation variants and ``bpm-tree-sync-walk`` check
        ``cmd_bpm_tree_sync()``, its loop, recovery and a walk over one
        sealed segment against the C restatement of ``run``, ``recover``
@@ -1971,7 +1978,8 @@ Package tree
        ``bpm-tree-leave-model`` for the order of a leave's steps,
        ``bpm-tree-leave-point`` for the cursor and root it leaves at. The
        restatement, ``tree_parse()``, the walk as one sync per
-       segment and the leave as one step by review
+       segment, ``Walk`` as the loop of ``tree_walk_back()`` and the
+       leave as one step by review
    * - ``Shirudo.TreeOverlap``, :src:`util/bpm_tree_overlap.c` against
        ``tree_selector_matches()`` of :src:`util/bpm_tree_state.c`
      - ``disjoint_sound``: no node matches two selectors that
