@@ -553,9 +553,10 @@ target fetches the artifact. ``from`` names the original:
      - Its ``operation_digest`` there.
 
 The others are deletes the merge makes to unload an ``add`` the tree
-holds and the union no longer has. Such a ``delete`` has no ``from``,
-the selector of that ``add`` and, as its artifact, the unload directive
-found under the ``add``'s ``unload-<id>-<payload16>`` tag.
+holds, one the union no longer has or one of a part of the union the
+run takes again. Such a ``delete`` has no ``from``, the selector of
+that ``add`` and, as its artifact, the unload directive found under the
+``add``'s ``unload-<id>-<payload16>`` tag.
 
 A publication of a merged tree keeps these rules, and ``bpm tree merge``
 refuses to extend one that does not:

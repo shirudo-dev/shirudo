@@ -1704,11 +1704,12 @@ that holds no tree, without the backend, and its output is
    both select, the merged tree is what it was, and a sync changes
    neither node;
 #. replaces 1.2.0 in ``site-edge`` by 1.3.0. The merge compares what it
-   holds of a name with what its sources hold of it as a whole, so it
-   appends a delete of each add it held, the newer first and without
-   ``from``, and then both sources' adds again. The edge node unloads
-   1.0.0 and loads 1.3.0, with the events 2, 3 and 6; node B unloads
-   1.1.0 and loads it again, with the events 1, 4 and 5;
+   holds of a name with what its sources hold of it part by part, and
+   the add of each source is a part, as no node is selected by both. It
+   appends a delete of the add of 1.0.0 it held, without ``from``, and
+   then the add of 1.3.0, and leaves the add of ``site-core``. The edge
+   node unloads 1.0.0 and loads 1.3.0, with the events 2, 3 and 4; node
+   B keeps 1.1.0 loaded and has measured event 1 alone;
 #. runs the merge once more, which publishes nothing.
 
 .. _testing-merge-update:
@@ -1738,8 +1739,8 @@ no tree, without the backend, and its output is
    1.0.0 to it, and appends ``net-audit`` to ``site-core``. The merge
    appends a delete of ``net-guard`` without ``from``, then the add of
    ``net-audit`` and the add of ``xfs-fix`` 1.0.0. What it held of
-   ``xfs-fix`` is the start of what its sources hold of it now, so it
-   takes only the rest;
+   ``xfs-fix`` is the add of ``site-core``, one of the two parts its
+   sources hold of the name now, so it takes only the other;
 #. syncs both nodes. The edge node unloads ``net-guard`` and loads
    ``xfs-fix`` 1.0.0, with the events 1, 3 and 5; node B unloads
    ``net-guard`` and loads ``net-audit``, with the events 1 to 4, and

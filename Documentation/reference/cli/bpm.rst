@@ -684,17 +684,39 @@ union reaches its limit of 4294967296 comparisons at <name>; nothing is
 published``.
 
 The run then compares the union with what the merged tree holds, by
-name in byte order, and appends the difference:
+name in byte order and, of a name, part by part. No node is selected by
+two parts of a union, so the run changes one part and leaves the nodes
+of the others alone. Each part of the union's block, in the union's
+order, claims the operations the tree holds of it: the longest start of
+the part that the operations no part before it claimed hold in the
+part's order. A part is in place when no operation left unclaimed
+selects a node that an operation the part claimed selects, by the rule
+of the XDP class check of ``tree append``. The run appends, of each
+name:
 
-- Nothing for a name whose block the tree holds as the union has it.
-- The rest of the block when the union's block starts with the one the
-  tree holds.
-- Otherwise a ``delete`` of each ``add`` the tree holds of the name,
-  under that ``add``'s selector, from the newest ``add`` to the oldest,
-  then the union's block. A node holds the newest ``add`` that selects
-  it, and a ``delete`` whose directive unloads another payload stops
-  its sync, so the first ``delete`` to reach a node unloads what it
-  holds.
+- A ``delete`` of each ``add`` the tree holds that no part in place
+  claimed, under that ``add``'s selector, from the newest ``add`` to the
+  oldest. A node holds the newest ``add`` that selects it, and a
+  ``delete`` whose directive unloads another payload stops its sync, so
+  the first ``delete`` to reach a node unloads what it holds.
+- The rest of each part in place, which is nothing for a part the tree
+  holds whole.
+- Every other part whole.
+
+With a build of a upatch for the site ``east`` from one source and a
+build for the site ``west`` from another, a run after the first source
+deleted its build appends the ``delete`` of that build alone, and no
+node of ``west`` gets an operation. A part that is not in place is
+deleted and taken again whole: an unclaimed ``delete`` may have taken
+it from a node the two select, and the ``delete`` of an unclaimed
+``add`` reaches that node too.
+
+A comparison of an unclaimed operation with a claimed one counts the
+product of their selectors' sizes, as above, toward a limit of
+4,294,967,296 that the run keeps apart from the union's. Past it no
+part the run still has to compare is in place: the run deletes and
+takes it again, and its nodes unload the upatch and load the same
+build.
 
 A copy has the same ``op``, ``id``, ``selector``, ``artifact`` and
 ``fixes`` as the source's operation, the merged tree's next ``seq``, a

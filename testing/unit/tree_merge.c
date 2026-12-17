@@ -10,6 +10,7 @@
 #include "json.h"
 #include "malloc.h"
 #include "tools/shirudo-build/tree-merge.h"
+#include "tools/shirudo-build/tree-snapshot.h"
 #include "tree-test.h"
 #include "unit.h"
 
@@ -1230,7 +1231,61 @@ static void a_held_block_the_union_extends_gets_the_rest(void)
 	sources_free(s);
 }
 
-static void any_other_held_block_is_deleted_add_by_add_and_taken_again(void)
+/* The union's block has the part of a first, the tree the part of b. */
+static void parts_held_in_another_order_get_their_rest(void)
+{
+	struct sources *s = sources();
+
+	holds(&s->states[SOURCE_A], "add", "x", "west", P1);
+	holds(&s->states[SOURCE_A], "delete", "x", "west", P1);
+	holds(&s->states[SOURCE_B], "add", "x", "east", P2);
+	holds(&s->held, "add", "x", "east", P2);
+	holds(&s->held, "add", "x", "west", P1);
+	EXPECT_STREQ(planned(s, 0), "a:1");
+	sources_free(s);
+}
+
+/* b no longer holds x for east, and no node of west gets an operation. */
+static void a_part_in_place_stays_when_another_leaves(void)
+{
+	struct sources *s = sources();
+
+	holds(&s->states[SOURCE_A], "add", "x", "west", P1);
+	holds(&s->held, "add", "x", "east", P1);
+	holds(&s->held, "add", "x", "west", P1);
+	EXPECT_STREQ(planned(s, 0), "-:0");
+	sources_free(s);
+}
+
+/* b went from P1 to P2 on east. */
+static void a_part_that_changed_is_taken_again_beside_one_in_place(void)
+{
+	struct sources *s = sources();
+
+	holds(&s->states[SOURCE_A], "add", "x", "west", P1);
+	holds(&s->states[SOURCE_B], "add", "x", "east", P2);
+	holds(&s->held, "add", "x", "east", P1);
+	holds(&s->held, "add", "x", "west", P1);
+	EXPECT_STREQ(planned(s, 0), "-:0 b:0");
+	sources_free(s);
+}
+
+/*
+ * The delete the tree holds took x from the nodes of west, which the
+ * union gives it to, and only the add again brings it back there.
+ */
+static void a_part_an_unclaimed_delete_reaches_is_taken_again(void)
+{
+	struct sources *s = sources();
+
+	holds(&s->states[SOURCE_A], "add", "x", NULL, P1);
+	holds(&s->held, "add", "x", NULL, P1);
+	holds(&s->held, "delete", "x", "west", P1);
+	EXPECT_STREQ(planned(s, 0), "-:0 a:0");
+	sources_free(s);
+}
+
+static void adds_no_part_claims_are_deleted_before_the_parts_are_taken(void)
 {
 	struct sources *s = sources();
 
@@ -1256,6 +1311,197 @@ static void the_deletes_of_a_block_start_from_its_newest_add(void)
 	holds(&s->held, "delete", "x", "west", P1);
 	holds(&s->held, "add", "x", "west", P2);
 	EXPECT_STREQ(planned(s, 0), "-:2 -:0 a:0");
+	sources_free(s);
+}
+
+/*
+ * The tree holds the 50 adds of the union and more that only k0 sets
+ * apart from them, each compared with each of the 50 at 1089 * 1089
+ * strings a comparison. 60 more stay below the limit and are deleted
+ * alone. 80 more pass it at the 73rd, and every add is deleted and the
+ * union's taken again.
+ */
+static void parts_compared_past_the_limit_are_taken_again(void)
+{
+	struct tree_union_clash clash = {};
+	struct sources *s = sources();
+	struct tree_union_plan plan;
+
+	for (int i = 0; i < 50; i++) {
+		holds_wide(&s->states[SOURCE_A], i);
+		holds_wide(&s->held, i);
+	}
+	for (int i = 50; i < 110; i++)
+		holds_wide(&s->held, i);
+	ASSERT_EQ(tree_union_plan(&s->merge, s->states, &s->held, &plan,
+				  &clash), 0);
+	ASSERT_EQ(plan.n_steps, 60);
+	EXPECT_EQ(plan.steps[0].source, MADE);
+	EXPECT_EQ(plan.steps[0].index, 109);
+	EXPECT_EQ(plan.steps[59].index, 50);
+	tree_union_plan_free(&plan);
+	for (int i = 110; i < 130; i++)
+		holds_wide(&s->held, i);
+	ASSERT_EQ(tree_union_plan(&s->merge, s->states, &s->held, &plan,
+				  &clash), 0);
+	ASSERT_EQ(plan.n_steps, 130 + 50);
+	EXPECT_EQ(plan.steps[129].source, MADE);
+	EXPECT_EQ(plan.steps[129].index, 0);
+	EXPECT_EQ(plan.steps[130].source, SOURCE_A);
+	EXPECT_EQ(plan.steps[130].index, 0);
+	tree_union_plan_free(&plan);
+	sources_free(s);
+}
+
+/* A copy of op, as kind, with its digest, as the next operation of log. */
+static void logs(struct tree_publication *log, const struct tree_operation *op,
+		 const char *kind)
+{
+	struct tree_operation *copy = xcalloc(1, sizeof(*copy));
+
+	ASSERT_TRUE(copy);
+	/* The selector stays op's: tree_publication_append() copies it. */
+	*copy = *op;
+	copy->seq = ++log->head_seq;
+	set(copy->op, sizeof(copy->op), kind);
+	ASSERT_EQ(tree_operation_digest(copy, copy->operation_digest), 0);
+	ASSERT_EQ(tree_publication_append(log, copy), 0);
+	xfree(copy, sizeof(*copy));
+}
+
+/* What a snapshot keeps of the operations of log, sealed as one segment. */
+static void snapshot_of(const struct tree_publication *log,
+			struct tree_publication *snap)
+{
+	struct tree_publication segment = { .schema = 1, .generation = 1 };
+
+	for (int i = 0; i < log->n_operations; i++)
+		logs(&segment, &log->operations[i], log->operations[i].op);
+	*snap = (struct tree_publication){ .schema = 1, .generation = 1 };
+	ASSERT_EQ(tree_snapshot_advance(snap, NULL, &segment, NULL), 0);
+	tree_publication_free(&segment);
+}
+
+static struct tree_publication snapshot_of_run(int len, int index)
+{
+	struct tree_publication log = {}, snap;
+	struct run r = run_of(len, index);
+
+	for (int i = 0; i < len; i++)
+		holds_symbol(&log, r.sym[i]);
+	snapshot_of(&log, &snap);
+	tree_publication_free(&log);
+	return snap;
+}
+
+/*
+ * Whether the run after this one has nothing to append: the plan from
+ * the snapshot of what the tree held and this run's steps has no step. A
+ * delete the merge made stands here with the payload of its add, and a
+ * union the C refuses makes no run.
+ */
+static bool next_run_is_empty(const struct tree_merge *merge,
+			      const struct tree_publication *states,
+			      const struct tree_publication *held)
+{
+	struct tree_publication log = { .schema = 1, .generation = 1 }, snap;
+	struct tree_union_clash clash = {};
+	const struct tree_operation *op;
+	struct tree_union_plan plan;
+	bool empty;
+	int ret;
+
+	ret = tree_union_plan(merge, states, held, &plan, &clash);
+	if (ret)
+		return ret == -EEXIST;
+	for (int i = 0; i < held->n_operations; i++)
+		logs(&log, &held->operations[i], held->operations[i].op);
+	for (size_t i = 0; i < plan.n_steps; i++) {
+		if (plan.steps[i].source == MADE) {
+			logs(&log, &held->operations[plan.steps[i].index],
+			     "delete");
+			continue;
+		}
+		op = &states[plan.steps[i].source].operations[plan.steps[i].index];
+		logs(&log, op, op->op);
+	}
+	tree_union_plan_free(&plan);
+	snapshot_of(&log, &snap);
+	ret = tree_union_plan(merge, states, &snap, &plan, &clash);
+	empty = !ret && !plan.n_steps;
+	if (!ret)
+		tree_union_plan_free(&plan);
+	tree_publication_free(&snap);
+	tree_publication_free(&log);
+	return empty;
+}
+
+/*
+ * How many runs of the sources s holds leave the next one something to
+ * append, from a merged tree that holds the snapshot of one in step of
+ * the runs of lh symbols, the first of them at first.
+ */
+static int unsettled_from(struct sources *s, int lh, int first, int step)
+{
+	int unsettled = 0;
+
+	for (int h = first; h < runs_of(lh); h += step) {
+		s->held = snapshot_of_run(lh, h);
+		if (!next_run_is_empty(&s->merge, s->states, &s->held)) {
+			fprintf(stderr, "held %d of %d symbols\n", h, lh);
+			unsettled++;
+		}
+		tree_publication_free(&s->held);
+	}
+	s->held = (struct tree_publication){};
+	return unsettled;
+}
+
+/* The same over sources that hold the snapshot of every run of la and lb. */
+static int unsettled_runs(struct sources *s, int la, int lb, int lh, int step)
+{
+	int count = 0, unsettled = 0, n;
+
+	for (int a = 0; a < runs_of(la); a++) {
+		s->states[SOURCE_A] = snapshot_of_run(la, a);
+		for (int b = 0; b < runs_of(lb); b++) {
+			s->states[SOURCE_B] = snapshot_of_run(lb, b);
+			n = unsettled_from(s, lh, count++ % step, step);
+			if (n)
+				fprintf(stderr, "a %d of %d, b %d of %d\n", a,
+					la, b, lb);
+			unsettled += n;
+			tree_publication_free(&s->states[SOURCE_B]);
+		}
+		tree_publication_free(&s->states[SOURCE_A]);
+	}
+	s->states[SOURCE_A] = (struct tree_publication){};
+	s->states[SOURCE_B] = (struct tree_publication){};
+	return unsettled;
+}
+
+/*
+ * A run leaves no delete in the tree's snapshot that the next run would
+ * take a part again for: sources of up to two operations between them
+ * and a merged tree of up to two, one in 13 where a source holds two
+ * and the tree two.
+ */
+static void a_run_leaves_the_next_one_nothing_to_append(void)
+{
+	struct sources *s = sources();
+	int unsettled = 0;
+
+	for (int la = 0; la <= 2; la++) {
+		for (int lb = 0; la + lb <= 2; lb++) {
+			bool sample = la == 2 || lb == 2;
+
+			unsettled += unsettled_runs(s, la, lb, 0, 1);
+			unsettled += unsettled_runs(s, la, lb, 1, 1);
+			unsettled += unsettled_runs(s, la, lb, 2,
+						    sample ? 13 : 1);
+		}
+	}
+	EXPECT_EQ(unsettled, 0);
 	sources_free(s);
 }
 
@@ -1416,8 +1662,14 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(operations_that_share_a_node_are_one_part),
 	UNIT_CASE(a_tree_that_holds_the_union_gets_no_step),
 	UNIT_CASE(a_held_block_the_union_extends_gets_the_rest),
-	UNIT_CASE(any_other_held_block_is_deleted_add_by_add_and_taken_again),
+	UNIT_CASE(parts_held_in_another_order_get_their_rest),
+	UNIT_CASE(a_part_in_place_stays_when_another_leaves),
+	UNIT_CASE(a_part_that_changed_is_taken_again_beside_one_in_place),
+	UNIT_CASE(a_part_an_unclaimed_delete_reaches_is_taken_again),
+	UNIT_CASE(adds_no_part_claims_are_deleted_before_the_parts_are_taken),
 	UNIT_CASE(the_deletes_of_a_block_start_from_its_newest_add),
+	UNIT_CASE(parts_compared_past_the_limit_are_taken_again),
+	UNIT_CASE(a_run_leaves_the_next_one_nothing_to_append),
 	UNIT_CASE(a_generation_takes_the_steps_of_whole_names),
 	UNIT_CASE(a_union_past_its_limit_is_refused),
 	UNIT_CASE(sources_are_other_trees_named_once),

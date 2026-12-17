@@ -155,11 +155,19 @@ struct tree_union_clash {
  * named as a source has the parts of its own sources, so it is refused
  * or taken as they would be in its place.
  *
- * The steps run by name. A name whose wanted block starts with the held
- * one gets the rest of it; any other gets a delete of each add held,
- * the newest first, then the whole wanted block. A tree that holds the
- * union gets no step. Shirudo.TreeClass and Shirudo.TreeUnion prove
- * which sources have a union and what a node holds of it.
+ * The steps run by name and, of a name, by part, as no node is reached
+ * by two parts of a union. Each part of the wanted block, in the
+ * union's order, claims the longest start of itself that the held
+ * operations no part before it claimed hold in its order. A part is in
+ * place when tree_selectors_disjoint() tells every held operation no
+ * part claimed from every one the part claimed. The steps are a delete
+ * of each add held that no part in place claimed, the newest first, then
+ * the rest of each part in place and the whole of each other part. A
+ * tree that holds the parts of the union whole and nothing else gets no
+ * step, whatever the order it holds them in. Shirudo.TreeClass and
+ * Shirudo.TreeUnion prove which sources have a union and what a node
+ * holds of it, and Shirudo.TreeParts that a node holds it after the
+ * steps and does not stop at them.
  *
  * A name taken by its classes counts toward TREE_UNION_MAX_WORK each
  * value its selectors compare with the values of the classes and each
@@ -167,7 +175,9 @@ struct tree_union_clash {
  * selectors with tree_selectors_disjoint() counts a * b, a selector
  * counting 1, and 1 for each architecture, build ID, kconfig or label
  * key and value, 2 for each release prefix. A union that would pass the
- * limit is refused with -E2BIG.
+ * limit is refused with -E2BIG. The comparisons of the steps count
+ * toward a TREE_UNION_MAX_WORK of their own, and past it no part still
+ * compared is in place: its nodes unload it and load it again.
  *
  * 0 with a plan to free with tree_union_plan_free(), -EEXIST, -E2BIG or
  * -ENOMEM.

@@ -134,6 +134,9 @@ int tree_merge_check(const struct tree_publication *pub,
 	return 0;
 }
 
+/* The part of a held entry that no part of the union claims. */
+#define UNION_LOOSE	(-1)
+
 /* An operation of a source's state or of the merged tree's, in the plan. */
 struct union_entry {
 	const struct tree_operation	*op;
@@ -141,8 +144,13 @@ struct union_entry {
 	int				source;
 	int				rank;
 	int				index;
-	/* Which part of its source's block of the name, from 0. */
+	/*
+	 * Which part of its source's block of the name, from 0. Of a held
+	 * entry, the part of the union that claims it, UNION_LOOSE for none.
+	 */
 	int				part;
+	/* Of a held entry: the steps leave it, as its part is in place. */
+	bool				stays;
 	/* What a comparison of its selector with another's costs. */
 	__u64				cost;
 	/* What tells two operations apart but their seq and their copy. */
@@ -169,8 +177,9 @@ static __u64 union_cost(const struct tree_selector *s)
 /*
  * tree_selectors_disjoint() while the limit allows it. Past it the
  * answer is that the two share a node, which never cuts a part, leaves
- * out a delete or takes two parts apart, so that every loop ends at its
- * next comparison and the caller only has to look at w->out.
+ * out a delete, takes two parts apart or leaves a held part in place, so
+ * that every loop ends at its next comparison and the caller only has to
+ * look at w->out.
  */
 static bool union_disjoint(struct tree_work *w, const struct union_entry *a,
 			   const struct union_entry *b)
@@ -761,9 +770,91 @@ static void union_step(struct tree_union_plan *plan, int source, int index)
 }
 
 /*
+ * Gives part k the held entries it starts with: the longest start of the
+ * len entries at p that the entries no part claimed yet hold in its order.
+ */
+static void union_claim(struct union_entry *held, size_t nh,
+			const struct union_entry *p, size_t len, int k)
+{
+	size_t next = 0;
+
+	for (size_t i = 0; i < nh && next < len; i++) {
+		if (held[i].part != UNION_LOOSE ||
+		    strcmp(held[i].key, p[next].key))
+			continue;
+		held[i].part = k;
+		next++;
+	}
+}
+
+static void union_part_goes(struct union_entry *held, size_t nh, int k)
+{
+	for (size_t i = 0; i < nh; i++) {
+		if (held[i].part == k)
+			held[i].stays = false;
+	}
+}
+
+/*
+ * What a part claimed stays when the part is in place: no entry left
+ * loose shares a node with an entry it claimed. The steps delete a loose
+ * add, and a loose delete may have taken the part from a node it
+ * reaches, so the part is taken again on those nodes. Past the limit
+ * every part compared is taken again, which costs its nodes a reload and
+ * leaves them the same.
+ */
+static void union_keep_in_place(struct tree_work *w, struct union_entry *held,
+				size_t nh)
+{
+	for (size_t i = 0; i < nh; i++)
+		held[i].stays = held[i].part != UNION_LOOSE;
+	for (size_t i = 0; i < nh; i++) {
+		if (held[i].part != UNION_LOOSE)
+			continue;
+		for (size_t j = 0; j < nh; j++) {
+			if (held[j].stays &&
+			    !union_disjoint(w, &held[i], &held[j]))
+				union_part_goes(held, nh, held[j].part);
+		}
+	}
+}
+
+/*
+ * Marks what the steps leave of the nh entries the tree holds of one
+ * name, for the nw entries wanted of it: each part of the wanted block
+ * claims its start in the union's order, and what a part in place
+ * claimed stays.
+ */
+static void union_mark_held(struct tree_work *w, struct union_entry *held,
+			    size_t nh, const struct union_entry *want,
+			    size_t nw)
+{
+	size_t len;
+	int k = 0;
+
+	for (size_t i = 0; i < nh; i++)
+		held[i].part = UNION_LOOSE;
+	for (size_t at = 0; at < nw; at += len) {
+		len = union_part_run(&want[at], nw - at);
+		union_claim(held, nh, &want[at], len, k++);
+	}
+	union_keep_in_place(w, held, nh);
+}
+
+static size_t union_part_kept(const struct union_entry *held, size_t nh, int k)
+{
+	size_t kept = 0;
+
+	for (size_t i = 0; i < nh; i++)
+		kept += held[i].part == k && held[i].stays;
+	return kept;
+}
+
+/*
  * What takes the tree from the block it holds of one name to the block
- * wanted: the rest of the wanted block when it starts with the held
- * one, and otherwise a delete of each add held, then the wanted block.
+ * wanted, part by part, as no node is reached by two parts of a union:
+ * a delete of each add held that union_mark_held() does not leave, then
+ * the rest of each part whose start stays and the whole of any other.
  * The deletes go from the newest add to the oldest. A node holds the
  * newest add that selects it, and a delete whose directive unloads
  * another payload than the one it holds stops its sync, so the first
@@ -773,25 +864,26 @@ static void union_steps_of_name(struct tree_union_plan *plan,
 				const struct union_entry *held, size_t nh,
 				const struct union_entry *want, size_t nw)
 {
-	size_t from = 0;
+	size_t len;
+	int k = 0;
 
-	if (union_starts_with(want, nw, held, nh)) {
-		from = nh;
-	} else {
-		for (size_t i = nh; i-- > 0;) {
-			if (!strcmp(held[i].op->op, "add"))
-				union_step(plan, -1, held[i].index);
-		}
+	for (size_t i = nh; i-- > 0;) {
+		if (!held[i].stays && !strcmp(held[i].op->op, "add"))
+			union_step(plan, -1, held[i].index);
 	}
-	for (size_t i = from; i < nw; i++)
-		union_step(plan, want[i].source, want[i].index);
+	for (size_t at = 0; at < nw; at += len, k++) {
+		len = union_part_run(&want[at], nw - at);
+		for (size_t i = union_part_kept(held, nh, k); i < len; i++)
+			union_step(plan, want[at + i].source, want[at + i].index);
+	}
 	plan->n_names++;
 }
 
 static void union_steps(struct tree_union_plan *plan,
-			const struct union_entry *held, size_t nh,
+			struct union_entry *held, size_t nh,
 			const struct union_entry *want, size_t nw)
 {
+	struct tree_work work = { .left = TREE_UNION_MAX_WORK };
 	size_t h = 0, w = 0, lh, lw;
 	int order;
 
@@ -804,6 +896,7 @@ static void union_steps(struct tree_union_plan *plan,
 			lw = 0;
 		else if (order > 0)
 			lh = 0;
+		union_mark_held(&work, &held[h], lh, &want[w], lw);
 		union_steps_of_name(plan, &held[h], lh, &want[w], lw);
 		h += lh;
 		w += lw;

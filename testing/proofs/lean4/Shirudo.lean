@@ -20,3 +20,4 @@ import Shirudo.TreeUnion
 import Shirudo.TreeMerge
 import Shirudo.TreeSpec
 import Shirudo.TreeClass
+import Shirudo.TreeParts

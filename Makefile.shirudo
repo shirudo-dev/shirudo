@@ -1212,11 +1212,14 @@ build/unit/usdt: util/usdt.o
 build/unit/tree_snapshot: UNIT_OBJS := tools/shirudo-build/tree-snapshot.o
 build/unit/tree_snapshot: tools/shirudo-build/tree-snapshot.o
 
-# And for the keys of a merged tree and the classes its union takes.
+# And for the keys of a merged tree, the classes its union takes and the
+# snapshot its next run plans from.
 build/unit/tree_merge: UNIT_OBJS := tools/shirudo-build/tree-merge.o \
-				   tools/shirudo-build/tree-classes.o
+				   tools/shirudo-build/tree-classes.o \
+				   tools/shirudo-build/tree-snapshot.o
 build/unit/tree_merge: tools/shirudo-build/tree-merge.o \
-		       tools/shirudo-build/tree-classes.o
+		       tools/shirudo-build/tree-classes.o \
+		       tools/shirudo-build/tree-snapshot.o
 build/unit/tree_classes: UNIT_OBJS := tools/shirudo-build/tree-classes.o
 build/unit/tree_classes: tools/shirudo-build/tree-classes.o
 

@@ -10,9 +10,9 @@
 # other's. site-edge then holds xfs-fix 1.2.0 for every node, which
 # node B is one of: the merge is refused, the merged tree stays as it
 # was and so do the nodes. With xfs-fix 1.3.0 for role=edge in its
-# place the merge deletes both adds it held of the name and takes both
-# sources' again, so the edge node goes from 1.0.0 to 1.3.0 and node B
-# unloads 1.1.0 and loads it again.
+# place the merge deletes the add of 1.0.0 it held and takes the add of
+# 1.3.0, so the edge node goes from 1.0.0 to 1.3.0, and it leaves the
+# add of site-core, so node B keeps 1.1.0 loaded and measures nothing.
 #
 # end2end/host.sh runs it on the host after t9122, against a third
 # fresh edge node and node B and a registry that holds no tree.
@@ -197,25 +197,24 @@ test_expect_success 'a merge is refused while a source holds xfs-fix for a node 
 '
 
 # The merge compares what it holds of a name with what its sources hold
-# of it as a whole: one add of xfs-fix differs, so it deletes both, the
-# newer first, and takes both again.
-test_expect_success 'with 1.3.0 for role=edge in its place the merge deletes what it held of xfs-fix and takes both sources again' '
+# of it part by part. No node is selected by the add of each source, so
+# the two are two parts: the one of site-core is as the tree holds it
+# and stays, and the one of site-edge is deleted and taken.
+test_expect_success 'with 1.3.0 for role=edge in its place the merge deletes the add of site-edge and takes the new one' '
 	append "$EDGE" "$EDGE_ID" 1.2.0 --op delete &&
 	append "$EDGE" "$EDGE_ID" 1.3.0 &&
 	merge &&
 	operations &&
 	cat >>"$W/expected" <<-EOF &&
 	3 delete - edge -
-	4 delete - core -
-	5 add $(cat "$W/payload-1.1.0") core $CORE_ID
-	6 add $(cat "$W/payload-1.3.0") edge $EDGE_ID
+	4 add $(cat "$W/payload-1.3.0") edge $EDGE_ID
 	EOF
 	diff -u "$W/expected" "$W/operations" >&2
 '
 
-test_expect_success 'the edge node goes from 1.0.0 to 1.3.0, and node B loads 1.1.0 again' '
-	synced edge edge 6 1.3.0 "2 3 6" &&
-	synced b core 6 1.1.0 "1 4 5"
+test_expect_success 'the edge node goes from 1.0.0 to 1.3.0, and node B keeps 1.1.0 with no operation' '
+	synced edge edge 4 1.3.0 "2 3 4" &&
+	synced b core 4 1.1.0 1
 '
 
 test_expect_success 'a merge with nothing new publishes nothing' '
