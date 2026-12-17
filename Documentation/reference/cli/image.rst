@@ -179,7 +179,7 @@ image status
 next-boot config root or ``none``, the config PCR, the sequence number,
 the TPM reset count, the restart count, whether the activation is pending
 (``no``, or ``yes, until the next reboot``) and whether it is consistent
-with its records (``yes``, ``no``, or ``not checked while pending``,
+with its records (``yes``, ``no`` or ``not checked while pending``,
 which the next boot's ``init`` checks). A host without activation state,
 an operator host or a target before ``init``, prints ``Present: no``.
 

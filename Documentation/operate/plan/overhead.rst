@@ -114,8 +114,8 @@ Boot
 
 ``shirudo-initrd.service`` ran for 1.17 s in the test VM, nearly all of
 it in the three steps of Figure 2: mapping, reading and verifying the
-runtime and config images and sealing the keyrings, loading and
-attaching the guards, and defining and binding the measurement register
+runtime and config images and sealing the keyrings; loading and
+attaching the guards; and defining and binding the measurement register
 with its extension of PCR 9.
 
 .. figure:: /images/operate-initrd-init.svg
@@ -319,7 +319,7 @@ counts, plus the quote below, which the measurement does not include.
 
 .. figure:: /images/operate-timer-cpu.svg
    :alt: Per minute, keepalive uses 212 ms of CPU time, map export 172 ms,
-         package update and upgrade 32 ms and tree sync 10 ms.
+         package update and upgrade 32 ms, and tree sync 10 ms.
 
    Figure 3. CPU time of the four timers per minute, with no upatch
    loaded.

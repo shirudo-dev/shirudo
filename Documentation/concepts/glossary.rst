@@ -280,12 +280,12 @@ it.
 
    private bpffs
       The BPF file system instance that ``init`` mounts at
-      ``/run/shirudo/bpffs`` with mode ``0700``. It holds the pins of the
-      enforcement links, the identity map, the tamper and integrity
-      counters and every upatch's links and maps. BPF LSM hooks refuse unlink, rename and
-      opening a pin there to tasks without runtime authority, and refuse
-      every caller the unmount, move or remount of the mount ``init``
-      made. See :doc:`/internals/enforcement`.
+      ``/run/shirudo/bpffs`` with mode ``0700``. It holds the pins of
+      the enforcement links, the identity map, the tamper and integrity
+      counters, and every upatch's links and maps. BPF LSM hooks refuse
+      unlink, rename and opening a pin there to tasks without runtime
+      authority, and refuse every caller the unmount, move or remount of
+      the mount ``init`` made. See :doc:`/internals/enforcement`.
 
    projection root
       A hash chain over the upatch tree operations a target applied, kept

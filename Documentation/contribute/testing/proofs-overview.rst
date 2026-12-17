@@ -52,7 +52,7 @@ failures the requirement is meant to handle. A passing example shows
 that a check can accept an input. A counterexample to a variant shows
 that the property catches a specific failure.
 
-:doc:`proof-coverage` lists the properties, input bounds, and assumptions
+:doc:`proof-coverage` lists the properties, input bounds and assumptions
 for each proof. Its :ref:`Lean 4 proofs <lean-proof-coverage>` section
 lists the theorems and records where review compared a model with
 the C implementation.
@@ -63,15 +63,15 @@ the C implementation.
    not yet been validated, unless otherwise noted.
 
 The groups below explain where those properties come from, including
-standards, shirudo format rules, function contracts, and protocol
+standards, shirudo format rules, function contracts and protocol
 requirements. A local function contract may be stated
 directly in the harness assertion. A model assumption limits the claim
 a theorem makes.
 
 .. _specifications-strings:
 
-Strings, hex, paths, and file I/O
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Strings, hex, paths and file I/O
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. rst-class:: section-link
 
@@ -106,7 +106,7 @@ supplies the grammar. shirudo's reader and writer
 contracts define UTF-8 handling, NUL rejection, field types,
 duplicate keys, and size and depth limits. The round-trip contract
 requires agreement on decoded text. Local writer contracts govern
-lossy replacement, buffer growth, errors, and container nesting.
+lossy replacement, buffer growth, errors and container nesting.
 
 The specifications express JSON syntax as recognizers over bytes and
 state in Lean that decoding the writer's output yields the original
@@ -114,8 +114,8 @@ text.
 
 .. _specifications-packages:
 
-Packages, archives, and Beefiles
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Packages, archives and Beefiles
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. rst-class:: section-link
 
@@ -124,7 +124,7 @@ Packages, archives, and Beefiles
 `SemVer 2.0.0 <https://semver.org/spec/v2.0.0.html>`__ defines valid
 versions and their precedence. The
 `tar format <https://www.gnu.org/software/tar/manual/html_node/Standard.html>`__
-supplies field encoding, checksums, and padding. shirudo requires
+supplies field encoding, checksums and padding. shirudo requires
 extracted members to stay
 within their destination. The :doc:`/reference/formats/bpm-formats`
 and :doc:`/reference/formats/beefile` rules define names, values,
@@ -137,8 +137,8 @@ containment, and assertions for tar fields and Beefile paths.
 
 .. _specifications-registry:
 
-Registry, index, and package state
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Registry, index and package state
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. rst-class:: section-link
 
@@ -174,7 +174,7 @@ Signer selection and segment traversal follow shirudo's protocol
 rules. Selector properties relate
 the publisher's disjointness and coverage checks to node matching.
 Sync and recovery govern how the pending record, measurement,
-logs, and cursor change across interruptions. Treating a TPM extend
+logs and cursor change across interruptions. Treating a TPM extend
 and its eventlog append as one write is a Lean model assumption.
 
 The Lean models define selectors as predicates on nodes and sync as
@@ -183,8 +183,8 @@ and refusals with a C version of the sync model.
 
 .. _specifications-attestation:
 
-Attestation, event logs, and TPM
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Attestation, event logs and TPM
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. rst-class:: section-link
 
@@ -196,7 +196,7 @@ govern accepted structures and field bounds. The specification's
 and the reference implementation's ``PCRRead()`` how many PCRs one
 request may select; the bounds of the tpm2-tss unmarshaler are model
 assumptions. TPM and shirudo protocol rules govern the inputs to
-hashing, key derivation, and signature checking. Certificate vouching,
+hashing, key derivation and signature checking. Certificate vouching,
 attestation record parsing and the replies of an enrollment service
 (:doc:`/reference/formats/enroll`)
 follow shirudo's formats. Its replay requirements relate
@@ -222,7 +222,7 @@ Config activation and system inputs
 
 Linux interfaces supply the
 `dm-verity <https://docs.kernel.org/admin-guide/device-mapper/verity.html>`__,
-kernel, and device input formats, including
+kernel and device input formats, including
 `devlink netlink attributes <https://docs.kernel.org/netlink/specs/devlink.html>`__.
 shirudo's :doc:`config and bootstrap rules </internals/config-images>`
 govern boot paths, certificates, authentication
@@ -233,14 +233,14 @@ activation blocks commands. ``retry_extends_twice`` in
 :src:`testing/proofs/lean4/Shirudo/ConfigActivation.lean` gives
 a failure trace for a variant that retries an extension.
 
-Harness assertions specify fields, lengths, and values for system
+Harness assertions specify fields, lengths and values for system
 formats, and the Lean model defines activation as transitions over
-the journal, selected config, and TPM state.
+the journal, selected config and TPM state.
 
 .. _specifications-upatch:
 
-upatch format, metadata, and writers
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+upatch format, metadata and writers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. rst-class:: section-link
 
@@ -248,26 +248,26 @@ upatch format, metadata, and writers
 
 shirudo's
 :doc:`/reference/formats/upatch-format` defines which
-header, section, decoder, policy, and attach metadata fields are
+header, section, decoder, policy and attach metadata fields are
 accepted and what the writers and readers must agree on. The
 `BPF instruction set <https://www.rfc-editor.org/rfc/rfc9669.html>`__
 and `BTF format <https://docs.kernel.org/bpf/btf.html>`__ supply rules
 for loader inspection and type decoding. Local contracts bound reads
 and results, including serializer chunks. shirudo's lifecycle
 requirements relate pinned
-links, archived payloads, boot restore, and recorded measurements.
+links, archived payloads, boot restore and recorded measurements.
 ``undo_pass_needs_lock`` in
 :src:`testing/proofs/lean4/Shirudo/UpatchLoad.lean` gives a
 counterexample for cleanup without the lock.
 
-Harness assertions specify offsets, counts, and round-trip behavior
+Harness assertions specify offsets, counts and round-trip behavior
 for the binary layouts, and the Lean model defines lifecycle
-transitions over pins, archives, and measurement records.
+transitions over pins, archives and measurement records.
 
 .. _specifications-cli:
 
-CLI, status, logging, and telemetry
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+CLI, status, logging and telemetry
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. rst-class:: section-link
 

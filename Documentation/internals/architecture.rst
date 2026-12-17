@@ -86,7 +86,7 @@ with ``.incbin`` in :src:`util/loader.c`:
     guards, the keyring and TPM command guards, the kexec and lockdown
     refusals, the secure-exec of runtime files and the refusal of a
     traced one, the ``PR_SET_MM`` refusal, the device-mapper, perf and
-    XFS attribute ioctl guards and the dm-verity device records.
+    XFS attribute ioctl guards, and the dm-verity device records.
 
 ``seal``
     Task marks and policy bits (``bprm_creds_for_exec``,
@@ -131,7 +131,7 @@ Per-boot state lives under ``/run/shirudo``, a private tmpfs mount that
 systemd carries from the initrd into the root file system. The private
 bpffs at ``/run/shirudo/bpffs`` holds the pins that keep every
 enforcement link and every upatch link attached, the frozen identity
-map, the task, device and config-root maps and the tamper counters.
+map, the task, device and config-root maps, and the tamper counters.
 ``/run/shirudo/eventlog.pending`` carries the record of the initrd run to
 the root file system.
 

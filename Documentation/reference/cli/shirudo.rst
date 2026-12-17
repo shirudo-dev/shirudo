@@ -91,7 +91,7 @@ Every invocation goes through the same steps before the command runs:
    caller, lifts its file size and CPU time limits, disarms its interval
    timers, is not dumpable, sets ``no_new_privs``, writes no core file,
    loads no OpenSSL configuration file, resolves host names through
-   ``files`` and ``dns`` only and locks all its memory with
+   ``files`` and ``dns`` only, and locks all its memory with
    ``mlockall()``. When the lock fails, ``shirudo`` prints
    ``hardening: cannot lock process memory: <error>`` and exits with 1. The shipped systemd units set ``LimitMEMLOCK=infinity``.
 #. ``shirudo`` resolves the command name (see below).

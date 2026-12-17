@@ -59,8 +59,8 @@ or shorter, and "lengths 0 to 6" every input of each of those lengths.
 
 .. _cbmc-coverage-strings:
 
-Strings, hex, paths, and file I/O
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Strings, hex, paths and file I/O
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. rst-class:: section-link
 
@@ -292,8 +292,8 @@ JSON
 
 .. _cbmc-coverage-packages:
 
-Packages, archives, and Beefiles
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Packages, archives and Beefiles
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. rst-class:: section-link
 
@@ -457,8 +457,8 @@ Packages, archives, and Beefiles
 
 .. _cbmc-coverage-registry:
 
-Registry, index, and package state
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Registry, index and package state
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. rst-class:: section-link
 
@@ -944,8 +944,8 @@ Package tree
 
 .. _cbmc-coverage-attestation:
 
-Attestation, event logs, and TPM
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Attestation, event logs and TPM
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. rst-class:: section-link
 
@@ -1131,7 +1131,7 @@ Attestation, event logs, and TPM
      - Eventlogs of 1 to 3 records: an init of any reset count, the load
        of a BPF upatch, the unload of a Java one, a tree operation, the
        leave of a tree or another type, each with or without a record
-       word, a digest, fields that decode and a valid name or tree ID;
+       word, a digest, fields that decode, and a valid name or tree ID;
        hex decoding and event digests as stubs, the record types and
        their tags as copies
      - Refuses exactly where ``step`` of ``Shirudo.AttestReplay`` does and
@@ -1341,8 +1341,8 @@ Config activation and system inputs
 
 .. _cbmc-coverage-upatch:
 
-upatch format, metadata, and writers
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+upatch format, metadata and writers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. rst-class:: section-link
 
@@ -1395,7 +1395,7 @@ upatch format, metadata, and writers
      - Sections of 0, 1 and 2 labels and the lengths around them
      - An accepted section fills its length exactly, with its magic and
        version, two distinct map indexes below the map count, one bit
-       per label, a terminated name and an absolute path of at most 255
+       per label, a terminated name, and an absolute path of at most 255
        bytes that does not end in ``/`` and has no wildcard before its
        last component; a refusal writes nothing
    * - ``upatch-policy-pattern``
@@ -1602,8 +1602,8 @@ upatch format, metadata, and writers
 
 .. _cbmc-coverage-cli:
 
-CLI, status, logging, and telemetry
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+CLI, status, logging and telemetry
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. rst-class:: section-link
 
@@ -1754,8 +1754,8 @@ the model follows the C.
 
 .. _lean-coverage-strings:
 
-Strings, hex, paths, and file I/O
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Strings, hex, paths and file I/O
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. rst-class:: section-link
 
@@ -1831,8 +1831,8 @@ JSON
 
 .. _lean-coverage-packages:
 
-Packages, archives, and Beefiles
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Packages, archives and Beefiles
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. rst-class:: section-link
 
@@ -2158,8 +2158,8 @@ Package tree
 
 .. _lean-coverage-attestation:
 
-Attestation, event logs, and TPM
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Attestation, event logs and TPM
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. rst-class:: section-link
 
@@ -2334,8 +2334,8 @@ Config activation and system inputs
 
 .. _lean-coverage-upatch:
 
-upatch format, metadata, and writers
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+upatch format, metadata and writers
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. rst-class:: section-link
 
@@ -2501,7 +2501,7 @@ the labels it reads,
 the tree's ``state.json`` and its outcomes record, the evidence document
 beyond its PCRs and its config
 history, the config update record, the site configuration file, the
-config image's settings and tree and the fields of a
+config image's settings and tree, and the fields of a
 ``shirudo-quote-check`` row. Of the eventlog's lines, the Lean model
 ``Shirudo.EventlogRecord`` covers what the reader takes from the fields
 ``json_parse()`` returns, by review; the parse of a line itself, as the

@@ -375,9 +375,9 @@ their steps and what a failure or a stop between two of them leaves.
          records do not cover, loads and attaches, pins, archives,
          extends the register and appends to the eventlog, then lets
          the lock go. An unload undoes, verifies its directive, compares
-         the payload, extends, appends and only then removes the pins
+         the payload, extends, appends, and only then removes the pins
          and the archive. A revocation's purge reads the archive, checks
-         its signer, extends, appends and removes the pins and the
+         its signer, extends, appends, and removes the pins and the
          archive. Markers show that a load stopped before its extend
          leaves pins the next command undoes, that a failed archive or
          extend undoes the load, that a failure between extend and
@@ -646,8 +646,8 @@ root_hash)``, with the kind as a big-endian 32-bit number, 1 for the boot
 event and 2 for a live update, and the 32-byte binary root hash. The
 first event of a TPM boot records the PCR's value before it as
 ``initial_pcr``; the journal under ``/var/lib/shirudo/config-update``
-records the sequence, the TPM's reset and restart counts and the root of
-each event. :doc:`config-images` explains activation.
+records the sequence, the TPM's reset and restart counts, and the root
+of each event. :doc:`config-images` explains activation.
 
 Evidence includes the config PCR in the quote and the config history:
 the events of the TPM's reset count, which a resume or a TPM restart

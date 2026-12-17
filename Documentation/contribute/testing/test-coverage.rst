@@ -330,15 +330,16 @@ signed config image.
    * - ``t3111-xdp``
      - Native XDP class selection, veth pair deduplication with both
        endpoint index orderings, cross-namespace pairs, a bridge without
-       native XDP skipped and listed under ``XdpCovered``, rollback, signed unload and descriptor
-       and alternate-attachment lockdown; a repeated init adopts the
-       archived XDP without another event. A veth with a peer MTU of 9000
-       and the ``virtio_net`` guest adapter at MTU 9000 attach, which only a
-       multi-buffer program can. A veth with too few rx queues, which its
-       driver refuses with ``ENOSPC``, fails the load as
-       ``xdp_driver_refused`` and leaves nothing, and an occupied device
-       fails it as ``xdp_device_occupied``. Each case cleans up its state
-       so a failed assertion does not contaminate later cases.
+       native XDP skipped and listed under ``XdpCovered``, rollback,
+       signed unload, and descriptor and alternate-attachment lockdown;
+       a repeated init adopts the archived XDP without another event. A
+       veth with a peer MTU of 9000 and the ``virtio_net`` guest adapter
+       at MTU 9000 attach, which only a multi-buffer program can. A veth
+       with too few rx queues, which its driver refuses with ``ENOSPC``,
+       fails the load as ``xdp_driver_refused`` and leaves nothing, and
+       an occupied device fails it as ``xdp_device_occupied``. Each case
+       cleans up its state so a failed assertion does not contaminate
+       later cases.
    * - ``t3112-xdp-reconcile``
      - ``upatch reconcile`` attaches a device added after load, adds no
        pin or event on a second pass, leaves a device another program
@@ -1078,7 +1079,7 @@ signed config image.
        flags bit 4 and the verdict ``degraded`` after a sync is killed
        after its load, with ``status`` naming the operation under
        ``TreeApplied``, and after the sync ``TreeApplied`` ``OK``, the
-       loaded set its mask folds to and the masks of node A and node B.
+       loaded set its mask folds to, and the masks of node A and node B.
    * - ``t7110-bpm-tree-window``
      - In ``functional/bpm-segments/``, after ``t7108``, with the
        keepalive window lowered to 7 operations: ``status --keepalive``
@@ -1298,7 +1299,7 @@ signed config image.
      - The DNS packet builders the matrix test uses
    * - ``t9101-kernel-obs``
      - ``kernel-obs`` with eight serializers, records from real events,
-       draining exports and matching OTLP and ClickHouse snapshots
+       draining exports, and matching OTLP and ClickHouse snapshots
    * - ``t9102-kernel-obs-net``
      - Socket families and matching OTLP and ClickHouse snapshots
    * - ``t9103-kernel-obs-priv``
@@ -1455,7 +1456,7 @@ signed config image.
        ``assignment_fetch`` after 30 seconds and leaves the node at its
        seq with its upatch loaded; the timer starting the sync again a
        minute after that run, with nothing else starting it, the
-       service answering and the node applying the operation and
+       service answering, and the node applying the operation and
        loading its upatch
    * - ``t9122-tree-snapshots``
      - A join and a leave through the newest snapshot, run by

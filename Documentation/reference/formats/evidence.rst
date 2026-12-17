@@ -94,8 +94,9 @@ Evidence
      - The endorsement certificate the TPM holds for ``ek``, DER in
        standard base64, or ``null``.
    * - ``logs``
-     - ``firmware``, ``/sys/kernel/security/tpm0/binary_bios_measurements``,
-       and ``systemd``, ``/run/log/systemd/tpm2-measure.log``, each in
+     - ``firmware``
+       (``/sys/kernel/security/tpm0/binary_bios_measurements``) and
+       ``systemd`` (``/run/log/systemd/tpm2-measure.log``), each in
        standard base64, or ``null`` when the file is missing, empty or
        larger than 2 MiB.
 

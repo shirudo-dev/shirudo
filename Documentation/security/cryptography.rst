@@ -313,8 +313,8 @@ Key custody
 Related
 -------
 
-- :doc:`threat-model`, assumption A16, threats T5, T8 and T9 and
-  residual risks R9 and R25
+- :doc:`threat-model`, assumption A16, threats T5, T8 and T9,
+  and residual risks R9 and R25
 - :doc:`/concepts/background/bpf-signing` and
   :doc:`/concepts/background/tpm` for the background
 - :doc:`/concepts/background/pqc` for which uses are post-quantum and

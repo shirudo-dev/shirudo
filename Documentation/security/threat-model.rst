@@ -1341,9 +1341,9 @@ operations from the merged tree, as it can from a node (R8), and no
 more. The ``merge`` and ``from`` keys are the publisher's and the
 backend's: the target's parser skips them as it skips ``fixes``.
 
-The transport is TLS 1.3 only, with the hybrid groups
-``SecP384r1MLKEM1024``, ``X25519MLKEM768`` and ``SecP256r1MLKEM768``
-and certificate verification. ``tls.classical_hosts`` in the runtime
+The transport is TLS 1.3 only, with certificate verification and the
+hybrid groups ``SecP384r1MLKEM1024``, ``X25519MLKEM768`` and
+``SecP256r1MLKEM768``. ``tls.classical_hosts`` in the runtime
 image's bootstrap settings opts exact host names into the classical
 groups ``secp384r1``, ``secp521r1`` and ``X25519`` as well, and shirudo
 logs a warning when one is negotiated.

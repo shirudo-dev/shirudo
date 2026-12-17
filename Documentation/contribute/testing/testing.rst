@@ -1552,7 +1552,7 @@ edge node with its base and its set unverified, as for any node whose
 history the backend does not hold from seq 1. :src:`testing/end2end/pipeline-lib.sh` holds
 what ``t9109`` to ``t9115`` and ``t9121`` to ``t9124`` do to the nodes,
 the registry and ClickHouse, how they build the packages of the
-pipeline fixtures and how they start and stop the tree service.
+pipeline fixtures, and how they start and stop the tree service.
 
 .. _testing-service-retry:
 

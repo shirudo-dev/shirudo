@@ -190,7 +190,7 @@ Files and environment
 ---------------------
 
 - Reads the TPM, ``/var/lib/shirudo/eventlog``, the config activation
-  records and the firmware and systemd event logs
+  records, and the firmware and systemd event logs
 - Writes ``--output``
 
 Examples

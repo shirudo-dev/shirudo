@@ -423,7 +423,7 @@ and the closing certifications commit to the signed quote.
 The :term:`evidence`
 document also carries the public areas of the AK and EK, this boot's
 shirudo :term:`eventlog` records, the config history, the firmware
-and systemd event logs and the EK certificate.
+and systemd event logs, and the EK certificate.
 
 Only the quote and the certification are signed by the TPM. The rest
 of the document is the :term:`target`'s own account, which ``attest verify``
