@@ -669,7 +669,7 @@ static bool tree_fixes_valid(const struct bpm_fixes *fixes)
 
 struct tree_fixes_reader {
 	const struct tree_publication	*pub;
-	struct bpm_fixes		*fixes;
+	struct tree_fixes	**fixes;
 	int				n;
 	__s64				seq;
 	struct bpm_fixes		op;
@@ -697,6 +697,7 @@ static int tree_fixes_take_operation(void *ctx)
 	struct tree_fixes_operations *o = ctx;
 	struct tree_fixes_reader *r = o->r;
 	const struct tree_operation *op;
+	int ret;
 
 	if (r->n >= r->pub->n_operations)
 		return -EINVAL;
@@ -706,7 +707,10 @@ static int tree_fixes_take_operation(void *ctx)
 	if (o->fixes_key->seen &&
 	    (strcmp(op->op, "add") || !tree_fixes_valid(&r->op)))
 		return -EINVAL;
-	r->fixes[r->n++] = r->op;
+	ret = tree_fixes_set(&r->fixes[r->n], r->op.ids, r->op.n);
+	if (ret)
+		return ret;
+	r->n++;
 	r->seq = 0;
 	r->op.n = 0;
 	return 0;
@@ -743,7 +747,7 @@ static int tree_fixes_parse(struct tree_fixes_reader *r,
  */
 static int tree_read_fixes(const struct bpm_buffer *document,
 			   const struct tree_publication *pub,
-			   struct bpm_fixes *fixes)
+			   struct tree_fixes **fixes)
 {
 	struct tree_fixes_reader *r;
 	int ret;
@@ -760,9 +764,9 @@ static int tree_read_fixes(const struct bpm_buffer *document,
 	return ret;
 }
 
-static void tree_emit_fixes(struct json_emit *e, const struct bpm_fixes *fixes)
+static void tree_emit_fixes(struct json_emit *e, const struct tree_fixes *fixes)
 {
-	if (!fixes->n)
+	if (!fixes)
 		return;
 	json_arr_open(e, "fixes");
 	for (int i = 0; i < fixes->n; i++)
@@ -1393,13 +1397,13 @@ struct tree_append {
 	 */
 	struct tree_publication	snapshot;
 	/* The fixes of its operations, TREE_MAX_LIVE_OPS entries. */
-	struct bpm_fixes	*snapshot_fixes;
+	struct tree_fixes	**snapshot_fixes;
 	bool			have_snapshot;
 	char			*snapshot_doc;
 	size_t			snapshot_doc_len;
 	char			*snapshot_manifest;
 	size_t			snapshot_manifest_len;
-	struct bpm_fixes	*fixes;
+	struct tree_fixes	**fixes;
 	size_t			n_fixes;
 	/* The trees pub merges, and the copy each of its operations is. */
 	struct tree_merge	*merge;
@@ -1773,7 +1777,7 @@ static int tree_append_describe_snapshot(struct tree_append *ta)
 /* The snapshot at the head of the segment the run seals. */
 static int tree_append_advance_snapshot(struct tree_append *ta)
 {
-	struct bpm_fixes *fixes;
+	struct tree_fixes **fixes;
 	int ret;
 
 	fixes = xcalloc(TREE_MAX_OPS, sizeof(*fixes));
@@ -1786,7 +1790,7 @@ static int tree_append_advance_snapshot(struct tree_append *ta)
 	else
 		ret = tree_snapshot_advance(&ta->snapshot, ta->snapshot_fixes,
 					    ta->sealed, fixes);
-	xfree(fixes, TREE_MAX_OPS * sizeof(*fixes));
+	tree_fixes_free(fixes, TREE_MAX_OPS);
 	return ret;
 }
 
@@ -2091,13 +2095,18 @@ static int tree_refuse_body_xdp_classes(struct tree_append *ta,
 	return tree_refuse_xdp_classes(ta, *classes);
 }
 
+struct tree_fix_ids {
+	const char (*ids)[TREE_STRING_MAX];
+	int n;
+};
+
 /*
  * Append ta->op, which origin filled, "the tree entry" of a package or
  * "the copy" of another tree's operation, with its digest: an add of a
- * upatch with these classes that fixes these advisories, NULL for none.
+ * upatch with these classes that fixes these advisories.
  */
 static int tree_append_commit(struct tree_append *ta, const char *origin,
-			      const struct bpm_fixes *fixes, __u32 classes)
+			      struct tree_fix_ids fixes, __u32 classes)
 {
 	struct tree_publication *pub = &ta->pub;
 	struct tree_operation *op = ta->op;
@@ -2111,13 +2120,18 @@ static int tree_append_commit(struct tree_append *ta, const char *origin,
 			    ta->cmd, origin, op->id);
 		return ret;
 	}
-	ret = tree_publication_append(pub, op);
+	if ((size_t)pub->n_operations >= ta->n_fixes)
+		return -E2BIG;
+	ret = tree_fixes_set(&ta->fixes[pub->n_operations], fixes.ids, fixes.n);
 	if (ret)
 		return ret;
+	ret = tree_publication_append(pub, op);
+	if (ret) {
+		tree_fixes_clear(&ta->fixes[pub->n_operations], 1);
+		return ret;
+	}
 	ta->seen->classes[pub->n_operations - 1] = classes;
 	ta->seen->known[pub->n_operations - 1] = true;
-	if (fixes)
-		ta->fixes[pub->n_operations - 1] = *fixes;
 	pub->head_seq = op->seq;
 	ta->appended++;
 	return 0;
@@ -2217,7 +2231,10 @@ static int tree_append_entry(struct tree_append *ta,
 			return ret;
 	}
 	return tree_append_commit(ta, "the tree entry",
-				  ta->unload ? NULL : &u->tree.fixes, classes);
+				  (struct tree_fix_ids){
+				      u->tree.fixes.ids,
+				      ta->unload ? 0 : u->tree.fixes.n,
+				  }, classes);
 }
 
 /* What the operations about to be appended are built in. */
@@ -2263,7 +2280,7 @@ static int tree_emit_operation_extra(struct json_emit *e, int index,
 	const struct tree_append *ta = ctx;
 
 	if (ta->fixes)
-		tree_emit_fixes(e, &ta->fixes[index]);
+		tree_emit_fixes(e, ta->fixes[index]);
 	if (ta->from)
 		tree_merge_emit_from(e, &ta->from[index]);
 	return 0;
@@ -2447,14 +2464,13 @@ static void tree_append_free(struct tree_append *ta)
 		xfree(ta->uploads[i].body, ta->uploads[i].body_len + 1);
 	}
 	xfree(ta->uploads, TREE_APPEND_MAX_UPLOADS * sizeof(*ta->uploads));
-	xfree(ta->fixes, ta->n_fixes * sizeof(*ta->fixes));
+	tree_fixes_free(ta->fixes, ta->n_fixes);
 	xfree(ta->merge, sizeof(*ta->merge));
 	xfree(ta->from, TREE_MAX_OPS * sizeof(*ta->from));
 	bpm_buffer_free(&ta->previous);
 	tree_publication_free(&ta->pub);
 	tree_publication_free(&ta->snapshot);
-	xfree(ta->snapshot_fixes,
-	      TREE_MAX_LIVE_OPS * sizeof(*ta->snapshot_fixes));
+	tree_fixes_free(ta->snapshot_fixes, TREE_MAX_LIVE_OPS);
 	xfree(ta->snapshot_doc, ta->snapshot_doc_len);
 	xfree(ta->snapshot_manifest, BPM_TREE_MANIFEST_CAP);
 	tree_publication_free(ta->sealed);
@@ -3079,9 +3095,9 @@ struct tree_source {
 	char			history_root[65];
 	/* The segment being read, with the fixes of its operations. */
 	struct tree_publication	segment;
-	struct bpm_fixes	*segment_fixes;
+	struct tree_fixes	**segment_fixes;
 	/* The fixes of the operations in effect, as states[] holds them. */
-	struct bpm_fixes	*fixes;
+	struct tree_fixes	**fixes;
 };
 
 /* What one run reads before it appends anything. */
@@ -3095,8 +3111,8 @@ struct tree_merge_read {
 static void tree_source_free(struct tree_source *r)
 {
 	tree_publication_free(&r->segment);
-	xfree(r->segment_fixes, TREE_MAX_OPS * sizeof(struct bpm_fixes));
-	xfree(r->fixes, TREE_MAX_LIVE_OPS * sizeof(struct bpm_fixes));
+	tree_fixes_free(r->segment_fixes, TREE_MAX_OPS);
+	tree_fixes_free(r->fixes, TREE_MAX_LIVE_OPS);
 	bpm_oci_client_clear(&r->c);
 }
 
@@ -3129,8 +3145,7 @@ static int tree_source_read_segment(const struct tree_append *ta,
 				       &r->segment, digest, BPM_MAX_DIGEST);
 	if (ret)
 		return ret;
-	for (int i = 0; i < TREE_MAX_OPS; i++)
-		r->segment_fixes[i] = (struct bpm_fixes){};
+	tree_fixes_clear(r->segment_fixes, TREE_MAX_OPS);
 	ret = tree_read_fixes(&document, &r->segment, r->segment_fixes);
 	bpm_buffer_free(&document);
 	if (ret)
@@ -3403,7 +3418,7 @@ static int tree_merge_start(struct tree_append *ta, const char *kind,
 /* The copy of the source's operation src, as the tree's next. */
 static int tree_merge_copy(struct tree_append *ta, int source,
 			   const struct tree_operation *src,
-			   const struct bpm_fixes *fixes)
+			   const struct tree_fixes *fixes)
 {
 	const struct tree_merge_source *s = &ta->merge->sources[source];
 	struct tree_merge_from *from = &ta->from[ta->pub.n_operations];
@@ -3424,8 +3439,10 @@ static int tree_merge_copy(struct tree_append *ta, int source,
 		ret = tree_refuse_xdp_classes(ta, classes);
 	if (!ret)
 		ret = tree_append_commit(ta, "the copy",
-					 add && fixes->n ? fixes : NULL,
-					 classes);
+					 (struct tree_fix_ids){
+					     fixes ? fixes->ids : NULL,
+					     add && fixes ? fixes->n : 0,
+					 }, classes);
 	if (ret) {
 		publish_err("bpm tree merge: cannot copy the %s of %s at seq %lld of tree %s, by the checks bpm tree append makes of an operation",
 			    src->op, src->id, (long long)src->seq, s->tree_id);
@@ -3519,7 +3536,8 @@ static int tree_merge_delete(struct tree_append *ta,
 	if (!ret)
 		ret = tree_merge_unload_artifact(ta, add, &ta->op->artifact);
 	if (!ret)
-		ret = tree_append_commit(ta, "the delete", NULL, 0);
+		ret = tree_append_commit(ta, "the delete",
+					 (struct tree_fix_ids){}, 0);
 	if (!ret)
 		*from = (struct tree_merge_from){};
 	return ret;
@@ -3534,7 +3552,7 @@ static int tree_merge_step(struct tree_append *ta,
 	if (k < 0)
 		return tree_merge_delete(ta, &rd->held.operations[i]);
 	return tree_merge_copy(ta, k, &rd->states[k].operations[i],
-			       &rd->sources[k].fixes[i]);
+			       rd->sources[k].fixes[i]);
 }
 
 /*
