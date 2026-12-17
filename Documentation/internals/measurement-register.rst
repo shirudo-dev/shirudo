@@ -657,6 +657,101 @@ It checks, in this order:
    with events after boot, ``--allow-runtime-events`` decides; each
    ``--expect-pcr`` matches the quote.
 
+The report below comes from the test VM, with the keys, the binding
+PCRs, the certificates, the register and the config pinned. The test VM
+boots its kernel and initrd without a UKI, so PCRs 9 and 11 held 64
+zeros when ``init`` bound the register, and ``<pcr9>`` and ``<pcr11>``
+are those zeros:
+
+.. code-block:: console
+
+   operator$ shirudo attest verify --evidence=ev.json --nonce=$NONCE \
+       --ak-name=<ak-name> --ek-name=<ek-name> \
+       --expect-bind-pcr=9=<pcr9> --expect-bind-pcr=11=<pcr11> \
+       --require-initrd --strict-anchor --cert=cert.der --cert=own.der \
+       --expect-chain=<register> \
+       --expect-config-root=<config-root> --expect-config-pcr=14
+     OK    nonce matches the request
+     OK    attestation key: restricted, fixed to this TPM
+     OK    attestation key: name matches its public area
+     OK    attestation key: the pinned key
+     OK    endorsement key: name matches its public area
+     OK    endorsement key: TCG high-range P-384 template under the endorsement policy
+     OK    endorsement key: on P-384
+     OK    endorsement key: the pinned key
+     OK    quote: ECDSA signature by the attestation key
+     OK    quote: signed by the key as an endorsement primary
+     OK    quote: carries the nonce
+     OK    quote: covers the PCRs the document lists
+     OK    quote: PCR digest matches the listed values
+     OK    register: ECDSA signature by the attestation key
+     OK    register: signed by the key as an endorsement primary
+     OK    register: carries the nonce
+     OK    register: certification names the listed index
+     OK    register: certified contents match the listed value
+     OK    quote and certification are of one TPM boot
+     OK    register after quote: ECDSA signature by the attestation key
+     OK    register after quote: signed by the key as an endorsement primary
+     OK    register after quote: carries the nonce
+     OK    register after quote: same index and value on both sides of the PCR quote
+     OK    config: config root history matches the quoted PCR
+     NOTE  config records a selection; operation completion depends on trusted runtime guards
+     OK    eventlog: this boot has an init record
+     OK    register: the document names index 0x01818E00 and PCRs 9 and 11
+     OK    register: public area is bound to PCRs 9 and 11 as recorded
+     OK    binding: PCR 9 held the expected value
+     OK    binding: PCR 11 held the expected value
+     OK    binding: made while the initrd ran
+     OK    eventlog: one init record for this TPM reset (1 this boot)
+     OK    register: init record is of the TPM's current reset count
+     OK    eventlog: 1 record replay to the certified value
+     OK    anchor: record digest matches the index name
+     OK    anchor: PCR 9 equals the recorded value extended by the anchor
+     OK    state: init event covers the expected certificate, set and tree root
+     OK    state: register equals the expected value
+   Verdict:               OK
+
+Each check of the list above prints these lines:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Check
+     - Lines
+   * - 1, the nonce
+     - ``nonce matches the request``
+   * - 2, the keys
+     - The four ``attestation key:`` and the four ``endorsement key:``
+       lines. ``--expect-credential`` adds ``attestation key: activated
+       the credential made for it under the endorsement key``.
+   * - 3, the quote
+     - The five ``quote:`` lines.
+   * - 4, the register certifications
+     - The five ``register:`` lines of the opening certification, ``quote
+       and certification are of one TPM boot`` and the four ``register
+       after quote:`` lines.
+   * - 5, the config history
+     - ``config: config root history matches the quoted PCR`` and the
+       note after it, which checks nothing.
+   * - 6, the binding
+     - ``eventlog: this boot has an init record``, the ``register:``
+       lines on the index and its public area, and the ``binding:``
+       lines, one for each ``--expect-bind-pcr`` and one for
+       ``--require-initrd``.
+   * - 7, the reset
+     - ``eventlog: one init record for this TPM reset`` and ``register:
+       init record is of the TPM's current reset count``.
+   * - 8, the replay
+     - ``eventlog: 1 record replay to the certified value``. The target
+       had changed nothing since boot, so the replay folds the ``init``
+       record alone.
+   * - 9, the anchor
+     - The two ``anchor:`` lines.
+   * - 10, the expected state
+     - The two ``state:`` lines. Each event after boot adds an ``event
+       after boot:`` note that names it.
+
 ``predict`` prints the set digest, the init event and the register at
 boot from the certificates, the artifacts and the tree root, using the
 target's own functions, and the register after events for ``--event``
