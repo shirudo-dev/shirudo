@@ -211,7 +211,7 @@ init failed after it recorded the boot's activation
 
 ``init`` records the boot's config activation before it restores the
 archived upatches and binds the TPM register. A failure in either step
-leaves the activation pending. The journal shows one of:
+leaves the activation pending. The journal shows one of these lines:
 
 .. code-block:: text
 

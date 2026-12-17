@@ -192,7 +192,8 @@ state of the target:
   ``/run/shirudo/bpffs/identity`` does not exist or cannot be read, the
   gate does nothing. Operator hosts are in this state.
 - Where enforcement is up, the gate reads the frozen identity, loads the
-  authenticated bootstrap and runtime settings, and then refuses:
+  authenticated bootstrap and runtime settings, and then refuses the
+  following:
 
   - with ``EPERM``, any of the environment variables
     ``SHIRUDO_KEYS_DIR``, ``SHIRUDO_TPM_TCTI``,
@@ -217,7 +218,7 @@ Operator helper
 build``, ``bpm push``, ``bpm tree create``, ``bpm tree append``, ``bpm
 tree show`` and ``bpm config update`` run
 in the separate ``shirudo-build`` binary, which the operator package
-installs. ``shirudo`` executes the first of:
+installs. ``shirudo`` executes the first of these:
 
 #. ``$SHIRUDO_BUILD``. An empty value is refused.
 #. The path compiled in from ``libexecdir``:

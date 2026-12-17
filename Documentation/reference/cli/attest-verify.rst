@@ -41,7 +41,7 @@ Description
 
 ``verify`` prints one line per check, ``OK`` or ``FAIL``, and one per
 note, ``NOTE``, followed by ``Verdict: OK`` or ``Verdict: FAIL``. It
-checks:
+checks the following:
 
 - the request nonce in the opening certifications, the opening signatures
   bound into the PCR quote, and the quote signature bound into each closing

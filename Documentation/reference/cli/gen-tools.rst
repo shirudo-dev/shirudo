@@ -108,7 +108,7 @@ shirudo-gen-runtime
                        [--config-cert <additional-certificate>]...
 
 Builds the runtime image, the image whose root hash the bootstrap
-settings pin. It holds:
+settings pin. It holds these files:
 
 - ``usr/bin/shirudo``: ``--binary``, the target binary without its
   symbols and debug sections, as ``llvm-strip`` writes it

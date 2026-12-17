@@ -113,7 +113,7 @@ A ``uprobe`` or ``uprobe.multi`` section names the binary it probes by
 its path on the target. The helper reads a binary for that path, finds
 the function or the glob in it and signs the file offsets with the
 binary's GNU build ID (:doc:`/upatches/write/attach-kinds`). For each
-path it reads:
+path, it reads the first of these that applies:
 
 #. the ``<file>`` of a ``--uprobe-file <path>=<file>`` whose ``<path>``
    is the path as the section spells it;

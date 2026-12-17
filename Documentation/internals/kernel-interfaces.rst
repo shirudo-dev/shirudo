@@ -87,7 +87,7 @@ Signing ABI check
 -----------------
 
 ``kernel_abi_check()`` (:src:`util/kernel_abi.c`) reads the running kernel's
-BTF and requires:
+BTF and requires the following:
 
 .. list-table::
    :header-rows: 1

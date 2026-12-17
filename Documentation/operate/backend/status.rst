@@ -102,7 +102,7 @@ A UI reads ``node_status`` as often as it likes, as :doc:`xtop` does:
 Checks
 ------
 
-``status`` is:
+``status`` is the first of these values that applies:
 
 - ``stale`` when the newest record was first received more than
   ``stale_seconds`` ago, 10 minutes by default. It wins over everything

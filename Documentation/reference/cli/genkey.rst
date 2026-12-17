@@ -34,7 +34,7 @@ Description
    that user.
 #. Without ``--force``, it refuses when ``signing_key.pem`` or
    ``cert.der`` exists in the directory.
-#. It generates an ML-DSA-87 key and writes:
+#. It generates an ML-DSA-87 key and writes these files:
 
    - ``<dir>/signing_key.pem``: the private key, PEM, mode 0600
    - ``<dir>/cert.der``: a self-signed X.509 certificate, DER, mode 0600,

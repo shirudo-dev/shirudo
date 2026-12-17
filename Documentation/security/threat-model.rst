@@ -48,7 +48,7 @@ Every entry has a stable ID that commits, issues and other pages cite:
      - Deferred mitigations that are in scope.
 
 Each threat is explained in prose and then summarized in a fact box.
-The fields of the box are:
+The box has these fields:
 
 - Adversary: who mounts the threat
 - Enforced at: the BPF LSM programs that refuse it, by their section

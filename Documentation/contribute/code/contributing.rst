@@ -233,7 +233,8 @@ Before sending
 --------------
 
 Run the checks CI runs on a pull request, as :ref:`run-ci-checks` lists
-them in order, and the tests the change touches. Then check that:
+them in order, and the tests the change touches. Then check the
+following:
 
 - Each commit holds one logical change that builds and passes on its
   own, so the history bisects. CI builds every commit of a pull request,

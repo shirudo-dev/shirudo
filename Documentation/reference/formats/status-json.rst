@@ -715,9 +715,9 @@ upatch_tree
        has it, and ``null`` when the log cannot be replayed.
    * - ``leaving``
      - object or ``null``
-     - The leave ``/var/lib/shirudo/bpm/tree-leaving.json`` records:
-       ``tree_id``, the tree the node is leaving, ``last_seq``, the
-       cursor it left it at, and ``to``, the tree it leaves it for.
+     - The leave ``/var/lib/shirudo/bpm/tree-leaving.json`` records.
+       ``tree_id`` is the tree the node is leaving, ``last_seq`` the
+       cursor it left it at, and ``to`` the tree it leaves it for.
        ``null`` without that file, and an empty object when the file
        cannot be read.
 

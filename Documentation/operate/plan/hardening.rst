@@ -15,7 +15,7 @@ TPM directly goes around every check shirudo makes. This checklist lists
 what a production target needs beyond :doc:`/operate/plan/system-requirements`,
 and says for each item whether shirudo checks it.
 
-The ``Checked`` column reads:
+The ``Checked`` column holds one of these values:
 
 - ``init fails``: init refuses to bring enforcement up without it
 - ``warns``: init logs a warning and continues

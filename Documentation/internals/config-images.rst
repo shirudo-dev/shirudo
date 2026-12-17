@@ -178,7 +178,7 @@ enrolled BPF signing key.
 Config contents
 ---------------
 
-A config image holds:
+A config image holds these files and directories:
 
 - ``etc/shirudo/shirudo.conf``, which must exist and may set only
   ``eventlog.max_bytes``, ``map_export.*``, ``enroll.*`` and
