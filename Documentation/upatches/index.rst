@@ -6,8 +6,11 @@ upatches
 ========
 
 These pages are for upatch authors: engineers who turn a kernel fix or
-an observation into a signed upatch and ship it as a package. Start with
-:doc:`/upatches/learn/concepts`, then follow
+an observation into a signed upatch and ship it as a package. If you
+have not written a upatch before, :doc:`/start/guides/first-upatch`
+writes a small one that counts the calls of a kernel function, and loads
+and unloads it on the quickstart's test VM. Then read
+:doc:`/upatches/learn/concepts`, and follow
 :doc:`/upatches/learn/kernel-fix-tutorial` from a real kernel fix to a
 published package. :doc:`/upatches/write/attach-kinds` and
 :doc:`/reference/formats/beefile` are the references to keep at hand, and
