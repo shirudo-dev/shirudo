@@ -60,7 +60,8 @@ with the user instead.
   Smack, TOMOYO, Yama, SafeSetID, LoadPin, Landlock, IPE, lockdown, IMA
   and EVM stay blacklisted. Policy another LSM would provide is an lsm
   upatch.
-- Traffic control is fq, fq_codel and the built-in mq, nothing else.
+- The only traffic control schedulers are fq, fq_codel and the built-in
+  mq.
 - SCTP, AF_ALG and crypto_user, io_uring, legacy kexec_load, audit and
   every 32-bit userspace ABI stay off.
 - No KCFI on arm64 and riscv: it removes

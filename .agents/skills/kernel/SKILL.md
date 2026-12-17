@@ -38,7 +38,7 @@ it lists every page and file that names a patch, a hook or the pin.
 
 | Input | Read by |
 |---|---|
-| `kernel/bpf-next.commit` | `build-kernel.sh`; 40 hex digits, nothing else |
+| `kernel/bpf-next.commit` | `build-kernel.sh`; exactly 40 hex digits |
 | `kernel/patches/*.patch` | `build-kernel.sh`, `git am --3way` in file name order, every run |
 | `kernel/kernel-ci.conf`, `kernel-ci.<arch>.conf` | `build-kernel.sh`, the test kernel (`--profile ci`), merged over `allnoconfig` |
 | `kernel/kernel.conf`, `kernel.<arch>.conf`, `blacklist.conf` | `build-kernel.sh --profile full`, the production kernel, merged over the architecture's `defconfig`, the blacklist last |

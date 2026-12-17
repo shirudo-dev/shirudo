@@ -219,7 +219,7 @@ shirudo bpm info upatches <name>-<version>.bee [--all]
 shirudo bpm info data <name>-<version>.bee upatches/<upatch>.upatch [--json]
 ```
 
-The version is SemVer 2.0.0 and nothing else. `bpm info data` decodes
+The version must follow SemVer 2.0.0. `bpm info data` decodes
 the `.rodata` a rodata entry wrote, the quickest check of a generator.
 
 ## Publish

@@ -30,7 +30,7 @@ workflow `container:` fields and `docker run` commands.
    or a bug found along the way is fixed in a separate commit before
    the change that needed it.
 2. The same commit updates the pages, the skills and the proofs that
-   describe what it changes (AGENTS.md), and nothing else.
+   describe what it changes (AGENTS.md), and makes no other change.
 3. Read `git log --format=%s -- <the files>` for the area prefix the
    files take and how recent messages there read.
 4. Write the message as "The message" below says, and read it through
