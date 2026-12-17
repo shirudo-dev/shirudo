@@ -245,28 +245,28 @@ handling among it, comes on top and is not counted here:
 
    * - Operation
      - Hooks
-     - BPF time
+     - BPF time (ns)
    * - ``fork()`` and ``execve()`` of ``/bin/true`` from a shell
      - ``task_alloc``, ``bprm_check_security``, ``bprm_committed_creds``,
        and ``file_open``, ``mmap_file`` and ``file_mprotect`` for the
        files the new program maps
-     - 3.2 µs
+     - 3200
    * - Open, read and close an existing file
      - ``file_open``
-     - 0.15 µs
+     - 150
    * - Create, write, rename and unlink a file
      - ``file_open``, ``inode_create``, ``inode_init_security``,
        ``inode_rename``, ``inode_unlink``
-     - 0.65 µs
+     - 650
    * - ``mmap()``
      - ``mmap_file``
-     - 37 ns
+     - 37
    * - ``mprotect()``
      - ``file_mprotect``
-     - 0.15 µs
+     - 150
    * - ``ioctl()``
      - ``file_ioctl``
-     - 0.28 µs
+     - 280
 
 In the loops behind these numbers, the guards took 6.4 ms of 845 ms for
 2,000 forks and execs, 6.5 ms of 133 ms for 10,000 file cycles on
@@ -525,7 +525,7 @@ measured in the same test VM:
    * - Unload
      - 0.50 s.
    * - Added hook time
-     - 4.1 µs per ``fork()`` and ``execve()``, 0.14 µs per open.
+     - 4100 ns per ``fork()`` and ``execve()``, 140 ns per open.
    * - Export
      - 72 ms and 20.4 MiB per ``upatch map --all`` run. With no export
        destination configured, its map output put about 550 KiB per
@@ -539,10 +539,10 @@ a program of its own on each hook they pass, ``task_alloc``,
 
 .. figure:: /images/operate-hook-time.svg
    :alt: BPF time per operation for the guards and for kernel-obs:
-         fork and exec 3.2 and 4.1 µs; create, write, rename and unlink
-         0.65 and 0.14 µs; open, read and close 0.15 and 0.14 µs; ioctl
-         0.28 µs and none; mprotect 0.15 and 0.12 µs; mmap 0.04 and
-         0.08 µs.
+         fork and exec 3200 and 4100 ns; create, write, rename and
+         unlink 650 and 140 ns; open, read and close 150 and 140 ns;
+         ioctl 280 ns and none; mprotect 150 and 120 ns; mmap 37 and
+         80 ns.
 
    Figure 4. BPF time per operation, the guards and kernel-obs on top of
    them.
