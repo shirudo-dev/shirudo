@@ -2028,8 +2028,9 @@ tests of ``jobs/tree-ingest`` run the job this way, on
 :src:`testing/fixtures/keepalive/tree-1.1.0.json` with a made-up
 manifest digest, and on ``test/tree-show-walk.json``, a ``bpm tree show
 --walk`` output of the same three operations and two more in three
-segments of two, two and one operation, at generations 2, 4 and 5. Its
-manifest digests and the artifacts of operations 4 and 5 are made up.
+segments of two, two and one operation, at generations 2, 4 and 5, and
+the head at generation 6 that names the last of them. Its manifest
+digests and the artifacts of operations 4 and 5 are made up.
 Its operation digests and history roots are computed from them with
 shirudo's formulas. ``test/stub-shirudo.sh`` stands in for ``shirudo``.
 The tests need ``python3`` on the host.

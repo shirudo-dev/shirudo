@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# A stored `bpm tree show --walk` output of a tree in three segments,
-# test/tree-show-walk.json, loads every segment. A walk read while the
-# tree had two loads those, a later walk adds only the third, a walk
-# read again adds nothing, and a walk after one that stopped before its
-# last insert completes it. The stub of `bpm tree show` is given
-# --walk.
+# A stored `bpm tree show --walk` output of a tree in three segments and
+# the head after them, test/tree-show-walk.json, loads every segment and
+# the head. A walk read while the tree had two loads those, a later walk
+# adds only the third and the head, a walk read again adds nothing, and a
+# walk after one that stopped before its last insert completes it. The
+# stub of `bpm tree show` is given --walk.
 
 set -eu
 

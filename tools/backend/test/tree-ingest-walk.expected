@@ -4,18 +4,21 @@ tree-ingest: loaded fleet-segments generation 4 (operations: 2, fixes: 1)
 stub-shirudo: bpm tree show oci://registry.example.com/shirudo/fleet-segments --cert /certs/operator.pem --walk
 tree-ingest: fleet-segments: 2 segments up to generation 4 are loaded already
 tree-ingest: loaded fleet-segments generation 5 (operations: 1, fixes: 2)
-3	5	4
+tree-ingest: loaded fleet-segments generation 6 (operations: 0, fixes: 0)
+4	5	4
 published_at of the first two segments kept
-tree-ingest: fleet-segments: 3 segments up to generation 5 are loaded already
-3	5	4
+tree-ingest: fleet-segments: 4 segments up to generation 6 are loaded already
+4	5	4
 tree-ingest: loaded fleet-segments generation 2 (operations: 2, fixes: 1)
 tree-ingest: loaded fleet-segments generation 4 (operations: 2, fixes: 1)
 tree-ingest: loaded fleet-segments generation 5 (operations: 1, fixes: 2)
-3	5	4
+tree-ingest: loaded fleet-segments generation 6 (operations: 0, fixes: 0)
+4	5	4
 tree_pubs
 fleet-segments	2	2960661252c50e7232cd9781a0ccdbee045bfc40e2f081d89ba3c8fbe1c23495	dc330b2303d82c3839502fb9f36a217525efd5a842b474fcc1d70c66a3153e55	0	2		0000000000000000000000000000000000000000000000000000000000000000
 fleet-segments	4	e114111ddf285a40bff312f278926be5b38f2021a417adcf83d07aca76f4f440	2960661252c50e7232cd9781a0ccdbee045bfc40e2f081d89ba3c8fbe1c23495	2	4	2960661252c50e7232cd9781a0ccdbee045bfc40e2f081d89ba3c8fbe1c23495	39cb736311bfce651bacaf9d937f0fdbc2d7043e96f8e16f84fa2901b537fdc9
 fleet-segments	5	6d874c2a441593d937a66d27d58cca6543b135e2acf935d266549cb05560bcf9	e114111ddf285a40bff312f278926be5b38f2021a417adcf83d07aca76f4f440	4	5	e114111ddf285a40bff312f278926be5b38f2021a417adcf83d07aca76f4f440	e253ee5ad68acadfd966e25a5910781c2480bf5c550e17c3af1663718e31e83c
+fleet-segments	6	d3a73b8567e64b41fccdb4f8c7376c18ca7f863b7363ae12091fbe4e82f01e0f	6d874c2a441593d937a66d27d58cca6543b135e2acf935d266549cb05560bcf9	5	5	6d874c2a441593d937a66d27d58cca6543b135e2acf935d266549cb05560bcf9	5c506adf8f2e7ee3bf73f20da56648ea7915373ee0061cc45513d7cd16f62541
 tree_ops
 fleet-segments	1	add	xfs-fix	98f2c22f02ed3106f44cefae608868f529a38fada82d52a263f230cbda076144	5841b2ec2276047733dee56bcb0d8794537e72097691ab7be51d4cfe5a55c574
 fleet-segments	2	delete	xfs-fix	4d4f3bf9f68bf0dcbd06bffe4aa9eaf83444430e60936b9b2d11ec6229130a1b	4aa4b0976163f7756c45caa47882c61ac772fd4a62855a38aaa0a8e6af689be0
@@ -30,3 +33,4 @@ upatch_fixes
 chain
 4	2
 5	4
+6	5

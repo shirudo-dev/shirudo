@@ -56,10 +56,11 @@ The job checks no signature and trusts its input. Feed it only what
 stored output where nobody else can write. It checks only that the
 segments join up: the first has ``base.seq`` 0 and neither
 ``base.segment_manifest_digest`` nor ``base.history_root``; every later
-one has both, at least one operation, the same ``tree_id``, a
-``base.seq`` equal to the ``head.seq`` of the one before, a
-``segment_manifest_digest`` naming the manifest of the one before and a
-higher ``generation``; and every operation's ``seq`` is above its
+one has both, the same ``tree_id``, a ``base.seq`` equal to the
+``head.seq`` of the one before, a ``segment_manifest_digest`` naming the
+manifest of the one before and a higher ``generation``; a document
+without operations has its ``head.seq`` at its ``base.seq`` and ends
+the walk, as a head does; and every operation's ``seq`` is above its
 segment's ``base.seq`` and at most its ``head.seq``. Input of another
 shape, an object or a document whose ``schema`` is not 1, or a walk
 that does not join up, is refused with a message and exit status 1,

@@ -52,7 +52,7 @@ tree-ingest: input refused: seq of operation 3 of the document is not above base
 operation past head: status 1
 tree-ingest: input refused: segment 1 of the walk has base.seq 2: the walk does not reach base.seq 0
 walk from a later segment: status 1
-tree-ingest: input refused: segment 1 of the walk has base.seq 4: the walk does not reach base.seq 0
+tree-ingest: input refused: segment 1 of the walk has base.seq 5: the walk does not reach base.seq 0
 segments newest first: status 1
 tree-ingest: input refused: base.seq of segment 2 of the walk is not the seq of head of segment 1
 a segment left out: status 1
@@ -72,8 +72,10 @@ tree-ingest: input refused: tree_id of segment 3 of the walk is not that of segm
 another tree: status 1
 tree-ingest: input refused: segment 3 of the walk: seq of operation 1 of the document is not above base.seq and at most the seq of head
 operation below base: status 1
-tree-ingest: input refused: segment 3 of the walk: the document has no operations but its base.seq is above 0
+tree-ingest: input refused: segment 3 of the walk: the document has no operations but the seq of head is not base.seq
 no operations: status 1
+tree-ingest: input refused: segment 4 of the walk holds no operations, so no segment follows it
+a segment after the head: status 1
 tree-ingest: input refused: the key "generation" is given twice in one object
 key twice in a segment: status 1
 rows after the refusals:

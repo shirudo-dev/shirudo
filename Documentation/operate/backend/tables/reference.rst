@@ -115,8 +115,9 @@ shirudo.tree_pubs
    :bytes: 100000
 
    One row per publication of a upatch tree. A publication is a segment of
-   the tree holding the operations past segment_base_seq. Gives each tree's
-   head for check 5 and the time a node's stuck clock starts.
+   the tree holding the operations past segment_base_seq, or a head, which
+   holds none and has head_seq equal to segment_base_seq. Gives each
+   tree's head for check 5 and the time a node's stuck clock starts.
 
    - published_at is when ingest loaded the row, not when the operator
      published. Ingest lag delays the stuck clock by the same amount.
@@ -134,10 +135,12 @@ shirudo.tree_pubs
    :generation: Publication number within the tree.
    :manifest_digest: OCI manifest of this publication.
    :parent_manifest_digest: Previous publication's manifest; empty for the first.
-   :head_seq: Seq of the last operation in this publication.
+   :head_seq: Seq of the last operation in this publication; for a head,
+      the seq where the segment it names ends.
    :segment_base_seq: The segment holds the operations after this seq; 0
       for the first segment.
-   :segment_manifest_digest: The sealed segment before this one; empty for the first.
+   :segment_manifest_digest: The segment before this one, for a head the
+      segment it names; empty for the first.
    :history_root: The tree's history root at segment_base_seq; 64 zeros for the first
       segment.
    :published_at: Load time, default now64(3).

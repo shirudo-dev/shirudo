@@ -12,10 +12,11 @@
 # and <k>.fixes.jsonl into the directory, in ClickHouse's JSONEachRow
 # format, each row with the tenant, empty for none, and segments.tsv
 # with k, generation, manifest digest and the number of operations and
-# fixes of each, and prints the tree_id. Input that is not in the
-# expected shape, or a tenant that is not a tenant's name, is refused with
-# exit status 1 before anything is written. Nothing is verified here:
-# `bpm tree show` has done that.
+# fixes of each, and prints the tree_id. The last segment of a walk can
+# be a head, which holds no operations; no segment follows one. Input
+# that is not in the expected shape, or a tenant that is not a tenant's
+# name, is refused with exit status 1 before anything is written.
+# Nothing is verified here: `bpm tree show` has done that.
 
 import json
 import os
@@ -169,9 +170,9 @@ def rows(show):
                 "advisory": advisory,
                 "source": "fixes",
             })
-    if base_seq > 0 and not ops:
-        raise Refused("the document has no operations but its base.seq "
-                      "is above 0")
+    if not ops and head_seq != base_seq:
+        raise Refused("the document has no operations but the seq of head "
+                      "is not base.seq")
     return pub, ops, fixes
 
 
@@ -189,6 +190,9 @@ def follows(pub, prev, k):
     if pub["segment_base_seq"] != prev["head_seq"]:
         raise Refused("base.seq of %s is not the seq of head of segment %d"
                       % (where, k - 1))
+    if prev["segment_base_seq"] == prev["head_seq"]:
+        raise Refused("segment %d of the walk holds no operations, so no "
+                      "segment follows it" % (k - 1))
     if pub["segment_manifest_digest"] != prev["manifest_digest"]:
         raise Refused("segment_manifest_digest of %s is not the manifest "
                       "digest of segment %d" % (where, k - 1))

@@ -86,6 +86,10 @@ refused 'generation going back' -e '3s/"generation":5/"generation":4/'
 refused 'another tree' -e '3s/"tree_id":"fleet-segments"/"tree_id":"fleet-base"/'
 refused 'operation below base' -e '3s/{"seq":5,/{"seq":4,/'
 refused 'no operations' -e '3s/"operations":\[.*\],"head"/"operations":[],"head"/'
+refused 'a segment after the head' -e '$p' \
+	-e '$s/{"manifest_digest":"sha256:d3a7/{"manifest_digest":"sha256:e3a7/' \
+	-e '$s/"segment_manifest_digest":"sha256:6d874c2a441593d937a66d27d58cca6543b135e2acf935d266549cb05560bcf9"/"segment_manifest_digest":"sha256:d3a73b8567e64b41fccdb4f8c7376c18ca7f863b7363ae12091fbe4e82f01e0f"/' \
+	-e '$s/"generation":6/"generation":7/'
 refused 'key twice in a segment' -e '2s/"generation":4/"generation":4,"generation":4/'
 input=$show
 echo 'rows after the refusals:'
