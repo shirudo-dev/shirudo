@@ -887,9 +887,9 @@ this order:
 #. The measurement register is extended.
 #. The ``tree-eventlog`` line is appended.
 #. The ``outcomes`` line is appended and synced to disk.
-#. ``state.json`` moves to the operation.
 #. ``status/<id>`` is written for an ``add`` whose module is not loaded,
    and removed otherwise.
+#. ``state.json`` moves to the operation.
 #. ``pending.json`` is removed.
 
 The next sync does this with what a stopped one left:
