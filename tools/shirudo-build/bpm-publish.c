@@ -2989,12 +2989,13 @@ static const struct help tree_merge_help = {
 		      "[options]",
 	.summary    = "Bring the merged tree at <repository>:<ref> to the "
 		      "union of what its\nsources hold, and sign the next "
-		      "generation. Two sources that hold a\nupatch for a "
-		      "node both select, and not the same operations of it, "
-		      "refuse\nthe run, and nothing is published. A tree "
-		      "that holds the union gets\nnothing published. The "
-		      "key defaults to --keys-dir, " KEYS_DIR_ENV " or\n"
-		      KEYS_DIR ". Runs on the operator host.",
+		      "generation. The run fails before it\npublishes "
+		      "anything when two sources hold a upatch for a node "
+		      "both\nselect, and not the same operations of it. A "
+		      "tree that already holds\nthe union gets nothing "
+		      "published. The key defaults to --keys-dir,\n"
+		      KEYS_DIR_ENV " or " KEYS_DIR ". Runs on the operator "
+		      "host.",
 	.sections   = tree_merge_sections,
 	.n_sections = ARRAY_SIZE(tree_merge_sections),
 	.footer	    = "Examples:\n"
