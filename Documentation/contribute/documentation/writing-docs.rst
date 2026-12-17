@@ -142,7 +142,14 @@ Titles and headings
 Words
 -----
 
-- Write American English: initialize, behavior, license.
+- Write American English: initialize, behavior, license, labeled,
+  modeled, toward. Write afterwards, userspace, file system, pre-flight,
+  non-zero, re-run, key pair, host name, file name and lowercase as the
+  pages do, and "at run time" for the phase, because the runtime is
+  shirudo's.
+- Write in ASCII. A time below a microsecond is in "ns", and "about",
+  "to" and "by" take the place of the approximately-equal sign, an arrow
+  and the multiplication sign.
 - shirudo, upatch and upatches are always lowercase: at the start of a
   sentence, in a heading, in a navigation label and in a compound such
   as "shirudo-patched". Rephrase a sentence rather than capitalize them.
@@ -152,6 +159,12 @@ Words
 - Use one term for one concept and define it in the
   :doc:`/concepts/glossary`. Link the term with ``:term:`` where a reader
   may not know it.
+- Spell out a less familiar abbreviation at its first use on the page
+  that explains it and on the start pages: "platform configuration
+  register (PCR)". The glossary lists them all. Leave the ones every
+  reader knows, such as CPU, JSON, TLS and URL.
+- Write a product's name as the product does: GCC, clang, Docker,
+  Podman, systemd, tpm2-tss.
 - Write in the present tense and the active voice, and name the actor:
   "The kernel verifies the loader's signature", not "The signature is
   verified", and "root can edit the log", not "the log is root's to
@@ -164,6 +177,9 @@ Words
   belong in commit messages, not in the documentation.
 - Prefer short sentences with one idea each. Do not chain clauses with
   semicolons in procedures and reference pages.
+- Give a paragraph one point and open with it. Split a paragraph where
+  its point changes, and turn a sentence that lists more than a handful
+  of items into a list.
 - End a list item with a period only when it is a sentence. Link lists,
   noun phrases and short "Label: value" items end without one. If any
   item of a list is a sentence, or a label followed by a paragraph, end
@@ -178,6 +194,54 @@ Words
   residual risk if there is one. Do not write "secure", "tamper-proof" or
   "guarantees" without the mechanism.
 - No emojis and no marketing language.
+
+Grammar and punctuation
+-----------------------
+
+- Put "only" right before what it limits: "the TPM answers only when the
+  key is in it", not "only answers when".
+- Write "because" for a reason. "Since" also means "from the time that",
+  and on these pages "as" usually means "in the way that". Write
+  "whereas" for a contrast where "while" could mean "at the same time".
+- Use "that" without commas for a clause that picks a thing out, and
+  ", which" for one that adds a fact about it. Keep a clause next to the
+  noun it belongs to.
+- Let an opening participle or infinitive describe the subject of its
+  sentence: "When the kernel boots with ``bpf.keyring_unsealed=1``, the
+  keyring starts open", not "Booted with ``bpf.keyring_unsealed=1``, it
+  starts open".
+- Choose "a" or "an" by sound, before a literal too: "a ``upatch_load``
+  event", "an LSM".
+- Leave out the comma before the last "and" or "or" of a list, unless
+  the last item contains an "and" or the items are clauses: "the tamper
+  and integrity counters, and every upatch's links". Separate items that
+  contain commas with semicolons.
+- Put a comma after an opening "if", "when", "once" or "because" clause,
+  and commas around an appositive: "Copy Fail (CVE-2026-31431), a
+  vulnerability in". Hyphenate a compound modifier before its noun: "a
+  kernel-based example".
+- Make the words before a colon a complete sentence. "It checks:" and
+  "one of:" are not: name what follows, or let the list finish the
+  sentence.
+- Put a comma or a period after a closing quotation mark unless it is
+  part of the quoted text, so a quoted string stays exact.
+- Write "proved" after "is" or "was", and "proven" only before a noun.
+
+Numbers and units
+-----------------
+
+- Write KiB, MiB and GiB for powers of two and KB, MB and GB for powers
+  of ten, with a space before the unit: "4 KiB", "86 GB".
+- Leave a four-digit number bare and group five or more digits with
+  commas: 4096, 1,048,576. Write a value the reader types, such as a
+  setting's default, as a literal: ``1048576``.
+- Write a numeral before a unit, time included: "5 seconds", "every 5
+  minutes", but "every minute". Write "432 million" and "600,000", not
+  "432M" or "600k".
+- Do not start a sentence with a numeral. Write "%" right after its
+  numeral, "0.71%", and "percentage" for the noun.
+- Give a measured value with how it was measured and its spread, and
+  with no more digits than the measurement supports.
 
 Literals and code
 -----------------
@@ -233,10 +297,11 @@ Tables and figures
 - A literal in a table cell breaks only after ``/ . _ - = , : |``, which
   the build marks, so a long path or option does not set the width of
   its column. A literal with none of them, such as a hex digest, still
-  does: give it a line of its own after the table.
+  does: give it a separate line after the table.
 - Include a figure with ``.. figure:: /images/<name>.svg`` and an
   ``:alt:`` that says what it shows. Number it in the caption ("Figure
-  1.") and refer to it from the text before it appears.
+  1.") and refer to it from the text before it appears. Spell out in the
+  caption an abbreviation that its labels use.
 - Draw a figure in TikZ, in ``Documentation/figures/<name>.tex``, and
   never edit its SVG by hand. Start from a figure there: the
   ``standalone`` class with ``shirudo-figure``, whose units are pixels of
