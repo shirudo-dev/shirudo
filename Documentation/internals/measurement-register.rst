@@ -498,9 +498,11 @@ activation that enrollment adds.
    :alt: The operator runs attest predict and sends a nonce, with a
          credential challenge at enrollment. The target has the TPM create
          the attestation key from its fixed template, activate the
-         credential when there is a challenge, quote the PCRs and certify
-         the register with the nonce. It returns an evidence document with
-         this boot's eventlog, and the operator runs attest verify.
+         credential when there is a challenge, certify the register with
+         the nonce, quote the PCRs over the opening signatures and certify
+         the register again over the quote signature. It returns an
+         evidence document with this boot's eventlog, the EK and the logs,
+         and the operator runs attest verify.
 
    Figure 4. Collecting evidence, signed by the attestation key (AK) and
    carrying the endorsement key (EK). The operator holds no TPM; the
