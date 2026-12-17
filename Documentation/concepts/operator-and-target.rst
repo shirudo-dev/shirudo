@@ -306,6 +306,8 @@ so root on a target can read them but not change them.
 the config image only when the path lies under ``/run/shirudo/config``.
 The registry credential and ``BPM_OCI_CA_FILE`` come from
 ``/etc/shirudo/bpm/environment``, a host file that root can change (U3).
+:doc:`/operate/maintain/keys` lists every key and credential of a
+deployment and who holds it.
 
 Changes reach targets in two ways. A new version of an installed package
 and a tree operation reach the targets that install the package or
