@@ -314,7 +314,8 @@ them. A config image reaches a target only when something runs
 ``shirudo image update`` there, and a runtime image, an initrd or a
 kernel only with a reboot into a new UKI. shirudo has no channel for
 either and keeps no list of targets, so your automation takes these steps
-on each target.
+on each target. :ref:`fleet-rollout` lists them, their order and what
+to check afterwards.
 
 Limits
 ------
@@ -339,5 +340,7 @@ Related
 - :doc:`/start/how-it-works` for the path of one upatch between the roles
 - :doc:`/internals/architecture` for the components and their code
 - :doc:`/operate/run/services` for the tree and enrollment services
+- :doc:`/operate/deploy/deployment-checklist` to set up a target and
+  roll changes out to a fleet
 - :doc:`/security/security-model` for the trust boundaries
 - :doc:`/reference/cli/index` for the commands of each role
