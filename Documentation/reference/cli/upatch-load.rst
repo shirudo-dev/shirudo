@@ -164,7 +164,7 @@ Report
    * - ``result``
      - ``ok`` or ``failed``
    * - ``op``
-     - ``upatch_load`` or ``upatch_unload``
+     - ``upatch_load``, ``upatch_unload`` or ``upatch_reconcile``
    * - ``phase``
      - ``pre_flight``, ``parse``, ``target_verify``,
        ``signed_loader_load``, ``payload_load``, ``link_create``, ``pin``,
