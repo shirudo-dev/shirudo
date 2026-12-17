@@ -819,8 +819,8 @@ a reconcile pass exits 1.
        link``
      - Not checked
      - Failed, ``lsm_denied``
-     - The verdict does not change. The tamper counters count a refusal
-       by shirudo's own guards.
+     - No change to the verdict (the tamper counters count a refusal
+       by shirudo's own guards)
    * - The pin cannot be opened for lack of descriptors or memory
      - not a load failure
      - The same line

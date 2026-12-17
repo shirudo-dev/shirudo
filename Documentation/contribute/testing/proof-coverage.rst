@@ -477,7 +477,7 @@ Registry, index, and package state
      - ``WWW-Authenticate`` values up to 17 bytes
      - Outputs terminated in their buffers; only the whole token
        ``Bearer`` as the scheme, with a realm; each value a quoted value
-       of the header
+       of the header.
    * - ``bpm-oci-token``
      - ``token_from_body()``, ``token_from_reply()``
      - Answers up to 17 bytes, as text and as the bytes of a response,
@@ -485,7 +485,7 @@ Registry, index, and package state
      - The whole answer parsed; nothing written on refusal; a token
        without controls, quotes or backslashes, the value of ``token``,
        else of ``access_token``, from an answer parsed whole; no token
-       from a response without a body or with a NUL among its bytes
+       from a response without a body or with a NUL among its bytes.
    * - ``bpm-oci-header``
      - ``bpm_header()``
      - Header lines up to 26 bytes, NULs included, with the line's copy
@@ -503,17 +503,17 @@ Registry, index, and package state
      - ``-E2BIG`` exactly when the body would reach the limit and
        ``-ENOMEM`` without memory, nothing changed then; else the chunk
        behind the body, which is kept, inside the buffer and terminated,
-       a buffer with room kept
+       a buffer with room kept.
    * - ``bpm-oci-descriptor``
      - ``on_descriptor()``, ``on_index_entry()``
      - Any descriptor or index entry, into an empty or a full table
      - Kept exactly when whole, with a ``sha256:`` digest of 64 digits,
-       and with room; copied as read; a refusal not counted
+       and with room; copied as read; a refusal not counted.
    * - ``bpm-oci-strings``
      - ``bpm_trim()``, ``bpm_copy_string()``, ``bpm_digest_matches()``
      - Strings up to 6 bytes, buffers up to 4
      - Terminated, what fits; a digest matches exactly ``sha256:`` and its
-       hex in either case
+       hex in either case.
    * - ``bpm-source-config``
      - ``bpm_parse_source_line()``, ``bpm_parse_tree_line()``
      - Lines up to 22 bytes, settings of 4 bytes with their NUL
@@ -521,7 +521,7 @@ Registry, index, and package state
        the first ``=``: a source one without the blanks before it, cut
        at CR or LF, a tree one without the blanks around it or its
        quotes; ``-E2BIG`` exactly when it does not fit, ``-EINVAL`` for
-       an open quote
+       an open quote.
    * - ``bpm-state-entry``
      - ``on_state_entry()`` of :src:`util/bpm_state.c`
      - Any entry with a name and version of up to 6 bytes, into an empty
@@ -530,14 +530,14 @@ Registry, index, and package state
      - Kept exactly when name, version and source are valid, the path is
        ``BPM_PACKAGES_DIR/<name>/<version>`` and the table has room; kept
        as read, with the next read into a cleared entry; a refusal not
-       counted, ``-E2BIG`` from a full table
+       counted, ``-E2BIG`` from a full table.
    * - ``bpm-state-emit``
      - ``bpm_state_emit()`` with the writer of :src:`util/json.c`
      - None, one or both of two fixed entries, into buffers of 0 bytes
        and of each document's size with and without its NUL
      - 0 exactly when the document fits with its NUL, then the state
        document byte for byte and its length; nothing written past the
-       buffer, nor to the length on ``-E2BIG``
+       buffer, nor to the length on ``-E2BIG``.
    * - ``bpm-index-writer``
      - ``push_index()`` of :src:`tools/shirudo-build/bpm-publish.c`,
        against ``bpm_index_parse()``
@@ -547,7 +547,7 @@ Registry, index, and package state
      - The document handed to the signer is one the target reads, with
        the one package and each field as pushed, but for a size of 0 or
        less, which the target refuses; one document signed, one manifest
-       put
+       put.
    * - ``bpm-index-append``
      - ``push_index()``, ``fetch_index()``, ``index_entry_compare()``,
        against ``bpm_index_parse()``
@@ -557,7 +557,7 @@ Registry, index, and package state
        signer stubs
      - The index signed next is one the target reads, with the pushed
        package once and before the one listed, which is kept as it was;
-       a version with other content is refused and nothing signed
+       a version with other content is refused and nothing signed.
 
 .. _cbmc-coverage-package-tree:
 
@@ -579,10 +579,10 @@ Package tree
    * - ``bpm-tree-selector``
      - ``tree_selector_kv_add()``, ``tree_selector_copy()``,
        ``tree_selector_free()``, ``tree_text()``
-     - 0 or 1 pairs, every limit, allocations allowed to fail
+     - 0 or 1 pairs, every limit, allocations allowed to fail.
      - ``-E2BIG`` exactly at the limit with nothing changed; a copy owns
        its arrays and leaves its source's as they were, a failed one
-       holds nothing; text without controls
+       holds nothing; text without controls.
    * - ``bpm-tree-reader``
      - ``tree_map_pair()``, ``tree_take_operation()``,
        ``tree_publication_check()``
@@ -591,7 +591,7 @@ Package tree
        parent, segment keys and snapshot digest modeled as absent,
        rejected, or accepted by their decoder, any snapshot operation
        count, and up to two accepted trees of one byte each or a count
-       out of range
+       out of range.
      - A key taken once, with a value, below its limit. An operation
        taken exactly when whole and with room. A publication is accepted
        exactly when the parent is absent or its modeled decoder accepts
@@ -609,14 +609,14 @@ Package tree
        byte, endpoints of one byte after ``oci://`` and any cursor, and
        0 to 3 operations, each an ``add`` or a ``delete``, with any
        ``from``; every operation the parser
-       hands over, into a publication of one
+       hands over, into a publication of one.
      - Keys accepted exactly with sources that are tree IDs of other
        trees, each once, with an ``oci://`` endpoint and a cursor that
        is 0 without a root and a manifest or above 0 with both, no copy
        in a tree without sources, and in a merged tree every operation
        the copy of one up to its source's cursor, or a ``delete`` that
        copies none; an operation kept exactly at
-       the publication's ``seq``, its ``from`` whole or absent
+       the publication's ``seq``, its ``from`` whole or absent.
    * - ``bpm-tree-classes``
      - ``tree_classes_init()``, ``tree_classes_reach()``, against
        ``model_selector_matches()``
@@ -625,7 +625,7 @@ Package tree
        prefix of up to three bytes and other text of one; a node of any
        release of up to four bytes, machine, build ID or none, kconfig
        option and up to two labels, or one ``uname()`` fails on; each
-       allocation may fail
+       allocation may fail.
      - A field for the release, the machine and the build ID, each
        value a selector names once in its field, a class for each
        choice of a value or none for each field, none twice, and one
@@ -634,23 +634,23 @@ Package tree
        matches and no other; a refusal only for want of memory or work,
        leaving no classes. Not reached in the bound: a field of more
        than four values, ``TREE_CLASS_FIELDS`` and
-       ``TREE_CLASSES_MAX``, which the ``tree_classes`` unit cases run
+       ``TREE_CLASSES_MAX``, which the ``tree_classes`` unit cases run.
    * - ``bpm-tree-classes-keys``
      - The same
      - As ``bpm-tree-classes``, with 0 to 2 values of kconfig options and
        label keys in place of the lists: one option and one label key a
        selector at most, each a key of one byte with one value or more,
-       as the parser takes it
+       as the parser takes it.
      - As ``bpm-tree-classes``, with a field for each kconfig option and
        label key: one for a key both selectors name, two for an option
-       and a label of one name
+       and a label of one name.
    * - ``bpm-tree-union``
      - ``union_classes_drop_idle()``, ``union_classes_parts()`` and
        ``union_classes_take()``, against ``dropB``, ``partsFromB``,
        ``heldB`` and ``unionBlocksB`` of ``Shirudo.TreeClass``
      - 1 to 4 operations of one upatch, each an ``add`` or a ``delete``
        of one of 255 payloads, that reach any set of four classes, and
-       any cut of them into parts
+       any cut of them into parts.
      - ``union_classes_drop_idle()`` keeps the operations ``dropB``
        keeps, with their classes; ``union_classes_parts()`` cuts the
        parts ``partsFromB`` cuts; ``union_classes_take()``, run on the
@@ -661,34 +661,34 @@ Package tree
        part and one of the part refused that reach a class both, and
        never runs out of work. The classes, which ``bpm-tree-classes``
        proves, and ``union_by_classes()``, which joins the steps, the
-       ``tree_merge`` unit cases and the ``tree-union`` fuzz target run
+       ``tree_merge`` unit cases and the ``tree-union`` fuzz target run.
    * - ``bpm-tree-manifest``
      - ``bpm_tree_manifest()``, ``tree_manifest_canonical()``,
        ``bpm_tree_snapshot_manifest()`` and ``tree_snapshot_layer()``,
        against ``bpm_oci_parse_manifest()``
      - Payload and signature layers of fixed digests and sizes of 0 and
        0, 1 and 4096, and 2\ :sup:`63` - 1 and 1, a snapshot document
-       of the first size of each; SHA-256 a stub
+       of the first size of each; SHA-256 a stub.
      - The manifest bpm tree append writes reads back as its two
        layers, and a node takes it as their canonical form; the layers
        swapped, or two payloads in the publisher's own form, refused.
        The manifest of a snapshot reads back as its one layer and is
        taken under the digest it hashes to, refused under another, and
-       a publication's manifest is refused as a snapshot's
+       a publication's manifest is refused as a snapshot's.
    * - ``bpm-tree-reserve``
      - ``tree_operations_reserve()``, the allocator a stub that may fail
      - Every count and capacity under every limit from 1 to
        ``TREE_MAX_LIVE_OPS``, the ``TREE_MAX_OPS`` of a publication
-       among them
+       among them.
      - Room kept as it is; a full array grown to 16 operations or twice
        its size, never past the limit, with one more slot free;
        ``-E2BIG`` at the limit and ``-ENOMEM`` without memory,
-       nothing changed then
+       nothing changed then.
    * - ``bpm-tree-follows``
      - ``tree_publication_follows()``, ``tree_publication_expected()``,
        ``tree_publication_accepts()``, ``tree_segment_precedes()``,
        ``tree_walk_within()``
-     - Every sequence number and generation; strings up to 2 bytes
+     - Every sequence number and generation; strings up to 2 bytes.
      - Refuses exactly a publication of another tree, of an earlier
        generation unless the same manifest, naming another parent when
        the next generation, or with its head before the node's cursor;
@@ -701,16 +701,16 @@ Package tree
        its base and of a lower generation. The walk is allowed exactly
        ``TREE_MAX_JOIN_OPS`` operations back from 0 and
        ``TREE_MAX_WALK_OPS`` from any other cursor, and a negative number
-       is ``-EINVAL``
+       is ``-EINVAL``.
    * - ``bpm-tree-signers``
      - ``tree_source_open()``, ``tree_fetch_checked()``,
        ``tree_source_clear()``
      - Active or inactive image config; every signing-set count through
        capacity, every unvouched count through the set size, and parse,
-       allocation, load, check and fetch failures
+       allocation, load, check and fetch failures.
      - An active image fetch receives the same set whose load and check
        succeeded, only when it is nonempty and fully vouched; preflight
-       failures refuse the fetch and every allocated set is released
+       failures refuse the fetch and every allocated set is released.
    * - ``bpm-tree-sync-model``
      - ``cmd_bpm_tree_sync()``, ``tree_recover_pending()``,
        ``tree_publication_check()``, ``tree_publication_follows()``,
@@ -743,27 +743,27 @@ Package tree
      - Two operations with no pending record; every selector answer
        and first failing I/O call, or no failure. The previous root
        has 32 symbolic bytes.
-     - The same ordered-write properties as ``bpm-tree-sync-model``
+     - The same ordered-write properties as ``bpm-tree-sync-model``.
    * - ``bpm-tree-sync-pending``
      - ``cmd_bpm_tree_sync()``, ``tree_recover_pending()``
      - Two operations with a pending record; every selector answer,
        measured state and first failing I/O call, or no failure. TPM
        replay equals the previous root, the next root, or neither;
        the previous root has 32 symbolic bytes.
-     - The same ordered-write properties as ``bpm-tree-sync-model``
+     - The same ordered-write properties as ``bpm-tree-sync-model``.
    * - ``bpm-tree-sync-walk``
      - ``cmd_bpm_tree_sync()``, ``tree_walk_back()``,
        ``tree_walk_forward()``, ``tree_recover_pending()``
      - The publication the tag names and a sealed segment the registry
        serves by its digest, one operation each, at any bases and
        generations; every pending state, selector answer, walk limit,
-       link between the two and first failing I/O call, or no failure
+       link between the two and first failing I/O call, or no failure.
      - The same ordered-write properties as ``bpm-tree-sync-model``,
        through a walk: the sealed segment is applied first, with
        recovery, then the tag's, each recorded before its operations;
        a walk past its limit, a segment the registry does not serve or
        one that is not the predecessor its successor names writes
-       nothing past the cut
+       nothing past the cut.
    * - ``bpm-tree-recovery-model``
      - ``tree_recover_pending()``
      - Publications with 0 to 2 operations, a pending record at, below
@@ -777,7 +777,7 @@ Package tree
        outcome lines of the operations passed over and of the pending
        one, cursor, tree ID,
        manifest, recorded head and base, both projection roots and the
-       history root match the independent recovery model
+       history root match the independent recovery model.
    * - ``bpm-tree-leave-model``
      - ``tree_leave_run()``, with the scan of the artifact cache, the
        unloads, the ``tree_leave`` measurement, the mark and the commit
@@ -798,7 +798,7 @@ Package tree
        segment, and the snapshot served or not;
        every first failing call or none, the read of what is loaded
        under an artifact's name among them, and a second run that
-       nothing fails
+       nothing fails.
      - Unloads exactly what the tree loaded, in name order, each once,
        and removes an archive the tree left without a load, before the
        leave is measured; on a damaged artifact reads the tree again
@@ -824,7 +824,7 @@ Package tree
        tree's directory and the record gone, the node on the tree
        joined, nothing of the left tree loaded and the leave measured
        as often as one run would have. A run whose eventlog append failed after
-       its extend has no second run
+       its extend has no second run.
    * - ``bpm-tree-leave-point``
      - ``tree_leave_point()``
      - Every state, in a join through a snapshot that is not finished
@@ -840,22 +840,22 @@ Package tree
        then the one after that operation and the cursor its ``seq``,
        which a leave during a join keeps at the state's; a tree
        eventlog at another root or unreadable and a boot eventlog that
-       cannot say refuse the leave
+       cannot say refuse the leave.
    * - ``bpm-tree-overlap-model``
      - ``tree_selectors_disjoint()``, ``selector_covers()`` and the list,
        prefix and pair checks under them
      - Every two selectors of up to 2 entries a list and a map and 2
-       values a pair, strings up to 2 bytes
+       values a pair, strings up to 2 bytes.
      - The decisions of the Lean model ``Shirudo.TreeOverlap``, which
-       proves them sound for what a node matches
+       proves them sound for what a node matches.
    * - ``bpm-tree-overlap-live``
      - ``tree_add_live()``, ``tree_add_withdrawn()``
      - Publications of up to 3 operations, at every index; an ``op`` of
        up to 7 bytes, an id of up to 2, selectors of one architecture or
-       none
+       none.
      - ``addLive`` of the Lean model ``Shirudo.TreeOverlap``: live until
        a later operation is a delete of the same upatch whose selector
-       covers its own
+       covers its own.
    * - ``bpm-tree-state-match``
      - ``tree_selector_matches()`` with ``read_config_stream()`` and the
        two readers that call it
@@ -865,36 +865,36 @@ Package tree
        cannot be read; strings up to 2 bytes. The node's files are
        stubs, and its label table holds 4 entries rather than 64,
        which the 3 labels never fill. Not a selector that names a
-       kernel option
+       kernel option.
      - 1 exactly where ``selectorMatches`` of the Lean model
        ``Shirudo.TreeOverlap`` holds, 0 where not, an error only for
        labels it could not read; the labels closed and their line
-       released
+       released.
    * - ``bpm-tree-state-options``
      - ``selector_hash_build()``, ``selector_hash_find()``
      - Selectors of up to 2 kernel options, keys up to 2 bytes, a key
-       twice among them
+       twice among them.
      - A key is found at the first pair that has it, where the config's
-       value for it is kept, and no other key
+       value for it is kept, and no other key.
    * - ``bpm-tree-state-pairs``
      - ``kv_add()``, ``kv_value()``, ``selector_values_match()``,
        ``hex32_valid()``
      - A key or a value of 0 to 2, 255 and 256 bytes into 0 to 2 pairs;
        up to 2 pairs and values of strings up to 2 bytes; digests up to
-       65 bytes
+       65 bytes.
      - A pair is added only below its limit and when both strings fit,
        whole, and a refusal counts nothing; ``kvValue`` and ``listHolds``
-       of the Lean model ``Shirudo.TreeOverlap``; exactly 64 hex digits
+       of the Lean model ``Shirudo.TreeOverlap``; exactly 64 hex digits.
    * - ``bpm-tree-state-pending``
      - ``tree_pending_parse()``, ``tree_pending_write()``
      - Any record ``json_parse()`` hands over and every operation
        ``tree_operation_validate()`` takes, ids up to 8 bytes; the
        emitter, the directory or the write failing. ``util/json.c`` is a
-       stub that passes keys and values
+       stub that passes keys and values.
      - Takes exactly a whole record of schema 1 with a positive seq, a
        upatch name and a sha256 digest; writes schema 1 and the
        operation's seq, id and digest once, which reads back as the
-       operation's
+       operation's.
    * - ``bpm-tree-state-leaving``
      - ``tree_leaving_parse()``, ``tree_leaving_write()``
      - Any record ``json_parse()`` hands over and every leave of a tree
@@ -904,7 +904,7 @@ Package tree
        snapshot of that join or none, tree IDs up to 8 bytes; the
        emitter, the directory or the write failing. ``util/json.c`` is a
        stub that passes keys and values, and ``bpm_package_name_ok()``
-       one that takes plain words
+       one that takes plain words.
      - Takes exactly a whole record of schema 1 that names two different
        trees, with a generation and a cursor that are not negative, a
        root of 64 hex digits and, of the tree joined, a generation and
@@ -913,34 +913,34 @@ Package tree
        that head with a root of 64 hex digits and a ``sha256:`` digest,
        or a seq of 0 with neither; writes schema 1, the leave's trees,
        generation, cursor and root and those six once, which read back
-       as the leave's
+       as the leave's.
    * - ``bpm-tree-state-replay``
      - ``tree_event_replay()``
      - Tree eventlogs of 0 to 3 lines of any records; the read or the
        hash failing. The JSON of a line, ``util/hex.c`` and SHA-256 are
-       stubs
+       stubs.
      - ``replayFrom`` of the Lean model ``Shirudo.TreeSync``: the root
        exactly when each line has its fields, a sequence number above
        the one before and the hash of the root before and its digest as
-       its root; a refusal writes nothing and reads no further line
+       its root; a refusal writes nothing and reads no further line.
    * - ``bpm-tree-state-replay-lines``
      - ``tree_event_replay()`` with ``lines_len()``
      - Tree eventlogs of 0 to 4 and 6 bytes, any bytes, whose lines hold
-       records that replay but for one at most
+       records that replay but for one at most.
      - Each whole line read once and in order, nothing of a last line
        without its newline; a log with a NUL refused unread; the log
-       released once
+       released once.
    * - ``bpm-tree-writer``
      - ``tree_emit_publication()``, against ``tree_parse()`` and
        ``tree_publication_check()``
      - Six fixed publications without operations: the first of a tree,
        one that accepts nodes from two trees, the last generation and
-       sequence number, one past each, and one without a tree ID
+       sequence number, one past each, and one without a tree ID.
      - Tree, generation, parent, accepted trees, base and head read back
        as written;
        the target reads up to generation and sequence number
        2\ :sup:`63` - 2 and refuses the three ``bpm tree append`` does
-       not write. The first is what ``bpm tree create`` signs
+       not write. The first is what ``bpm tree create`` signs.
 
 .. _cbmc-coverage-attestation:
 
@@ -1271,9 +1271,9 @@ Config activation and system inputs
        returns nothing, with nothing left allocated
    * - ``image-bootstrap``
      - ``bootstrap_parse()`` with ``read_text_line()``
-     - One settings line of 0 to 8 bytes, failed reads and allocations,
-       and an initially empty state with the root flag and runtime
-       presence varied. These lines cannot contain a complete setting.
+     - One settings line of 0 to 8 bytes, too short to hold a complete
+       setting, failed reads and allocations, and an initially empty state
+       with the root flag and runtime presence varied
      - A short line cannot add a certificate or set a PCR; the runtime
        and root presence flags stay unchanged
    * - ``image-bootstrap-certificates``

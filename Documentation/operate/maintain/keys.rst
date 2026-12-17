@@ -58,12 +58,12 @@ table lists every key.
      - What it authorizes
    * - Runtime primary BPF certificate
      - ``keys/cert.der`` in the runtime image, read as
-       ``/run/shirudo/runtime/keys/cert.der``
+       ``/run/shirudo/runtime/keys/cert.der``.
      - Signed loaders of upatches and, while not revoked, upatch tree
        publications.
    * - Vouched BPF certificates
      - ``keys/trusted/<name>.der`` with ``keys/trusted/<name>.vouch`` in
-       the config image
+       the config image.
      - Signed loaders of upatches and tree publications. A certificate
        joins the set when its
        vouch verifies under a certificate already in the set, starting
@@ -71,25 +71,25 @@ table lists every key.
        each with an ML-DSA-87 key: ``init`` refuses the whole set for a
        runtime primary or a vouched certificate with any other.
    * - Revocation records
-     - ``keys/revoked/<fingerprint>.der`` in the config image
+     - ``keys/revoked/<fingerprint>.der`` in the config image.
      - Nothing. Each record removes the certificate it holds from the
        set.
    * - Config verification certificate
      - ``etc/shirudo/config-cert.der`` in the runtime image, named by
-       the repeatable ``config.verification_key`` setting
+       the repeatable ``config.verification_key`` setting.
      - Config images. Init enrolls all listed certificates in the
        kernel's ``.dm-verity`` keyring before sealing it. The runtime
        generator numbers additional files ``config-cert-2.der`` and on.
    * - Kernel trusted keys
      - The kernel's built-in trusted keyring, and the secondary and
-       platform keyrings when the kernel enables them for dm-verity
+       platform keyrings when the kernel enables them for dm-verity.
      - The kernel's dm-verity signature check also consults these rings.
        Before creating the mapping, shirudo additionally verifies the
        root signature against the runtime's config certificates, so an
        unrelated kernel-trusted key does not authorize a config.
    * - Repository index certificates
      - ``etc/shirudo/bpm/keys/`` in the config image, named by
-       ``key_file`` in ``etc/shirudo/bpm/registries.d/``
+       ``key_file`` in ``etc/shirudo/bpm/registries.d/``.
      - The package index of that repository, which verifies under an
        ML-DSA-87 certificate alone. ``bpm config register add`` and the
        image generators refuse a certificate with any other key.

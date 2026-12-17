@@ -49,10 +49,9 @@ shirudo's own tasks included.
      - ``LOCKDOWN_EFI_TEST``: an open of ``/dev/efi_test``
    * - ``KexecSignature``
      - kexec of a kernel without a valid signature
-     - ``LOCKDOWN_KEXEC``. ``lsm/kernel_load_data`` and
+     - ``LOCKDOWN_KEXEC`` (never reached: ``lsm/kernel_load_data`` and
        ``lsm/kernel_read_file`` refuse every kexec image before the
-       kernel asks, counted as the tamper counter ``Kexec``, so this
-       counter does not move.
+       kernel asks, counted as the tamper counter ``Kexec``)
    * - ``PciAccess``
      - PCI configuration write or BAR mapping
      - ``LOCKDOWN_PCI_ACCESS``: a write of a device's ``config`` or a

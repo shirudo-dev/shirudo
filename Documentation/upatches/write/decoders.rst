@@ -124,8 +124,8 @@ Write the function
       * - ``data.truncated``
         - whether the read stopped at the entry limit
       * - ``data.entries[i].key_hex``, ``.value_hex``
-        - a directly read entry in hex. A per-CPU value holds one 8-byte
-          aligned slot per CPU.
+        - a directly read entry in hex, one 8-byte aligned slot per CPU for
+          a per-CPU value
       * - ``data.serialized``, ``data.serialized_pages``,
           ``data.serialized_bytes``
         - whether a serializer produced the snapshot, and its size
@@ -157,8 +157,8 @@ Write the function
       * - ``slot:cstring(off, len)``
         - the bytes from ``off`` up to the first NUL, at most ``len``
       * - ``shirudo.u64_add(a, b)``, ``shirudo.u64_sub(a, b)``
-        - exact sum and difference of two decimal strings. The sum stops
-          at the largest value and the difference at 0.
+        - exact sum and difference of two decimal strings, the sum stopping
+          at the largest value and the difference at 0
       * - ``shirudo.hex_u64(hex, off)``
         - the little-endian 64-bit value at byte ``off`` of a hex string,
           as a decimal string

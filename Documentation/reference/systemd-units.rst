@@ -77,8 +77,8 @@ shirudo-initrd.service
    * - ``Type``
      - ``oneshot``, ``RemainAfterExit=yes``
    * - ``ConditionPathExists``
-     - ``/etc/initrd-release`` and ``/etc/shirudo/keys/cert.der``. The
-       unit is skipped, not failed, when either is missing.
+     - ``/etc/initrd-release`` and ``/etc/shirudo/keys/cert.der`` (the
+       unit is skipped, not failed, when either is missing)
    * - ``After``
      - ``initrd-root-fs.target``, ``tpm2.target``,
        ``systemd-pcrphase-initrd.service``,

@@ -28,20 +28,20 @@ signed UKI on, as Figure 1 shows.
    * - Initrd bootstrap
      - ``/etc/shirudo/shirudo.conf`` inside the initrd
      - The UKI's Secure Boot signature, checked by the boot chain, not
-       by shirudo
+       by shirudo.
    * - Runtime bootstrap
      - ``etc/shirudo/shirudo.conf`` in the runtime image, read at
        ``/run/shirudo/runtime/etc/shirudo/shirudo.conf``
      - The runtime image's dm-verity root, pinned by
-       ``runtime.root_hash`` in the initrd bootstrap
+       ``runtime.root_hash`` in the initrd bootstrap.
    * - Config settings
      - ``etc/shirudo/shirudo.conf`` in the config image, read through the
        image mounted at ``/run/shirudo/config``
-     - The config image's signed dm-verity root
+     - The config image's signed dm-verity root.
    * - Repository definitions, tree subscription, node labels, trusted
        and revoked keys
      - The config image, see `Config image`_
-     - The config image's signed dm-verity root
+     - The config image's signed dm-verity root.
    * - Host file
      - ``/etc/shirudo/shirudo.conf`` on the root file system
      - Nothing. Read on operator hosts. A target takes its settings from
@@ -86,12 +86,12 @@ Bootstrap keys
      - Absolute path prefix
      - Required
      - Refused
-     - Prefix of the runtime image files, see `Image files`_
+     - Prefix of the runtime image files, see `Image files`_.
    * - ``runtime.root_hash``
      - 64 hexadecimal digits
      - Required
      - Refused
-     - Expected dm-verity root hash of the runtime image
+     - Expected dm-verity root hash of the runtime image.
    * - ``config.image``
      - Absolute path prefix under ``/var/lib/shirudo/images/``
      - Allowed
@@ -112,12 +112,12 @@ Bootstrap keys
      - Decimal integer, 0 to 15, not 9 or 11
      - Allowed
      - Required, or ``config.nvpcr``
-     - PCR that config activation extends
+     - PCR that config activation extends.
    * - ``config.nvpcr``
      - ``shirudo-config``
      - Allowed
      - Required, or ``config.pcr``
-     - Extend the config NvPCR, NV index ``0x01818E04``, instead of a PCR
+     - Extend the config NvPCR, NV index ``0x01818E04``, instead of a PCR.
 
 The runtime bootstrap's ``config.*`` values are the ones in effect: the
 root file system's run of ``init`` and every later command read only the

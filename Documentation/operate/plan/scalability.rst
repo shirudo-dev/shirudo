@@ -175,19 +175,19 @@ shirudo limits
      - ``upatch list: cannot encode the JSON: <error>``, exit status 1.
        The text listing has no limit.
    * - ``shirudo status --json``
-     - 8 MiB
+     - 8 MiB.
      - ``status: json encode failed``
    * - Installed packages
-     - 256, and at most 128 upatches per package
+     - 256, and at most 128 upatches per package.
      - ``bpm install`` refuses a 257th package. A package with more
        upatches fails to install or upgrade.
    * - BPF signers
      - 16, the runtime primary and the certificates the config vouches
-       for
+       for.
      - ``image stage``, ``image update`` and ``init`` refuse a config
        image whose signer set exceeds it.
    * - Node labels
-     - 64, with keys and values shorter than 256 bytes
+     - 64, with keys and values shorter than 256 bytes.
      - ``bpm tree sync`` stops at the first operation that selects on
        labels.
 
@@ -217,17 +217,17 @@ without ``CAP_BPF``. What bounds a target is the attach point.
        share.
      - ``BPF_TRAMP_IMAGE_MAX_SIZE`` in ``include/linux/bpf.h``
    * - ``tp_btf``
-     - No limit per tracepoint
+     - No limit per tracepoint.
      -
    * - ``kprobe``, ``kretprobe``, ``uprobe``, ``uretprobe``
-     - No limit per site; every attachment is a perf event of its own
+     - No limit per site; every attachment is a perf event of its own.
      -
    * - ``uprobe.multi``, ``uretprobe.multi``
-     - 1,048,576 offsets per link, which shirudo also enforces
+     - 1,048,576 offsets per link, which shirudo also enforces.
      - ``MAX_UPROBE_MULTI_CNT`` in ``kernel/trace/bpf_trace.c``
    * - ``cgroup_skb``
      - 64 programs per direction on ``/sys/fs/cgroup``, shared with any
-       other software that attaches there
+       other software that attaches there.
      - ``BPF_CGROUP_MAX_PROGS`` in ``kernel/bpf/cgroup.c``
    * - ``netfilter``
      - One program. shirudo attaches every ``netfilter`` program at
@@ -270,7 +270,7 @@ One upatch
        64 maps (``MAX_USED_MAPS``), 256 subprograms (``BPF_MAX_SUBPROGS``)
        and one arena.
    * - Arena
-     - 4 GiB (``kernel/bpf/arena.c``)
+     - 4 GiB (``kernel/bpf/arena.c``).
    * - Name
      - 255 characters from ``A-Z``, ``a-z``, ``0-9``, ``.``, ``_`` and
        ``-``, each ``.`` counting as two, not starting with ``.``.
@@ -278,7 +278,7 @@ One upatch
      - :doc:`/upatches/write/maps-arenas-serializers` and
        :doc:`/upatches/write/decoders` give the serializer and decoder limits.
    * - Package
-     - 128 upatches, 4096 archive entries and 256 MiB
+     - 128 upatches, 4096 archive entries and 256 MiB.
 
 Related
 -------

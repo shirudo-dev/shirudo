@@ -167,7 +167,9 @@ Words
 - End a list item with a period only when it is a sentence. Link lists,
   noun phrases and short "Label: value" items end without one. If any
   item of a list is a sentence, or a label followed by a paragraph, end
-  every item of that list with a period.
+  every item of that list with a period. The cells of a table column
+  follow the same rule, except that a cell holding only a literal
+  value, such as ``none`` or ``http/json``, takes no period.
 - Leave out filler words such as "simply", "just", "easily", "obviously"
   and "please", and Latin abbreviations such as "e.g.", "i.e." and "etc.".
 - Do not use italics or bold for emphasis. Write the sentence so the

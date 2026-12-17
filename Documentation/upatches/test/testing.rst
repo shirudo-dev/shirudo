@@ -188,8 +188,8 @@ one.
    * - ``shirudo-test-arena-tree``
      - a binary tree in an arena, rendered by a serializer
    * - ``shirudo-test-uprobe-multi``
-     - ``uprobe.multi`` on ``/tmp/shirudo-test-uprobe-target``. Copy
-       ``shirudo-test-uprobe-target`` from the fixtures to that path first.
+     - ``uprobe.multi`` on ``/tmp/shirudo-test-uprobe-target``, which you
+       copy there from the fixtures first
    * - ``shirudo-test-uretprobe-multi``
      - ``uretprobe.multi`` on the same binary and functions, counting in
        the map ``hits``

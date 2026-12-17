@@ -77,8 +77,8 @@ Events
        last sequence number the node processed and the projection root
        it held there
    * - ``revoke:<label>=<certificate-sha256>``
-     - a key revocation. ``<certificate-sha256>`` is the SHA-256 of the
-       revoked certificate. ``<label>`` is required and not used.
+     - a key revocation, where ``<certificate-sha256>`` is the SHA-256 of
+       the revoked certificate and ``<label>`` is required but not used
 
 The eventlog entry of each event (:doc:`/reference/eventlog`)
 carries the values.

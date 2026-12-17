@@ -217,50 +217,50 @@ TPM
      - Use
    * - Attestation key
      - ECDSA on NIST P-384 with SHA-384; a restricted signing primary
-       with a fixed template under the endorsement hierarchy
+       with a fixed template under the endorsement hierarchy.
      - Signs ``TPM2_Quote`` and ``TPM2_NV_Certify`` with the verifier's
        nonce, up to 64 bytes. The operator pins its name after enrollment.
    * - Endorsement key
      - The TCG high-range template on NIST P-384, named with SHA-384,
        with AES-256 in CFB mode as its symmetric algorithm, or the
-       default RSA-2048 one with AES-128
-     - Credential activation for ``shirudo attest challenge``
+       default RSA-2048 one with AES-128.
+     - Credential activation for ``shirudo attest challenge``.
    * - Session key
      - The TCG default ECC endorsement key template on NIST P-384: a
        restricted decryption primary under the endorsement hierarchy,
-       AES-128-CFB as its symmetric algorithm
+       AES-128-CFB as its symmetric algorithm.
      - Salts TPM sessions with ECDH and KDFe with SHA-256 and the label
-       ``SECRET``; its name is frozen at init
+       ``SECRET``; its name is frozen at init.
    * - Credential
      - An ephemeral ECDH on P-384 with the endorsement key and KDFe with
        SHA-384; then KDFa with HMAC-SHA-384, AES-256-CFB and HMAC-SHA-384.
        For an RSA endorsement key, RSA-OAEP with SHA-256 and the label
        ``IDENTITY``; then KDFa with HMAC-SHA256, AES-128-CFB and
-       HMAC-SHA256
-     - Made in software by ``shirudo attest challenge`` on the operator
+       HMAC-SHA256.
+     - Made in software by ``shirudo attest challenge`` on the operator.
    * - Endorsement certificate chain
      - X.509, verified with OpenSSL against the ``--ek-ca`` bundle at
        authentication level 2. Keys with less than 112 bits of security,
        such as an RSA-1024 issuer, are refused, and so are SHA-1 and MD5
        signatures on certificates below the trust anchor. An
        intermediate in the bundle counts as a trust anchor.
-     - ``shirudo attest challenge``
+     - ``shirudo attest challenge``.
    * - NV writer
      - RSA-3072, exponent 65537, RSASSA-PKCS1-v1_5 with SHA-256; an
        owner-hierarchy primary whose unique field is a 32-byte random
-       seed drawn at each boot
+       seed drawn at each boot.
      - Signs, inside the TPM, the SHA-256 of the session nonce, a zero
        expiration, the command hash of the exact ``TPM2_NV_Extend`` and
-       the policy reference ``shirudo-nv-writer-v1``
+       the policy reference ``shirudo-nv-writer-v1``.
    * - Measurement register
-     - NV extend index ``0x01818E00`` with SHA-256 as its name algorithm
+     - NV extend index ``0x01818E00`` with SHA-256 as its name algorithm.
      - The write policy: ``PolicyOR`` of ``PolicyNvWritten(YES)`` and of
        ``PolicyNvWritten(NO)`` with ``PolicyPCR`` over PCRs 9 and 11 in
        the SHA-256 bank, then ``PolicySigned`` by the NV writer and
-       ``PolicyCommandCode`` for ``TPM2_NV_Extend``
+       ``PolicyCommandCode`` for ``TPM2_NV_Extend``.
    * - PCRs
-     - The SHA-256 bank
-     - Reads, quotes, the anchor in PCR 9 and the config PCR
+     - The SHA-256 bank.
+     - Reads, quotes, the anchor in PCR 9 and the config PCR.
 
 Sessions and authorization:
 

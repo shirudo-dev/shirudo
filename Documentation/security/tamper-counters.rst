@@ -56,9 +56,9 @@ counter.
    * - ``LoadKeyring``
      - program signed against a keyring that is not the anchor
      - ``lsm/bpf_prog_load``: a keyring serial other than the frozen
-       one, every userspace caller. The kernel records serial 0 for
-       ``.bpf``, which the hook does not compare, so this counter does
-       not move on the target kernel.
+       one, every userspace caller (never reached on the target kernel:
+       the kernel records serial 0 for ``.bpf``, which the hook does not
+       compare)
      - ``EACCES``
    * - ``MapCreate``
      - map creation by another executable

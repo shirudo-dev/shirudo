@@ -336,7 +336,7 @@ Hooks in bpf2
        ``TASK_FD_QUERY``.
      - ``EACCES``: ``LoadNotLoader``, ``LoadUnsigned``,
        ``MapCreate``, ``MapWrite``, ``ProgRun``, ``ProgAttach``,
-       ``ObjPin``, ``ObjGet``, ``BpfCommand``
+       ``ObjPin``, ``ObjGet``, ``BpfCommand``.
      - Closed: unclassified commands are refused.
    * - ``lsm/bpf_prog_load``
      - A userspace load the kernel did not verify, verified against
@@ -344,17 +344,17 @@ Hooks in bpf2
        serial other than the frozen one. Allows ``kernel`` true.
      - ``EACCES``: ``LoadUnverified``, ``LoadKeyringKind``,
        ``LoadKeyring`` (never reached: the kernel records serial 0 for
-       ``.bpf``)
+       ``.bpf``).
      - Closed: no frozen keyring serial refuses every load, uncounted.
    * - ``lsm/bpf_map``
      - Every map descriptor to a task without authority.
      - ``EACCES``: ``MapFdWrite`` (writable), ``ObjGet``
-       (read-only)
+       (read-only).
      - Closed.
    * - ``lsm/bpf_prog``
      - An XDP program descriptor to a task without authority, including
        acquisition by program ID. Other program types stay allowed.
-     - ``EACCES``: ``ObjGet``
+     - ``EACCES``: ``ObjGet``.
      - Closed.
    * - ``lsm/file_open``
      - Opening a non-directory inode of the private bpffs, through any
@@ -362,7 +362,7 @@ Hooks in bpf2
        when the bootstrap task opens its root. Opening a
        ``HibernateLocation`` EFI variable for writing, to every caller.
      - ``EACCES``: ``ObjGet``. ``EPERM`` for the EFI variable:
-       ``HibernateLocation``
+       ``HibernateLocation``.
      - Closed.
    * - ``lsm/file_ioctl``, ``lsm/file_ioctl_compat``
      - ``PERF_EVENT_IOC_SET_BPF`` on any file,
@@ -374,7 +374,7 @@ Hooks in bpf2
        ``DM_GET_TARGET_VERSION`` on the control device (10:236), to a
        task without authority.
      - ``EACCES``: ``PerfAttach``, ``XattrHandle``. ``EPERM``
-       for DM, uncounted
+       for DM, uncounted.
      - Closed: unknown DM commands are refused.
    * - ``lsm/inode_unlink``, ``lsm/inode_rmdir``, ``lsm/inode_mkdir``,
        ``lsm/inode_symlink``, ``lsm/inode_link``, ``lsm/inode_rename``,
@@ -399,7 +399,7 @@ Hooks in bpf2
        ``/run/shirudo``, unmounting the runtime image. Unmounting a
        config image to a task without authority.
      - ``EPERM``: ``BpffsUmount``, ``BpffsUmountAbove``; image
-       and ``/run/shirudo`` refusals uncounted
+       and ``/run/shirudo`` refusals uncounted.
      - Host PID 1 may detach the recorded initrd root once a matching
        bpffs mount survives on the target root. A walk beyond 1024
        mounts, 32 levels or 4 masters is refused.
@@ -419,7 +419,7 @@ Hooks in bpf2
        along, to every caller but host PID 1 on the initrd root. Moving
        a mount onto a path in ``/run/shirudo``, and moving a config
        image or onto one, to a task without authority.
-     - ``EPERM``: ``BpffsMount``; others uncounted
+     - ``EPERM``: ``BpffsMount``; others uncounted.
      - Closed.
    * - ``lsm/sb_mount``
      - A mount onto the bpffs or runtime image. A legacy propagation
@@ -433,12 +433,12 @@ Hooks in bpf2
        reboot is refused. A mount onto a
        path in ``/run/shirudo`` or on a config image to a task without
        authority. The source of a bind is not checked.
-     - ``EPERM``: ``BpffsMount``; others uncounted
+     - ``EPERM``: ``BpffsMount``; others uncounted.
      - Closed.
    * - ``lsm/sb_remount``
      - Remounting the bpffs, ``/run/shirudo`` or a recorded image, to
        every caller.
-     - ``EPERM``: ``BpffsMount``; others uncounted
+     - ``EPERM``: ``BpffsMount``; others uncounted.
      - Closed.
    * - ``lsm.s/bdev_setintegrity``
      - Records a dm-verity device as runtime when its SHA-256 root equals
@@ -446,11 +446,11 @@ Hooks in bpf2
        authorized task staged for this mapping; the staged root is used
        once. Refuses a second record for a recorded device, a root it
        cannot read, disk sequence 0 and a full record map.
-     - ``EPERM``, ``EACCES``, ``ENOMEM``, uncounted
+     - ``EPERM``, ``EACCES``, ``ENOMEM``, uncounted.
      - Other mappings get no record and so no authority.
    * - ``lsm/bdev_free_security``
      - Removes the device record.
-     - None
+     - None.
      - The kernel can skip this call; lookups also compare the device
        number and disk sequence.
    * - ``lsm/key_permission``
@@ -459,36 +459,36 @@ Hooks in bpf2
        its key, and the keys enrolled in ``.bpf``, to a task without
        authority. Allows view, read, link and possessed search, and every
        other key.
-     - ``EACCES``: ``KeyringWrite``
+     - ``EACCES``: ``KeyringWrite``.
      - Open before ``init`` records a keyring serial.
    * - ``lsm/tpm_command``
      - ``TPM2_NV_Extend`` of shirudo's NV index to a task without
        authority. A command shorter than 10 bytes, an ``NV_Extend``
        shorter than 18 bytes, or one it cannot read, to every caller.
        Allows every other command.
-     - ``EACCES``: ``TpmExtend``
+     - ``EACCES``: ``TpmExtend``.
      - Closed for malformed commands.
    * - ``lsm/task_prctl``
      - ``PR_SET_MM`` with ``PR_SET_MM_EXE_FILE`` or ``PR_SET_MM_MAP`` to
        a task without authority. Answers the enforcement probe, option
        ``0x53520001``, with errno 1002.
-     - ``EPERM``: ``ExeIdentity``
+     - ``EPERM``: ``ExeIdentity``.
      - Closed.
    * - ``lsm/bprm_check_security``
      - Sets secure-exec for every exec of a runtime file, and refuses a
        traced one. The ``seal`` program on this hook runs first.
-     - ``EPERM``: ``ExecTraced``
+     - ``EPERM``: ``ExecTraced``.
      - A file not recorded as runtime gets no secure-exec, and no mark.
    * - ``lsm/kernel_load_data``, ``lsm/kernel_read_file``
      - Every kexec kernel image and initramfs, by either system call, to
        every caller.
-     - ``EPERM``: ``Kexec``
+     - ``EPERM``: ``Kexec``.
      - Unconditional.
    * - ``lsm/locked_down``
      - Every lockdown reason of integrity mode, an unsigned module
        included, and ``LOCKDOWN_KCORE``, to every caller.
      - ``EPERM``: the integrity counter of the reason;
-       hibernation uncounted
+       hibernation uncounted.
      - Unconditional; the kernel's lockdown LSM decides first.
 
 Hooks in seal
