@@ -217,16 +217,18 @@ canary target before you upgrade the fleet.
 2. Boot the new kernel on a canary target with steps 4 to 8, and check
    it as described in :doc:`/operate/deploy/initialize`.
 
-3. On every target, remove the upatches that do not load on the new
-   kernel before you reboot into it. Uninstall such a package:
+3. On each target you upgrade, remove the upatches that do not load on
+   the new kernel before you reboot into it. Uninstall such a package:
 
    .. code-block:: console
 
       target# shirudo bpm uninstall <package>
 
-   Retract a upatch that the upatch tree manages with a delete operation,
-   as :doc:`/operate/run/deliver-packages` describes. Unload a upatch that
-   you loaded by hand with its unload directive.
+   Unload a upatch that you loaded by hand with its unload directive.
+   The ``delete`` of a upatch that a upatch tree loaded reaches every
+   target of the tree that its selector matches, those that stay on the
+   old kernel included, so follow `Upgrade the kernel of targets that
+   follow a tree`_ for such a upatch.
 
 4. Install the new kernel package, built or taken from CI as
    :doc:`/operate/deploy/production-kernel` describes.
@@ -264,9 +266,174 @@ restore and the target stays ``reboot-pending`` at every boot of that
 kernel. :ref:`boot-restore-lockout` describes the way out, which needs
 the previous kernel's UKI.
 
+.. _upgrade-kernel-tree:
+
+Upgrade the kernel of targets that follow a tree
+------------------------------------------------
+
+Three rules of the upatch tree (:doc:`/concepts/upatch-trees`) decide
+what a kernel upgrade does to a target that follows one:
+
+- ``init`` restores the upatches the tree loaded from their archives,
+  like every archived upatch, and reads neither the tree nor its
+  selectors. A upatch the tree loaded on the old kernel is loaded again
+  on the new kernel, whatever kernel its selector names, and one that
+  does not load there stops ``init``.
+- A sync evaluates the selector of an operation once, against the kernel
+  the target runs at that sync. An operation for the new kernel that the
+  target reaches while it still runs the old kernel is passed over for
+  good, and the target does not apply it after it boots the new kernel.
+- A ``delete`` carries the selector of its entry in the package's
+  Beefile, the same as the ``add``, and reaches every target of the tree
+  that matches it, whatever kernel the target boots next.
+
+When every upatch the tree loaded also loads on the new kernel and you
+keep those builds, upgrade the kernel as in `Upgrade the kernel`_ and
+leave the tree's upatches out of step 3. The targets go on following the
+tree, and the operations appended later reach them on the new kernel. A
+``delete`` of a build whose selector names the old kernel then no longer
+reaches a target that runs the new kernel, and that target keeps the
+build.
+
+To give the targets builds made for the new kernel, publish them to a
+separate tree and move each target to it once it runs that kernel. The
+move unloads what the old tree loaded, and the target joins the new tree
+and evaluates each of its selectors against the new kernel.
+
+Publish the builds for the new kernel
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+1. In the Beefile of each package for the new kernel, select the new
+   kernel's release in every tree entry:
+
+   .. code-block:: toml
+
+      [upatches.tree.selector]
+      kernel_release_prefix = ["7.5"]
+
+   ``7.5`` stands for the new kernel's release, and
+   :doc:`/reference/formats/beefile` lists the other selector keys,
+   ``kernel_build_id`` among them. A target that joins the tree while it
+   runs another kernel passes over the entry and does not try to load
+   the build.
+
+2. Create the tree for the new kernel:
+
+   .. code-block:: console
+
+      operator$ shirudo bpm tree create oci://<registry>/<namespace>/<new-tree> \
+          --tree-id <new-tree-id> --keys-dir <keys-dir> \
+          --accept-from <old-tree-id>
+
+   ``--accept-from`` lets a tree service move the targets of the old
+   tree to this one. A config image that names the new tree with
+   ``tree_id`` moves a target without it.
+
+3. If a upatch of the old tree does not load on the new kernel, create a
+   tree without operations as well, for the targets to follow during
+   their reboot:
+
+   .. code-block:: console
+
+      operator$ shirudo bpm tree create oci://<registry>/<namespace>/<empty-tree> \
+          --tree-id <empty-tree-id> --keys-dir <keys-dir> \
+          --accept-from <old-tree-id>
+
+   With a tree service, also pass ``--accept-from <empty-tree-id>`` to
+   the first ``bpm tree append`` of step 4, so that the service can move
+   the targets on from the tree without operations.
+
+4. Build each package and append it to the new tree:
+
+   .. code-block:: console
+
+      operator$ shirudo bpm tree append <name>-<version>.bee \
+          oci://<registry>/<namespace>/<new-tree> --tree-id <new-tree-id> \
+          --keys-dir <keys-dir>
+
+   A target follows one tree, so append the upatches that do not depend
+   on the kernel to the new tree as well. A merged tree can take them
+   from a tree that holds them alone instead, as "Merge trees" in
+   :doc:`/upatches/publish/publishing` describes.
+
+Move each target
+~~~~~~~~~~~~~~~~
+
+Move a canary target first.
+
+1. Boot the new kernel on a canary target that carries the same
+   upatches, as step 2 of `Upgrade the kernel`_ does, to find out
+   whether every upatch the old tree loaded on the target loads on the
+   new kernel.
+
+2. If they all load, upgrade the kernel with steps 4 to 8 of `Upgrade
+   the kernel`_. ``init`` restores the old tree's upatches on the new
+   kernel, and the target follows the old tree until the next step.
+
+   If one does not load, first move the target to the tree without
+   operations, the way step 3 moves it to the new tree, and check that
+   ``upatch_tree.tree_id`` of ``shirudo status --json`` names that tree.
+   The move unloads every upatch of the old tree and removes its
+   archive, so ``init`` restores none of them. Then upgrade the kernel
+   with steps 4 to 8 of `Upgrade the kernel`_. The target runs without
+   the tree's upatches until it joins the new tree.
+
+3. Once the target runs the new kernel, move it to the new tree.
+   Activate a config whose ``upatch-tree.conf`` names it with
+   ``tree_id``, as :ref:`deliver-packages-move-tree` describes, or have
+   the tree service assign the new tree to the target. The next sync
+   unloads what the target's tree loaded, measures the leave, joins the
+   new tree and applies its operations whose selectors match the new
+   kernel.
+
+4. Check the target:
+
+   .. code-block:: console
+
+      target# shirudo status --json
+
+   ``upatch_tree.tree_id`` names the new tree and
+   ``upatch_tree.leaving`` is ``null``. ``shirudo upatch list`` lists the
+   builds for the new kernel.
+
+What status shows meanwhile
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Until the move, ``upatch_tree.tree_id`` of ``shirudo status --json``
+names the old tree and ``upatch_tree.last_seq`` the cursor the target
+reached, and ``shirudo upatch list`` shows the old builds that ``init``
+restored. While a sync leaves the tree, ``upatch_tree.leaving`` names
+the tree it leaves, the cursor it left it at and, under ``to``, the tree
+it moves to, and the next sync finishes a leave that stopped.
+:doc:`/reference/formats/status-json` describes the fields.
+
+A target that joins the new tree while it runs another kernel shows no
+warning. Its sync report counts the entries it passed over under
+``skipped``, and it never applies them, also after it boots the new
+kernel. Move such a target to a different tree and back to have it join
+the new tree again. An entry whose build fails to load stops the sync
+there, and ``status`` warns under ``TreeApplied`` with ``operation <seq>
+for <upatch> did not complete`` until a sync loads it.
+
+Retire the old tree
+~~~~~~~~~~~~~~~~~~~
+
+Nothing is ever removed from a tree, and the old tree stays as it was
+published. Once every target follows the new tree, the old tree serves
+only a target that is moved back to it. Keep its tags in the registry
+while a target follows it or may be moved back to it, because a target
+fetches its segments, snapshots and artifacts by digest
+(:ref:`publishing-retention`).
+
+After the move, the archive of a target holds the builds of the new
+tree. The previous kernel's UKI then boots only while those builds load
+on the previous kernel too, see :ref:`boot-restore-lockout`.
+
 Next steps
 ----------
 
 - :doc:`/operate/deploy/initialize` for the checks after every boot
 - :doc:`/operate/run/attest` to update what verifiers expect
 - :doc:`/operate/maintain/backup-recovery` for the state to keep across upgrades
+- :doc:`/concepts/upatch-trees` for trees, selectors and the move to
+  another tree

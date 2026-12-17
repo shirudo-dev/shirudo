@@ -155,6 +155,12 @@ Append it to the tree
    target cannot load a second upatch under a name that is already
    loaded.
 
+   The ``delete`` carries the selector of the entry, the same as the
+   ``add``, and reaches every target of the tree that matches it. A
+   target evaluates a selector once, against the kernel it runs then.
+   To publish builds for a new kernel and move the targets of a tree to
+   them, follow :ref:`upgrade-kernel-tree`.
+
 ``tree append`` refuses an ``add`` whose XDP programs select a device
 class that another upatch of the tree selects on the same nodes, since a
 device runs one native XDP program and the second load would stop every
@@ -255,6 +261,8 @@ and selectors, for the keepalive backend to list as available
 (:doc:`/operate/backend/shields-put`). When a build or a push fails, the
 file holds the shields pushed before it: load it, and push the rest
 under the same version, naming their Beefiles.
+
+.. _publishing-retention:
 
 Segments and registry retention
 -------------------------------

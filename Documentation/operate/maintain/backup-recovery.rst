@@ -297,7 +297,11 @@ loads:
    ``shirudo bpm uninstall <package>``, unload it with its unload
    directive (:doc:`/reference/cli/upatch-unload`), or, for a upatch
    from the tree, publish a ``delete`` operation and let the tree sync
-   apply it.
+   apply it. The ``delete`` reaches every target of the tree that its
+   selector matches. To leave the other targets as they are, move this
+   target to a tree without the upatch instead, which unloads every
+   upatch of its old tree on it, as :ref:`upgrade-kernel-tree`
+   describes.
 
 #. Boot the new kernel's UKI and check init as described in
    :doc:`/operate/deploy/initialize`.

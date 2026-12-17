@@ -468,6 +468,8 @@ answer.
 The target then asks the service at every sync and fetches the tree it
 is told from the registry, with the checks of a tree the config names.
 
+.. _deliver-packages-move-tree:
+
 Move a target to another tree
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
