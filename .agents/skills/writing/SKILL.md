@@ -88,6 +88,16 @@ prose they share.
   fails and writes no file"; "a key that is no point of the curve
   verifies nothing" becomes "with a key that is not a point on the
   curve, no signature verifies".
+- A party or a set given only by what it is not ("ships the target's
+  side of each exchange and none of the services", "the commands that
+  no timer runs") or by "whatever" ("your automation is whatever you
+  reach your machines with") leaves the reader to work out its members
+  and who provides the rest. Name them with their plain terms: "the
+  target package holds the client of each connection; you provide the
+  registry, both services and the backend"; "your automation runs
+  `shirudo image update` and `shirudo attest` on each target, because no
+  timer on the target does these steps". "Whatever" stays where it
+  means "regardless of": "exits 0 whatever the verdict".
 - An answer to an objection nobody raised, often left over from an
   earlier draft, goes.
 - Two thoughts joined by a colon reveal ("the fix arrives only when a
@@ -295,7 +305,7 @@ added() { git diff -U0 "$@" | grep '^+[^+]'; }
 added | grep -n -i -E \
 	"\b(delve|underscor|showcas|intricate|meticulous|commendable|notably|additionally|enhanc|insights?\b|nuanced|leverag|robust|seamless|comprehensive|crucial|pivotal|vital|landscape|ecosystem|testament|foster|empower|streamlin|elevat|holistic|journey|realm)|serves as|acts as|functions as|performs the|worth noting|importantly|note that|in order to|\b(simply|just|easily|obviously|please)\b|, (ensuring|highlighting|reflecting|underscoring)| -- | — |\bnot (just|only)\b|in short|overall,|all tests pass|unexpected behavior|\ban ``?upatch"
 added | grep -n -i -E \
-	"(proves?|says|shows|tells|gains|worth) nothing|only (as good|as useful|worth as much) as|[a-z]'s to [a-z]+\b|\b(rides|launder|papers? over|on the word of|earns? its|keeps the moment)|\bof (its|their|your) own\b|\b(for|with|to|of|than) (another|the other)[.,:;)]|, in an? (fixed|given|set|certain|specific|defined|known) (order|way|manner),|\b(refusal|failure|error|mismatch|denial|miss) (ends|stops|decides|settles|aborts|wins)\b|\b[a-z]{2,}(s|ed) nothing\b|\bdo(es)? nothing\b"
+	"(proves?|says|shows|tells|gains|worth) nothing|only (as good|as useful|worth as much) as|[a-z]'s to [a-z]+\b|\b(rides|launder|papers? over|on the word of|earns? its|keeps the moment)|\bof (its|their|your) own\b|\b(for|with|to|of|than) (another|the other)[.,:;)]|, in an? (fixed|given|set|certain|specific|defined|known) (order|way|manner),|\b(refusal|failure|error|mismatch|denial|miss) (ends|stops|decides|settles|aborts|wins)\b|\b[a-z]{2,}(s|ed) nothing\b|\bdo(es)? nothing\b|\bis whatever\b|\band none of the [a-z]+[.,;]|[a-z]s that no [a-z]+ (runs|starts|does|takes)\b|'s side of (each|every|the)\b"
 added | grep -n -i -E \
 	"\bonly [a-z]+s? (when|if|by|for)\b|, (since|as (it|they|the|a|an|no|this|that)) |\b(towards|labelled|modelled|signalled|nonzero|nonempty|preflight|rerun|keypair|hostnames|filenames|user space|at runtime)\b|\b(is|are|was|be) proven\b|[0-9] ?(KB|MB|GB|kB)\b|\b[0-9]+[kM] |~ ?[0-9]|[0-9] %|\bevery 1 [a-z]"
 added | awk '/^\+(=+|-+|~+)$/ && p ~ / [A-Z][a-z]/ {print p} {p = $0}'
@@ -305,8 +315,8 @@ added | grep -n -P '[^\x00-\x7F]'
 
 The second grep finds verdicts, sayings, figures, possession in place of
 an actor, "of its own", a bare "another", an aside that leaves its
-meaning open, an event that acts and a verb with "nothing" as its
-object, the third the grammar,
+meaning open, an event that acts, a verb with "nothing" as its object
+and a set given by what it is not, the third the grammar,
 spelling and units of the sections above; a manner "as" or a decimal
 size is a fair hit. The `awk` line prints a page heading in title case;
 a proper name such as Linux trips it too. The last grep finds every byte
