@@ -16,8 +16,9 @@ This page explains why a target follows a tree, how a tree grows and
 serves targets that differ, how a target learns which tree it follows
 and moves to a different tree, and what a tenant is.
 :doc:`/reference/formats/upatch-tree` gives the documents and the
-target's records, and :doc:`/upatches/publish/publishing` and
-:doc:`/operate/run/deliver-packages` the commands.
+target's records, :doc:`/upatches/publish/publishing` and
+:doc:`/operate/run/deliver-packages` the commands, and
+:doc:`/internals/upatch-trees` how a target syncs a tree.
 
 Why a tree
 ----------
@@ -351,6 +352,8 @@ target's cursor and projection root in it, and records the new tree as
 the tree it follows, with nothing applied. The same sync then applies
 the new tree. A upatch both trees carry is unloaded and loaded again, so
 the target runs without it for the length of one sync.
+:doc:`/internals/upatch-trees` gives the order of the steps and what a
+stop between them leaves.
 
 A target can come back to a tree it left, at a publication whose
 generation is not below the generation it left at and whose head is not
@@ -423,6 +426,8 @@ Related
 - :doc:`/reference/formats/upatch-tree` for the publication, the
   snapshot and the target's records
 - :doc:`/reference/formats/tree-service` for the tree service messages
+- :doc:`/internals/upatch-trees` for how a target syncs and leaves a
+  tree
 - :doc:`/upatches/publish/publishing` to publish to a tree and merge
   trees
 - :doc:`/operate/run/deliver-packages` to have targets follow a tree

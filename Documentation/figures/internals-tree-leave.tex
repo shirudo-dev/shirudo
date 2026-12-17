@@ -1,0 +1,99 @@
+% SPDX-License-Identifier: BSD-2-Clause
+% Copyright (c) 2026 Authors of shirudo
+%
+% A target that a tree service moves from tree A to tree B: the checks
+% that write nothing, the recorded leave in the order of its steps, and
+% the sync of B in the same run (internals/upatch-trees.rst).
+\documentclass[tikz,dvisvgm]{standalone}
+\usepackage{shirudo-figure}
+
+\begin{document}
+\begin{tikzpicture}[
+    lifeline/.style={draw=fig-line, thin, dash pattern=on 2.25bp off 3bp},
+    reply/.style={dash pattern=on 3.75bp off 3bp}]
+  \useasboundingbox (0,0) rectangle (910,632);
+
+  % The span a recorded leave covers.
+  \fill[fig-accent, opacity=0.06] (362,266) rectangle (904,520);
+  \draw[fig-accent, thin] (356,266) -- (356,520);
+  \draw[fig-accent, thin] (356,266) -- (362,266);
+  \draw[fig-accent, thin] (356,520) -- (362,520);
+
+  \draw[lifeline] (90,54) -- (90,624);
+  % A lifeline stops under a label that crosses it.
+  \draw[lifeline] (250,54) -- (250,75);
+  \draw[lifeline] (250,93) -- (250,120);
+  \draw[lifeline] (250,138) -- (250,340);
+  \draw[lifeline] (250,416) -- (250,624);
+  \draw[lifeline] (450,54) -- (450,624);
+  \draw[lifeline] (650,54) -- (650,308);
+  \draw[lifeline] (650,400) -- (650,583);
+  \draw[lifeline] (650,601) -- (650,624);
+  \draw[lifeline] (830,54) -- (830,624);
+
+  \foreach \x in {20, 180, 380, 580, 760}
+    \draw[box] (\x,10) rectangle ++(140,44);
+
+  % The question and the checks.
+  \draw[flow] (450,96) -- (92,96);
+  \draw[flow, reply] (90,116) -- (448,116);
+  \draw[flow] (450,160) -- (252,160);
+  \draw[flow, reply] (250,180) -- (448,180);
+
+  % The leave.
+  \draw[flow] (450,294) -- (648,294);
+  \draw[flow] (450,330) -- (828,330);
+  \draw[flow] (450,376) -- (828,376);
+  \draw[flow] (450,422) -- (648,422);
+  \draw[flow] (450,454) -- (648,454);
+  \draw[flow] (450,486) -- (648,486);
+  \draw[flow] (450,510) -- (648,510);
+
+  % The sync of B.
+  \draw[flow] (450,560) -- (252,560);
+  \draw[flow] (450,604) -- (828,604);
+
+  \begin{scope}[every node/.append style={note, anchor=base}]
+    \node[title] at (90,30) {Tree service};
+    \node[small] at (90,46) {beside shirudo};
+    \node[title] at (250,30) {Registry};
+    \node[small] at (250,46) {trees A and B};
+    \node[title] at (450,30) {Target};
+    \node[mono] at (450,46) {bpm tree sync};
+    \node[title] at (650,30) {Files};
+    \node[small] at (650,46) {/var/lib/shirudo/bpm};
+    \node[title] at (830,30) {TPM};
+    \node[small] at (830,46) {register, eventlog};
+
+    \node at (270,88) {query: AK name, tenant token};
+    \node[small] at (270,132) {assigned: tree B, its repository and tag};
+    \node at (350,152) {fetch B};
+    \node[small] at (350,196) {signed, accepts A};
+
+    \node[code] at (550,286) {tree-leaving.json};
+    \node at (640,322) {unload each upatch of A};
+    \node[small] at (640,346) {upatch\_unload, reason tree\_leave};
+    \node at (640,368) {tree\_leave event};
+    \node[small] at (640,392) {A, cursor, projection root};
+    \node[code] at (550,414) {tree-left.json};
+    \node[small] at (550,446) {rename upatch-tree/, remove it};
+    \node[small] at (550,478) {state.json of B, cursor 0};
+    \node[small] at (550,502) {remove tree-leaving.json};
+
+    \node at (350,552) {fetch B};
+    \node[small] at (350,576) {snapshot or segments};
+    \node at (640,596) {tree\_op for each operation applied};
+  \end{scope}
+  \begin{scope}[every node/.append style={note, small, anchor=base east}]
+    \node at (440,226) {checks that B can be joined};
+    \node at (440,242) {and scans what A loaded;};
+    \node at (440,258) {nothing written yet};
+  \end{scope}
+  \begin{scope}[every node/.append style={small, anchor=base east}]
+    \node[color=fig-accent] at (346,358) {A stop in this span is};
+    \node[color=fig-accent] at (346,374) {finished by the next sync};
+    \node[color=fig-accent] at (346,390) {before it reads its};
+    \node[color=fig-accent] at (346,406) {subscription.};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

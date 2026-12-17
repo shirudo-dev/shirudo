@@ -766,3 +766,5 @@ Related
 - :doc:`/concepts/measurement-register` for the concept
 - :doc:`/operate/run/attest` for attesting a target
 - :doc:`/reference/eventlog` for the eventlog format
+- :doc:`/internals/upatch-trees` for how a tree sync measures its
+  operations and completes a stopped one
