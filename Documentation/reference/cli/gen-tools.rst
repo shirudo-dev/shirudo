@@ -116,7 +116,9 @@ settings pin. It holds these files:
   ``--bootstrap-binary`` is static, the image holds it without its
   symbols and debug sections, as ``llvm-strip`` writes it; otherwise it
   holds the file unchanged
-- ``etc/shirudo/shirudo.conf``: ``--bootstrap-conf``
+- ``etc/shirudo/shirudo.conf``: ``--bootstrap-conf``, with its
+  ``config.verification_key`` entries replaced by those of the
+  ``--config-cert`` certificates
 - ``keys/cert.der``: ``--cert``, the initial BPF signing certificate
 - ``etc/shirudo/config-cert.der``: the first ``--config-cert``;
   additional certificates are ``config-cert-2.der``, ``config-cert-3.der``
@@ -172,9 +174,9 @@ operator host: pass only a trusted binary. Requires Python 3,
    * - ``--config-cert``
      - required
      - The config image verification certificate. Repeatable, at most 16.
-       With several certificates, the generator replaces the bootstrap's
-       ``config.verification_key`` entries with their installed paths.
-       With one certificate it preserves the bootstrap file.
+       The generator drops the bootstrap's ``config.verification_key``
+       entries and writes one entry for each certificate, with its path
+       in the image, for one certificate too.
    * - ``--output``
      - required
      - Output prefix.
