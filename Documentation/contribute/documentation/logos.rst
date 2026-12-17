@@ -116,7 +116,7 @@ work.
 - Pick the version made for your background, and the symbol alone only
   where the horizontal or inline logo does not fit.
 - Do not modify or alter the official logos: keep their colors and
-  proportions, and add nothing to them.
+  proportions, and add no text or graphic to them.
 - Do not build a shirudo logo into another logo.
 - Do not use the project name, logos or screenshots in ways that could
   be confusing or misleading or imply endorsement.

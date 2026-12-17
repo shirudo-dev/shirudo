@@ -96,8 +96,8 @@ which does not know the rule:
        image's certificate or a vouched signer holds any other key
        (threat model :ref:`T8 <tm-t8>`).
    * - shirudo, indexes, tree publications, vouches and Java upatches
-     - ML-DSA-87 alone. A certificate with any other key verifies
-       nothing, whatever signed the content.
+     - ML-DSA-87 alone. With a certificate of any other key, no
+       signature verifies, whatever signed the content.
    * - Target, config roots
      - ML-DSA-87 under one of the runtime bootstrap's config certificates.
        The target checks this exact set before the kernel's dm-verity

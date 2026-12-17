@@ -51,11 +51,12 @@ Other CBMC harnesses check agreement between components:
 CBMC proofs
 -----------
 
-Every CBMC proof shows that the code reads and writes nothing outside its
-objects and has no undefined arithmetic for the inputs it covers, besides
-the properties the tables list. "Every input" means every input of any
-length. A bound such as "up to 22 bytes" means every input of that length
-or shorter, and "lengths 0 to 6" every input of each of those lengths.
+Every CBMC proof shows that the code reads and writes no byte outside
+its objects and has no undefined arithmetic for the inputs it covers,
+besides the properties the tables list. "Every input" means every input
+of any length. A bound such as "up to 22 bytes" means every input of
+that length or shorter, and "lengths 0 to 6" every input of each of
+those lengths.
 
 .. _cbmc-coverage-strings:
 
@@ -583,7 +584,7 @@ Package tree
        allocations allowed to fail.
      - ``-E2BIG`` exactly at the limit with nothing changed; a copy owns
        its arrays and leaves its source's as they were, a failed one
-       holds nothing; text without controls.
+       has every array NULL and every count 0; text without controls.
    * - ``bpm-tree-reader``
      - ``tree_map_pair()``, ``tree_take_operation()``,
        ``tree_publication_check()``
@@ -740,7 +741,7 @@ Package tree
        cut of the outcomes record, each outcome line with its code and
        both roots, and the state written at acceptance with the
        publication's head and base included; a publication whose base
-       or prefix is not the node's history writes nothing past the cut;
+       or prefix is not the node's history makes no write after the cut;
        nothing is written after a failure or a refusal, every expected
        write happens when nothing fails, and sync refuses exactly what
        the model refuses, a publication of another tree than the
@@ -771,8 +772,8 @@ Package tree
        through a walk: the sealed segment is applied first, with
        recovery, then the tag's, each recorded before its operations;
        a walk past its limit, a segment the registry does not serve or
-       one that is not the predecessor its successor names writes
-       nothing past the cut.
+       one that is not the predecessor its successor names makes no
+       write after the cut.
    * - ``bpm-tree-recovery-model``
      - ``tree_recover_pending()``
      - Publications with 0 to 2 operations, a pending record at, below
@@ -827,13 +828,13 @@ Package tree
        the segment the record names, a cursor of 0 and the join through
        the snapshot the record names, not begun, or none, only once that
        directory is gone, and removes the record of the leave last,
-       with that state there; does nothing after a call that failed and
-       returns the failure; a run that finds the state of the tree
-       joined only removes the record; a second run ends with the left
-       tree's directory and the record gone, the node on the tree
-       joined, nothing of the left tree loaded and the leave measured
-       as often as one run would have. A run whose eventlog append failed after
-       its extend has no second run.
+       with that state there; makes no other call after a call that
+       failed and returns the failure; a run that finds the state of the
+       tree joined only removes the record; a second run ends with the
+       left tree's directory and the record gone, the node on the tree
+       joined, nothing of the left tree loaded and the leave measured as
+       often as one run would have. A run whose eventlog append failed
+       after its extend has no second run.
    * - ``bpm-tree-leave-point``
      - ``tree_leave_point()``
      - Every state, in a join through a snapshot that is not finished
@@ -892,8 +893,9 @@ Package tree
        up to 2 pairs and values of strings up to 2 bytes; digests up to
        65 bytes.
      - A pair is added only below its limit and when both strings fit,
-       whole, and a refusal counts nothing; ``kvValue`` and ``listHolds``
-       of the Lean model ``Shirudo.TreeOverlap``; exactly 64 hex digits.
+       whole, and a refusal leaves the count of pairs as it was;
+       ``kvValue`` and ``listHolds`` of the Lean model
+       ``Shirudo.TreeOverlap``; exactly 64 hex digits.
    * - ``bpm-tree-state-pending``
      - ``tree_pending_parse()``, ``tree_pending_write()``
      - Any record ``json_parse()`` hands over and every operation
@@ -931,7 +933,8 @@ Package tree
      - ``replayFrom`` of the Lean model ``Shirudo.TreeSync``: the root
        exactly when each line has its fields, a sequence number above
        the one before and the hash of the root before and its digest as
-       its root; a refusal writes nothing and reads no further line.
+       its root; a refusal leaves the output root as it was and reads no
+       further line.
    * - ``bpm-tree-state-replay-lines``
      - ``tree_event_replay()`` with ``lines_len()``
      - Tree eventlogs of 0 to 4 and 6 bytes, any bytes, whose lines hold
@@ -1026,7 +1029,7 @@ Attestation, event logs and TPM
        of ``[A-Za-z0-9_-]``; a result only as enrolled with its key and
        node named and no reason, or as refused with one of the four
        reasons; a node's name holds no control byte; a refusal leaves
-       nothing of the reply in the result
+       no member of the reply in the result
    * - ``tree-service-replies``
      - ``tree_assignment_parse()``
      - Every length of answer and every outcome of ``json_parse()``, each
@@ -1037,8 +1040,8 @@ Attestation, event logs and TPM
        ``bpm_package_name_ok()`` takes, an endpoint of ``oci://`` and a
        host, and a reference, both of bytes a URL holds as they are
        without a query, a fragment or a ``..``, the reference without a
-       slash; a refusal, and an unassigned answer, leave nothing of the
-       answer in the result
+       slash; a refusal, and an unassigned answer, leave no member of
+       the answer in the result
    * - ``tpm-reader``
      - The TPM reader primitives of :src:`util/tpm_wire.c`: ``get8()``
        to ``get64()``, ``get2b()``, ``get2b_fixed()``, ``get_name()``
@@ -1074,8 +1077,8 @@ Attestation, event logs and TPM
      - The signer is the key exactly when it is ``0x000b`` and the
        SHA-256 of the endorsement hierarchy's handle and the key's name;
        a signature passes only on the SHA-384 of the whole attestation,
-       an unparseable one is ``-EBADMSG`` and checks nothing, a rejection
-       ``-EKEYREJECTED``
+       an unparseable one is ``-EBADMSG`` without an ECDSA check, a
+       rejection ``-EKEYREJECTED``
    * - ``tpm-public``
      - ``tpm_public_parse()``, ``tpm_ecc_public_parse()``
      - Every input
@@ -1111,7 +1114,7 @@ Attestation, event logs and TPM
        SHA-256 PCRs that selection names lie in the mask and it carries a
        32-byte digest for each, and returns those PCRs; a reply without a
        SHA-256 selection returns none; any other reply is ``-EPROTO`` and
-       returns nothing
+       writes no PCR mask
    * - ``tpm-pcr-read``
      - ``tpm_pcr_read_mask()`` of :src:`util/tpm.c`, with a model of
        ``Esys_PCR_Read()``
@@ -1152,7 +1155,7 @@ Attestation, event logs and TPM
      - Every index and 64-byte value text
      - Stores only PCRs 0 to 23, the value its 64 hex digits spell under
        its index, and marks exactly that one; the other PCRs stay as they
-       were; a refusal marks nothing
+       were; a refusal marks no PCR
    * - ``chain-events``
      - ``chain_upatch_tag()``, ``chain_upatch_event()``,
        ``chain_key_event()``, ``chain_tree_event()``,
@@ -1246,7 +1249,7 @@ Config activation and system inputs
        digits of initial value and one boot event then updates in
        sequence, as said, and names one out of order with
        ``EKEYREJECTED``; a refusal and evidence without a history return
-       nothing, with nothing left allocated
+       a view whose fields are all zero, with nothing left allocated
    * - ``config-evidence-roundtrip``
      - ``config_evidence_emit()``, ``emit_hash()`` into
        ``config_evidence_parse()``
@@ -1255,7 +1258,8 @@ Config activation and system inputs
        the schema
      - The parser returns every field the writer was given, exactly for a
        view that replays; a sequence past a ``__s64`` is refused with
-       ``EOVERFLOW``; a view without a history writes nothing
+       ``EOVERFLOW``; a view without a history writes no ``config``
+       object
    * - ``config-evidence-verify``
      - ``replay()``, ``config_evidence_verify()``,
        ``config_measure_event()``
@@ -1277,7 +1281,8 @@ Config activation and system inputs
      - Exports exactly the records of the selection's reset count, in order,
        when they are on its PCR from its initial value, one boot event
        then updates in sequence, and end at the selection; a refusal
-       returns nothing, with nothing left allocated
+       returns a view whose fields are all zero, with nothing left
+       allocated
    * - ``image-bootstrap``
      - ``bootstrap_parse()`` with ``read_text_line()``
      - One settings line of 0 to 8 bytes, too short to hold a complete
@@ -1309,10 +1314,10 @@ Config activation and system inputs
      - ``kernel_build_id_from_notes()``
      - Notes of 0 to 24, 28, 32, 36 and 40 bytes; of 80 and 84 bytes
        with any first note header and name and fixed bytes after them
-     - Reads nothing past the notes; a build ID of 1 to 64 bytes, in 2 to
-       128 lowercase hex digits, that is the first GNU build ID note's,
-       or empty, none from a section whose one note is another, and none
-       from a first GNU build ID of more than 64 bytes
+     - Reads no byte past the notes; a build ID of 1 to 64 bytes, in 2
+       to 128 lowercase hex digits, that is the first GNU build ID
+       note's, or empty, none from a section whose one note is another,
+       and none from a first GNU build ID of more than 64 bytes
    * - ``kernel-release``
      - ``kernel_release_prefix_matches()``
      - Releases and prefixes up to 8 bytes
@@ -1370,7 +1375,7 @@ upatch format, metadata and writers
        reader
      - Every file: the header is read from a buffer of exactly its size
        for files of any size
-     - Reads nothing past the header; an accepted header has its magic,
+     - Reads no byte past the header; an accepted header has its magic,
        version, zero reserved fields and a terminated name, a BPF or Java
        payload, a signature, every section inside the file and behind
        the header; a BPF payload has a loader of whole aligned
@@ -1406,12 +1411,12 @@ upatch format, metadata and writers
        version, two distinct map indexes below the map count, one bit
        per label, a terminated name, and an absolute path of at most 255
        bytes that does not end in ``/`` and has no wildcard before its
-       last component; a refusal writes nothing
+       last component; a refusal writes neither map index
    * - ``upatch-policy-pattern``
      - ``policy_path_pattern()``
      - Paths up to 12 bytes that ``policy_path_valid()`` accepts
      - The path's last component exactly when it holds ``*`` or ``?``,
-       and nothing for a path without a wildcard
+       and ``NULL`` for a path without a wildcard
    * - ``upatch-name``
      - ``upatch_name_valid()``, ``upatch_select()``,
        ``upatch_prog_name()``
@@ -1425,11 +1430,11 @@ upatch format, metadata and writers
      - ``prog_specs_parse()``, ``prog_specs_free()``
      - Tables of 3, 15, 16 and 176 bytes, as many programs as fit, every
        allocation allowed to fail
-     - A refusal leaves nothing allocated and ``*out`` NULL; an accepted
-       program has a known role and kind, a terminated target and map,
-       uprobe fields only on a uprobe, kprobe names only on a kprobe
-       multi program, and device classes, set and within the known
-       mask, only on XDP
+     - A refusal leaves no memory allocated and ``*out`` NULL; an
+       accepted program has a known role and kind, a terminated target
+       and map, uprobe fields only on a uprobe, kprobe names only on a
+       kprobe multi program, and device classes, set and within the
+       known mask, only on XDP
    * - ``upatch-prog-count``
      - The program count ``prog_specs_parse()`` takes from the header
      - Tables of 3, 16, 176 and 336 bytes, any count larger than they
@@ -1445,7 +1450,7 @@ upatch format, metadata and writers
      - A uprobe program accepted with its entry valid, one offset for a
        uprobe and a glob without ``,`` or ``|`` for a multi-uprobe, and
        the uprobe fields of the record; a refusal of the block, or a
-       block that ends before or past the table, leaves nothing
+       block that ends before or past the table, leaves no memory
        allocated
    * - ``upatch-uprobe-targets``
      - ``parse_uprobe_targets()``
@@ -1548,7 +1553,7 @@ upatch format, metadata and writers
        or none
      - A table of the length the format gives; the reader takes it and
        reads back each role, kind, target, offset and map; a refusal
-       leaves nothing written and nothing allocated
+       returns no metadata and leaves no memory allocated
    * - ``upatch-writer-kprobes``
      - The kprobe entries and the kprobe multi target block of
        ``build_prog_metadata()``
@@ -1587,7 +1592,8 @@ upatch format, metadata and writers
        bytes in the two ``PATH_MAX`` buffers of ``struct uprobe_read``
      - The reader takes the block and reads back each record's path,
        build ID and offsets for the program it names, a function's offset
-       below 4 GiB; a refusal leaves nothing written and nothing allocated
+       below 4 GiB; a refusal returns no metadata and leaves no memory
+       allocated
    * - ``upatch-writer-usdt``
      - The usdt entries, their uprobe target records and the usdt spec
        block of ``build_prog_metadata()``; the note reader modeled
@@ -1600,8 +1606,8 @@ upatch format, metadata and writers
        fails
      - A table of the length the format gives, each distinct spec once;
        the reader takes it and reads back the machine, each site's offset,
-       semaphore and spec; a refusal leaves nothing written and nothing
-       allocated
+       semaphore and spec; a refusal returns no metadata and leaves no
+       memory allocated
    * - ``serializer-chunk``
      - ``serial_chunk_validate()``
      - Every chunk
@@ -1909,7 +1915,7 @@ Package tree
        eventlog never go back; ``manifest_fixed``: at an equal generation
        only the recorded manifest; ``older_refused``,
        ``accepted_older_refused``: a publication older than one accepted
-       writes nothing; ``log_increasing``, ``measured_increasing``: each
+       makes no write; ``log_increasing``, ``measured_increasing``: each
        operation applied at most once, in increasing order, in the tree
        eventlog and in this boot's records; ``recover_pending``,
        ``measured_kept``, ``recover_settles``: after a stop between
@@ -1927,7 +1933,7 @@ Package tree
        the head of the recorded publication; ``recover_progress``,
        ``sync_progress``: given a checked publication that follows a
        reachable node and holds its pending operation when that is
-       above the cursor, recovery refuses nothing and the sync runs to
+       above the cursor, recovery does not refuse and the sync runs to
        its end, recording the publication's head as the cursor. They
        cover a publication of any base, and a sync that walks only as a
        sync of each segment in turn; ``walk_same_ops``: the segments of a
@@ -2010,7 +2016,7 @@ Package tree
        tree between two cuts no node meets an operation on both sides
        of, without a delete that no add before it meets on a node;
        ``units_snoc_idle``, ``holds_dropIdle``: such a delete is no
-       part of a tree and changes nothing a node holds;
+       part of a tree and leaves what each node holds unchanged;
        ``union_on``, ``union_agree``: a node holds of a union the
        payloads its sources give it, and two sources that give it a
        upatch give it the same payload; ``union_perm``, ``union_comm``,
@@ -2067,9 +2073,10 @@ Package tree
        payload the union gives it;
        ``run_go``, ``steps_go``: a node that followed the merged tree
        without stopping never stops at the run's steps when a node that
-       holds nothing would not stop at the union's block, as the run
-       deletes the adds the tree held from the newest to the oldest and
-       the first delete to reach a node unloads what it holds;
+       holds no payload of the upatch would not stop at the union's
+       block, as the run deletes the adds the tree held from the newest
+       to the oldest and the first delete to reach a node unloads what
+       it holds;
        ``newest_first_goes``, ``oldest_first_stops``: a node of
        architecture 1 that holds build 2 over build 1 for every node
        goes to the union's build through the run's steps, and stops at
@@ -2101,13 +2108,14 @@ Package tree
        holds of a upatch the payload a source gives it, whichever of
        the parts in place the run leaves; ``partRun_go``,
        ``partStepsBy_go``: a node that followed the merged tree without
-       stopping never stops at that run when a node that holds nothing
-       would not stop at the union's block; ``unionPartsBy_apart``: no
-       node is reached by two parts of a union, taken by its classes or
-       by its selectors; ``partSteps_no_loose``, ``partSteps_held``: a
-       tree whose operations of a name are each claimed by a part gets
-       no delete, and one that holds every part whole gets no step,
-       whatever the order it holds their operations in;
+       stopping never stops at that run when a node that holds no
+       payload of the upatch would not stop at the union's block;
+       ``unionPartsBy_apart``: no node is reached by two parts of a
+       union, taken by its classes or by its selectors;
+       ``partSteps_no_loose``, ``partSteps_held``: a tree whose
+       operations of a name are each claimed by a part gets no delete,
+       and one that holds every part whole gets no step, whatever the
+       order it holds their operations in;
        ``steps_eq_partStepsBy``, ``steps_leaves_inPlace``: the run of
        ``Shirudo.TreeMerge`` is the run of a union taken as one part
        and left only where the tree holds a start of it, where that
@@ -2115,10 +2123,10 @@ Package tree
        ``east_left``: of two builds for two architectures, the run that
        takes one source's out is one delete, where ``steps`` deletes
        both adds and takes the other again, and the next run from the
-       tree's snapshot appends nothing; ``both_extend``,
+       tree's snapshot appends no operation; ``both_extend``,
        ``both_extended``: two sources that each extend their part get
-       the two adds, and the next run appends nothing to a tree that
-       holds the parts' operations in turn;
+       the two adds, and the next run appends no operation to a tree
+       that holds the parts' operations in turn;
        ``loose_delete_resets``, ``loose_delete_needs_inPlace``: a part
        that shares a node with a delete no part claims is deleted and
        taken again, and a run that left it would end a node without the
@@ -2134,8 +2142,8 @@ Package tree
        value, where the C marks each one the tree holds by its place:
        the two differ only for a selector that
        ``tree_selectors_disjoint()`` tells from itself or that matches
-       no node. Not proved: that the run after a run appends nothing,
-       beyond the two examples
+       no node. Not proved: that the run after a run appends no
+       operation, beyond the two examples
      - Review of ``claim`` against ``union_claim()``, of ``claims``
        against ``union_mark_held()``, of ``inPlace`` against
        ``union_keep_in_place()`` and of ``partStepsBy`` against
@@ -2198,8 +2206,8 @@ Package tree
        whether two parts reach the same nodes and leave each the same,
        are decided on one node of each class the selectors of a name
        tell apart;
-       ``holds_dropB``: a delete that finds nothing to unload on any
-       class it reaches changes nothing a node holds;
+       ``holds_dropB``: a delete that finds no payload to unload on any
+       class it reaches leaves what each node holds unchanged;
        ``holds_unionOfNameB``: a node holds of the union of a name
        decided on its classes what a source gives it;
        ``unionOfNameB_defined``: that union is refused exactly when two

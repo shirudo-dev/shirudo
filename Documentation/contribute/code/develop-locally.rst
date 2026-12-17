@@ -346,7 +346,7 @@ Install it
 
       target# shirudo bpm repo update dev
 
-   The command prints nothing when it succeeds.
+   The command prints no output when it succeeds.
 
 2. Install the package from the repository:
 

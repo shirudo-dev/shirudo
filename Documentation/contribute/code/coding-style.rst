@@ -44,8 +44,8 @@ its BPF programs, with these rules of its own, which
   ``strcspn()`` and ``strstr()`` are refused.
 - Walk the lines of a buffer, the words of a line or the entries of a
   list with ``for_each_token()``, which gives each token as a pointer and
-  its length and writes nothing. ``strtok_r()``, ``strtok()`` and
-  ``strsep()`` are refused.
+  its length and does not write to the buffer. ``strtok_r()``,
+  ``strtok()`` and ``strsep()`` are refused.
 - The string functions of the C library that nothing in the tree calls
   are refused too, ``strspn()``, ``strpbrk()``, ``strcoll()``,
   ``stpcpy()``, ``strlcat()``, ``bzero()`` and ``strdupa()`` among them;

@@ -117,10 +117,10 @@ signed config image.
        commit, run, failed jobs and the changes since the last pass, or
        none when the same commit passed before, the label created once, a
        later failure added to the open issue once, a pass closing it and
-       a failure that finishes after it changing nothing, a scheduled run
-       judged with the pushes, the runs of a pull request, by hand,
-       ``cancelled`` or ``skipped`` passed over, and the issue of another
-       workflow left alone
+       a failure that finishes after it changing no issue or label, a
+       scheduled run judged with the pushes, the runs of a pull request,
+       by hand, ``cancelled`` or ``skipped`` passed over, and the issue
+       of another workflow left alone
    * - ``t0012-dependency-pins``
      - The versions and hashes of OpenSSL and curl, and the version,
        hash and signing-key fingerprint of tpm2-tss, in
@@ -177,8 +177,8 @@ signed config image.
        options from ``--list-opts``, a value by its placeholder, the
        files ``build`` takes, no file for a value or an argument that is
        not one, the command and subcommand ``help`` takes, and a command
-       without subcommands that answers ``--list-cmds`` with nothing and
-       logs nothing
+       without subcommands that answers ``--list-cmds`` with no
+       subcommand and writes no message to standard error
    * - ``t1012-messages-once``
      - A message goes to standard error and to syslog, and to syslog
        alone where standard error is the journal stream
@@ -336,24 +336,25 @@ signed config image.
        veth with a peer MTU of 9000 and the ``virtio_net`` guest adapter
        at MTU 9000 attach, which only a multi-buffer program can. A veth
        with too few rx queues, which its driver refuses with ``ENOSPC``,
-       fails the load as ``xdp_driver_refused`` and leaves nothing, and
-       an occupied device fails it as ``xdp_device_occupied``. Each case
-       cleans up its state so a failed assertion does not contaminate
-       later cases.
+       fails the load as ``xdp_driver_refused`` and leaves no pin and no
+       attached program, and an occupied device fails it as
+       ``xdp_device_occupied``. Each case cleans up its state so a
+       failed assertion does not contaminate later cases.
    * - ``t3112-xdp-reconcile``
      - ``upatch reconcile`` attaches a device added after load, adds no
        pin or event on a second pass, leaves a device another program
        occupies, without a warning, while ``status`` lists it under
-       ``XdpCovered``, and attaches it once that program is unloaded, does not read a gone device as tampering, removes its
-       pin without reusing a live index, does nothing after unload, and leaves the link on a veth
-       end moved to another namespace. A changed archive is covered by
-       the ``upatch_verify`` unit cases. An unload racing a pass is not
-       reported as tampering, and a veth with too few rx queues, which
-       its driver refuses, is warned about without stopping the pass.
-       ``status`` lists a selected device under ``XdpCovered`` until a
-       pass attaches it, and the refused veth for good. The reasons and
-       the verdict are covered by the ``xdp`` and ``conditions`` unit
-       cases.
+       ``XdpCovered``, and attaches it once that program is unloaded,
+       does not read a gone device as tampering, removes its pin without
+       reusing a live index, creates no pin and attaches no program
+       after unload, and leaves the link on a veth end moved to another
+       namespace. A changed archive is covered by the ``upatch_verify``
+       unit cases. An unload racing a pass is not reported as tampering,
+       and a veth with too few rx queues, which its driver refuses, is
+       warned about without stopping the pass. ``status`` lists a
+       selected device under ``XdpCovered`` until a pass attaches it,
+       and the refused veth for good. The reasons and the verdict are
+       covered by the ``xdp`` and ``conditions`` unit cases.
    * - ``t3113-kprobe-multi``
      - Live ``kprobe.multi`` and ``kretprobe.multi`` links attach to two
        functions, run on entry and return, report their kind and count,
@@ -369,7 +370,8 @@ signed config image.
        not enrolled, one relabelled BPF with a loader its header bounds
        admit, and a BPF unload directive that names the agent are
        refused; the unload removes options and archive, measures a
-       ``java_unload`` and leaves a jar whose agent does nothing.
+       ``java_unload`` and leaves a jar whose agent has an empty
+       ``premain()``.
    * - ``t3115-af-alg-block``
      - The CVE-2026-31431 mitigation of ``upatches/kernel-cve``, built
        from its shipped source, driven by the shipped reproducer against
@@ -422,8 +424,8 @@ signed config image.
        no agent, one started with the agent a Java upatch installed
        with that agent, and one started with a copy of that
        jar outside the sealed directory with none. A read without
-       ``--peek`` takes nothing away, and a JVM that exits leaves the
-       list through ``tp_btf/sched_process_exit``.
+       ``--peek`` removes no JVM from the list, and a JVM that exits
+       leaves the list through ``tp_btf/sched_process_exit``.
    * - ``t3122-binaries-covered``
      - ``status`` lists under ``BinariesCovered`` a file that lost its
        policy label, a copy renamed over a probed file and another
@@ -444,7 +446,7 @@ signed config image.
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
-       ``ENOEXEC``, and pins, archives and measures nothing; its
+       ``ENOEXEC``, and adds no pin, no archive and no eventlog line; its
        program loaded with ``bpf()`` is refused as ``LoadNotLoader``.
 
 ``tpm`` (4)
@@ -556,8 +558,8 @@ signed config image.
        past its limit, a rebound key, an answer that activates the
        credential under ``attest verify`` and fails under another, a
        result for another key, a session lost twice and once, the marker
-       and ``status``, an enrolled key that asks nothing and reads no
-       asset tag, and ``--force``.
+       and ``status``, an enrolled key that sends the service no request
+       and reads no asset tag, and ``--force``.
 
 ``image`` (5)
 ~~~~~~~~~~~~~
@@ -629,10 +631,12 @@ signed config image.
    * - ``t5107-verity-revocation-archive``
      - In ``functional/image-reboot/``, with ``t5106``. An archive cut
        short, which no signer can be read from: a live update with
-       revocation records refuses and changes nothing, before the boot
-       and after it; the boot that revokes completes ``init`` and leaves
-       the file, its upatch is not restored, and ``status`` and the
-       keepalive show the smaller loaded set without a condition for it
+       revocation records refuses and leaves the active config, the
+       config PCR, the register and the enrolled keys as they were,
+       before the boot and after it; the boot that revokes completes
+       ``init`` and leaves the file, its upatch is not restored, and
+       ``status`` and the keepalive show the smaller loaded set without
+       a condition for it
    * - ``t5108-restore-root-targets``
      - In ``functional/image-reboot/``, with ``t5106``. A upatch with a
        uprobe and a policy label on a file of the root disk: the next
@@ -782,10 +786,10 @@ signed config image.
      - A load stopped before its extend is counted, reported by status
        and undone by the next upatch load or unload
    * - ``t6144-returned-archive``
-     - The archive directory with its mark evicted takes nothing and
-       lets no labeled archive out; an archive without a record of its
-       load is reported, not restored by init and removed by the next
-       upatch command
+     - The archive directory with its mark evicted takes no new entry,
+       by create, hard link or rename, and lets no labeled archive out;
+       an archive without a record of its load is reported, not restored
+       by init and removed by the next upatch command
    * - ``t6145-core-dump``
      - An exec of the runtime that fails after its mark is committed
        dumps core without authority: the dump cannot unlink a pin or
@@ -797,11 +801,12 @@ signed config image.
    * - ``t6147-forged-records``
      - A load in a namespace with a ``/run`` of root's making and a
        forged pending record, or another boot ID bound over ``/proc``,
-       detaches nothing: the undo pass takes only the records the
-       register vouches for
+       detaches no link and removes no archive, because the undo pass
+       takes only the records the register vouches for
    * - ``t6148-read-once``
-     - A load and an unload stage nothing in sealed state, and the
-       archive holds the bytes the load read
+     - A load and an unload add no entry to sealed state besides the
+       eventlog, its lock and the archives, and the archive holds the
+       bytes the load read
    * - ``t6149-config-root``
      - A directory of the config image bound in place of its mount, in a
        namespace with a ``/run`` of root's making, is refused as the
@@ -826,7 +831,7 @@ signed config image.
        ``/proc/kcore`` and ``/dev/mem``, where the kernel has them, are
        refused, all but the last counted on their integrity counters,
        which ``status``, its JSON and the keepalive report, and a read
-       of ``/sys/power/state`` counts nothing
+       of ``/sys/power/state`` moves no integrity counter
    * - ``t6155-mountpoint-removal``
      - From a namespace without ``/run``, an ``rmdir`` and a rename of
        the directory init's ``/run`` covers are refused and counted, and
@@ -885,7 +890,7 @@ signed config image.
        replaces no file, not even after a failed digest, and names none
        after a layer title that is not a package name; as root, in a
        private mount namespace, ``key add`` and ``config register add``
-       installing the DER certificate they read and nothing for one
+       installing the DER certificate they read and no file for one
        they refuse, and the trusted set loading from the installed key.
    * - ``t7004-bpm-repo-update``
      - The repository update unit and timer and their package
@@ -926,12 +931,12 @@ signed config image.
        another key, a classical certificate, a wrong certificate, a
        tampered layer and a document
        ``tree sync`` would refuse with the errno sync reports, and
-       writes nothing to the registry; with ``--walk`` prints a tree
-       never sealed as without it and every segment of a tree sealed
-       by ``--segment-ops 1`` oldest first, stops at ``seq`` 0 from a
-       sealed segment, and refuses a tree whose sealed segment is gone;
-       ``bpm tree append`` refuses the ``beta`` tree served in place of
-       ``stable``.
+       leaves every file of the registry as it was; with ``--walk``
+       prints a tree never sealed as without it and every segment of a
+       tree sealed by ``--segment-ops 1`` oldest first, stops at ``seq``
+       0 from a sealed segment, and refuses a tree whose sealed segment
+       is gone; ``bpm tree append`` refuses the ``beta`` tree served in
+       place of ``stable``.
    * - ``t7009-bpm-tree-seal``
      - ``bpm tree append`` seals a segment at ``--segment-ops``, a value
        that may change between appends, or before one append would pass
@@ -992,22 +997,22 @@ signed config image.
        tree append`` refuses a merged tree and still extends its sources.
        ``bpm tree merge`` copies what its sources hold by name, each
        copy with its ``from``, ``fixes`` and artifact, and moves the
-       cursors; publishes nothing when the tree holds the union; copies
-       a merged tree into another, through a sealed segment and its
-       snapshot too; deletes what a source deleted, with the directive
-       under the ``add``'s unload tag; takes an operation two sources
-       hold alike once and keeps it while one holds it; refuses two
-       sources that hold one upatch for a node both select, whichever
-       is named first, and takes both once no node is, two payloads
-       of one name included; takes a merged tree of two such payloads
-       and the source of one of them, that payload once; takes a
-       source that replaced a build on some nodes beside one that holds
-       the new build; of a name that changed, deletes the part a source
-       left under that part's selector and leaves the part beside it,
-       and the next run publishes nothing; deletes and takes again a
-       part that changed on some of its nodes, the newest add first, so
-       that a node of any site follows the run and ends with what a
-       node of the source holds; takes once, from the lower
+       cursors; leaves the registry as it was when the tree holds the
+       union; copies a merged tree into another, through a sealed
+       segment and its snapshot too; deletes what a source deleted, with
+       the directive under the ``add``'s unload tag; takes an operation
+       two sources hold alike once and keeps it while one holds it;
+       refuses two sources that hold one upatch for a node both select,
+       whichever is named first, and takes both once no node is, two
+       payloads of one name included; takes a merged tree of two such
+       payloads and the source of one of them, that payload once; takes
+       a source that replaced a build on some nodes beside one that
+       holds the new build; of a name that changed, deletes the part a
+       source left under that part's selector and leaves the part beside
+       it, and the next run leaves the registry as it was; deletes and
+       takes again a part that changed on some of its nodes, the newest
+       add first, so that a node of any site follows the run and ends
+       with what a node of the source holds; takes once, from the lower
        tree ID, a canary one source took back beside a source that never
        ran it, and an add again after a delete beside the add alone, a
        node of each site and of neither holding what the sources give
@@ -1071,11 +1076,11 @@ signed config image.
        prefix check; a sealed segment the registry lost, a predecessor
        ending before its successor's base and a running node's walk past
        its limit are refused with nothing applied; a dry run walks and
-       records nothing; ``init`` walks nothing and takes the projection
-       root one publication gives; ``bpm tree show --walk``, run by the
-       bundle on the operator host, printed every segment of the tree
-       oldest first, each as plain ``show`` prints it and naming the
-       one before.
+       leaves the tree state as it was; ``init`` fetches no segment and
+       takes the projection root one publication gives; ``bpm tree show
+       --walk``, run by the bundle on the operator host, printed every
+       segment of the tree oldest first, each as plain ``show`` prints
+       it and naming the one before.
    * - ``t7109-bpm-tree-keepalive``
      - ``status --keepalive``: the keys of the body in order, its tree
        keys and mask as ``state.json`` and the outcomes record have them
@@ -1161,31 +1166,31 @@ signed config image.
        config image does not hold, though the host does, is refused
        before the node asks anyone. Against
        :src:`testing/helper/tree-mock.py`: a node the service assigns
-       no tree syncs nothing and writes a report whose ``assigned`` is
-       false over the one at its path; an assignment without a
-       reference fails
-       under ``assignment_parse``; a status 503, an assignment past
-       4 KiB and a service under another authority, which gets no
-       query, fail under ``assignment_fetch``; a service does not move
-       the node to a tree whose publication does not accept the one it
-       follows, and moves it to one that does, with a ``tree_leave``
-       event for the tree it leaves; a move killed after the leave has
-       the node on the tree it joins at the generation the leave
-       checked, with nothing applied, from where a service sends it
-       neither to a tree that does not accept that one nor to an older
-       generation of it, and the next sync applies the tree without a
-       second ``tree_leave`` event; the node syncs the tree the
-       service assigns it, and its query names its attestation key and
-       its tenant's token.
+       no tree applies no operation and writes a report whose
+       ``assigned`` is false over the one at its path; an assignment
+       without a reference fails under ``assignment_parse``; a status
+       503, an assignment past 4 KiB and a service under another
+       authority, which gets no query, fail under ``assignment_fetch``;
+       a service does not move the node to a tree whose publication does
+       not accept the one it follows, and moves it to one that does,
+       with a ``tree_leave`` event for the tree it leaves; a move killed
+       after the leave has the node on the tree it joins at the
+       generation the leave checked, with nothing applied, from where a
+       service sends it neither to a tree that does not accept that one
+       nor to an older generation of it, and the next sync applies the
+       tree without a second ``tree_leave`` event; the node syncs the
+       tree the service assigns it, and its query names its attestation
+       key and its tenant's token.
    * - ``t7120-bpm-tree-empty``
      - In ``functional/bpm-migrate/``, after ``t7119``. A node told to
        follow a tree that ``bpm tree create`` published without
        operations leaves its tree, measured, and joins the empty one at
        sequence number 0 with nothing loaded and no tree record but the
-       leave; a second sync changes
-       nothing; the first operation ``bpm tree append`` adds is applied
-       as sequence number 1, with ``status`` ``ok`` and evidence that
-       verifies, and a delete takes the upatch out again.
+       leave; a second sync applies no operation and leaves the tree
+       state and the eventlog as they were; the first operation ``bpm
+       tree append`` adds is applied as sequence number 1, with
+       ``status`` ``ok`` and evidence that verifies, and a delete takes
+       the upatch out again.
    * - ``t7121-bpm-tree-leave-segments``
      - In ``functional/bpm-migrate/``, after ``t7120``. A node told to
        follow a tree of three segments that name no snapshot leaves its
@@ -1265,9 +1270,9 @@ signed config image.
        ``tls.classical_hosts``: the ``secp384r1`` key share, the group
        a server ends up with, a hybrid group before ``secp384r1`` and
        ``secp384r1`` before ``X25519``, the fallback
-       to ``secp521r1`` or ``X25519`` where the server has nothing else,
-       the refusal of ``secp256r1`` alone, and that the name's address is
-       not covered
+       to ``secp521r1`` or ``X25519`` where the server accepts no other
+       group, the refusal of ``secp256r1`` alone, and that the name's
+       address is not covered
    * - ``t8006-otel-transport``
      - OTLP environment variables, headers and limits, the tenant token
        as a bearer token
@@ -1405,9 +1410,9 @@ signed config image.
        not the target of a symbolic link it matches, a labeled program denied the executions,
        connections, datagrams, raw socket and ``.php`` creations,
        renames and writes its sandbox rules out and allowed the rest, an
-       unlabeled program denied nothing, then ``--op delete`` and the
-       program unrestricted at seq 2, with ``5 head`` and ``6 set`` of
-       the node's status at each step
+       unlabeled program allowed all of them, then ``--op delete`` and
+       the program unrestricted at seq 2, with ``5 head`` and ``6 set``
+       of the node's status at each step
    * - ``t9123-tree-merge``
      - A merged tree whose sources hold one upatch name with two
        payloads, run by ``host.sh`` after ``t9122`` on a third fresh
@@ -1419,7 +1424,7 @@ signed config image.
        ``role=edge`` there the merge deletes the add it held for that
        role and takes the new one, so that the edge node changes build
        and node B keeps its own and measures no operation; and a merge
-       with nothing new publishes nothing
+       with nothing new leaves the merged tree's publication as it was
    * - ``t9124-tree-merge-update``
      - A merged tree that follows its sources as they add and delete
        operations, run by ``host.sh`` after ``t9123`` on a fourth fresh
@@ -1434,7 +1439,7 @@ signed config image.
        edge node trades ``net-guard`` for ``xfs-fix``, node B trades it for
        ``net-audit`` and keeps its ``xfs-fix`` loaded, each with the
        ``tree_op`` events it applied; and a merge with nothing new
-       publishes nothing
+       leaves the merged tree's publication as it was
    * - ``t9115-tls-pqc-kex``
      - The ``tls-pqc-kex`` upatch from its sources to a node and back,
        run by ``host.sh`` last, on x86-64, on a sixth fresh edge node
@@ -1550,7 +1555,7 @@ share no node both taken, blocks that share one refused with the same
 pair either way round, a part of a block another source holds taken
 once, a merged tree's block taken by the parts of its sources,
 a delete no add before it meets on a node left out of its block,
-a delete that unloads nothing after its add left out, parts that load
+a delete that unloads no upatch after its add left out, parts that load
 the same on every node taken once, a name of more than 4096 classes
 taken by its selectors, an add for two sites refused beside an add for
 each, operations that share a node kept as one part,
@@ -1571,11 +1576,11 @@ two, one in 13 where a source holds two and the tree two. The
 exhaustive cases hold the plan to the theorems of ``Shirudo.TreeClass``
 and ``Shirudo.TreeParts`` on pairs of sources whose operations add one
 of two payloads or delete, for every node, for either of two sites or
-for both. For a merged tree that holds nothing yet they take every pair of
-up to three operations between them, and one in 13 of four. They also
-check every pair of up to three operations over architectures, kernel
-build IDs, release prefixes, kconfig values and selectors combining
-architecture and site. For one
+for both. For a merged tree that holds no operation yet they take every
+pair of up to three operations between them, and one in 13 of four. They
+also check every pair of up to three operations over architectures,
+kernel build IDs, release prefixes, kconfig values and selectors
+combining architecture and site. For one
 that already holds such operations they take every pair of up to two
 with every one it may hold, one in 29 with two it holds, and one in 13
 of up to one with three it holds. Each is checked against the parts

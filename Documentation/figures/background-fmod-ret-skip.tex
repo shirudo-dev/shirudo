@@ -60,7 +60,7 @@
   \end{scope}
 
   \node[small, note, anchor=base west] at (10,278) {unlock() returns
-    nothing and gets a pointer into an argument of f(). Each path to this
+    void and gets a pointer into an argument of f(). Each path to this
     -EBUSY has such a call,};
   \node[small, note, anchor=base west] at (10,294) {so the scan leaves
     -EBUSY out of the list of f(), and no program can return it.};

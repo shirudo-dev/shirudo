@@ -274,7 +274,7 @@ counter.
      - ``EPERM``
 
 Unless the row says every caller, a task with runtime authority is
-not refused and moves nothing.
+not refused and moves no counter.
 
 .. note::
 

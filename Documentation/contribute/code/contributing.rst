@@ -67,8 +67,8 @@ them:
 - Make it self-contained. Links to reports or discussions are welcome
   (``Link:``, ``Closes:``), but the message must make sense without
   following them.
-- Keep it short and to the point. Leave out what the diff says, repeat
-  nothing from the subject, and never use emojis.
+- Keep it short and to the point. Leave out what the diff says, do not
+  restate the subject, and never use emojis.
 
 An example of the form, from the kernel (commit 43a1e3744548 by Linus
 Torvalds, ``security/keys: fix missed RCU read section on lookup``,
