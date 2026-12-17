@@ -79,10 +79,11 @@ Reproduce both flaws
       target# python3 /workspace/shirudo/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/reproducer/cve-2026-31431-splice-probe.py
       SPLICE_OK
 
-   The probe splices a page of a file into an ``AF_ALG`` socket without
-   a copy, the step the exploit of the CVE builds on. ``SPLICE_OK`` says
-   the kernel took it. The target sees your checkout at
-   ``/workspace/shirudo``, and files you change there stay in the VM.
+   The probe sends to an ``AF_ALG`` socket once with a copy, then
+   splices data from a pipe into it without a copy, the step the exploit
+   of the CVE builds on. ``SPLICE_OK`` says the kernel took both. The
+   target sees your checkout at ``/workspace/shirudo``, and files you
+   change there stay in the VM.
 
 2. Build a program that feeds the Base64 decoder the crafted input:
 
