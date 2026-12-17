@@ -431,9 +431,9 @@ Packages, archives and Beefiles
      - ``build_parse_fixes()``, ``bpm_fix_id_ok()``,
        ``bpm_strings_sort()``
      - Arrays of three IDs of 0 to 2 bytes each, of any bytes but a
-       quote, a backslash and NUL; ``qsort()`` modelled as an insertion
+       quote, a backslash and NUL; ``qsort()`` modeled as an insertion
        sort
-     - Taken exactly when each ID is a nonempty run of
+     - Taken exactly when each ID is a non-empty run of
        ``[A-Za-z0-9._:-]`` and no two are the same, then kept whole and
        in ascending order; a second ``fixes`` in one table refused
    * - ``bpm-beefile-lines``
@@ -709,7 +709,7 @@ Package tree
        capacity, every unvouched count through the set size, and parse,
        allocation, load, check and fetch failures.
      - An active image fetch receives the same set whose load and check
-       succeeded, only when it is nonempty and fully vouched; preflight
+       succeeded, only when it is non-empty and fully vouched; pre-flight
        failures refuse the fetch and every allocated set is released.
    * - ``bpm-tree-sync-model``
      - ``cmd_bpm_tree_sync()``, ``tree_recover_pending()``,
@@ -1486,7 +1486,7 @@ upatch format, metadata and writers
    * - ``upatch-btf``
      - ``btf_name_printable()``, ``btf_decl_printable()``,
        ``btf_unwrap()``
-     - BTF of 4 types, names up to 6 bytes, libbpf modelled
+     - BTF of 4 types, names up to 6 bytes, libbpf modeled
      - A printed name is printable ASCII, an accepted declaration chain
        has no loop, an unwrapped type is 0 or has no qualifier
    * - ``upatch-btf-int``
@@ -1530,7 +1530,7 @@ upatch format, metadata and writers
    * - ``upatch-writer-prog-specs``
      - ``build_prog_metadata()`` and the section parsers it calls, read
        back by ``prog_specs_parse()``; libbpf's object and the ELF
-       resolver modelled, each binary read at the path its section names
+       resolver modeled, each binary read at the path its section names
      - 22 objects of 0 to 2 programs from a table: the sections attached
        by BTF target, cgroup and netfilter, a test run, serializers of
        one and two maps, one with any 3 bytes behind its map's first,
@@ -1581,7 +1581,7 @@ upatch format, metadata and writers
        below 4 GiB; a refusal leaves nothing written and nothing allocated
    * - ``upatch-writer-usdt``
      - The usdt entries, their uprobe target records and the usdt spec
-       block of ``build_prog_metadata()``; the note reader modelled
+       block of ``build_prog_metadata()``; the note reader modeled
      - 15 objects from a table: ``usdt`` and ``usdt.s`` at the path
        ``/x`` for a binary of each machine, two usdt programs, one behind
        a uprobe, with two sites each at rising offsets, any semaphore and
@@ -1656,7 +1656,7 @@ CLI, status, logging and telemetry
        each ``%XX`` decoded, a stray ``%`` and ``%00`` refused
    * - ``otel-retry-after``
      - ``otel_retry_after()``, ``response_header()``
-     - Headers up to 32 bytes, dates modelled; lines of 139 to 142
+     - Headers up to 32 bytes, dates modeled; lines of 139 to 142
        bytes whose value is 122 to 130 bytes once trimmed, around the
        128-byte buffer it is copied into
      - A delay is at most 30 seconds, the value itself when shorter; a
@@ -1718,7 +1718,7 @@ CLI, status, logging and telemetry
      - ``conditions()``, ``keyring_condition()``, ``conditions_print()``
      - Every input ``status`` can build: status codes of 0 or a negated
        errno, a replay result only with a register, pins counted or not
-       checked; room for 0 to 10 rows; ``vsnprintf()`` modelled to keep
+       checked; room for 0 to 10 rows; ``vsnprintf()`` modeled to keep
        its arguments
      - As many rows as there is room for, in the report's order; with
        room for all, each the first state of its row that applies, the
@@ -2592,7 +2592,7 @@ the eventlog behind boot restore in :src:`util/measured.c`,
 ``verified_upatches()``, and that ``upatches_line()`` of
 :src:`util/eventlog.c` hands init the names and payloads whose events
 ``record_event()`` hashes, because no fuzz target reaches them and a proof
-over one record of the two readers, ``json_parse()`` modelled, runs out
+over one record of the two readers, ``json_parse()`` modeled, runs out
 of 8 GB; ``check_table()`` of
 :src:`util/dm_verity.c`, which takes or refuses the kernel's table of a
 config image's mapping, because CBMC 5.95 keeps the parameters of the

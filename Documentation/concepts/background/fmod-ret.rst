@@ -10,7 +10,7 @@ fmod_ret attachments
 
 A bug in the kernel stays reachable until a kernel with the fix boots,
 and for a production machine that reboot can be days or weeks away.
-Until then, it matters whether user space can still reach the code with
+Until then, it matters whether userspace can still reach the code with
 the bug. A BPF program attached as ``fmod_ret`` can close the way to it
 at one kernel function. It runs before the function, looks at the
 arguments and either lets the call proceed or fails it with an error.
@@ -249,7 +249,7 @@ From the constants it found, the tool drops those that do not mean
 failure:
 
 - Codes of -512 and below, which the kernel uses internally and never
-  hands to user space.
+  hands to userspace.
 - ``-EAGAIN``, ``-EMSGSIZE`` and ``-EINPROGRESS``, which tell a caller
   to retry, to go on or to wait.
 - ``-EBUSY`` in a function that also returns ``-EINPROGRESS``, where it
@@ -375,7 +375,7 @@ Hardening uses the same mechanism with no particular bug in mind. A
 machine that never uses a kernel feature can refuse the calls that set
 it up: the registration of a protocol, a mode of a system call, a
 request type of a driver. There the loss of function is the purpose.
-The code stays in the kernel image, and user space no longer reaches
+The code stays in the kernel image, and userspace no longer reaches
 it.
 
 In both cases a program only fails calls. It cannot change an argument,

@@ -186,10 +186,10 @@ Write the function
    or a key that is not valid UTF-8 is exported with U+FFFD in place of
    each bad byte and of each NUL.
 
-   To turn a timestamp a serializer took on the boot-time clock into wall
-   clock time, subtract its age from ``timeUnixNano``. The ``kernel-obs``
-   decoders do it with the time the serializer ran, which their page
-   header carries:
+   To turn a timestamp a serializer took on the boot-time clock into
+   wall-clock time, subtract its age from ``timeUnixNano``. The
+   ``kernel-obs`` decoders do it with the time the serializer ran, which
+   their page header carries:
 
    .. code-block:: lua
 

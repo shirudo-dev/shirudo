@@ -153,7 +153,7 @@ the label as foreign. In the initrd, ``init`` binds
        ``pending-undo.json``, ``pending-restore.json``
      - ``bpm install``, ``uninstall``, ``upgrade``
      - ``0600``
-     - One pending package at a time. The filename records the phase a
+     - One pending package at a time. The file name records the phase a
        retry must finish.
    * - ``bpm/repos/<source>/index.json``
      - ``bpm repo update``

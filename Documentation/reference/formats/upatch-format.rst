@@ -437,7 +437,7 @@ Each program entry is 160 bytes:
        function; the file offset the target uses is in the ``UPUT`` record.
        For XDP, a
        little-endian ``u32 device_classes`` followed by ``u32 reserved``
-       (0). The mask is nonzero and uses only bits 1 (network-facing),
+       (0). The mask is non-zero and uses only bits 1 (network-facing),
        2 (virtual), 8 (VM) and 16 (unknown); 27 selects all classes.
        0 for every other kind and role.
    * - +16

@@ -81,7 +81,7 @@ still holds no inventory.
 Stateless operator
 ------------------
 
-The operator writes only its keypair (``shirudo genkey``) and the
+The operator writes only its key pair (``shirudo genkey``) and the
 artifacts and reports the caller names. It keeps no caches, no state
 files, no logs and no record of targets.
 

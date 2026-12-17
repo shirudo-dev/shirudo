@@ -29,7 +29,7 @@ and it can be loaded and removed without a reboot.
 
 The same capability is a risk. If root can load BPF, an attacker who gains
 root can load BPF too: to hide, to read kernel memory through tracing, or
-to detach the mitigation. A mechanism that patches the kernel at runtime
+to detach the mitigation. A mechanism that patches the kernel at run time
 has to keep everyone else from doing the same. On a shirudo target, root
 without the operator's signing key must not be able to run BPF that the
 operator did not ship.

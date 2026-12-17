@@ -1129,7 +1129,7 @@ writer over the session nonce and the hash of the exact
 ``TPM2_NV_Extend`` command, and with ``PolicyCommandCode`` for
 ``TPM2_NV_Extend``. ``init`` performs the first write from the initrd,
 before ``leave-initrd`` moves PCR 11, and extends PCR 9 with the index
-name right after it. An index recreated at runtime under the same
+name right after it. An index recreated at run time under the same
 policy cannot be written, because PCR 11 has moved. One recreated under
 a policy over the runtime PCR values has another name, which a verifier
 that pins the binding values rejects (U9).

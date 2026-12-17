@@ -225,7 +225,7 @@ clears. ``TPMA_NV_CLEAR_STCLEAR`` clears the index's ``TPMA_NV_WRITTEN``
 flag at every TPM reset and restart, so the next permitted extension
 starts from a zero digest.
 ``TPMA_NV_ORDERLY`` lets extensions update the value in TPM RAM without
-requiring a nonvolatile data write after every operation. This reduces
+requiring a non-volatile data write after every operation. This reduces
 persistent-storage writes for a history that needs to last only for the
 current boot.
 

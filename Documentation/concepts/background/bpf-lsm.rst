@@ -135,7 +135,7 @@ How shirudo uses the BPF LSM
 
 shirudo's enforcement is two BPF objects of LSM programs, ``bpf2`` and
 ``seal``, embedded in the binary. ``shirudo init`` checks that ``bpf``
-appears in ``/sys/kernel/security/lsm`` (preflight check
+appears in ``/sys/kernel/security/lsm`` (pre-flight check
 ``bpf_lsm_active``), loads both objects, attaches every program and pins
 the links in its private bpffs.
 

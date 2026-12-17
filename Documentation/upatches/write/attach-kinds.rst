@@ -490,7 +490,7 @@ and whenever a device appears.
 Mask and classes
 ~~~~~~~~~~~~~~~~
 
-The mask is mandatory, nonzero and contains only the bits below. For
+The mask is mandatory, non-zero and contains only the bits below. For
 example, ``SEC("xdp/3")`` selects network ports and virtual devices;
 ``SEC("xdp/27")`` selects all classes. Bare ``xdp``, ``xdp.frags``,
 devmap and cpumap sections are refused; ``xdp/<decimal-mask>`` already

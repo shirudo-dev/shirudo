@@ -118,7 +118,7 @@ kernels from the pinned bpf-next commit with them:
        ``kernel-ci.<arch>.conf`` over ``allnoconfig``, for x86-64 and
        arm64. A small kernel for the test VMs, not for a target.
      - ``kernel-packages-<arch>-ci``, and the ``test-kernel-<run>``
-       prerelease the test suite pins.
+       pre-release the test suite pins.
    * - Production
      - ``build-kernel.sh --profile full``: ``kernel.conf`` and
        ``kernel.<arch>.conf`` over the architecture's ``defconfig``, then

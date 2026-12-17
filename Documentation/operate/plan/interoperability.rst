@@ -367,7 +367,7 @@ Other LSMs
    ``bpf()``, mounts under ``/run/shirudo``, loop and device-mapper
    devices, the ``.bpf`` and ``.dm-verity`` keyrings, the TPM device and
    the ``security.bpf.shirudo`` extended attributes.
-:What to do: Run no other LSM whose policy root can change at runtime.
+:What to do: Run no other LSM whose policy root can change at run time.
    Choose the order by which LSM you want to account for refusals.
 
 Hibernation and suspend

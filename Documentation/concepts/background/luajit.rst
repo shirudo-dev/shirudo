@@ -31,7 +31,7 @@ are written and shipped on their own schedule. Rendered generically from
 BTF, a flat map of counters comes out readable, but a record in an arena
 page has no BTF type the reader can find, and the meaning of its fields,
 which timestamp to convert and which counters to sum, is the author's. A
-native plug-in, a shared object loaded into shirudo, would be arbitrary
+native plugin, a shared object loaded into shirudo, would be arbitrary
 machine code running in a process that holds runtime authority.
 
 What remains is a small program in a memory-safe language, written by the

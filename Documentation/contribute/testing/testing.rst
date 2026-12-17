@@ -117,7 +117,7 @@ kernel.
 
 The merge queue and the schedule start the runs on ``main``, so GitHub
 tells no one when one fails. The ``Main status`` workflow opens an issue
-labelled ``area/ci/main`` instead, ``main: <workflow> fails``, with the
+labeled ``area/ci/main`` instead, ``main: <workflow> fails``, with the
 commit, the run, the jobs that failed and a link to the changes since
 the workflow last passed, which for a scheduled run can be a night of
 merges. A later failure on ``main`` adds its run to the issue, and the
@@ -625,7 +625,7 @@ A goal of ``make -C testing`` that finds no kernel under
 for the VM architecture. A target VM goal uses its kernel image, and a
 build uses its BTF unless ``BPF_VMLINUX_BTF`` or ``BPF_VMLINUX_H`` names
 another source. ``fetch`` downloads the architecture's ZIP from the
-pinned run's ``test-kernel-<run-id>`` prerelease in
+pinned run's ``test-kernel-<run-id>`` pre-release in
 ``shirudo-dev/shirudo`` with ``curl``. It checks the pinned SHA-256 before
 extracting the ZIP with Python 3.
 
@@ -1324,7 +1324,7 @@ In phase 5 of Figure 1, ``host.sh`` checks node B: its evidence
 verifies against the names its builder recorded, it loaded no upatch
 while it was prepared, its attestation key differs from node A's and
 its labels are ``role=core``. Before phase 6, it checks that the fresh
-edge node is labelled ``role=edge``, and that
+edge node is labeled ``role=edge``, and that
 the keepalive body each node printed while it was prepared, in
 ``result/keepalive.json`` of its state directory, names the image above
 and no root. It checks the labels of the second pair the same way.
@@ -1944,7 +1944,7 @@ node is ``healthy``.
 Select test scripts
 ~~~~~~~~~~~~~~~~~~~
 
-Pass ``-t <regex>`` to either runner to select test filenames with a
+Pass ``-t <regex>`` to either runner to select test file names with a
 POSIX extended regular expression. The match includes the ``.sh`` suffix
 but not the directory. All TAP cases in a selected script run.
 

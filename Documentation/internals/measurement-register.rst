@@ -504,7 +504,7 @@ Each closing certification carries the SHA-256 digest of the quote
 signature. All signature digests cover the binary TPMT_SIGNATURE.
 
 For each index the verifier checks the same Name, 32-byte value and TPM
-boot on both sides. The indexes can only extend during that boot, so the
+boot on both sides. The indices can only extend during that boot, so the
 certified values held when the TPM quoted the PCRs. If a register changes
 during collection, collect again.
 

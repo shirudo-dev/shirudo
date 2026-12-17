@@ -226,7 +226,7 @@ kernel and device input formats, including
 `devlink netlink attributes <https://docs.kernel.org/netlink/specs/devlink.html>`__.
 shirudo's :doc:`config and bootstrap rules </internals/config-images>`
 govern boot paths, certificates, authentication
-values, and which hostnames it accepts. Its evidence protocol
+values, and which host names it accepts. Its evidence protocol
 requires agreement with the activation journal and the measured
 register. The :doc:`/security/threat-model` explains when a pending
 activation blocks commands. ``retry_extends_twice`` in

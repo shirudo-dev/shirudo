@@ -524,7 +524,7 @@ Hooks in seal
      - ``EACCES``, uncounted
      - Failed exec leaves committed policy unchanged.
    * - ``lsm/socket_post_create``
-     - Copies nonzero committed task policy bits into socket storage.
+     - Copies non-zero committed task policy bits into socket storage.
        ``BPF_F_CLONE`` carries listener storage to accepted sockets.
      - ``ENOMEM``, uncounted
      - No storage is needed when the task has no policy bits.

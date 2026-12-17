@@ -91,7 +91,7 @@ From the checkout root, download and stage the CI kernel for your host:
 
 ``fetch`` selects the kernel bundle for your architecture from the run
 pinned in :src:`testing/vm/kernel-artifact.sh` and checks its SHA-256
-before extracting it. It downloads the prerelease ZIP from
+before extracting it. It downloads the pre-release ZIP from
 ``shirudo-dev/shirudo`` with ``curl``. Set ``KERNEL_RUN_ID=<run>`` to
 fetch a CI artifact from a shirudo Actions run using authenticated ``gh``.
 If you downloaded the bundle separately, extract it and run

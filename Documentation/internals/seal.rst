@@ -135,7 +135,7 @@ errors refuse the exec.
 
 ``socket_post_create`` snapshots a task's committed bits into
 ``shirudo_sock_policy`` when it creates a socket. A socket with no policy
-uses no storage and reads as zero. If nonzero policy storage cannot be
+uses no storage and reads as zero. If non-zero policy storage cannot be
 allocated, socket creation fails. The map uses ``BPF_F_CLONE`` so an
 accepted socket inherits the listener's snapshot, even when the task
 calling ``accept()`` has since accumulated other bits.

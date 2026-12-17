@@ -10,7 +10,7 @@ How shirudo compares
 
 shirudo combines mechanisms that also exist on their own: signed BPF,
 the BPF LSM, kernel keyrings, dm-verity and TPM measurement. A upatch
-can target the kernel or user space. In user space, a BPF upatch
+can target the kernel or userspace. In userspace, a BPF upatch
 attaches to a program's functions through uprobes, and a upatch for a
 language runtime works inside it, as a Java agent upatch does in the
 JVMs that load it (:doc:`/upatches/write/attach-kinds`,
@@ -54,7 +54,7 @@ returns errors, and it can observe or filter
 (:doc:`/upatches/write/attach-kinds`). In exchange, the BPF verifier
 checks every program, CO-RE lets one artifact load on more than one
 kernel build, and each load and unload is measured. upatches also reach
-user space, through ``uprobe`` programs, LSM programs that confine a
+userspace, through ``uprobe`` programs, LSM programs that confine a
 process whatever its runtime, and Java agent upatches.
 
 A target can run both when every livepatch module is signed with a key
@@ -105,18 +105,18 @@ Policy engines on the BPF LSM
 
 The BPF LSM, first proposed as kernel runtime security instrumentation
 (KRSI), lets privileged users attach BPF programs to LSM hooks and so
-implement access control and audit policies at runtime. Engines built
+implement access control and audit policies at run time. Engines built
 on BPF add policy management on top. Tetragon, for example, describes
 itself as eBPF-based security observability and runtime enforcement:
 tracing policies, as Kubernetes custom resources, name kprobes,
 tracepoints or uprobes, filter events in the kernel and act on them, by
 overriding a return value or sending a signal. Policies load at startup
-from flags, or at runtime through Kubernetes or a command-line client.
+from flags, or at run time through Kubernetes or a command-line client.
 
 The BPF LSM is a mechanism. It refuses nothing until programs attach,
 and it does not decide on its own which other programs may load or who
 may detach them. An engine's protection of itself depends on what its
-own policy covers, and its agent, which takes policy changes at runtime,
+own policy covers, and its agent, which takes policy changes at run time,
 is part of what a host must trust.
 
 Without shirudo, a BPF LSM program loaded on a stock kernel can refuse
@@ -126,7 +126,7 @@ verifier can trust shows either.
 
 shirudo is a BPF LSM policy too, with a fixed purpose: it governs
 ``bpf()`` itself, so that only signed loaders install BPF, and it guards
-its own links, maps and state. It takes no policy at runtime. Every
+its own links, maps and state. It takes no policy at run time. Every
 change is a signed artifact that a one-shot command loads and the
 register records. An engine that loads its own programs cannot run on
 an enforcing target, and neither can a detection tool such as Falco
@@ -269,7 +269,7 @@ Summary
      - Files the kernel executes, maps or loads
      - Complements: covers ``bpf()``
    * - Policy engines on the BPF LSM
-     - Policies that change at runtime, through an agent
+     - Policies that change at run time, through an agent
      - Takes the place of the engine's loader. Policies become signed
        upatches
    * - Signed BPF and BPF tokens

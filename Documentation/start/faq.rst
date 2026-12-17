@@ -23,18 +23,18 @@ What is a upatch?
 ------------------
 
 A signed program that shirudo loads into a running system without a
-reboot, to act in the kernel or in user space. See
+reboot, to act in the kernel or in userspace. See
 :doc:`/upatches/learn/concepts`.
 
 Is every upatch a BPF program?
 ------------------------------
 
-No. Most are BPF programs, in the kernel or on functions of user space
+No. Most are BPF programs, in the kernel or on functions of userspace
 programs through uprobes. A Java agent upatch patches the JVMs that load
 it (:doc:`/upatches/write/java-agents`). Kernel live patches are planned
 as upatches too, tracked in `issue 83
 <https://github.com/shirudo-dev/shirudo/issues/83>`__. Support for
-other user space runtimes is planned as well.
+other userspace runtimes is planned as well.
 
 Which kernel does a target need?
 --------------------------------
@@ -248,7 +248,7 @@ agent, change its policy and unload or replace its programs.
 shirudo has no policy language. It ships upatches, signed BPF loader
 programs built on the operator host, and a target admits only BPF from
 loaders the kernel verifies against a sealed keyring. It takes no
-policy at runtime and runs no agent. Every change is a signed upatch
+policy at run time and runs no agent. Every change is a signed upatch
 that the TPM register records, so root without the signing key can
 neither load other BPF nor detach the enforcement. See
 :doc:`/concepts/comparisons`.

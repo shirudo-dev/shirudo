@@ -17,7 +17,7 @@ attest verify``, and the credential challenge the operator makes with
 :doc:`/operate/run/attest` the procedure.
 
 Both are one JSON object on one line, written through shirudo's own
-encoder, with ``schema`` first. Binary values are lower-case hex unless
+encoder, with ``schema`` first. Binary values are lowercase hex unless
 a row says otherwise. Nothing in either document is trusted for being
 there: ``attest verify`` checks every value it uses against a TPM
 signature, the certificates and artifacts it is given, or a value the
@@ -49,7 +49,7 @@ Evidence
    * - ``pcr_bank``
      - ``sha256``.
    * - ``pcr_mask``
-     - The quoted PCRs as a bit mask, bit 0 for PCR 0. The default
+     - The quoted PCRs as a bitmask, bit 0 for PCR 0. The default
        ``--pcrs`` are 0 to 7, 9 and 11 to 15. The PCR of an active
        config image joins them when it is not an NvPCR.
    * - ``pcrs``

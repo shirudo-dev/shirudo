@@ -109,7 +109,7 @@ signed config image.
        no call, the calls that count and the definitions it leaves
        alone, and the tree itself
    * - ``t0010-publish-test-kernel``
-     - The prerelease tag, assets, and repository token,
+     - The pre-release tag, assets, and repository token,
        and rejection of missing source, mismatched source and a bundle
        with the wrong checksum
    * - ``t0011-main-status``
@@ -119,7 +119,7 @@ signed config image.
        later failure added to the open issue once, a pass closing it and
        a failure that finishes after it changing nothing, a scheduled run
        judged with the pushes, the runs of a pull request, by hand,
-       cancelled or skipped passed over, and the issue of another
+       ``cancelled`` or ``skipped`` passed over, and the issue of another
        workflow left alone
    * - ``t0012-dependency-pins``
      - The versions and hashes of OpenSSL and curl, and the version,
@@ -199,7 +199,7 @@ signed config image.
      - Covers
    * - ``t2001-genkey``
      - ML-DSA-87 only, certificate key identifiers, ``--force``,
-       recovery during first installation and replacement of a keypair,
+       recovery during first installation and replacement of a key pair,
        and what ``keys`` reports of the pair in text and JSON
    * - ``t2002-mldsa-sign``
      - The CMS form the kernel verifies, refusal of RSA and ML-DSA-65

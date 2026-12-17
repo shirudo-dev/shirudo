@@ -50,7 +50,7 @@ while installing them. The first install refuses to replace existing
 files. On file systems without a no-replace rename, it links the files
 into place. With ``--force``, ``genkey`` renames the files and keeps the
 previous key as ``signing_key.pem.old`` until both are in place. After a
-stop during installation, rerun ``genkey`` in the same directory. If the
+stop during installation, re-run ``genkey`` in the same directory. If the
 staged certificate matches the installed key, it finishes that pair
 and returns without generating another.
 
