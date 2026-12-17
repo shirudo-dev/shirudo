@@ -750,8 +750,8 @@ zero bytes, and the operation enters the measurement register as a
 Node records
 ------------
 
-The target keeps these under ``/var/lib/shirudo/bpm/upatch-tree/``. They are
-not published. Each JSON object carries ``schema`` (1).
+The target keeps these under ``/var/lib/shirudo/bpm/upatch-tree/``. They
+are not published. Each JSON object carries ``schema`` (1).
 
 ``state.json``
 ~~~~~~~~~~~~~~
@@ -814,13 +814,13 @@ drops it.
 ``outcomes``
 ~~~~~~~~~~~~
 
-One JSON object per line and processed operation, in order from ``seq``
-1. On a node that joined through a snapshot the first line is that of
+One JSON object per line and processed operation, in order from ``seq`` 1.
+On a node that joined through a snapshot, the first line is that of
 ``join_seq``, with outcome 4 and the roots there, and the lines after it
-run from ``join_seq`` + 1; it has no line for an earlier ``seq``, and a
-read of one fails with ``ERANGE``. Nothing rebuilds or prunes the file: the keepalive reads its last 512
-operations from it whatever segments held them
-(:doc:`/reference/cli/status`).
+run from ``join_seq`` + 1. The file then has no line for an earlier
+``seq``, and a read of one fails with ``ERANGE``. Nothing rebuilds or
+prunes the file. The keepalive reads its last 512 operations from it,
+whatever segments held them (:doc:`/reference/cli/status`).
 
 .. list-table::
    :header-rows: 1
@@ -1083,23 +1083,23 @@ Limits
    * - Detached signature
      - 64 KiB (writer)
 
-A walk past its limit refuses the sync with ``E2BIG`` before it fetches a
-sealed segment, see `Walk`_. The bound is on the distance from the node's
-last applied ``seq``, not on the size of the tree. A node that has
-applied nothing holds no upatch of the tree yet and is joining, so it
-gets the higher limit; a running node walks holding the bpm lock, which
-stops its keepalive, and gets the lower one. A higher limit only allows
-more verified fetches and never makes a node accept what it would
+A walk past its limit refuses the sync with ``E2BIG`` before it fetches
+a sealed segment, see `Walk`_. The bound is on the distance from the
+node's last applied ``seq``, not on the size of the tree. A node that
+has applied nothing holds no upatch of the tree yet and is joining, so
+it gets the higher limit; a running node walks holding the bpm lock,
+which stops its keepalive, and gets the lower one. A higher limit only
+allows more verified fetches and never makes a node accept what it would
 otherwise refuse. A join through a snapshot walks nothing, and its cost
 follows the operations in effect, at most 4,096, not the tree's length.
 The join of a tree without snapshots grows linearly with the tree: each
-segment of a walk costs two fetches of its manifest, document and signature and
-two signature checks, so a node that joins at the limit with the default
-64 operations per segment walks 16,384 segments, about 100,000 registry
-requests, besides fetching, loading and measuring each operation its
-selectors match. Both limits are compile-time defines, settled for now
-and to be revisited by experiment on live clusters; a node further
-behind than its limit is refused every sync of the tree.
+segment of a walk costs two fetches of its manifest, document and
+signature and two signature checks, so a node that joins at the limit
+with the default 64 operations per segment walks 16,384 segments, about
+100,000 registry requests, besides fetching, loading and measuring each
+operation its selectors match. Both limits are compile-time defines,
+settled for now and to be revisited by experiment on live clusters; a
+node further behind than its limit is refused every sync of the tree.
 
 Example
 -------
