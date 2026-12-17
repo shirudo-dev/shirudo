@@ -93,8 +93,9 @@ Install the web server
    ``/var/lib/app-sandbox-demo``, to run Apache from there in a chroot,
    since the target has no Docker. It also makes ``/usr/sbin/apache2`` a
    hard link to the server's binary: that is the path the package names,
-   and a hard link is the same file. The target mounts your checkout
-   read-only at ``/workspace/shirudo``. Apache does not run yet.
+   and a hard link is the same file. The target sees your checkout at
+   ``/workspace/shirudo``, and files you change there stay in the VM.
+   Apache does not run yet.
 
 Publish and deliver the sandbox
 -------------------------------

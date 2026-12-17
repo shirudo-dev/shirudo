@@ -74,8 +74,8 @@ Watch what a JVM accepts
    It writes ``upatches/test/pqcTlsProbe.jar``, a TLS client, from
    :src:`upatches/test/PqcTlsProbe.java`, and
    ``upatches/test/pqcTlsServer.jar``, a TLS server, from
-   :src:`upatches/test/PqcTlsServer.java`. The target mounts your
-   checkout read-only at ``/workspace/shirudo``.
+   :src:`upatches/test/PqcTlsServer.java`. The target sees your checkout
+   at ``/workspace/shirudo``, and files you change there stay in the VM.
 
 2. Run the client against four OpenSSL servers on the target:
 
