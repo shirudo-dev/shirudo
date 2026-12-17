@@ -578,6 +578,107 @@ active it accepts only a ``device:`` TCTI, so its commands pass through
 the character device and the ``tpm_command`` hook, and it ignores the
 ``SHIRUDO_TPM_TCTI`` environment variable.
 
+.. _tpm-cloud-providers:
+
+Public cloud providers
+----------------------
+
+A virtual machine at a public cloud provider gets a virtual TPM from the
+hypervisor. shirudo runs on it when the TPM offers what the sections
+above use, which :doc:`/operate/plan/system-requirements` lists with a
+reason for each:
+
+- TPM 2.0 with a SHA-256 PCR bank;
+- RSA-3072 keys, for the NV writer key;
+- ECC NIST P-384 keys, for the session key and, with ECDSA and SHA-384,
+  for the AK;
+- NV extend indices and the policy commands of `Authorization and
+  sessions`_;
+- an empty endorsement authorization.
+
+The machine also has to boot the target's UKI under Secure Boot, through
+keys you add to the firmware's database or through shim and a machine
+owner key (:doc:`boot`). The operator needs a way to vouch for the EK as
+well: a certificate in the TPM's NV memory, or the EK from the provider.
+Table 3 lists what the providers document about their virtual TPMs, as
+of December 2026.
+
+.. list-table:: Table 3. Virtual TPMs of public cloud providers
+   :header-rows: 1
+   :widths: 16 30 32 22
+
+   * - Provider
+     - Virtual TPM
+     - Endorsement key
+     - Secure Boot keys you add
+   * - Amazon Web Services
+     - `NitroTPM
+       <https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/nitrotpm.html>`__,
+       TPM 2.0, on virtualized Nitro instances. The AMI is registered
+       with ``--tpm-support v2.0`` and ``--boot-mode uefi``, and the
+       kernel needs the TPM CRB driver.
+     - The public key only, from the EC2 API ``GetInstanceTpmEkPub`` as
+       ``rsa-2048`` or ``ecc-sec-p384``. No certificate is documented.
+     - Yes, in the AMI's UEFI variable store.
+   * - Google Cloud
+     - `Shielded VM
+       <https://cloud.google.com/compute/shielded-vm/docs/shielded-vm>`__
+       virtual TPM, TPM 2.0, for UEFI images.
+     - RSA 2048 and ECC P-256 keys, each with a certificate that can be
+       empty, from the Compute Engine API
+       ``getShieldedInstanceIdentity``. No P-384 key is documented.
+     - Yes, as PK, KEK, db and dbx when the image is created.
+   * - Microsoft Azure
+     - `Trusted Launch
+       <https://learn.microsoft.com/azure/virtual-machines/trusted-launch>`__
+       virtual TPM, TPM 2.0, for Generation 2 VMs on x64 and Arm64.
+     - Not documented. Azure documents a certificate chain for an AK
+       it provisions, under the root Azure Virtual TPM Root
+       Certificate Authority 2023.
+     - Not documented.
+   * - Alibaba Cloud
+     - `vTPM of trusted instances
+       <https://www.alibabacloud.com/help/en/ecs/user-guide/overview-of-trusted-computing-capabilities>`__,
+       TPM 2.0, on the instance families Alibaba lists, with UEFI
+       firmware.
+     - Not documented.
+     - Not documented. A trusted instance takes a supported image
+       version.
+
+None of them documents RSA-3072, and only Amazon documents P-384, for
+its EK. Check an instance with tpm2-tools before you deploy to it:
+``tpm2_testparms`` exits with status 0 for an algorithm the TPM
+supports.
+
+.. code-block:: console
+
+   target# tpm2_testparms rsa3072; echo $?
+   0
+   target# tpm2_testparms ecc384:ecdsa-sha384; echo $?
+   0
+
+On Amazon Web Services, the Packer build of :src:`infra/aws/packer`
+makes a target AMI for NitroTPM, and ``shirudo attest enroll`` has the
+``aws`` provider, for which an enrollment service vouches for the EK
+through the EC2 API, as :doc:`/operate/run/attest` describes. With no
+certificate, ``--ek-ca`` has nothing to check.
+
+On Google Cloud, shirudo reads the P-384 certificate first, then the
+RSA 2048 one, and leaves the P-256 EK alone. With the RSA 2048
+certificate in the TPM's NV memory, it uses that EK, which ``attest
+verify`` notes and ``--require-p384-ek`` refuses. With neither, it
+creates the P-384 EK, which Google does not document. Google documents
+the certificates through its API only and does not say whether they are
+in NV memory as well.
+
+shirudo does not use the AK that Azure certifies. It creates its AK from
+its fixed template, and Azure's certificate does not cover that key.
+Azure and Alibaba Cloud document neither an EK certificate nor an API
+for the EK. On a TPM without either, the operator can learn the EK only
+from the target and enrolls with ``--trust-presented-ek``, which shows
+only that the same TPM answers each time (R10 in
+:doc:`/security/threat-model`).
+
 Limits
 ------
 
@@ -609,8 +710,9 @@ these.
   the writer key, P-384 or RSA 2048 for the EK. Version 185 of the TPM 2.0
   library specification adds ML-DSA and ML-KEM, but shirudo does not
   yet use them. See :doc:`pqc`.
-- An EK is only as trustworthy as its certificate chain or the
-  enrollment pin. Virtual TPMs usually have no EK certificate.
+- A verifier can trust an EK only through its certificate chain or the
+  enrollment pin, and a virtual TPM often has no EK certificate in its
+  NV memory (`Public cloud providers`_).
 - ``attest verify`` warns but proceeds without ``--ak-name``, so the
   :term:`operator` has to pin the AK on every verification.
 

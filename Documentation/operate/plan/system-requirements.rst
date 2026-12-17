@@ -339,6 +339,10 @@ TPM
      - shirudo defines the NV index and the writer key under the owner
        hierarchy. See :doc:`/reference/configuration`.
 
+A virtual TPM at a public cloud provider has to meet the same
+requirements. :ref:`tpm-cloud-providers` lists what four providers
+document about theirs and how to check an instance.
+
 Target userspace
 ----------------
 
