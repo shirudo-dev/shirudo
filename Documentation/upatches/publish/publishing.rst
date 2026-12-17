@@ -163,6 +163,40 @@ entries selectors that exclude each other, such as different values of
 one label, or append the ``delete`` of the earlier upatch first.
 :doc:`/reference/cli/bpm` has the exact rule.
 
+Merge trees
+-----------
+
+A target follows one tree. To give a group of targets the upatches of
+several trees, such as a base tree and a network tree, publish a merged
+tree that takes its operations from those trees, its sources, and have
+the targets follow it as any other tree. Name each source by its
+repository and tree ID:
+
+.. code-block:: console
+
+   operator$ shirudo bpm tree create oci://<registry>/<namespace>/<merged> \
+       --tree-id <merged-id> --keys-dir <keys-dir> \
+       --merge-from oci://<registry>/<namespace>/<tree>#<tree-id> \
+       --merge-from oci://<registry>/<namespace>/<other>#<other-id>
+
+Every source has to be published at the same reference as the merged
+tree, ``stable`` unless you give ``--reference``, and signed by your
+key. After each append to a source, bring the merged tree up to date:
+
+.. code-block:: console
+
+   operator$ shirudo bpm tree merge oci://<registry>/<namespace>/<merged> \
+       --tree-id <merged-id> --keys-dir <keys-dir>
+
+The run copies into the next generation what the sources hold, deletes
+what they no longer hold, and prints nothing when the merged tree holds
+it all already. Until it runs, the merged tree lags its sources. It
+fails before it publishes anything when two sources hold a upatch for a
+node both select, and not the same operations of it. Delete the upatch
+from one of them, or narrow its selector. ``bpm tree append`` refuses a
+merged tree: append to a source instead. :doc:`/reference/cli/bpm` has
+the exact rules.
+
 Publish every shield at once
 ----------------------------
 
