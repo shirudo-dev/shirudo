@@ -721,7 +721,9 @@ writes no report.
 A failed sync logs ``bpm tree sync: <phase> failed at seq <seq>,
 operation <id>: <error>``, without the operation where it failed before
 one, and exits 1. The error is the system's text for the error, or ``the
-upatch command exited with status <status>``:
+upatch command exited with status <status>``. See :ref:`upatch tree
+sync in Troubleshoot by symptom <troubleshoot-tree-sync>` for what to do
+about each phase.
 
 .. list-table::
    :header-rows: 1

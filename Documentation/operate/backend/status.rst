@@ -290,7 +290,9 @@ Check 5
 Check 5 passes when ``last_seq`` is at the head of the newest
 publication of the tree, or when the oldest publication the node has
 not finished was loaded at most ``stuck_seconds`` ago, and the line then
-reads ``behind``. It fails as ``FAIL stuck``.
+reads ``behind``. It fails as ``FAIL stuck``. See
+:ref:`FAIL stuck in Troubleshoot by symptom <troubleshoot-fail-stuck>`
+for a node that fails it.
 
 The stuck clock of check 5 belongs to the node, not to the tree. It
 starts at the ``published_at`` of the earliest-loaded publication of the

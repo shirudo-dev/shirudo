@@ -9,7 +9,8 @@ Troubleshoot by symptom
 =======================
 
 This page starts from what you see: a message a command prints, the
-failure category of a upatch load or unload, or a status verdict. Each
+failure category of a upatch load or unload, the phase of a failed tree
+sync, a status verdict, or a check that the example backend fails. Each
 entry says what the symptom means, what causes it and what to do. The
 output shown was captured from the test VM.
 
@@ -669,6 +670,564 @@ Action
    A reboot restores the same archive and fails the same way.
    :ref:`boot-restore-lockout` describes what works and what does not.
 
+Registries and packages
+-----------------------
+
+``bpm repo update``, ``bpm install``, ``bpm upgrade`` and ``bpm tree
+sync`` fetch from OCI registries and verify what they fetch. A failure
+prints the command and the system's text for the error, and the command
+exits 1. When the transfer itself failed, a line ``bpm OCI request
+<url>: <reason>`` comes first. ``bpm repo update`` without a source
+prints ``bpm repo update: source <name>: <error>`` for each source that
+fails and goes on with the next.
+
+The timers run these commands. Read their messages in the journal of
+their services:
+
+.. code-block:: console
+
+   target# journalctl -b -u shirudo-bpm-repo-update.service -u shirudo-bpm-tree-sync.service
+
+systemd reads the registry credentials and transport settings in
+``/etc/shirudo/bpm/environment`` for these two services alone. A command
+you run in a shell does not see them. To run one with them, start its
+service:
+
+.. code-block:: console
+
+   target# systemctl start shirudo-bpm-tree-sync.service
+
+``bpm <command>: Permission denied``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   The registry refused a download: it answered with a status other
+   than success and other than 404, most often 401 or 403. A download
+   prints no line with the status. ``bpm tree sync`` names its phase
+   before the error, as in ``bpm tree sync: publication_fetch failed:
+   Permission denied``.
+
+Causes
+   - The registry requires credentials, and the command has none or
+     has ones the registry refuses.
+   - The credentials do not allow pulls from the repository.
+   - The command ran in a shell without the variables of
+     ``/etc/shirudo/bpm/environment``.
+
+Action
+   - Set the credentials in ``/etc/shirudo/bpm/environment``:
+     ``BPM_OCI_USERNAME`` with ``BPM_OCI_PASSWORD``,
+     ``BPM_OCI_BEARER_TOKEN``, or an auth file that
+     ``REGISTRY_AUTH_FILE`` names, see :doc:`/reference/environment`.
+   - Let the credentials pull from every repository the target reads:
+     the packages, their index and the tree.
+
+``bpm <command>: No such file or directory``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   The registry answered 404: it serves nothing under the repository,
+   tag or digest asked for. ``bpm install`` reports the same error when
+   the source is not registered, when its cached index does not list
+   the package or the version, or when no ``bpm repo update`` has
+   cached the index yet.
+
+Causes
+   - ``endpoint``, ``index_repository`` or ``reference`` in the signed
+     config names a repository or tag that was never pushed.
+   - A retention policy of the registry removed a tag, or an untagged
+     manifest that a target still fetches by digest.
+   - ``bpm install`` ran before ``bpm repo update`` for the source, or
+     for a package or version that the source's index does not list.
+
+Action
+   - Compare the names in ``etc/shirudo/bpm/registries.d/<name>.conf``
+     and ``etc/shirudo/bpm/upatch-tree.conf`` of the config with what
+     you pushed.
+   - Keep the tags that "Segments and registry retention" in
+     :doc:`/upatches/publish/publishing` lists.
+   - Run ``shirudo bpm repo update <source>``, then the install again.
+
+.. _troubleshoot-registry-tls:
+
+``bpm <command>: Protocol error``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   The TLS handshake with the registry failed. The line before names
+   the request and the TLS library's error. Run on a host against an
+   OpenSSL server that offers none of the key exchange groups shirudo
+   uses, ``bpm pull`` printed:
+
+   .. code-block:: none
+
+      bpm OCI request https://<registry-host>/v2/<repository>/manifests/<reference>: OpenSSL/<version>: error:0A000410:SSL routines::ssl/tls alert handshake failure
+
+Causes
+   - The registry, or a proxy in front of it, offers none of the hybrid
+     groups ``SecP384r1MLKEM1024``, ``X25519MLKEM768`` and
+     ``SecP256r1MLKEM768``. Every HTTPS connection to a registry uses
+     TLS 1.3 with one of them, see
+     :doc:`/operate/plan/system-requirements`.
+   - The registry does not speak TLS 1.3.
+   - The registry redirects the download to a storage host that offers
+     none of these groups.
+
+Action
+   - Turn on a hybrid group on the registry, its proxy or its storage
+     host.
+   - Where you cannot, list the host's exact DNS name in
+     ``tls.classical_hosts`` of the runtime image's
+     ``etc/shirudo/shirudo.conf``, see :doc:`/reference/configuration`.
+     That takes a new runtime image and a reboot. The target then also
+     offers ``secp384r1``, ``secp521r1`` and ``X25519`` to that host, and
+     logs ``TLS non-hybrid key exchange with <host>: <group>`` for each
+     connection that uses one of them. A host the registry redirects
+     downloads to needs its own entry.
+
+``bpm install: Key was rejected by service``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   What the registry served does not verify, and nothing of it was
+   installed. ``bpm upgrade`` and ``bpm repo update`` fail with the same
+   error under their names.
+
+Causes
+   - ``bpm repo update``: the index is not signed by the key whose
+     certificate ``key_file`` names, or a layer of its manifest does not
+     match its digest.
+   - ``bpm install`` and ``bpm upgrade``: the manifest or the package does
+     not match the digest or size the index gives, or the package's
+     ``cert.der`` holds another public key than
+     ``/var/lib/shirudo/keys/cert.der``.
+
+Action
+   1. Compare the certificate of the package with the target's:
+
+      .. code-block:: console
+
+         target# shirudo bpm key fingerprint oci://<registry-host>/<repository>:<version>
+         target# shirudo bpm key fingerprint /var/lib/shirudo/keys/cert.der
+
+   2. If they differ, build the package with the target's signing key
+      and push it under a new version: ``bpm push`` refuses a name and
+      version it listed before with other digests. If they match, the
+      manifest or the package the registry serves is not the one the
+      index names.
+   3. For the index, copy the certificate you pass to ``bpm push`` to
+      ``etc/shirudo/bpm/keys/<name>.der`` of the config, as
+      :doc:`/operate/run/deliver-packages` shows.
+
+``bpm: package signer fingerprint mismatch``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   On the operator host, ``bpm push`` or ``bpm tree append`` refused a
+   package whose ``cert.der`` holds another public key than the one its
+   ``build-environment.json`` names. The whole message is ``bpm:
+   package signer fingerprint mismatch: certificate=<fingerprint>
+   build-environment.json=<fingerprint>``, followed by ``bpm push:
+   cannot read the build environment of package <package>: Key was
+   rejected by service``, or the same under ``bpm tree append``.
+   ``bpm config update`` refuses such a base package as well. Nothing is
+   published.
+
+Causes
+   ``bpm build`` writes both from the certificate it signs with, so the
+   package was changed after it was built: its ``cert.der`` or its
+   ``build-environment.json`` was replaced.
+
+Action
+   1. Print the fingerprint of the package's certificate and that of the
+      certificate you publish with:
+
+      .. code-block:: console
+
+         operator$ shirudo bpm key fingerprint <package>.bee
+         operator$ shirudo bpm key fingerprint <keys-dir>/cert.der
+
+   2. Build the package again with ``shirudo bpm build`` and the keys you
+      publish with, and push the file it writes unchanged.
+
+.. _troubleshoot-tree-sync:
+
+upatch tree sync
+----------------
+
+A failed ``bpm tree sync`` prints ``bpm tree sync: <phase> failed at
+seq <seq>, operation <id>: <error>``, or ``bpm tree sync: <phase>
+failed: <error>`` when it failed before it reached an operation, often
+after a line that says what it refused, and exits 1.
+:doc:`/reference/failure-categories` says what each phase covers. The
+sync applies nothing past the failure, and the target keeps loaded what
+the tree loaded before it. ``shirudo-bpm-tree-sync.timer`` starts the
+next sync a minute after the failed sync started, so a sync that fails
+the same way at every run holds the node at its ``last_seq``. The
+entries below group the phases by what to do.
+
+Before you change anything, compare what the node recorded with what the
+registry serves. ``status`` prints the tree's ID, generation and last
+``seq`` under ``upatch tree``, and a dry run reports what the next sync
+would apply:
+
+.. code-block:: console
+
+   target# shirudo status --show-full
+   target# shirudo bpm tree sync --dry-run
+   operator$ shirudo bpm tree show oci://<registry-host>/<repository> --cert <cert.der> --reference <reference> --walk
+
+``bpm tree show`` verifies the publication, and with ``--walk`` its
+sealed segments, as a node does, and refuses with the error a sync
+reports for the same publication.
+
+``tree_config``
+~~~~~~~~~~~~~~~
+
+Meaning
+   ``upatch-tree.conf`` cannot be read or holds keys that do not go
+   together. Nothing is fetched or applied.
+
+Causes
+   - An ``oci://`` endpoint without ``reference``, or with ``ca_file``.
+   - A ``shirudo://`` endpoint with ``reference`` or ``tree_id``, or with
+     a ``ca_file`` that is not an absolute path, which a line before
+     names: ``bpm tree sync: ca_file <path> is not an absolute path``.
+   - A ``tree_id`` that is not a package name, or a value with an
+     opening quote and no closing quote.
+
+Action
+   Correct ``etc/shirudo/bpm/upatch-tree.conf`` in the config source
+   directory and activate the config, see
+   :ref:`deliver-packages-config-update`. :doc:`/reference/configuration`
+   lists the keys under "Tree subscription".
+
+``assignment_identity``, ``assignment_fetch``, ``assignment_parse``, ``assignment_check``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   The subscription names a tree service, and the sync got no
+   assignment from it. The node keeps the tree it follows and what that
+   tree loaded, and asks again at the next run.
+
+Causes
+   - ``assignment_identity``: the TPM did not give the name of the
+     attestation key, or ``tenant.token_file`` is not set, is invalid or
+     cannot be read. A line before names the file's problem, such as
+     ``bpm tree sync: tenant.token_file is not set; a tree service
+     answers a node only with its tenant's token``, or ``bpm tree sync:
+     tenant.token_file <path> cannot be read from the config image:
+     <error>``, where the error ``it holds no tenant token`` means a file
+     that holds no valid token.
+   - ``assignment_fetch``: the service cannot be reached within 30
+     seconds, its certificate does not chain to ``ca_file`` or to a
+     system authority (``Key was rejected by service``), the handshake
+     fails (``Protocol error``) as it does for a registry above, or the
+     service answers with more than 4 KiB or with a status other than
+     200. A line before names the status: ``bpm tree sync: <url>
+     answered HTTP <status>``.
+   - ``assignment_parse`` and ``assignment_check``: the answer is not an
+     assignment the node takes, see :doc:`/reference/formats/tree-service`.
+
+Action
+   - Set ``tenant.token_file`` in the config image's
+     ``etc/shirudo/shirudo.conf`` to the file that holds the tenant's
+     token in the image, see :doc:`/reference/configuration`.
+   - Check that the node reaches
+     ``https://<host>[:<port>][/<prefix>]/v1/tree`` and that the
+     service's certificate chains to the authority ``ca_file`` names.
+   - For a status other than 200 or an answer the node refuses, read the
+     tree service's log and correct its answer.
+
+``publication_fetch``, ``segment_fetch``, ``snapshot_fetch``, ``artifact_fetch_or_verify``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   The sync could not fetch the publication, a sealed segment, a
+   snapshot or an artifact, or what it fetched does not verify.
+   ``operation_validate`` and ``operation_digest_parse`` refuse an
+   operation of the publication.
+
+Causes
+   - A registry error as under `Registries and packages`_:
+     ``Permission denied``, ``No such file or directory``, ``Protocol
+     error``, or a network error. A sealed segment and a snapshot are
+     fetched by digest, and a line before names the one that failed,
+     such as ``bpm tree sync: the sealed segment <digest>, which ends at
+     seq <seq>, cannot be fetched or does not verify``.
+   - ``Key was rejected by service``: the publication is not signed by
+     a BPF signer of the active config, a layer does not match its
+     digest, or an operation does not match its digest.
+   - An operation is malformed, or its digest is.
+   - ``Invalid argument`` under ``publication_fetch``: the publication
+     is of another tree than the one the node follows, and the
+     subscription names no ``tree_id``. Without ``tree_id``, a node that
+     follows a tree never leaves it.
+
+Action
+   - Fix the registry access as the entries above describe.
+   - Sign the tree with a key in the target's signer set, see
+     :doc:`/operate/maintain/keys`.
+   - To move the node to the tree served, follow "Move a target to
+     another tree" in :doc:`/operate/run/deliver-packages`.
+
+``tree_identity``
+~~~~~~~~~~~~~~~~~
+
+Meaning
+   The publication is of another tree than the subscription names. The
+   line before names both: ``bpm tree sync: the publication is of tree
+   <id>, the subscription names <id>``. Nothing is recorded or applied.
+
+Causes
+   ``endpoint`` and ``reference`` lead to the repository of a tree other
+   than the one ``tree_id`` names, or a tree service assigned a tree ID
+   and a repository that holds a different tree.
+
+Action
+   Point ``endpoint`` and ``reference`` at the tree that ``tree_id``
+   names, or correct the tree service's assignment.
+
+``segment_chain``, ``history_base``, ``history_prefix``, ``tree_rejoin``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   The registry serves a publication that does not continue the history
+   the node recorded. ``publication_fetch`` and ``pending_recovery``
+   report it as ``Numerical result out of range``, and the other phases
+   after a line that says what does not match, such as ``bpm tree sync:
+   the operations of the publication up to seq <seq> are not the ones
+   this node processed``. The node refuses every sync of that
+   publication and keeps what it has loaded.
+
+Causes
+   - The reference names a publication of an older generation than the
+     node recorded, or of the same generation with another manifest, or
+     one whose head is before the node's ``last_seq``.
+   - A sealed segment is not the one its successor names, or does not
+     start from the node's history at its base.
+   - An operation that a sync left in flight is not in the publication
+     (``pending_recovery``).
+   - The node left this tree, and the publication is older than the
+     publication it left the tree at (``tree_rejoin``): ``bpm tree sync:
+     the node left tree <id> at a later generation or cursor than this
+     publication holds``.
+
+Action
+   1. Compare the generation and ``seq`` of the node, under ``upatch
+      tree`` in ``shirudo status --show-full``, with those ``bpm tree
+      show`` prints for the publication.
+   2. Serve, at the reference, the publication the node recorded or a
+      later generation appended to it. A node that left the tree takes
+      a publication no older than the one it left the tree at.
+
+``segment_walk``
+~~~~~~~~~~~~~~~~
+
+Meaning
+   The node is further behind the publication than a sync walks back.
+   The line before gives the distance: ``bpm tree sync: the segment that
+   starts after seq <seq> is more than 65536 operations past seq <seq>,
+   where this node is``, or 1048576 for a node that has processed no
+   operation. Nothing is fetched further or applied.
+
+Causes
+   The tree grew by more than the limit while the node did not sync: it
+   was off, or its syncs failed.
+
+Action
+   The limits are compile-time defines, and a node further behind than
+   its limit is refused at every sync of the tree, see
+   :ref:`upatch-tree-limits`. Moving the node to another tree, as "Move
+   a target to another tree" in :doc:`/operate/run/deliver-packages`
+   shows, unloads what this tree loaded and joins the other as a node
+   that has applied nothing of it.
+
+``tree_state_read``, ``outcomes_check``, ``pending_recovery``, ``leave_pending``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   The node's own records of the tree under ``/var/lib/shirudo/bpm``
+   cannot be read or do not agree with each other: ``state.json``, the
+   ``outcomes`` record, ``pending.json`` and the tree eventlog.
+   ``pending_recovery`` and ``leave_pending`` report a tree eventlog
+   that does not replay to the state as ``Key was rejected by
+   service``, and ``projection_root_decode`` a malformed projection root
+   in ``state.json``. Nothing is applied. The keepalive sets
+   ``tree_log_mismatch``, bit 2 of ``flags``, when the tree eventlog or
+   the ``outcomes`` record disagrees with ``state.json``.
+
+Causes
+   The seal refuses writes to these files to every task without
+   shirudo's authority, so a record that does not parse or does not
+   agree comes from the storage, from a write that got past the seal,
+   or from a fault in shirudo.
+
+Action
+   1. Save the journal and a copy of ``/var/lib/shirudo``, as "Back up a
+      target" in :doc:`/operate/maintain/backup-recovery` shows.
+   2. Run ``shirudo status``. A ``tampered`` verdict is an incident, see
+      :doc:`/operate/troubleshoot/incident-tampered`.
+   3. No command repairs these records, and the seal refuses root's
+      writes below ``/var/lib/shirudo``. Provisioning the target again,
+      as "Restore" in :doc:`/operate/maintain/backup-recovery` describes,
+      starts its tree state afresh.
+
+``pending_write``, ``tree_outcome_append``, ``tree_state_commit``, ``leave_record``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   A file of the tree under ``/var/lib/shirudo/bpm`` could not be
+   written. ``tree_event_append``, ``tree_status_write``, ``leave_mark``
+   and ``leave_commit`` fail the same way, and so do
+   ``tree_state_commit_accept``, ``tree_state_commit_final`` and
+   ``tree_state_commit_join``, which write ``state.json`` as
+   ``tree_state_commit`` does. The error is the system's, such as ``No
+   space left on device``.
+
+Causes
+   The file system of ``/var/lib/shirudo`` is full, read-only or fails.
+
+Action
+   Free space or repair the file system. The next sync finishes the
+   operation a sync left in flight, from ``pending.json`` and the
+   eventlog, and goes on from there. A leave goes on from
+   ``tree-leaving.json``.
+
+``register_extend``, ``leave_measure``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   The sync could not measure the operation, or the leave, into the TPM
+   measurement register and the eventlog.
+
+Causes
+   The TPM did not answer the extend, or the eventlog could not be
+   written.
+
+Action
+   Run ``shirudo status``. ``TpmMeasured`` and ``ChainIntact`` give the
+   state of the register. With a ``tampered`` verdict, follow
+   :doc:`/operate/troubleshoot/incident-tampered`. Otherwise the next
+   sync starts with the operation again.
+
+``selector_evaluate``, ``upatch_install``, ``projection_root_hash``, ``operation_apply``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   The sync stopped at an operation: it could not evaluate its
+   selector, or the load or unload failed, which the line ``bpm tree
+   sync: upatch_install failed at seq <seq>, operation <id>: the upatch
+   command exited with status <status>`` reports after the errors of the
+   load. The cursor stays on the operation, and the operations after it
+   wait. ``status`` shows ``TreeApplied`` at ``WARN`` while a load or an
+   unload is left in flight.
+
+Causes
+   - ``selector_evaluate``: the node labels or the kernel config cannot
+     be read. A label file with a line longer than 511 bytes, more than
+     64 labels, or a key or value longer than 255 bytes is an error for
+     the operation being matched. The kernel config is read from
+     ``/proc/config.gz``, else ``/boot/config-<release>``.
+   - ``upatch_install``: the target refuses the load or the unload, for
+     one of the reasons under `upatch load and unload failures`_.
+   - ``projection_root_hash`` and ``operation_apply``: the next
+     projection root could not be computed, or a step that no other
+     phase names failed, with the error shown.
+
+Action
+   - Correct ``etc/shirudo/node.labels`` in the config, or make the
+     kernel config readable.
+   - Fix the cause the load failure names. The next sync tries the
+     operation again. :ref:`status-degraded` describes the state in
+     between.
+
+``leave_check``, ``leave_unload``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   The node is told to follow another tree and did not leave its own.
+   ``leave_check`` prints ``bpm tree sync: the node follows tree <id>
+   and cannot join tree <id>; it stays``: nothing is unloaded.
+   ``leave_unload`` reports an unload of what the old tree loaded that
+   failed, or a node that cannot tell what to unload and unloads
+   nothing: ``bpm tree sync: cannot tell what tree <id> loaded; the
+   node stays on it``.
+
+Causes
+   - The new tree's publication cannot be fetched or does not verify,
+     as for ``publication_fetch`` above.
+   - A tree service named the new tree, and its publication does not
+     list the old tree in ``accepts``: ``bpm tree sync: tree <id> does
+     not accept nodes from tree <id>``.
+   - The node left the new tree before, and its publication is older
+     than the one the node left it at.
+   - A cached artifact of the old tree is gone or damaged, and the
+     registry no longer serves the old tree at the reference the node
+     synced it from. Warnings before name the artifact and why the cache
+     was not repaired.
+   - The unload of a upatch failed, as under `upatch load and unload
+     failures`_.
+
+Action
+   - Publish the new tree with ``--accept-from <old-tree-id>``, as "Move
+     a target to another tree" in :doc:`/operate/run/deliver-packages`
+     describes.
+   - Keep the old tree and its artifacts in the registry until every
+     node has left it.
+   - Fix a failed unload as its category says. The next sync goes on
+     with the leave.
+
+``bpm tree sync: <package> has a pending package change; retry a package command first``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   An install, upgrade or uninstall of the package stopped before it
+   finished, and the sync waits for it. A dry run still runs.
+
+Action
+   Run ``shirudo bpm upgrade``, which finishes the pending change first.
+   The repository timer runs it every minute too.
+
+.. _troubleshoot-fail-stuck:
+
+``5 head: FAIL stuck``
+~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   Check 5 of the example backend found the node behind the head of its
+   tree longer than ``stuck_seconds`` after the backend loaded the
+   oldest publication the node has not finished, see
+   :doc:`/operate/backend/status`. The line reads ``5 head: FAIL stuck,
+   seq <last_seq> of <head>, generation <generation>``. The node's
+   keepalives arrive, so the target runs, but its syncs fail or do not
+   run.
+
+Causes
+   - Every sync fails at the same step.
+   - ``shirudo-bpm-tree-sync.timer`` does not run on the node.
+   - The node moves, but the rollout takes longer than
+     ``stuck_seconds``.
+
+Action
+   1. On the node, read the failures of the last syncs:
+
+      .. code-block:: console
+
+         target# journalctl -b -u shirudo-bpm-tree-sync.service
+
+      The line ``bpm tree sync: <phase> failed`` names the phase. Look
+      it up under `upatch tree sync`_.
+
+   2. Check that the timer runs:
+
+      .. code-block:: console
+
+         target# systemctl list-timers shirudo-bpm-tree-sync.timer
+
+   3. For a rollout that takes longer than ``stuck_seconds``, raise it,
+      see :doc:`/operate/backend/maintain`.
+
 Status verdicts
 ---------------
 
@@ -705,3 +1264,5 @@ Next steps
 - :doc:`/operate/troubleshoot/incident-tampered` for a ``tampered`` refusal or
   verdict
 - :doc:`/operate/run/read-status` for the status report
+- :doc:`/operate/run/deliver-packages` for repositories, packages and
+  the upatch tree
