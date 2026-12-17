@@ -59,10 +59,12 @@ The fields of the box are:
   :doc:`tamper-counters`
 - Tests: the target tests under :src:`testing/functional/` that exercise
   the refusal
-- Proofs: where a userspace check stands against the threat, the CBMC
-  and Lean 4 proofs of it in
-  :doc:`/contribute/testing/proof-coverage`; a proof holds for the code
-  it reads, within its bounds, not for the kernel or the hooks
+- **Proofs** lists the proofs that support a userspace check described in
+  this threat. CBMC checks properties of the C implementation within the
+  bounds stated for each proof. Lean 4 proves properties of a model under
+  its stated assumptions. The kernel and its hooks are outside the scope
+  of these proofs. See :doc:`../contribute/testing/proof-coverage` for the
+  properties, bounds, and assumptions of each proof.
 - Residual: the residual risks and threats to resolve that bound it
 
 A claim on this page is one of three kinds, and the text says which. A
