@@ -5,8 +5,8 @@
 Test and debug
 ==============
 
-Load a upatch on a test target before you ship it, and find out why a
-load failed.
+Load a upatch on a test target before you ship it, find out why a load
+failed, and why a loaded upatch never runs.
 
 .. toctree::
    :titlesonly:

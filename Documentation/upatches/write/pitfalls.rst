@@ -214,3 +214,4 @@ Related
 - :doc:`attach-kinds` for each attach kind and what the kernel needs for it
 - :doc:`memory-consistency/hazards` for runs that interleave
 - :doc:`maps-arenas-serializers` for the maps a upatch keeps state in
+- :doc:`/upatches/test/debugging` to find why a loaded upatch never runs

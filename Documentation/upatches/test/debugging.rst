@@ -11,7 +11,8 @@ Debug a failed load
 When ``shirudo upatch load`` or ``unload`` fails, its JSON report says
 how far the operation got and why it stopped. This page shows how to get
 the report, how to read the phase, the category and the verifier log, and
-what to change for each failure.
+what to change for each failure. Its last section finds why a upatch that
+loaded never runs.
 
 Before you begin
 ----------------
@@ -273,6 +274,99 @@ Fix and load again
    loaded upatch: the LSM refuses every other tool a descriptor of
    shirudo's maps and links, by pin or by id, and counts each attempt as
    ``ObjGet``.
+
+Find why a loaded upatch never runs
+-----------------------------------
+
+A load that reports ``ok`` has attached each program where its section
+says. No step of the load checks that the kernel or a process ever
+reaches that point. Take these steps when the upatch is loaded and its
+maps stay empty or its counters stay at 0.
+
+1. Check that the upatch is loaded on this target:
+
+   .. code-block:: console
+
+      target# shirudo upatch list
+
+   A upatch that a tree delivers loads only on a target its selector
+   matches. For an operation the selector passes over, the target writes
+   outcome 2 in ``/var/lib/shirudo/bpm/upatch-tree/outcomes`` and never
+   comes back to it, also after a kernel upgrade or a label change. An
+   ``add`` whose kprobe symbol, its module or uprobe binary is absent
+   gets outcome 3 and loads nothing.
+   :doc:`/reference/formats/upatch-tree` lists the outcomes.
+
+2. Read where each program is attached:
+
+   .. code-block:: console
+
+      target# shirudo upatch get <name>
+
+   LOCATION gives each link's attach point in ``SEC()`` form, and a
+   uprobe as ``uprobe/<path>+0x<offset>``. Compare it with the function,
+   hook or binary you meant. MISSED counts the runs the kernel skipped.
+   A count that grows means the program is reached but does not run every
+   time, as :ref:`runs-the-kernel-skips` explains.
+
+3. Count the runs. shirudo does not report how often a program ran, so
+   give the program a counter in a map while you test, as
+   :src:`upatches/kernel-obs/userns-unshare-counter.bpf.c` does with a
+   per-CPU array, and read it:
+
+   .. code-block:: console
+
+      target# shirudo upatch map <name> <map>
+
+   ``<map>`` is the counter's map. Make the event happen on the target
+   and read the map again. A count that stays at 0 means the program did
+   not run.
+
+4. Find the cause among these:
+
+   .. list-table::
+      :header-rows: 1
+      :widths: 34 66
+
+      * - Cause
+        - How to tell and what to do
+      * - A ``kprobe`` on a function that the compiler inlined into some
+          callers, or a probe on a system call's entry point
+        - The calls through the inlined copies, through ``io_uring`` or
+          from inside the kernel do not reach the probe. Attach to an
+          ``lsm`` hook or a ``tp_btf`` tracepoint on the operation
+          itself, as :doc:`/upatches/write/pitfalls` explains.
+      * - An LSM before the BPF LSM refuses the operation
+        - An ``lsm`` program never sees an operation that SELinux,
+          AppArmor or Landlock refused first. Read the order in
+          ``/sys/kernel/security/lsm``.
+      * - A process that runs another copy of a binary a ``uprobe`` or
+          ``usdt`` program probes
+        - The probes sit in the file the load checked. A copy in a
+          container image, a statically linked build and a file that a
+          package upgrade put at the path after the load run without
+          them. ``shirudo status`` names a replaced file under
+          ``BinariesCovered``. Load a upatch built for the binary the
+          process runs.
+      * - A task without the policy bit the program tests
+        - A task gets the bit when it executes a file the load labeled.
+          A process that ran before the load has none until it executes
+          the file again, so restart it. A label path that names no file
+          leaves the journal line ``upatch: cannot label <path> for
+          policy <id>: ...`` at the load, and ``status`` lists a labeled
+          file that lost its bit under ``BinariesCovered``.
+      * - A device an ``xdp`` program does not reach
+        - The target attaches only to devices of the signed classes in
+          the initial network namespace, and the program sees only what a
+          device receives. ``status`` lists a selected device that runs
+          without it under ``XdpCovered``.
+      * - A JVM that does not start with a Java upatch's agent
+        - A JVM gets the agent only from a user manager that started
+          after the load. :doc:`/upatches/write/java-agents` lists what
+          else keeps the agent from a JVM.
+
+   :doc:`/operate/run/read-status` gives each detail of
+   ``BinariesCovered`` and ``XdpCovered``.
 
 Next steps
 ----------
