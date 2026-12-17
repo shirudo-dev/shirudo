@@ -187,13 +187,54 @@ Check that init worked
    .. code-block:: console
 
       target# journalctl -b -u shirudo-initrd.service -u shirudo.service
+      Dec 17 16:18:23 localhost systemd[1]: Starting shirudo-initrd.service - shirudo: bring up the BPF LSM and bind the register from the initrd...
+      Dec 17 16:18:23 localhost shirudo[213]: initrd: /sysroot/var/lib/shirudo bound writable at /var/lib/shirudo for config recovery
+      Dec 17 16:18:23 localhost shirudo[213]: init: mounted the private bpffs at /run/shirudo/bpffs, mode 0700, nosuid, nodev, noexec
+      Dec 17 16:18:23 localhost shirudo[213]: init: bpf keyring 841464015: keys/trusted/e566affc2191c45e3f4de73752cfb8e042471f7deaa06ec203c3e818e658077c.der enrolled as key 673032818
+      Dec 17 16:18:23 localhost shirudo[213]: init: bpf keyring 841464015: /run/shirudo/runtime/keys/cert.der enrolled as key 195634057
+      Dec 17 16:18:23 localhost shirudo[213]: init: bpf keyring 841464015: 2 certificates enrolled and sealed
+      Dec 17 16:18:23 localhost shirudo[213]: init: bpf2 and seal attached: the lsm/bpf gate is live and writable state is sealed
+      Dec 17 16:18:25 localhost shirudo[213]: tpm: register bound in the initrd and extended (index 0x01818E00, PCR 9 anchored, 0 upatches in set)
+      Dec 17 16:18:25 localhost shirudo[213]: tpm: PCR 11 holds no phase measurement; systemd measures enter-initrd only for a measured UKI boot, so a verifier cannot pin this binding to the initrd by it
+      Dec 17 16:18:25 localhost shirudo[213]: init: complete (LSM active, writable state sealed)
+      Dec 17 16:18:25 localhost shirudo[213]: Pre-flight checks (13):
+      ...
+      Dec 17 16:18:25 localhost shirudo[213]: Verdict:               OK
+      Dec 17 16:18:25 localhost systemd[1]: Finished shirudo-initrd.service - shirudo: bring up the BPF LSM and bind the register from the initrd.
+      Dec 17 16:18:25 localhost systemd[1]: shirudo-initrd.service: Deactivated successfully.
+      Dec 17 16:18:25 localhost systemd[1]: Stopped shirudo-initrd.service - shirudo: bring up the BPF LSM and bind the register from the initrd.
+      Dec 17 16:18:27 docs-outputs systemd[1]: Starting shirudo.service - shirudo: bring up the BPF LSM and re-apply signed upatches...
+      Dec 17 16:18:27 docs-outputs shirudo[410]: init: the LSM is already attached, /run/shirudo/bpffs/lsm_link exists
+      Dec 17 16:18:28 docs-outputs shirudo[410]: tpm: register already bound this boot; chain unchanged (index 0x01818E00)
+      Dec 17 16:18:28 docs-outputs shirudo[410]: init: complete (LSM active, writable state sealed)
+      Dec 17 16:18:28 docs-outputs shirudo[410]: Pre-flight checks (13):
+      ...
+      Dec 17 16:18:28 docs-outputs shirudo[410]: Verdict:               OK
+      Dec 17 16:18:28 docs-outputs systemd[1]: Finished shirudo.service - shirudo: bring up the BPF LSM and re-apply signed upatches.
 
-   A complete initrd run logs
-   ``tpm: register bound in the initrd and extended (index 0x01818E00,
-   PCR 9 anchored, <n> upatches in set)`` and
-   ``init: complete (LSM active, writable state sealed)``. The root run
-   logs ``tpm: register already bound this boot; chain unchanged (index
-   0x01818E00)`` and the same last line.
+   The journal comes from one boot of the test VM, without the 13 lines
+   of each pre-flight report. A good boot logs these lines:
+
+   - The initrd run enrolls the certificates and seals the keyring,
+     ``init: bpf keyring <serial>: <n> certificates enrolled and
+     sealed``, and attaches enforcement, ``init: bpf2 and seal attached:
+     the lsm/bpf gate is live and writable state is sealed``.
+   - The initrd run binds the register, ``tpm: register bound in the
+     initrd and extended (index 0x01818E00, PCR 9 anchored, <n> upatches
+     in set)``. ``<n>`` counts the upatches it restored from the archive.
+   - The root run keeps that binding, ``tpm: register already bound this
+     boot; chain unchanged (index 0x01818E00)``.
+   - Both runs log ``init: complete (LSM active, writable state sealed)``
+     and a pre-flight verdict of ``OK``, and systemd finishes both units.
+
+   Each run prints its pre-flight report first, on standard output,
+   which reaches the journal when the run exits, after ``init:
+   complete``. The test VM boots its kernel and initrd without a UKI, so
+   its initrd run warns ``tpm: PCR 11 holds no phase measurement``. A
+   target booted from a measured UKI does not log that line. A run that
+   logs ``tpm: register bound in the root file system`` and ``tpm: init
+   ran after the initrd`` bound the register after the initrd, which a
+   verifier that pins PCR 11 rejects. `When init fails`_ says what to do.
 
 To see which prerequisites init checks first, run the pre-flight alone.
 It changes no persistent or enforcement state:
