@@ -10,11 +10,12 @@ How it works
 
 This page follows one upatch from a kernel fix to a measured load on a
 target, and back out again. Figure 1 shows the path: the operator host
-builds and signs, an OCI registry stores, the target pulls and loads, its
-kernel checks the signature, its TPM records the change, and the operator
-verifies the record. The numbers in the figure match the steps below. The
-background and internals pages linked from each step explain the
-mechanisms in depth.
+builds and signs, an Open Container Initiative (OCI) registry stores,
+the target pulls and loads, its kernel checks the signature, its Trusted
+Platform Module (TPM) records the change, and the operator verifies the
+record. The numbers in the figure match the steps below. The background
+and internals pages linked from each step explain the mechanisms in
+depth.
 
 .. figure:: /images/start-how-it-works.svg
    :alt: The operator host builds, signs and pushes to an OCI registry. The
@@ -151,14 +152,16 @@ Attest
 
 7. The operator chooses a fresh nonce, and ``shirudo attest
    --nonce=<hex>`` on the target produces evidence: a TPM quote over the
-   PCRs and matching register certifications on either side of the quote,
-   all signed by the TPM's attestation key, together with this boot's eventlog records. On the
+   platform configuration registers (PCRs) and matching register
+   certifications on either side of the quote, all signed by the TPM's
+   attestation key, together with this boot's eventlog records. On the
    operator host, ``shirudo attest predict`` computes the register value
    the shipped certificates and artifacts must produce, and ``shirudo
-   attest verify`` checks the signatures and the nonce, replays the records
-   to the certified value and compares it with that expectation. Neither
-   command opens a TPM. :doc:`/operate/run/attest` shows the procedure, and
-   :doc:`/concepts/background/tpm` explains the TPM operations.
+   attest verify`` checks the signatures and the nonce, replays the
+   records to the certified value and compares it with that expectation.
+   Neither command opens a TPM. :doc:`/operate/run/attest` shows the
+   procedure, and :doc:`/concepts/background/tpm` explains the TPM
+   operations.
 
 Export
 ------
@@ -170,8 +173,8 @@ decoders, and sends the records to the destinations the config image's
 ``map_export`` settings name. It runs 60 seconds after the previous run
 ends. ``shirudo-keepalive.timer`` runs ``shirudo status --otel`` a minute
 after the previous run ends, which sends the target's status record and
-the TPM's quote of it as an OTLP log record when an endpoint is
-configured.
+the TPM's quote of it as an OpenTelemetry Protocol (OTLP) log record
+when an endpoint is configured.
 
 Telemetry carries no proof of origin. The quote shows that a keepalive
 arrived as the target's attestation key signed it, but the record is

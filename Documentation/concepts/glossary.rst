@@ -477,3 +477,87 @@ it.
       certificate to the trusted set at the next boot. A vouch carries no
       date, so it stays valid after its signer is revoked. See
       :doc:`/operate/maintain/keys`.
+
+Abbreviations
+-------------
+
+Table 1 spells out the abbreviations the pages use. The page that
+explains one spells it out at its first use too.
+
+.. list-table:: Table 1. Abbreviations
+   :header-rows: 1
+   :widths: 16 44 40
+
+   * - Abbreviation
+     - Meaning
+     - Explained in
+   * - AK
+     - Attestation key
+     - :term:`attestation key`
+   * - BTF
+     - BPF Type Format
+     - :doc:`/concepts/background/co-re-btf`
+   * - CBMC
+     - C Bounded Model Checker
+     - :doc:`/contribute/testing/proofs-overview`
+   * - CMS
+     - Cryptographic Message Syntax, the signature container
+     - :doc:`/security/cryptography`
+   * - CO-RE
+     - Compile once, run everywhere
+     - :doc:`/concepts/background/co-re-btf`
+   * - DER
+     - Distinguished Encoding Rules, the binary encoding of certificates
+       and keys
+     -
+   * - EK
+     - Endorsement key
+     - :term:`endorsement key`
+   * - IMA
+     - Integrity Measurement Architecture
+     - :doc:`/concepts/background/tpm`
+   * - LSM
+     - Linux security module
+     - :doc:`/concepts/background/bpf-lsm`
+   * - ML-DSA
+     - Module-Lattice-Based Digital Signature Algorithm
+     - :doc:`/concepts/background/pqc`
+   * - ML-KEM
+     - Module-Lattice-Based Key-Encapsulation Mechanism
+     - :doc:`/concepts/background/pqc`
+   * - NV
+     - Non-volatile, as in a TPM NV index
+     - :term:`NV extend index`
+   * - OCI
+     - Open Container Initiative
+     - :doc:`/concepts/background/oci`
+   * - OTLP
+     - OpenTelemetry Protocol
+     - :doc:`/concepts/background/opentelemetry`
+   * - PCR
+     - Platform configuration register
+     - :doc:`/concepts/background/tpm`
+   * - SBOM
+     - Software bill of materials
+     - :doc:`/operate/backend/sbom-scan`
+   * - SIEM
+     - Security information and event management
+     - :doc:`/concepts/background/siem-export`
+   * - TCB
+     - Trusted computing base
+     - :doc:`/security/threat-model`
+   * - TCG
+     - Trusted Computing Group
+     - :doc:`/concepts/background/tpm`
+   * - TCTI
+     - TPM Command Transmission Interface
+     - :doc:`/concepts/background/tpm`
+   * - TPM
+     - Trusted Platform Module
+     - :doc:`/concepts/background/tpm`
+   * - UKI
+     - Unified kernel image
+     - :doc:`/concepts/background/boot`
+   * - XDP
+     - eXpress Data Path
+     - :doc:`/upatches/write/attach-kinds`

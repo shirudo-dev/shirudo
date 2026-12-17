@@ -8,11 +8,11 @@
 TPM 2.0 and how shirudo uses it
 ===============================
 
-A :term:`target`'s TPM 2.0 does two jobs for shirudo. It holds a per-boot
-:term:`measurement register` that records every change to the
-target's BPF state, and it signs evidence about that register and
-the boot PCRs, so that an :term:`operator` can cryptographically verify the
-target's state.
+A :term:`target`'s Trusted Platform Module (TPM) 2.0 does two jobs for
+shirudo. It holds a per-boot :term:`measurement register` that records
+every change to the target's BPF state, and it signs evidence about that
+register and the boot platform configuration registers (PCRs), so that
+an :term:`operator` can cryptographically verify the target's state.
 This page explains how shirudo uses the TPM. The event formats and the
 :term:`eventlog` are in :doc:`/internals/measurement-register`, the
 verification procedure in :doc:`/operate/run/attest`.
@@ -134,13 +134,14 @@ Endorsement key and certificate
 -------------------------------
 
 The :term:`endorsement key` (EK) is the TPM's identity. It is a primary key in
-the endorsement hierarchy created from a template that the TCG
-defines, so anyone who knows the template knows which key a given TPM
-derives. The manufacturer creates the key at production, signs a
-certificate for it and stores the certificate in the TPM's NV memory:
-the RSA 2048 certificate at NV index ``0x01C00002``, the ECC NIST
-P-256 one at ``0x01C0000A``. A verifier that trusts the manufacturer's
-certificate authority can tell that an EK belongs to a genuine TPM.
+the endorsement hierarchy created from a template that the Trusted
+Computing Group (TCG) defines, so anyone who knows the template knows
+which key a given TPM derives. The manufacturer creates the key at
+production, signs a certificate for it and stores the certificate in the
+TPM's NV memory: the RSA 2048 certificate at NV index ``0x01C00002``,
+the ECC NIST P-256 one at ``0x01C0000A``. A verifier that trusts the
+manufacturer's certificate authority can tell that an EK belongs to a
+genuine TPM.
 
 The EK is a restricted decryption key, and its policy,
 ``TPM2_PolicySecret`` on the endorsement hierarchy, requires the

@@ -10,9 +10,10 @@ OpenTelemetry and OTLP
 
 shirudo reports the state of a target and the observations of its
 upatches to the monitoring an operator already runs. It does so in
-OpenTelemetry's data model, over OpenTelemetry's wire protocol, OTLP.
-This page explains the parts of OpenTelemetry that shirudo uses, how a
-target exports, and what exported telemetry can and cannot tell you.
+OpenTelemetry's data model, over its wire protocol, the OpenTelemetry
+Protocol (OTLP). This page explains the parts of OpenTelemetry that
+shirudo uses, how a target exports, and what exported telemetry can and
+cannot tell you.
 
 Why a standard format
 ---------------------

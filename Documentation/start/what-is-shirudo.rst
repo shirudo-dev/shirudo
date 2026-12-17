@@ -12,8 +12,8 @@ shirudo is a BPF security platform for Linux. It delivers BPF programs,
 called upatches, to running machines without a reboot, and it restricts the
 ``bpf()`` system call so that the kernel accepts BPF from userspace only
 inside a loader signed with the operator's key. Every change to the loaded
-set is measured into a TPM register, and the TPM signs that record on
-request.
+set is measured into a register of the Trusted Platform Module (TPM),
+and the TPM signs that record on request.
 
 Problem
 -------
@@ -43,10 +43,11 @@ What shirudo does
   programs refuse the commands that detach or replace loaded programs, and
   keep every process without shirudo's runtime authority from opening
   their links and maps.
-- It delivers upatches. The operator publishes signed packages to an OCI
-  registry, and targets pull them on a systemd timer, by default about once
-  a minute. A single ``.upatch`` file copied to the target by any other
-  means loads through the same signature check.
+- It delivers upatches. The operator publishes signed packages to an
+  Open Container Initiative (OCI) registry, and targets pull them on a
+  systemd timer, by default about once a minute. A single ``.upatch``
+  file copied to the target by any other means loads through the same
+  signature check.
 - It measures. Every load, unload, upatch tree operation and key
   revocation extends a per-boot register in the TPM. The operator verifies
   TPM-signed evidence offline against the artifacts it shipped.
@@ -56,7 +57,7 @@ What shirudo does
   file system whose unlink, rename and unmount the same programs refuse.
 - It exports what upatches observe. When an endpoint is configured, map
   contents and status keepalives go to an OpenTelemetry collector over
-  OTLP.
+  the OpenTelemetry Protocol (OTLP).
 
 What shirudo does not do
 ------------------------

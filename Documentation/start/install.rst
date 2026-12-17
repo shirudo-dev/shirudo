@@ -237,7 +237,8 @@ enforces once it boots through the shirudo initrd with everything that
   the BPF LSM active and with ``bpf.keyring_unsealed=1
   dm_verity.keyring_unsealed=1``, so that ``init`` can enroll the trusted
   certificates and then seal the ``.bpf`` and ``.dm-verity`` keyrings.
-- A TPM 2.0 that the kernel exposes as ``/dev/tpmrm0``.
+- A Trusted Platform Module (TPM) 2.0 that the kernel exposes as
+  ``/dev/tpmrm0``.
 - The operator's certificate in ``/var/lib/shirudo/keys/cert.der``, which
   the dracut module copies into the initrd.
 - A dm-verity runtime image and a signed config image, built on the

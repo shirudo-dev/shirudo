@@ -12,10 +12,11 @@ The pages of :doc:`/operate/integrations/index` describe export targets
 shirudo can use and alert on. This section describes a reference backend: it checks
 every keepalive's TPM quote and compares what each target reports with the
 upatch tree it follows. It lives in :src:`tools/backend/`: an OpenTelemetry Collector
-configuration, a ClickHouse schema, the jobs that load trees and SBOMs,
-and their tests. It is also what the end-to-end tests of shirudo itself
-run against, at the scale of many nodes and many upatches, which
-validates the event structure and the workflows with a working backend.
+configuration, a ClickHouse schema, the jobs that load trees and
+software bills of materials (SBOMs), and their tests. It is also what
+the end-to-end tests of shirudo itself run against, at the scale of many
+nodes and many upatches, which validates the event structure and the
+workflows with a working backend.
 
 A target only sends its keepalive to the collector it is configured
 with, and nothing on the target depends on the backend. The backend does

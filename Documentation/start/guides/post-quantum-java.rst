@@ -9,15 +9,16 @@ Hold JVMs to post-quantum TLS
 =============================
 
 In this tutorial you make every JVM on a target refuse a TLS handshake
-whose key exchange has no ML-KEM, as a client and as a server, without
-changing an application or the JDK. A session whose key exchange rests
-on an elliptic curve alone can be recorded today and decrypted once a
-quantum computer breaks that curve; a group with ML-KEM closes that for
-the session keys. The ``java-pqc-tls`` package of
+whose key exchange has no Module-Lattice-Based Key-Encapsulation
+Mechanism (ML-KEM), as a client and as a server, without changing an
+application or the JDK. A session whose key exchange rests on an
+elliptic curve alone can be recorded today and decrypted once a quantum
+computer breaks that curve; a group with ML-KEM closes that for the
+session keys. The ``java-pqc-tls`` package of
 :src:`upatches/java-pqc-tls/` is a Java agent. In each JVM that starts
-with it, BouncyCastle's TLS provider takes the place of the JDK's,
-code that asks for the JDK's provider by name gets BouncyCastle's too,
-and the agent allows TLS 1.3 with a hybrid ML-KEM group only.
+with it, BouncyCastle's TLS provider takes the place of the JDK's, code
+that asks for the JDK's provider by name gets BouncyCastle's too, and
+the agent allows TLS 1.3 with a hybrid ML-KEM group only.
 
 The JDK 25 of the test VM offers ``X25519MLKEM768`` first, but takes
 X25519 alone, P-384 alone or TLS 1.2 from a peer that offers nothing

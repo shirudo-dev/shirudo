@@ -9,14 +9,15 @@ Hold nginx to post-quantum TLS
 ==============================
 
 In this tutorial you make nginx refuse every TLS handshake whose key
-exchange has no ML-KEM, without changing its configuration. A session
-whose key exchange rests on an elliptic curve alone can be recorded
-today and decrypted once a quantum computer breaks that curve; a group
-with ML-KEM closes that for the session keys. The ``tls-pqc-kex``
-upatch of :src:`upatches/tls-pqc-kex/` probes two functions inside the
-target's ``libssl.so.3``. The ``ssl_security_default_callback()`` probe, which
-OpenSSL calls before it uses a protocol version or a group, is where
-the upatch refuses TLS 1.2 and any TLS 1.3 group without ML-KEM. The
+exchange has no Module-Lattice-Based Key-Encapsulation Mechanism
+(ML-KEM), without changing its configuration. A session whose key
+exchange rests on an elliptic curve alone can be recorded today and
+decrypted once a quantum computer breaks that curve; a group with ML-KEM
+closes that for the session keys. The ``tls-pqc-kex`` upatch of
+:src:`upatches/tls-pqc-kex/` probes two functions inside the target's
+``libssl.so.3``. The ``ssl_security_default_callback()`` probe, which
+OpenSSL calls before it uses a protocol version or a group, is where the
+upatch refuses TLS 1.2 and any TLS 1.3 group without ML-KEM. The
 ``ossl_statem_fatal()`` probe, where OpenSSL ends a failed handshake, is
 where the upatch counts what was blocked. It counts each handshake it
 passes or blocks.

@@ -12,11 +12,12 @@ A test checks the inputs someone thought of, and a fuzz target the ones it
 happens to find. shirudo's proofs check all of them, in two ways that
 complement each other:
 
-- `CBMC <https://www.cprover.org/cbmc/>`_ proves properties of the C
-  itself. The proofs under :src:`testing/proofs/cbmc/` turn shirudo's C
-  and a harness into a formula and ask a SAT solver for an input that
-  breaks a property; when none exists, the property holds for every input
-  within the harness's bounds.
+- `CBMC <https://www.cprover.org/cbmc/>`_, the C Bounded Model Checker,
+  proves properties of the C itself. The proofs under
+  :src:`testing/proofs/cbmc/` turn shirudo's C and a harness into a
+  formula and ask a SAT solver for an input that breaks a property; when
+  none exists, the property holds for every input within the harness's
+  bounds.
 - `Lean 4 <https://lean-lang.org/>`_ proves properties of a model of an
   algorithm. The proofs under :src:`testing/proofs/lean4/` state the
   algorithm in Lean and prove it meets its specification for every input,

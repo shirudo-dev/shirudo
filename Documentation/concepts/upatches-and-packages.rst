@@ -37,10 +37,11 @@ Load artifacts
 
 A load artifact is the ``.upatch`` file that installs a upatch. It holds
 a fixed header, the instructions of a signed loader, the loader's data,
-and a CMS signature over the instructions followed by the data. The data
-carries what the loader installs: the payload programs and the map
-definitions. :doc:`/concepts/background/bpf-signing` explains why the
-signature covers a loader and not the BPF object itself.
+and a Cryptographic Message Syntax (CMS) signature over the instructions
+followed by the data. The data carries what the loader installs: the
+payload programs and the map definitions.
+:doc:`/concepts/background/bpf-signing` explains why the signature
+covers a loader and not the BPF object itself.
 
 The data also carries the sections the target reads for itself: ``NAME``
 with the upatch's name, ``UPGM`` with the attach metadata and, when the

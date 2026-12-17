@@ -49,13 +49,14 @@ NIST standards
 NIST published three post-quantum standards on August 13, 2024:
 
 ML-KEM (FIPS 203)
-    A key-encapsulation mechanism built on module lattices. One side
+    The Module-Lattice-Based Key-Encapsulation Mechanism. One side
     publishes an encapsulation key, the other returns a ciphertext, and
     both derive the same shared secret. Parameter sets ML-KEM-512, -768
     and -1024 target NIST security categories 1, 3 and 5.
 
 ML-DSA (FIPS 204)
-    A lattice-based signature scheme. ML-DSA-44, -65 and -87 target
+    The Module-Lattice-Based Digital Signature Algorithm, a signature
+    scheme built on module lattices. ML-DSA-44, -65 and -87 target
     categories 2, 3 and 5. ML-DSA-87 has a 2592-byte public key and a
     4627-byte signature, against 64 bytes for an ECDSA P-256 signature.
 

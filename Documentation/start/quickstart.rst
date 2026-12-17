@@ -11,7 +11,8 @@ Quickstart
 In this tutorial you build shirudo from a checkout, boot a protected test
 target in a virtual machine and take one upatch through its whole life:
 you sign it on the operator side, load it on the target, check with the
-target's TPM what the target runs, and unload it again.
+target's Trusted Platform Module (TPM) what the target runs, and unload
+it again.
 
 Your host plays the operator. The test VM plays the target: it boots the
 way a production target does and enforces the same policy.
@@ -158,7 +159,7 @@ Boot a test target
    The root file system then runs ``init`` a second time and takes over.
    One thing differs from production: QEMU starts the kernel and initrd
    directly, not from a signed unified kernel image, so nothing measures
-   the boot phases into PCR 11.
+   the boot phases into platform configuration register (PCR) 11.
 
 2. Open a root shell on the target:
 
@@ -678,7 +679,8 @@ Next steps
 ----------
 
 - :doc:`guides/first-upatch` writes a upatch of your own.
-- :doc:`guides/publish-package` ships a upatch through an OCI registry.
+- :doc:`guides/publish-package` ships a upatch through an Open Container
+  Initiative (OCI) registry.
 - :doc:`guides/attest-target` enrolls the target's TPM and verifies its
   evidence.
 - :doc:`guides/backend` starts a registry, a collector and the example

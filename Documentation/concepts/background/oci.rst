@@ -8,11 +8,11 @@
 OCI registries
 ==============
 
-shirudo delivers packages and upatch trees through OCI registries, the
-servers that also hold container images. This page explains what a
-registry stores and how a client talks to it, and then which parts of
-what ``shirudo bpm`` fetches are signed and which are only
-content-addressed.
+shirudo delivers packages and upatch trees through Open Container
+Initiative (OCI) registries, the servers that also hold container
+images. This page explains what a registry stores and how a client talks
+to it, and then which parts of what ``shirudo bpm`` fetches are signed
+and which are only content-addressed.
 
 Why a registry
 --------------

@@ -117,8 +117,9 @@ Every attached program becomes one link pinned at
 ``/run/shirudo/bpffs/upatches/<name>/link`` when the upatch has one attach
 program, and at ``link_0``, ``link_1`` and so on, in the order of the
 object, when it has several. ``<name>`` has every ``.`` written as ``~d``.
-A upatch containing XDP always uses ``link_0``, ``link_1`` and so on,
-because one program can attach to several interfaces.
+A upatch with an eXpress Data Path (XDP) program always uses ``link_0``,
+``link_1`` and so on, because one program can attach to several
+interfaces.
 
 fentry and fexit
 ----------------

@@ -49,11 +49,11 @@ older kernels too, for environments where root is trusted.
 Does a target need a TPM?
 -------------------------
 
-Yes. Every target currently needs a TPM 2.0, which records every change
-to the loaded upatches and signs the evidence for a remote verifier.
-Before the first release, the project plans to add a mode for older
-kernels, for environments where root is trusted, which uses no TPM. See
-:doc:`/concepts/background/tpm`.
+Yes. Every target currently needs a Trusted Platform Module (TPM) 2.0,
+which records every change to the loaded upatches and signs the evidence
+for a remote verifier. Before the first release, the project plans to
+add a mode for older kernels, for environments where root is trusted,
+which uses no TPM. See :doc:`/concepts/background/tpm`.
 
 Does a target run in a cloud VM or a microVM?
 ---------------------------------------------

@@ -8,12 +8,13 @@
 Attest a target
 ===============
 
-In this tutorial you enroll the test target's TPM and then verify what the
-target runs. You take a first piece of evidence and record the TPM's
-attestation key from it. A credential challenge then proves that this key
-lives in the same TPM as the endorsement key the evidence names. With the
-key pinned, you predict the target's measurement register and verify
-evidence against the prediction.
+In this tutorial you enroll the test target's Trusted Platform Module
+(TPM) and then verify what the target runs. You take a first piece of
+evidence and record the TPM's attestation key from it. A credential
+challenge then proves that this key lives in the same TPM as the
+endorsement key the evidence names. With the key pinned, you predict the
+target's measurement register and verify evidence against the
+prediction.
 
 The target's TPM signs the evidence, and you check it on the operator
 host against values you compute yourself from your certificates and

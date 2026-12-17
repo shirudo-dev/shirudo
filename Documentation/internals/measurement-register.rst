@@ -182,8 +182,9 @@ carries the writer's signature for that one extension.
 
 The binding takes these steps:
 
-#. Open a salted session using the EK whose name ``init`` froze in the
-   identity map. The session authenticates the TPM's successful replies.
+#. Open a salted session using the endorsement key (EK) whose name
+   ``init`` froze in the identity map. The session authenticates the
+   TPM's successful replies.
 #. Read the TPM's reset count. When this boot's eventlog already holds an
    ``init`` record for that count, the register was bound: if the index
    is written under the recorded name, ``init`` reuses it and adds no
@@ -458,9 +459,10 @@ activation that enrollment adds.
          the register with the nonce. It returns an evidence document with
          this boot's eventlog, and the operator runs attest verify.
 
-   Figure 4. Collecting evidence. The operator holds no TPM; the nonce,
-   the challenge and the document travel by whatever channel the operator
-   uses to reach the target.
+   Figure 4. Collecting evidence, signed by the attestation key (AK) and
+   carrying the endorsement key (EK). The operator holds no TPM; the
+   nonce, the challenge and the document travel by whatever channel the
+   operator uses to reach the target.
 
 The attestation key is a primary under the endorsement hierarchy with a
 fixed template: ECC NIST P-384, ECDSA with SHA-384, ``restricted`` and
@@ -545,7 +547,9 @@ checks evidence the same way after either.
          keys in the TPM before handover and records their names. Both
          paths end in the inventory every later verify pins.
 
-   Figure 5. Two ways to learn the attestation key's name.
+   Figure 5. Two ways to learn the name of the attestation key (AK):
+   credential activation with the endorsement key (EK), or the builder's
+   records.
 
 On the builder path the name is trusted because the builder saw the key
 created, not because the TPM proved anything to the operator. The

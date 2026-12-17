@@ -8,14 +8,16 @@
 Scan the SBOMs
 ==============
 
-``node_vulns`` takes a node's packages from the SBOM of the image it
-booted. :src:`tools/backend/jobs/sbom-scan` reads those SBOMs from the store the image
-build pipeline writes them to, has a matcher find the advisories that
-affect their packages and writes the outcome to ``sbom_images`` and
+``node_vulns`` takes a node's packages from the software bill of
+materials (SBOM) of the image it booted.
+:src:`tools/backend/jobs/sbom-scan` reads those SBOMs from the store the
+image build pipeline writes them to, has a matcher find the advisories
+that affect their packages and writes the outcome to ``sbom_images`` and
 ``sbom_vulns``. It is POSIX shell around Trivy, the matcher, and
-``clickhouse-client``, with :src:`tools/backend/jobs/sbom-rows.py` to read the JSON, so the
-host that runs it needs ``python3``, ``clickhouse-client``, ``trivy`` and, for
-a store in S3, the AWS command line ``aws``.
+``clickhouse-client``, with :src:`tools/backend/jobs/sbom-rows.py` to
+read the JSON, so the host that runs it needs ``python3``,
+``clickhouse-client``, ``trivy`` and, for a store in S3, the AWS command
+line ``aws``.
 
 .. code-block:: console
 

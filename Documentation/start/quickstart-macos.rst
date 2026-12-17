@@ -27,9 +27,9 @@ VM, the target, runs inside it with nested virtualization.
        quickstart lists. It builds in your checkout, which it shares
        with the Mac.
    * - Test VM, as the target
-     - The bpf-next kernel and the runtime image, with a software TPM
-       (``swtpm``) inside the Lima VM. The Mac's own hardware takes no
-       part.
+     - The bpf-next kernel and the runtime image, with ``swtpm`` as a
+       software Trusted Platform Module (TPM) inside the Lima VM. The
+       Mac's own hardware takes no part.
 
 Before you begin
 ----------------

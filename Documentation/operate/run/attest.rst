@@ -173,7 +173,8 @@ nonce, and a challenge in between.
          the credential and records both names in its inventory.
 
    Figure 1. Enrolling through credential activation. The TPM proves to
-   the operator that the attestation key is in it.
+   the operator that the attestation key (AK) is in it, under its
+   endorsement key (EK).
 
 1. Choose a nonce on the operator host:
 
@@ -287,7 +288,8 @@ verify that pins them.
          credential challenge.
 
    Figure 2. Enrolling from a builder's records. The builder, not the
-   TPM, vouches for the names.
+   TPM, vouches for the names of the attestation key (AK) and the
+   endorsement key (EK).
 
 The steps below are for a virtual TPM run by swtpm, before the guest's
 first boot. They need swtpm and tpm2-tools on the builder host.

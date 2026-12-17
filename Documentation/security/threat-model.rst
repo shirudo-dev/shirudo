@@ -434,16 +434,17 @@ Figure 1 shows the parties and where trust ends.
 
    Figure 1. Trust boundaries and the evidence boundary.
 
-The target TCB is the kernel with its configuration and command line
-(A1, A4, A11) and the kernel project patches (A3); the firmware, boot loader
-and UKI (A6); the TPM (A15); the initrd and every unit it runs before
-``shirudo-initrd.service`` completes; and the runtime image. The
-runtime image holds the shirudo binary with its two embedded BPF
-objects, ``bpf2`` and ``seal``, the libraries it links (OpenSSL,
-libcurl, tpm2-tss, libbpf, libelf, zlib, zstd, LuaJIT, the C library),
-every other executable on the image (A14), the certificates
-and the bootstrap settings. The memory of every task with runtime
-authority is in the TCB too, the Lua decoders it runs included.
+The target's trusted computing base (TCB) is the kernel with its
+configuration and command line (A1, A4, A11) and the kernel project
+patches (A3); the firmware, boot loader and UKI (A6); the TPM (A15); the
+initrd and every unit it runs before ``shirudo-initrd.service``
+completes; and the runtime image. The runtime image holds the shirudo
+binary with its two embedded BPF objects, ``bpf2`` and ``seal``, the
+libraries it links (OpenSSL, libcurl, tpm2-tss, libbpf, libelf, zlib,
+zstd, LuaJIT, the C library), every other executable on the image (A14),
+the certificates and the bootstrap settings. The memory of every task
+with runtime authority is in the TCB too, the Lua decoders it runs
+included.
 
 Every other process on the target, root with every capability among
 them, is outside the TCB and constrained by it. Root is not trusted
