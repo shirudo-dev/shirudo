@@ -737,4 +737,60 @@ k$i = [\"1\"]" && i=$((i + 1)) || return 1
 		"$W" --tree-id w
 '
 
+
+# Use a real signed artifact but fill the source in one publication.
+# k0 separates all 86 selectors while every other key adds to their cost.
+wide_work_source() {
+	show "$1" wide-work &&
+	python3 - "$WORK/wide-work.json" "$WORK/wide-work.doc" <<-\PY &&
+	import hashlib, json, pathlib, sys
+
+	source = json.loads(pathlib.Path(sys.argv[1]).read_bytes())["document"]
+	old = source["operations"][0]
+	ops = []
+	for i in range(86):
+	    labels = {f"k{k}": [str(v if k else i * 100 + v) for v in range(16)]
+	              for k in range(64)}
+	    op = {"seq": i + 1, "op": "add", "id": old["id"],
+	          "selector": {"labels": dict(sorted(labels.items()))},
+	          "artifact": old["artifact"]}
+	    canonical = json.dumps(op, separators=(",", ":")).encode()
+	    op["operation_digest"] = "sha256:" + hashlib.sha256(canonical).hexdigest()
+	    ops.append(op)
+	source["operations"] = ops
+	source["head"] = {"seq": len(ops)}
+	pathlib.Path(sys.argv[2]).write_bytes(json.dumps(source, separators=(",", ":")).encode())
+	PY
+	openssl cms -sign -binary -md sha512 -in "$WORK/wide-work.doc" \
+		-signer "$CERT" -inkey "$WORK/keys/signing_key.pem" \
+		-outform DER -out "$WORK/wide-work.sig" -nosmimecap -nocerts -keyid &&
+	python3 - "$REG/ns/wide-work" "$WORK" <<-\PY
+	import hashlib, json, pathlib, sys
+
+	repo, work = map(pathlib.Path, sys.argv[1:])
+	stable = repo / "manifests" / "stable"
+	manifest = json.loads(stable.read_bytes())
+	for layer in manifest["layers"]:
+	    ext = "sig" if layer["mediaType"].endswith(".signature.v1") else "doc"
+	    body = (work / f"wide-work.{ext}").read_bytes()
+	    digest = "sha256:" + hashlib.sha256(body).hexdigest()
+	    (repo / "blobs" / digest).write_bytes(body)
+	    layer.update(size=len(body), digest=digest)
+	body = json.dumps(manifest, separators=(",", ":")).encode()
+	(repo / "manifests" / ("sha256:" + hashlib.sha256(body).hexdigest())).write_bytes(body)
+	stable.write_bytes(body)
+	PY
+}
+
+test_expect_success 'a merge past the work limit names the upatch and publishes nothing' '
+	U="oci://$REGISTRY/ns/wide-work" &&
+	V="oci://$REGISTRY/ns/work-merged" &&
+	append t7015 "$U" wide-work &&
+	wide_work_source "$U" &&
+	create "$V" --tree-id work-merged --merge-from "$U#wide-work" \
+		--keys-dir "$WORK/keys" &&
+	merge_refused 1 "the union reaches its limit of 4294967296 comparisons at t7015; nothing is published" \
+		"$V" --tree-id work-merged
+'
+
 test_done

@@ -1008,8 +1008,8 @@ signed config image.
        node of each site and of neither holding what the sources give
        it; refuses an add for both sites beside an add for each, and
        past 4,096 classes of nodes refuses the add again, as it compares
-       operations; refuses a tree
-       that merges none, a source replaced by a shorter tree and one
+       operations. At the work limit, reports the upatch name and leaves
+       the registry unchanged. Refuses a tree that merges none, a source replaced by a shorter tree and one
        whose history was rewritten, each with nothing written
    * - ``t7101-bpm-tree``
      - Tree sync with a selector
