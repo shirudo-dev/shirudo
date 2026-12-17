@@ -67,7 +67,16 @@ prose they share.
 - A last line that restates its paragraph, and a closing "in short" or
   "overall" over what was just said, go.
 - A saying that dresses an ordinary point as an insight ("at its core",
-  "the real question is", "the key idea") goes; state the point.
+  "the real question is", "the key idea", "a register is only as good
+  as its writers") goes; state the point, or the reason the next
+  sentence already gives.
+- A one-line verdict that closes a point ("proves nothing", "is worth
+  nothing", "a refused attempt is an attempt", "X does not; Y does")
+  sounds final but leaves the reader to work out what it rules out. Say
+  what the reader cannot rely on, or what the thing does not show:
+  "a keepalive that reports `ok` does not show that the target is
+  healthy". A plain statement of scope stays: "without an endpoint it
+  sends nothing".
 - An answer to an objection nobody raised, often left over from an
   earlier draft, goes.
 - Two thoughts joined by a colon reveal ("the fix arrives only when a
@@ -111,6 +120,12 @@ prose they share.
   its fact.
 - Do not inflate: an ordinary fact is not "a key part of", "plays a
   crucial role in" or "a significant step toward" anything.
+- A figure where a claim belongs ("root keeps the moment", "rides
+  inside", "launders the lie", "papers over", "on the word of") becomes
+  the claim: "root can apply any directive at any time". A term of the
+  field, such as race window or trust anchor, stays.
+- Name who can act, not whose it is: "root can edit the log", not "the
+  log is root's to edit".
 - A participle tail that only adds weight (", ensuring that ...",
   ", highlighting ...", ", reflecting ...") becomes its own sentence
   with an actor, or goes.
@@ -145,9 +160,11 @@ prose they share.
 - Write about the subject, not about the text, the change or the
   writing of it. A page describes what exists, never what it replaced
   or that something is "new" or "now"; history goes in the commit
-  message. A commit message describes the code, never "this patch" or
-  "in this commit we". An opening line that says what a reference page
-  lists is fine; describing the layout the reader can see is not.
+  message. A rule that a fix brought in is stated as it holds, with
+  what it prevents, never as the story of the bug. A commit message
+  describes the code, never "this patch" or "in this commit we". An
+  opening line that says what a reference page lists is fine;
+  describing the layout the reader can see is not.
 - No chat leftovers in the tree: no "great question", "I hope this
   helps", "let me know", "certainly" and no question to the reader at
   the end.
@@ -192,12 +209,18 @@ question, not a verdict:
 added() { git diff -U0 "$@" | grep '^+[^+]'; }
 added | grep -n -i -E \
 	"\b(delve|underscor|showcas|intricate|meticulous|commendable|notably|additionally|enhanc|insights?\b|nuanced|leverag|robust|seamless|comprehensive|crucial|pivotal|vital|landscape|ecosystem|testament|foster|empower|streamlin|elevat|holistic|journey|realm)|serves as|acts as|functions as|performs the|worth noting|importantly|note that|in order to|\b(simply|just|easily|obviously|please)\b|, (ensuring|highlighting|reflecting|underscoring)| -- | — |\bnot (just|only)\b|in short|overall,|all tests pass|unexpected behavior|\ban upatch"
+added | grep -n -i -E \
+	"(proves?|says|shows|tells|gains|worth) nothing|only (as good|as useful|worth as much) as|[a-z]'s to [a-z]+\b|\b(rides|launder|papers? over|on the word of|earns? its|keeps the moment)"
+added | awk '/^\+(=+|-+|~+)$/ && p ~ / [A-Z][a-z]/ {print p} {p = $0}'
 added | grep -n -E '\bShirudo|\bUpatch|^\+(Summary|Changes|Testing):?$'
 added | grep -n -P '[^\x00-\x7F]'
 ```
 
-The last grep finds every byte outside ASCII: a name or a quoted string
-keeps its letters, a symbol becomes a word. For a commit message, pipe
-`git log -1 --format=%B` into the same greps in place of `added`. Then
-read the text once more as its reader: whether a sentence is needed is
-a judgment the grep cannot make.
+The second grep finds verdicts, sayings, figures and possession in
+place of an actor. The `awk` line prints a page heading in title case;
+a proper name such as Linux trips it too. The last grep finds every
+byte outside ASCII: a name or a quoted string keeps its letters, a
+symbol becomes a word. For a commit message, pipe `git log -1
+--format=%B` into the same greps in place of `added`. Then read the
+text once more as its reader: whether a sentence is needed is a
+judgment the grep cannot make.

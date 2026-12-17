@@ -154,7 +154,12 @@ Words
   may not know it.
 - Write in the present tense and the active voice, and name the actor:
   "The kernel verifies the loader's signature", not "The signature is
-  verified".
+  verified", and "root can edit the log", not "the log is root's to
+  edit".
+- State the claim, not a figure or a verdict in its place: "root can
+  apply any directive at any time", not "root keeps the moment"; "a
+  keepalive that reports ``ok`` does not show that the target is
+  healthy", not "proves nothing".
 - Describe what exists. Change history, bug stories and "now" or "new"
   belong in commit messages, not in the documentation.
 - Prefer short sentences with one idea each. Do not chain clauses with
