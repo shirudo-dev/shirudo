@@ -40,7 +40,9 @@ walk through every command below.
   object compiles and on each Lua decoder.
 - Keep accumulated records in one `BPF_MAP_TYPE_ARENA` map with a
   `shirudo_serialize__<map>` program that walks them;
-  `upatches/kernel-obs/obs_table.h` is the template.
+  `upatches/kernel-obs/obs_table.h` is the template. The operator
+  package does not install it: a package outside the tree copies it and
+  `obs_common.h` beside its source.
 - Where runs share state across CPUs or interleave on one, follow the
   `bpf-concurrency` skill, for the kernels below.
 - `shirudo build` compiles with `-mcpu=v4 -fno-jump-tables` itself, so

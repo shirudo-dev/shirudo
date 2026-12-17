@@ -66,7 +66,23 @@ obs_table.h template
 source defines the table's name, key and value types, capacity, bucket
 count, record size and record encoder, and includes the file once per
 table. Each inclusion produces a hash table in the arena and a serializer
-for it.
+for it. It also defines ``<table>_init()``, which the test-run program
+calls to allocate the table's two buffers, and ``<table>_touch()``,
+which a hook calls with a key to get the entry it updates.
+:src:`upatches/kernel-obs/obs_exec.bpf.c` defines one table, which its
+``lsm.s/bprm_check_security`` program fills.
+
+The operator package does not install ``obs_table.h``. ``shirudo build``
+and ``bpm build`` put libbpf's headers and ``misc.h``, ``serializer.h``,
+``policy.h``, ``xattr.h`` and ``decoder.h`` on the include path, from
+``bpf/lib/`` in a checkout or from ``/usr/share/shirudo/bpf/include``.
+``obs_table.h`` also needs :src:`upatches/kernel-obs/obs_common.h`,
+which defines the arena map ``obs_i_arena``, the ``shirudo_ser`` map, the
+page header and the helpers the table calls. A upatch outside the tree
+copies both files into its package directory beside its source, because
+clang looks for a header included in quotes first in the directory of the
+file that includes it. The arena's size, ``OBS_ARENA_PAGES`` in
+``obs_common.h``, has to hold two buffers of every table.
 
 The table is double-buffered, as Figure 1 shows. Hooks insert into the
 active buffer. A probe chain of bounded length finds an existing key, and
@@ -158,6 +174,25 @@ the id of ``shirudo_ser`` keeps two readers of the same upatch apart.
 The cursor's meaning belongs to the serializer: an index into a table, a
 position in a tree walk, anything that lets the next run continue where
 the last one stopped.
+
+The serializer of ``java-watch``, in
+:src:`upatches/java-watch/java-watch.bpf.c`, renders its table of JVMs
+into one chunk per page. Its cursor is the next slot of the table, and a
+read takes nothing away, with or without the peek flag:
+
+.. literalinclude:: ../../../upatches/java-watch/java-watch.bpf.c
+   :language: c
+   :prepend: SEC("syscall")
+   :start-at: int shirudo_serialize__jvms(
+   :end-before: /* 1 with the libjvm.so
+
+``jw_emit_cb()`` writes one record per JVM after the page's first record
+and stops when the chunk is full. ``jw_emit_header()`` writes that first
+record, which holds the table's capacity, its overflow count and the time
+of the read. ``jw_chunk_meta()`` fills the chunk's header for a page of
+one chunk, with the page index, cursor and invocation id from ``ctx`` and
+the next slot as ``next_cursor``. ``jw_serial_error()`` puts a negative
+``status`` in the chunk, which fails the read.
 
 Draining and peeking
 --------------------
