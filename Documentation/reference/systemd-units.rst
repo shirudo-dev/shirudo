@@ -430,11 +430,13 @@ Enablement
    * - Installer
      - What it enables
    * - Target ``.deb`` and ``.rpm``
-     - On install: ``systemctl enable`` of ``shirudo.service`` and the
-       five timers, for the next boot, and ``udevadm control --reload``.
-       Nothing is started. On removal: ``disable --now`` of the five
-       timers and ``disable`` of
-       ``shirudo.service``.
+     - On install, the ``.rpm`` on its first installation only and the
+       ``.deb`` on every installation and upgrade: ``systemctl enable``
+       of ``shirudo.service``, ``shirudo-enroll.service`` and the five
+       timers, for the next boot, and ``udevadm control --reload``.
+       Nothing is started, and a masked unit stays masked. On removal:
+       ``disable --now`` of the five timers and
+       ``shirudo-enroll.service``, and ``disable`` of ``shirudo.service``.
    * - Target tarball (``install.sh``)
      - ``systemctl daemon-reload`` only.
    * - dracut module ``90shirudo``

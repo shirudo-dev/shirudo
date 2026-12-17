@@ -151,11 +151,13 @@ Install the target package
    ``dnf install ./shirudo-target-<version>-<release>.<arch>.rpm``. The RPM
    prints the same lines on its first installation.
 
-   The package enables ``shirudo.service`` and the five timers for the next
-   boot and starts none of them. Starting ``shirudo.service`` by hand does
-   nothing yet, whatever the message says: the unit runs only when
-   ``/run/shirudo/runtime`` is mounted, and the shirudo initrd mounts it at
-   boot. Removing the package disables the units again.
+   The package enables ``shirudo.service``, ``shirudo-enroll.service``
+   and the five timers for the next boot and starts none of them. The
+   ``.deb`` enables them again on every upgrade; mask a unit to keep it
+   off. Starting ``shirudo.service`` by hand does nothing yet, whatever
+   the message says: the unit runs only when ``/run/shirudo/runtime`` is
+   mounted, and the shirudo initrd mounts it at boot. Removing the
+   package disables the units again.
 
 2. Check the pre-flight on the target:
 

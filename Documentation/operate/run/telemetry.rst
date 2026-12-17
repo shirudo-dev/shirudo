@@ -377,11 +377,14 @@ output, which systemd writes to the journal. That happens 60 seconds
 after each previous run, and drained records are gone for any later
 exporter.
 
-If nothing consumes map snapshots, stop the timer:
+If nothing consumes map snapshots, stop the timer and mask it:
 
 .. code-block:: console
 
-   target# systemctl disable --now shirudo-map-export.timer
+   target# systemctl mask --now shirudo-map-export.timer
+
+The ``.deb`` package enables its units again on every upgrade, and a
+masked unit stays off.
 
 Maps and decoders
 -----------------
