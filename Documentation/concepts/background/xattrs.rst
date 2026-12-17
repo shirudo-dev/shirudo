@@ -238,7 +238,7 @@ the policy needs in inode storage, and ``inode_post_setxattr`` and
 changes. The other hooks consult the copy. The copy is a cache, and its
 weak point follows from the table: when the inode leaves the inode
 cache, the copy goes with it, and until a sleepable hook reads the xattr
-again, the other hooks find nothing. A policy has to decide what a
+again, the other hooks find no copy. A policy has to decide what a
 missing copy means at each hook. A task that needs the copy to stay can
 hold the directory or file open, which keeps its inode in memory.
 

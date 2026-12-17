@@ -176,8 +176,8 @@ Exit status
 Examples
 --------
 
-Predict the register at boot for a target that enrolls one certificate and
-restores nothing:
+Predict the register at boot for a target that enrolls one certificate
+and restores no upatch:
 
 .. code-block:: console
 

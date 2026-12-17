@@ -244,18 +244,17 @@ shirudo-keepalive.service
 The keepalive is sent only when ``map_export.otel_endpoint``,
 ``OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`` or ``OTEL_EXPORTER_OTLP_ENDPOINT``
 names an endpoint, and only with its TPM quote: a run whose TPM does not
-answer or does not quote fails and sends nothing. See
+answer or does not quote fails and sends no keepalive. See
 :doc:`/reference/formats/keepalive`.
 
 A keepalive and a ``bpm tree sync`` do not run at once. Every target
 command holds the config operation lock for its whole run, and a sync
 holds it until its last operation is applied. A keepalive that starts
 during a sync waits up to 30 seconds for the lock; when the sync is
-still running then, that run fails and sends nothing, and the next
-run of the timer tries again. A sync that fetches and applies for
+still running then, that run fails without sending a keepalive, and the
+next run of the timer tries again. A sync that fetches and applies for
 minutes therefore leaves a gap of about that length in the node's
-keepalives, which a backend's threshold for a stale node must allow
-for.
+keepalives, which a backend's threshold for a stale node must allow for.
 
 shirudo-xdp-reconcile.service
 -----------------------------
@@ -408,9 +407,10 @@ Each timer starts the service of the same name and is
 the previous run, ``OnUnitActiveSec=`` from its start.
 
 ``shirudo-bpm-tree-sync.timer`` starts the next sync a minute after the
-start of the last one, whether that one failed or not. A sync that
-fails because the tree service gives no answer changes nothing on the
-target, and the next one asks again (``t9121``).
+start of the last one, whether that one failed or not. A sync that fails
+because the tree service gives no answer applies no operation and leaves
+the target on its tree with what that tree loaded, and the next one asks
+again (``t9121``).
 
 Memory lock
 -----------

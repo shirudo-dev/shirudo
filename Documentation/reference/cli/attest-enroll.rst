@@ -35,8 +35,9 @@ its endorsement key and name the node, in two HTTPS exchanges
 #. It reads the attestation key's name from the TPM, and the tenant
    token from the file ``tenant.token_file`` names, when that is set.
 #. When ``/var/lib/shirudo/enrolled`` names this attestation key, this
-   ``enroll.url`` and this tenant token, it exits 0 without a request
-   and reads nothing else from the TPM. ``--force`` skips this step.
+   ``enroll.url`` and this tenant token, it exits 0 without reading the
+   identity, sending a request or collecting evidence. ``--force`` skips
+   this step.
 #. It reads the identity ``enroll.provider`` selects for the target:
 
    - ``aws``: the EC2 instance ID, from the DMI board asset tag

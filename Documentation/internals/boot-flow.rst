@@ -17,12 +17,12 @@ and what happens when a run fails.
 Why the initrd
 --------------
 
-Enforcement protects nothing that happened before it attached. Every
+Enforcement does not cover what happened before it attached. Every
 process that runs before ``init`` could load BPF, hold a descriptor or
 change state, and the evidence would not show it. The initrd is the
-earliest point at which a systemd service can reach the state on the root
-file system, and on a measured UKI boot the initrd is measured with the
-UKI.
+earliest point at which a systemd service can reach the state on the
+root file system, and on a measured UKI boot the initrd is measured with
+the UKI.
 
 The register needs the initrd too. Its first write is possible only
 while PCRs 9 and 11 hold the values ``init`` reads, and systemd extends
@@ -178,8 +178,8 @@ that the runtime mount is the recorded runtime device. Then:
 
 - the private bpffs is already mounted, and the ``.bpf`` keyring serial
   and the runtime root equal the frozen record;
-- the state tree must already carry its label, and ``init`` labels
-  nothing;
+- the state tree must already carry its label, and ``init`` writes no
+  label;
 - the pending record is appended to ``/var/lib/shirudo/eventlog`` under
   the eventlog lock, and ``eventlog.pending`` is removed;
 - the enforcement links are found pinned, and nothing attaches;
@@ -190,7 +190,7 @@ that the runtime mount is the recorded runtime device. Then:
 - the register is found written under the recorded name, and no event
   is added.
 
-The root run therefore adds nothing to the register. The ``init`` event
+The root run therefore adds no event to the register. The ``init`` event
 from the initrd stays the only one for the boot until an operator
 changes the loaded set.
 

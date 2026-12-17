@@ -107,10 +107,10 @@ Return values
 -------------
 
 The verifier restricts what an LSM program may return. For a hook that
-returns an integer, the program returns ``0`` or a negative error number.
-A few hooks return a boolean, and the program returns ``0`` or ``1``. A
-hook that returns nothing, such as ``bprm_committed_creds``, only
-observes; its program cannot refuse anything and is used to record
+returns an integer, the program returns ``0`` or a negative error
+number. A few hooks return a boolean, and the program returns ``0`` or
+``1``. A hook that returns ``void``, such as ``bprm_committed_creds``,
+only observes; its program cannot refuse anything and is used to record
 state.
 
 Sleepable hooks

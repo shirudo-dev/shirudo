@@ -452,16 +452,16 @@ publish the upatch as a tree operation.
    id = "xfs-fix"                      # source = "xfs-fix.bpf.c"
    fixes = ["EXAMPLE-0101"]
 
-``fixes`` is a convention of the keepalive backend, which reads it to say
-which nodes are exposed to an advisory. Nodes ignore it: it selects
-nothing, and no target reads, checks or measures it. ``bpm build``
-checks the form of each ID, not that the advisory exists, and refuses a
-list that breaks the rules above, an empty list and a value that is not
-an array of strings. It keeps the Beefile as written; the order of the
-IDs does not matter, because the list is published in byte order.
-``bpm tree append`` writes it on the operation it publishes as an
-``add``, outside the operation digest, and never on a ``delete``
-(:doc:`/upatches/publish/publishing`).
+``fixes`` is a convention of the keepalive backend, which reads it to
+say which nodes are exposed to an advisory. Nodes ignore it. It does not
+decide where an operation applies, and no target reads, checks or
+measures it. ``bpm build`` checks the form of each ID, not that the
+advisory exists, and refuses a list that breaks the rules above, an
+empty list and a value that is not an array of strings. It keeps the
+Beefile as written; the order of the IDs does not matter, because the
+list is published in byte order. ``bpm tree append`` writes it on the
+operation it publishes as an ``add``, outside the operation digest, and
+never on a ``delete`` (:doc:`/upatches/publish/publishing`).
 
 ``[upatches.tree.selector]``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -476,8 +476,9 @@ holds an array of 1 to 16 accepted values, and each key may appear once.
    * - Key
      - Matches when
    * - ``kernel_release_prefix``
-     - ``uname -r`` starts with a value and continues with ``.``, ``-`` or
-       nothing: ``7.2`` matches ``7.2.0`` and ``7.2-rc1``, not ``7.20``.
+     - ``uname -r`` equals a value, or starts with it and continues with
+       ``.`` or ``-``: ``7.2`` matches ``7.2.0`` and ``7.2-rc1``, not
+       ``7.20``.
    * - ``kernel_build_id``
      - the running kernel's GNU build ID from ``/sys/kernel/notes``, in
        lowercase hex, equals a value. A kernel without one never matches.
@@ -509,7 +510,7 @@ configuration cannot be read, or holds a NUL byte, stops the sync at the
 operation. An option is a line ``CONFIG_<x>=<value>``, a string without
 the double quotes around it, or ``# CONFIG_<x> is not set``; any other
 line is ignored, and so is one of more than 8191 bytes, whose option
-then has no value and matches nothing.
+then has no value, and the target does not match the key.
 
 .. code-block:: toml
 

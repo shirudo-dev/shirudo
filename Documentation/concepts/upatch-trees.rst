@@ -136,20 +136,20 @@ segments oldest first. The walk is refused past 65,536 operations from
 the target's cursor, so a registry cannot keep a target walking without
 end.
 
-A target that has applied nothing of a tree would walk back to ``seq``
-1, fetching every sealed segment twice, and its join would grow with the
-length of the tree, up to the 1,048,576 operations a joining target is
-allowed to walk. A snapshot shortens that join. When ``bpm tree append``
-seals a segment, it writes the tree's snapshot at the sealed segment's
-end: the operations still in effect there. Those are each ``add`` that
-no later ``delete`` withdrew from every target it reaches, and each
-``delete`` of a upatch whose ``add`` the snapshot still holds. The new
-segment names the snapshot's manifest by digest in its signed base. A
-target without a state for the tree applies the snapshot's operations
-and then the segment's, and fetches no sealed segment, so its join costs
-what the operations in effect cost, at most 4,096 of them. Once a target
-has joined, it walks when it is behind and reads no snapshot. Figure 2
-compares the three cases.
+A target that has applied no operation of a tree would walk back to
+``seq`` 1, fetching every sealed segment twice, and its join would grow
+with the length of the tree, up to the 1,048,576 operations a joining
+target is allowed to walk. A snapshot shortens that join. When ``bpm
+tree append`` seals a segment, it writes the tree's snapshot at the
+sealed segment's end: the operations still in effect there. Those are
+each ``add`` that no later ``delete`` withdrew from every target it
+reaches, and each ``delete`` of a upatch whose ``add`` the snapshot
+still holds. The new segment names the snapshot's manifest by digest in
+its signed base. A target without a state for the tree applies the
+snapshot's operations and then the segment's, and fetches no sealed
+segment, so its join costs what the operations in effect cost, at most
+4,096 of them. Once a target has joined, it walks when it is behind and
+reads no snapshot. Figure 2 compares the three cases.
 
 .. figure:: /images/concepts-tree-join.svg
    :alt: A tree of three signed segments, segment-1 with seq 1 to 64,
@@ -207,7 +207,7 @@ published beside the ``add``.
          kernel-obs build 2, and net with add net-guard and add
          rpl-detector. The first merge run copies add kernel-obs from
          base 1, add net-guard from net 1 and add rpl-detector from net
-         2 as seq 1 to 3 of the merged tree, and copies nothing of
+         2 as seq 1 to 3 of the merged tree, and copies no operation of
          xfs-fix, which base deleted for every target. The second run,
          after base replaced kernel-obs, appends seq 4 delete kernel-obs
          without from, whose artifact is the unload directive tagged
@@ -264,8 +264,8 @@ target that follows a tree moves to any tree whose publication accepts
 it (:ref:`R28 <tm-r28>` in :doc:`/security/threat-model`). An
 ``unassigned`` answer leaves the target where it is, with what it
 loaded. A service that does not answer leaves it there too, and the
-target applies nothing appended to its tree until a later sync gets an
-answer.
+target applies no operation appended to its tree until a later sync gets
+an answer.
 
 Tenants
 -------
@@ -362,19 +362,19 @@ Figure 4 shows a tree service moving a target from tree A to tree B.
 
 .. figure:: /images/internals-tree-leave.svg
    :alt: A sequence of messages between a tree service, a registry, the
-         target's bpm tree sync, the files under /var/lib/shirudo/bpm and
-         the TPM. The sync sends its query with the AK name and the tenant
-         token and gets the assignment of tree B. It fetches B, which is
-         signed and accepts A, checks that B can be joined and scans what A
-         loaded, writing nothing. In a marked span it then writes
-         tree-leaving.json, unloads each upatch of A with a upatch_unload
-         event of reason tree_leave, extends the register with the
-         tree_leave event, writes tree-left.json, renames upatch-tree away
-         and removes it, writes the state.json of B with cursor 0 and
-         removes tree-leaving.json. A stop in that span is finished by the
-         next sync before it reads its subscription. The same run then
-         fetches B and measures a tree_op event for each operation it
-         applies.
+         target's bpm tree sync, the files under /var/lib/shirudo/bpm
+         and the TPM. The sync sends its query with the AK name and the
+         tenant token and gets the assignment of tree B. It fetches B,
+         which is signed and accepts A, checks that B can be joined and
+         scans what A loaded, writing no file. In a marked span it then
+         writes tree-leaving.json, unloads each upatch of A with a
+         upatch_unload event of reason tree_leave, extends the register
+         with the tree_leave event, writes tree-left.json, renames
+         upatch-tree away and removes it, writes the state.json of B
+         with cursor 0 and removes tree-leaving.json. A stop in that
+         span is finished by the next sync before it reads its
+         subscription. The same run then fetches B and measures a
+         tree_op event for each operation it applies.
 
    Figure 4. A tree service moves a target from tree A to tree B.
 

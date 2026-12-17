@@ -107,7 +107,7 @@ ML-DSA-87 only
 --------------
 
 shirudo signs with ML-DSA-87 (FIPS 204, the largest parameter set) and
-nothing else. ``shirudo genkey`` has no algorithm option, and the
+no other algorithm. ``shirudo genkey`` has no algorithm option, and the
 signer, ``shirudo keys vouch`` and ``shirudo image verify`` refuse other
 keys.
 
@@ -316,12 +316,12 @@ checks what the operator can compute or pin: the register from the
 certificate, the artifacts and the eventlog, and the PCR values the
 operator expects. The device and inode of a file, or the build ID read
 from it when the evidence is collected, are values the target reads in
-its own mount namespace and writes about itself. The operator has
-nothing to compute them from, so a line of the verifier that passed on
+its own mount namespace and writes about itself. The operator has no
+input to compute them from, so a line of the verifier that passed on
 them would claim a check that did not happen. The keepalive is no
 different in that: its quote says which node sent the body and when by
-the TPM's clock, and nothing about whether the body is true. The
-backend lists the conditions under the check it calls ``reported``.
+the TPM's clock, but not whether the body is true. The backend lists the
+conditions under the check it calls ``reported``.
 
 The cost is that an operator who reads evidence alone does not learn of
 a replaced file. The next boot probes and labels the file it finds at

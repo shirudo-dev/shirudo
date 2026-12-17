@@ -26,7 +26,7 @@ process that stays running, both of which the agentless target avoids.
 
 OpenTelemetry is a vendor-neutral specification for telemetry data and
 for the protocol that carries it. Collectors and many backends accept
-OTLP directly, so a target that pushes OTLP needs nothing specific to the
+OTLP directly, so a target that pushes OTLP needs no exporter for the
 backend on the other end.
 
 Signals
@@ -138,8 +138,8 @@ severity follows the verdict: ``INFO`` for ``ok``, ``WARN`` for
 ``degraded``, ``init-pending`` and ``reboot-pending``, and ``ERROR`` for
 every other verdict. ``shirudo status --otel`` sends the keepalive only
 when the signed config or the environment names an endpoint, never falls
-back to the default ``localhost`` endpoint, and sends nothing when the
-TPM does not quote.
+back to the default ``localhost`` endpoint, and does not send it when
+the TPM does not quote.
 
 A map snapshot goes through the decoder the upatch signed for that map,
 which declares whether the map becomes a log record or metrics. A log

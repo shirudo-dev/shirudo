@@ -110,7 +110,7 @@ Event kinds
      - Additional fields
    * - ``init``
      - ``shirudo init``, once per TPM reset, after boot restore. A
-       re-run of ``init`` in the same boot writes nothing.
+       re-run of ``init`` in the same boot writes no ``init`` record.
      - See `Fields of an init record`_.
    * - ``upatch_load``
      - ``shirudo upatch load``, after the load, before it reports

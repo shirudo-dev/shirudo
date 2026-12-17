@@ -180,11 +180,11 @@ NV extensions use separately salted policy sessions with the existing
 command-bound writer authorization. An intermediary that suppresses an
 extension cannot invent or replay a successful response.
 
-A TPM whose session key has another name, or an identity map
-without a frozen name, fails the connection, ``tpm: not the TPM init
-bound``, and the command fails with ``tpm_error``. ``init`` compares
-nothing while enforcement is not yet active, since that is when it
-records the name.
+A TPM whose session key has another name, or an identity map without a
+frozen name, fails the connection, ``tpm: not the TPM init bound``, and
+the command fails with ``tpm_error``. ``init`` does not compare the name
+while enforcement is not yet active, because that is when it records the
+name.
 
 Binding at boot
 ---------------
@@ -228,11 +228,12 @@ The binding takes these steps:
 #. Open a salted session using the endorsement key (EK) whose name
    ``init`` froze in the identity map. The session authenticates the
    TPM's successful replies.
-#. Read the TPM's reset count. When this boot's eventlog already holds an
-   ``init`` record for that count, the register was bound: if the index
-   is written under the recorded name, ``init`` reuses it and adds no
-   event; if it is gone, unwritten or renamed, ``init`` refuses with
-   ``tampered`` and binds nothing before the next TPM reset.
+#. Read the TPM's reset count. When this boot's eventlog already holds
+   an ``init`` record for that count, the register was bound: if the
+   index is written under the recorded name, ``init`` reuses it and adds
+   no event; if it is gone, unwritten or renamed, ``init`` refuses with
+   ``tampered`` and does not bind the register again before the next TPM
+   reset.
 #. Otherwise read PCR 9 and PCR 11 (``pcr_before``, ``phase_before``),
    compute both policy branches, the policy digest and the two names in
    software, and define the index with the owner authorization,
@@ -733,7 +734,7 @@ Each check of the list above prints these lines:
        after quote:`` lines.
    * - 5, the config history
      - ``config: config root history matches the quoted PCR`` and the
-       note after it, which checks nothing.
+       note after it, which makes no check.
    * - 6, the binding
      - ``eventlog: this boot has an init record``, the ``register:``
        lines on the index and its public area, and the ``binding:``
@@ -744,8 +745,8 @@ Each check of the list above prints these lines:
        init record is of the TPM's current reset count``.
    * - 8, the replay
      - ``eventlog: 1 record replay to the certified value``. The target
-       had changed nothing since boot, so the replay folds the ``init``
-       record alone.
+       had added no event to the register since boot, so the replay
+       folds the ``init`` record alone.
    * - 9, the anchor
      - The two ``anchor:`` lines.
    * - 10, the expected state

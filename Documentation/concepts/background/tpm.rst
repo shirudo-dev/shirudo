@@ -574,7 +574,7 @@ side: what each changes in the TPM and what shirudo does afterwards.
      - Restored
      - Restored
      - The TPM boot goes on: commands run as before, a pending config
-       activation stays pending and ``init`` records nothing, until a
+       activation stays pending and ``init`` records no event, until a
        reboot. A command the suspend interrupts refuses.
 
 ``TPM2_Clear`` sets the reset count back to zero, and shirudo handles it
@@ -701,7 +701,8 @@ makes a target AMI for NitroTPM
 (:doc:`/operate/deploy/ec2-target-image`), and ``shirudo attest enroll``
 has the ``aws`` provider, for which an enrollment service vouches for
 the EK through the EC2 API, as :doc:`/operate/run/attest` describes.
-With no certificate, ``--ek-ca`` has nothing to check.
+Without an EK certificate, ``--ek-ca`` cannot vouch for the EK, because
+it checks that certificate's chain.
 
 On Google Cloud, shirudo reads the P-384 certificate first, then the
 RSA 2048 one, and leaves the P-256 EK alone. With the RSA 2048

@@ -257,8 +257,8 @@ binding, and :doc:`/internals/boot-flow` gives the whole sequence.
          bound under. Into PCR 9 go os-separator, the nvpcr-init
          anchors, shirudo's anchor from shirudo-initrd and
          nvpcr-separator from systemd-pcrnvdone, the last two in either
-         order. After the switch root, shirudo.service extends nothing,
-         and PCR 11 receives sysinit and ready.
+         order. After the switch root, shirudo.service makes no TPM
+         extension, and PCR 11 receives sysinit and ready.
 
    Figure 1. PCR 9 and PCR 11 during the boot of a UKI. Unit names
    leave out ``systemd-`` and ``.service`` where systemd ships them.

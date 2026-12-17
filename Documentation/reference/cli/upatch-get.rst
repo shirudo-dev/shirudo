@@ -31,7 +31,7 @@ the test ``upatch list`` and ``status`` take for loaded:
 - ``Location`` and ``Program ID``: the attach point of its first link in
   ``SEC()`` form, for example ``fentry/do_nanosleep``, and its program's
   ID, ``?`` when they cannot be read, or ``none`` for a upatch of
-  serializers and maps alone, which attaches nothing. A ``uprobe`` or
+  serializers and maps alone, which attaches no program. A ``uprobe`` or
   ``uretprobe`` is named by its signed path and file offset,
   ``uprobe/<path>+0x<offset>``.
 - ``Loaded at`` and ``Age``: the change time of the pin directory and the
@@ -72,8 +72,8 @@ Options
      - off
      - Print one JSON document: ``schema`` and ``upatch`` with ``name``,
        ``location`` and ``program_id`` (``null`` for a upatch that
-       attaches nothing), ``loaded_at`` and ``age_sec`` (``null`` when
-       unknown), ``payload_sha256``, ``missed_runs`` (the total, or
+       attaches no program), ``loaded_at`` and ``age_sec`` (``null``
+       when unknown), ``payload_sha256``, ``missed_runs`` (the total, or
        ``null`` when no program counts them or they cannot be read),
        ``programs`` (one object per link, with its ``location``,
        ``program_id`` and ``missed_runs``), ``source``, whether or not

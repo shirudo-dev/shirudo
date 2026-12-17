@@ -113,11 +113,11 @@ tracepoints or uprobes, filter events in the kernel and act on them, by
 overriding a return value or sending a signal. Policies load at startup
 from flags, or at run time through Kubernetes or a command-line client.
 
-The BPF LSM is a mechanism. It refuses nothing until programs attach,
-and it does not decide on its own which other programs may load or who
-may detach them. An engine's protection of itself depends on what its
-own policy covers, and its agent, which takes policy changes at run time,
-is part of what a host must trust.
+The BPF LSM is a mechanism. It refuses no operation until programs
+attach, and it does not decide on its own which other programs may load
+or who may detach them. An engine's protection of itself depends on what
+its own policy covers, and its agent, which takes policy changes at run
+time, is part of what a host must trust.
 
 Without shirudo, a BPF LSM program loaded on a stock kernel can refuse
 the same call a upatch refuses. Root, and an attacker who gains root,
@@ -140,9 +140,9 @@ Signed BPF and BPF tokens
 
 The kernel verifies the signature of a BPF loader program, over its
 instructions and the metadata map it installs, against a keyring, and
-records the verdict on the program. On its own it requires nothing: an
-unsigned program loads as before, and an LSM has to refuse what it does
-not want (:doc:`/concepts/background/bpf-signing`).
+records the verdict on the program. It does not refuse an unsigned
+program by itself: such a program loads as before, and an LSM has to
+refuse what it does not want (:doc:`/concepts/background/bpf-signing`).
 
 BPF tokens delegate part of ``bpf()`` to a user namespace. A bpffs
 instance mounted with ``delegate_cmds=``, ``delegate_maps=``,
@@ -156,8 +156,8 @@ shirudo builds on signing. It is the LSM that acts on the verdict: a
 load from userspace passes only when the kernel verified it against the
 ``.bpf`` keyring that ``init`` enrolled, sealed and froze. Around that
 it adds the enrollment of trusted keys, the guards for its own objects,
-delivery and measurement. It refuses ``BPF_TOKEN_CREATE``, so tokens
-give nothing on an enforcing target.
+delivery and measurement. It refuses ``BPF_TOKEN_CREATE``, so no process
+can create a BPF token on an enforcing target.
 
 dm-verity and measured boot
 ---------------------------

@@ -171,8 +171,8 @@ The target refuses an archive that breaks any of these:
   size field of octal digits.
 - Every member lies under the one top-level directory. No path is
   absolute or has an empty, ``.`` or ``..`` component, so an archive
-  rooted at ``./`` is refused, because the member readers would find
-  nothing in it.
+  rooted at ``./`` is refused, because the member readers would find no
+  member they look for in it.
 - Every member is a regular file or a directory.
 - At most 4096 members and 256 MiB of content.
 - No regular file appears twice.

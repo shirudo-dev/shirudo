@@ -226,11 +226,11 @@ On the target, produce evidence for that nonce:
 
    target# shirudo attest --nonce=a707993af885f29e88a1f9e936a3ccf9806b8d8b02c43dfe56fe571ce0f200d3 --output=ev.json
 
-``attest`` prints nothing on success and writes ``ev.json`` with mode
+``attest`` prints no message on success and writes ``ev.json`` with mode
 0600. The document is JSON with the keys ``schema``, ``kind``
-(``shirudo-attestation``), ``version_id``, ``ts``, ``boot_id``, ``nonce``,
-``pcr_bank``, ``pcr_mask``, ``pcrs``, ``ak``, ``ek``, ``quote``,
-``register``, ``eventlog``, ``config``, ``credential``,
+(``shirudo-attestation``), ``version_id``, ``ts``, ``boot_id``,
+``nonce``, ``pcr_bank``, ``pcr_mask``, ``pcrs``, ``ak``, ``ek``,
+``quote``, ``register``, ``eventlog``, ``config``, ``credential``,
 ``ek_certificate`` and ``logs``. Read the attestation key name to pin at
 enrollment:
 

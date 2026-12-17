@@ -176,13 +176,13 @@ root file system's services start (see :doc:`/internals/boot-flow`).
 
 For ``.bpf``, init adds each certificate of the boot trust set: the
 initial certificate from the runtime image and every certificate the
-selected signed configuration vouches for. It then seals the keyring with
-``KEYCTL_RESTRICT_KEYRING`` and no type, and checks that the keyring
-holds exactly that set. Every link counts, whatever its type, because the
-kernel's search also enters a nested keyring. For ``.dm-verity``, init
-adds the configuration verification certificate from the runtime image,
-seals the keyring and checks that it holds that certificate and nothing
-else.
+selected signed configuration vouches for. It then seals the keyring
+with ``KEYCTL_RESTRICT_KEYRING`` and no type, and checks that the
+keyring holds exactly that set. Every link counts, whatever its type,
+because the kernel's search also enters a nested keyring. For
+``.dm-verity``, init adds the configuration verification certificate
+from the runtime image, seals the keyring and checks that it holds that
+certificate and no other key.
 
 Figure 2 shows where each certificate comes from and which keyring takes
 it.

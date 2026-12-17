@@ -199,10 +199,10 @@ pair, using native driver mode only.
 Artifacts containing XDP always use ``link_<n>`` pins, including when only
 one link is created, and pin each XDP program at ``xdp_prog_<n>``, which
 keeps it loaded while no device matches its class mask. A load that finds
-no matching device succeeds and attaches nothing until ``upatch
-reconcile`` finds one. Devices without native XDP, and devices that
-vanish or change during the attach, are skipped; any other attachment
-failure removes all links the load created.
+no matching device succeeds without a link, and ``upatch reconcile``
+attaches the program when it finds such a device. Devices without native
+XDP, and devices that vanish or change during the attach, are skipped;
+any other attachment failure removes all links the load created.
 
 .. _signed-loader-phases:
 
@@ -227,14 +227,14 @@ end in, and what a failure or a stop leaves behind. A Java upatch takes
          pin; the signed name, payload digest and attach metadata in
          parse; the uprobe and usdt targets in target_verify;
          __loader.map and the loader's BPF_PROG_LOAD in
-         signed_loader_load; the test run in payload_load; attaching
-         and pinning in link_create; the archive copy in persist; the
-         extend and the append in tpm_extend; then done. A failure
-         before link_create leaves nothing pinned or archived, one in
-         link_create removes the pins it made, and one in persist, or in
-         tpm_extend before the extend, removes pins and archive. After
-         the extend the load stays. A stop between the pins and the
-         extend leaves them to the undo pass of the next load or unload.
+         signed_loader_load; the test run in payload_load; attaching and
+         pinning in link_create; the archive copy in persist; the extend
+         and the append in tpm_extend; then done. A failure before
+         link_create leaves no pin and no archive, one in link_create
+         removes the pins it made, and one in persist, or in tpm_extend
+         before the extend, removes pins and archive. After the extend
+         the load stays. A stop between the pins and the extend leaves
+         them to the undo pass of the next load or unload.
 
    Figure 2. The steps of ``shirudo upatch load``, the phase each
    reports a failure in, and what a failure leaves. The tinted steps run
@@ -296,12 +296,12 @@ The command never runs that loader.
 The detach is userspace work. The command reads the payload digest from
 the extended attribute on the pin directory and compares it in constant
 time with the signed one; a mismatch, or an attribute it cannot read, is
-``payload_mismatch``. It then extends the register with the unload event,
-and only then removes the map pins, the link pins and the directory, and
-the archived copy. A process stopped between the two leaves a register
-that records an unload that did not finish, never a detach the register
-does not know. A missing pin directory is ``already_unloaded`` and
-extends nothing.
+``payload_mismatch``. It then extends the register with the unload
+event, and only then removes the map pins, the link pins and the
+directory, and the archived copy. A process stopped between the two
+leaves a register that records an unload that did not finish, never a
+detach the register does not know. A missing pin directory is
+``already_unloaded`` and adds no event to the register.
 
 Figure 3 sets the steps of an unload beside those of a load and of a
 revocation's purge, with the span each holds the register lock and what a

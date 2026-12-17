@@ -967,7 +967,7 @@ The sync then makes these steps, in this order:
    the generation, manifest digest and ``head.seq`` the record of the
    leave holds, a cursor of 0 and, for a record that names a snapshot,
    its ``join_seq`` as the segment's ``base.seq`` and the ``join_`` keys
-   of a join that has processed nothing. It then removes
+   of a join that has processed no operation. It then removes
    ``tree-leaving.json``.
 
 A node that left its tree is on the tree it joined from that step on,
@@ -994,9 +994,9 @@ longer hash to the layer digest in its name, repairs the cache and scans
 once more. The repair reads the tree again at the ``endpoint`` and
 ``reference`` of ``state.json``, from the publication the reference
 names back to where the node joined, each segment held to its signature
-and to the segment after it. For a node that joined at ``seq`` 1 that
-is the first segment. For a node that joined through a snapshot it is
-the segment that starts at the ``join_seq`` of ``state.json``, with the
+and to the segment after it. For a node that joined at ``seq`` 1 that is
+the first segment. For a node that joined through a snapshot it is the
+segment that starts at the ``join_seq`` of ``state.json``, with the
 snapshot that segment names, held to it as a join holds it, in place of
 the segments before it, which the node never read. The walk is refused
 with ``E2BIG`` past 1,048,576 operations from where the node joined. A
@@ -1004,11 +1004,11 @@ newer snapshot cannot shorten the walk, because the cache keeps the
 artifact of every operation the node applied and a snapshot leaves out
 the operations that are no longer in effect. For every operation whose
 artifact the cache holds damaged, the repair fetches the artifact from
-the operation's repository as a sync does and replaces the file with
-the bytes the layer digest addresses. A warning names the tree and
-where it is read. The repair fetches nothing for a state without an
-``endpoint``, which a node has before its first sync, and a dry run
-makes none.
+the operation's repository as a sync does and replaces the file with the
+bytes the layer digest addresses. A warning names the tree and where it
+is read. For a state without an ``endpoint``, which a node has before
+its first sync, the repair reads no tree and fetches no artifact, and a
+dry run does not repair the cache.
 
 A leave whose scan still cannot tell what the tree loaded fails under
 ``leave_unload`` before it records or unloads anything, and the node
@@ -1026,14 +1026,14 @@ artifact is intact.
 
 A sync that finds ``tree-leaving.json`` finishes that leave before it
 reads ``upatch-tree.conf``, whatever the file names by then. Every step
-can be made again: an unload finds nothing loaded, the ``tree_leave``
-event is not measured twice in one boot when it is the last tree record
-of the eventlog, the mark is the same, and the rename and the removals
-take away what is left. A sync that finds the state of the tree joined
-beside the record only removes the record. After a reboot in between,
-the event is measured again in the new boot. ``bpm tree sync --dry-run``
-reports a leave it would make or finish, in a message and under
-``leaving`` of its report, and makes none.
+can be made again: an unload finds the upatch unloaded already, the
+``tree_leave`` event is not measured twice in one boot when it is the
+last tree record of the eventlog, the mark is the same, and the rename
+and the removals take away what is left. A sync that finds the state of
+the tree joined beside the record only removes the record. After a
+reboot in between, the event is measured again in the new boot. ``bpm
+tree sync --dry-run`` reports a leave it would make or finish, in a
+message and under ``leaving`` of its report, and makes none.
 
 ``tree-left.json`` holds one mark for each tree the node left,
 ``tree_id``, ``generation`` and ``last_seq``, the highest of each when it
@@ -1086,20 +1086,21 @@ Limits
 A walk past its limit refuses the sync with ``E2BIG`` before it fetches
 a sealed segment, see `Walk`_. The bound is on the distance from the
 node's last applied ``seq``, not on the size of the tree. A node that
-has applied nothing holds no upatch of the tree yet and is joining, so
-it gets the higher limit; a running node walks holding the bpm lock,
-which stops its keepalive, and gets the lower one. A higher limit only
-allows more verified fetches and never makes a node accept what it would
-otherwise refuse. A join through a snapshot walks nothing, and its cost
-follows the operations in effect, at most 4,096, not the tree's length.
-The join of a tree without snapshots grows linearly with the tree: each
-segment of a walk costs two fetches of its manifest, document and
-signature and two signature checks, so a node that joins at the limit
-with the default 64 operations per segment walks 16,384 segments, about
-100,000 registry requests, besides fetching, loading and measuring each
-operation its selectors match. Both limits are compile-time defines,
-settled for now and to be revisited by experiment on live clusters; a
-node further behind than its limit is refused every sync of the tree.
+has applied no operation of the tree holds no upatch of it yet and is
+joining, so it gets the higher limit; a running node walks holding the
+bpm lock, which stops its keepalive, and gets the lower one. A higher
+limit only allows more verified fetches and never makes a node accept
+what it would otherwise refuse. A join through a snapshot walks no
+segment, and its cost follows the operations in effect, at most 4,096, not
+the tree's length. The join of a tree without snapshots grows linearly
+with the tree: each segment of a walk costs two fetches of its manifest,
+document and signature and two signature checks, so a node that joins at
+the limit with the default 64 operations per segment walks 16,384
+segments, about 100,000 registry requests, besides fetching, loading and
+measuring each operation its selectors match. Both limits are
+compile-time defines, settled for now and to be revisited by experiment
+on live clusters; a node further behind than its limit is refused every
+sync of the tree.
 
 Example
 -------

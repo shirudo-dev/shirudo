@@ -285,16 +285,17 @@ Categories
    * - ``tpm_error``
      - ``tpm_extend``; ``pre_flight`` from ``upatch reconcile``, and from
        ``upatch load`` and ``unload`` with ``--expect-chain``
-     - The errno of the call. The register could not be read to compare it
-       with ``--expect-chain``, the register lock could not be taken, or this
-       boot's records could not be read or what they do not cover could not be
-       undone, in which case nothing was loaded or detached, or the TPM or the
-       extend failed. A failed extend undoes a load and detaches nothing for
-       an unload, though a lost answer can leave the register moved, and the
-       message then reads ``the TPM may have taken the event without its
-       record``. When the extend succeeded and the eventlog append failed, the
-       message reads ``eventlog append failed after the extend`` and the load
-       stays.
+     - The errno of the call. The register could not be read to compare
+       it with ``--expect-chain``, the register lock could not be taken,
+       or this boot's records could not be read or what they do not
+       cover could not be undone, in which case nothing was loaded or
+       detached, or the TPM or the extend failed. A failed extend undoes
+       a load, and in an unload it leaves the upatch loaded, though a
+       lost answer can leave the register moved, and the message then
+       reads ``the TPM may have taken the event without its record``.
+       When the extend succeeded and the eventlog append failed, the
+       message reads ``eventlog append failed after the extend`` and the
+       load stays.
      - Check ``shirudo status``. A register ahead of the eventlog shows as
        ``tampered``; handle that as an incident.
    * - ``unknown``
@@ -816,7 +817,7 @@ about each phase.
        document, or a tree, ``seq``, history root or count that differs
        from the segment's or from the join ``state.json`` records. A
        line before it names the digest, the tree and the ``seq``. A node
-       without a state records nothing.
+       without a state writes no ``state.json``.
    * - ``tree_state_commit_join``
      - The first line of ``outcomes`` or the state cannot be written at
        the end of a join through a snapshot. The next sync goes on with

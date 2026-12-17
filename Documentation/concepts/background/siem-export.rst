@@ -34,7 +34,7 @@ From target to backend
 ----------------------
 
 A target pushes OTLP over HTTP with JSON bodies, through TLS 1.3 with a
-hybrid post-quantum key exchange, and nothing else. Each SIEM has a
+hybrid post-quantum key exchange, and no other protocol. Each SIEM has a
 different ingest interface, such as Splunk's HTTP Event Collector or
 Elasticsearch's bulk API. An OpenTelemetry Collector sits between them.
 It accepts the targets' requests, speaks the backend's protocol over
@@ -105,13 +105,13 @@ export look the same from the backend: nothing arrives. A rule cannot
 match an event that does not exist, so the query compares the last
 keepalive of every target it knows against the current time. It knows
 the targets that reported within a longer window, such as a day, so a
-target silent for longer drops out of the alert. A
-keepalive runs a minute after the previous run ends and may wait up to
-30 seconds for the config operation lock. A tree sync holds that lock
-for as long as it runs, and a keepalive that cannot take it sends
-nothing, so 10 minutes without one spans several missed intervals and
-a sync of a few minutes. A target whose syncs take longer needs a longer
-window.
+target silent for longer drops out of the alert. A keepalive runs a
+minute after the previous run ends and may wait up to 30 seconds for the
+config operation lock. A tree sync holds that lock for as long as it
+runs, and a keepalive run that cannot take it fails and sends no log
+record, so 10 minutes without a keepalive spans several missed intervals
+and a sync of a few minutes. A target whose syncs take longer needs a
+longer window.
 
 A verdict other than ``ok`` is the second. The keepalive's severity
 follows the verdict, ``WARN`` or ``ERROR``, so a rule on severity

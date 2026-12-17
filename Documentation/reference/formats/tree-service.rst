@@ -48,11 +48,11 @@ subscription names, or to one of the system's. The target reads at most
 and one that is no assignment fail the sync, under the phases
 ``assignment_fetch`` and ``assignment_parse`` of
 :doc:`/reference/failure-categories`, and the target keeps the tree it
-follows and what that tree loaded. A service that gives no answer
-within 30 seconds fails the sync the same way, under
-``assignment_fetch``. The target asks again at the next run of
-``shirudo-bpm-tree-sync.timer``, a minute after the start of the run
-that failed, and until then applies nothing appended to its tree.
+follows and what that tree loaded. A service that gives no answer within
+30 seconds fails the sync the same way, under ``assignment_fetch``. The
+target asks again at the next run of ``shirudo-bpm-tree-sync.timer``, a
+minute after the start of the run that failed, and until then applies no
+operation appended to its tree.
 
 Names and values
 ----------------
@@ -143,12 +143,13 @@ Assignment
 
 An ``assigned`` answer names all three, and an ``unassigned`` one none
 of them; the target refuses any other. An assignment is not signed. The
-target fetches the publication at the reference, verifies it against
-the signer set of its config and holds it to the tree ID, as it does a
-tree its config names, and leaves the tree it follows for the one
-assigned only when that tree's publication lists its own in ``accepts``.
-An ``unassigned`` answer ends the sync with exit status 0 and a report
-whose ``assigned`` is false, and the target unloads nothing.
+target fetches the publication at the reference, verifies it against the
+signer set of its config and holds it to the tree ID, as it does a tree
+its config names, and leaves the tree it follows for the one assigned
+only when that tree's publication lists its own in ``accepts``. An
+``unassigned`` answer ends the sync with exit status 0 and a report
+whose ``assigned`` is false, and the target stays on its tree with what
+that tree loaded.
 
 :src:`testing/helper/tree-mock.py` is a service for tests that answers
 with one assignment, or keeps a query without an answer.

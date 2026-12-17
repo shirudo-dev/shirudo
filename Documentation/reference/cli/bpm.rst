@@ -138,17 +138,17 @@ image, the image's ``etc/shirudo/bpm/registries.d/`` is used instead, and
 
    bpm config register add: in image mode the sources come from the signed config image; change them there, then run `shirudo image update`
 
-- ``add`` checks that the endpoint is ``oci://<host>[:<port>]`` without a
-  path, checks ``--index-repository`` and that it can read the file
+- ``add`` checks that the endpoint is ``oci://<host>[:<port>]`` without
+  a path, checks ``--index-repository`` and that it can read the file
   ``--cert`` names, and refuses any other option. ``--cert`` takes a DER
   certificate, as ``shirudo genkey`` writes it. ``add`` refuses a file
-  in any other encoding, a PEM certificate included, with
-  ``keys: <file> is not a DER certificate``, and a certificate whose key is
-  not ML-DSA-87, under which no index verifies, with
-  ``keys: <certificate> is <algorithm>; shirudo accepts only ML-DSA-87``.
-  Either way it exits with status 1 and writes nothing. It copies an
-  accepted certificate to ``/etc/shirudo/bpm/keys/<source>.der`` and
-  writes the source file.
+  in any other encoding, a PEM certificate included, with ``keys: <file>
+  is not a DER certificate``, and a certificate whose key is not
+  ML-DSA-87, under which no index verifies, with ``keys: <certificate>
+  is <algorithm>; shirudo accepts only ML-DSA-87``. Either way it exits
+  with status 1 and writes neither the certificate nor the source file.
+  It copies an accepted certificate to
+  ``/etc/shirudo/bpm/keys/<source>.der`` and writes the source file.
 - ``list`` prints the registered sources, sorted by name, under the
   heading ``Registered sources (<n>):`` as a table with the columns
   ``NAME``, ``REGISTRY`` and ``INDEX``, or ``none``. A source whose file
@@ -206,12 +206,11 @@ once, without reading its options.
 #. It finishes a leave that an earlier sync recorded in
    ``/var/lib/shirudo/bpm/tree-leaving.json`` and did not finish, also
    without a ``upatch-tree.conf``. When the file's ``tree_id`` names
-   another tree than the state does, it leaves the tree of the state:
-   it unloads what that tree loaded, measures the leave, drops the
-   tree's state and records the tree named as the one it follows, with
-   nothing applied, as "Leaving a tree" in
-   :doc:`/reference/formats/upatch-tree` has it. It leaves nothing when
-   it cannot join the tree named.
+   another tree than the state does, it leaves the tree of the state: it
+   unloads what that tree loaded, measures the leave, drops the tree's
+   state and records the tree named as the one it follows, with nothing
+   applied, as "Leaving a tree" in :doc:`/reference/formats/upatch-tree`
+   has it. It stays on its tree when it cannot join the tree named.
 
    With a tree service, it first sends the name of the target's
    attestation key and the token of its tenant, which
@@ -231,8 +230,8 @@ once, without reading its options.
    file's ``tree_id`` names, when it names one, and checks the
    publication's tree ID, generation, parent and sequence numbers
    against the state in ``/var/lib/shirudo/bpm/upatch-tree/state.json``.
-   A node that has applied nothing of the tree is refused a publication
-   from before it left that tree.
+   A node that has applied no operation of the tree is refused a
+   publication from before it left that tree.
 #. It drops from ``upatch-tree/outcomes`` what a sync that stopped left
    past the recorded ``last_seq`` and refuses a record that does not
    cover it.
@@ -255,8 +254,8 @@ once, without reading its options.
 #. It prints a JSON report to standard output, or to ``--report``,
    also when it fails.
 
-A failure names its phase as :doc:`/reference/failure-categories`
-lists them, and the sync applies nothing past it. The walk, its limits
+A failure names its phase as :doc:`/reference/failure-categories` lists
+them, and the sync applies no operation past it. The walk, its limits
 and the time a joining node takes, which grows linearly with the tree,
 are in :doc:`/reference/formats/upatch-tree`; both limits are to be
 revisited on live clusters.
@@ -279,7 +278,7 @@ tree create
 ``tree create`` publishes the first generation of a signed tree at
 ``<repository>:<reference>`` without operations and prints
 ``oci://<registry>/<repository>:<reference> <digest>``. A target that
-follows the tree records it and loads nothing. ``tree append`` extends
+follows the tree records it and loads no upatch. ``tree append`` extends
 it, and the first operation takes sequence number 1. Its options take
 the value as the next argument or after ``=``:
 
@@ -493,7 +492,7 @@ longer needs from every node they reach first``, and nothing is
 published. A ``delete`` whose selector is empty takes every ``add`` of
 its upatch, and the earlier deletes of it, out of the count. The count
 is that of the snapshot the current segment names and the segment's own
-operations, so an append that seals nothing reads that snapshot too.
+operations, so an append that seals no segment reads that snapshot too.
 
 The snapshot is one JSON document of at most 8 MiB, about 2 KiB for
 each of 4096 operations, and operations with long selectors fill it
@@ -527,7 +526,7 @@ shared classes, and nothing is published. A Java upatch selects no class.
 
 - Only an ``add`` that no later ``delete`` withdrew counts. A ``delete``
   withdraws it when its selector reaches every node the ``add`` reaches:
-  it is empty, or it constrains nothing the ``add`` leaves open and
+  it is empty, or it names no key the ``add``'s selector leaves out and
   allows every value the ``add`` allows.
 - Two selectors exclude each other when both name architectures, kernel
   build IDs or kernel release prefixes and have none in common, or when
@@ -569,13 +568,12 @@ generation``.
 tree merge
 ----------
 
-``tree merge`` brings the merged tree at ``<repository>:<reference>``
-to the union of what its sources hold, signs the next generation and
-prints ``oci://<registry>/<repository>:<reference> <digest>``. A tree
-that already holds the union gets nothing published: the run prints
-nothing and exits 0.
-:doc:`/reference/formats/upatch-tree` has the keys it writes. Its
-options take the value as the next argument or after ``=``:
+``tree merge`` brings the merged tree at ``<repository>:<reference>`` to
+the union of what its sources hold, signs the next generation and prints
+``oci://<registry>/<repository>:<reference> <digest>``. When the tree
+already holds the union, the run publishes no generation, prints no line
+and exits 0. :doc:`/reference/formats/upatch-tree` has the keys it
+writes. Its options take the value as the next argument or after ``=``:
 
 .. list-table::
    :header-rows: 1
@@ -610,14 +608,14 @@ options take the value as the next argument or after ``=``:
        for ``tree append``.
 
 The run reads the sources from the ``merge`` key of the tree's own
-publication, and each source with the certificate of the merged tree.
-Of each source it takes the operations in effect at its head, as a
-snapshot holds them: the snapshot the source's current segment names
-and the operations of that segment. For a segment that names no
-snapshot it walks back through the sealed segments to the last one
-that names one, or to ``seq`` 0, and applies every segment after it;
-a source with more than 4096 operations in effect is refused. The
-order the tree names its sources in changes nothing.
+publication, and each source with the certificate of the merged tree. Of
+each source it takes the operations in effect at its head, as a snapshot
+holds them: the snapshot the source's current segment names and the
+operations of that segment. For a segment that names no snapshot it
+walks back through the sealed segments to the last one that names one,
+or to ``seq`` 0, and applies every segment after it; a source with more
+than 4096 operations in effect is refused. The order the tree names its
+sources in does not change what the run appends.
 
 The union is taken one upatch name at a time. The operations a source
 holds of a name are its block, and two operations are the same when
@@ -630,16 +628,16 @@ and label key where they name that value, and a node ``uname()`` fails
 on is one more class. A name whose selectors tell at most 4096
 classes apart is taken by its classes, any other by its selectors.
 
-By its classes, a block leaves out a ``delete`` that finds nothing to
-unload on any class it selects after the operations before it that the
-block keeps. A snapshot keeps the ``delete`` that took a canary back
-from some nodes of an ``add``, behind the ``delete`` that made room for
-the canary there, and the later of the two unloads nothing on any node.
-A block is cut into parts after each operation where no class is
-selected by an operation up to it and an operation after it. Two builds
-of a upatch for nodes no selector shares are two parts, and an ``add``
-with a ``delete`` that takes it from some of its nodes is one. The
-parts are taken in the order of the sources' tree IDs:
+By its classes, a block leaves out a ``delete`` that, after the
+operations before it that the block keeps, finds the upatch loaded on no
+class it selects. A snapshot keeps the ``delete`` that took a canary
+back from some nodes of an ``add``, behind the ``delete`` that made room
+for the canary there, and the later of the two unloads the upatch from
+no node. A block is cut into parts after each operation where no class
+is selected by an operation up to it and an operation after it. Two
+builds of a upatch for nodes no selector shares are two parts, and an
+``add`` with a ``delete`` that takes it from some of its nodes is one.
+The parts are taken in the order of the sources' tree IDs:
 
 - A part is taken when no class it selects is selected by a part taken
   before it.
@@ -699,8 +697,8 @@ name:
   oldest. A node holds the newest ``add`` that selects it, and a
   ``delete`` whose directive unloads another payload stops its sync, so
   the first ``delete`` to reach a node unloads what it holds.
-- The rest of each part in place, which is nothing for a part the tree
-  holds whole.
+- The operations of each part in place that follow the start the tree
+  holds. A part the tree holds whole adds no operation.
 - Every other part whole.
 
 With a build of a upatch for the site ``east`` from one source and a
@@ -737,11 +735,12 @@ the add``.
 An ``add`` passes the XDP device class check of ``tree append`` against
 the merged tree.
 
-Every source is read and every pair of parts compared before the
-first operation is appended, so a refusal of the union publishes
-nothing. A generation appends every ``delete`` the run makes before any
-copy, so that an ``add`` a source gave the XDP device class of a upatch
-it deleted is checked after that upatch is gone from the merged tree.
+Every source is read and every pair of parts compared before the first
+operation is appended, so a refusal of the union publishes no
+generation. A generation appends every ``delete`` the run makes before
+any copy, so that an ``add`` a source gave the XDP device class of a
+upatch it deleted is checked after that upatch is gone from the merged
+tree.
 
 A generation holds one segment, 512 operations at most, and takes the
 operations of whole names only: a node that syncs between two
@@ -763,12 +762,13 @@ was replaced``) and on one whose history root at the cursor is another
 tree show
 ---------
 
-``tree show`` fetches the tree publication at ``<repository>:<reference>``
-(``reference`` defaults to ``stable``) and verifies it as ``tree sync``
-does, against the certificate ``--cert`` names instead of a config
-image: each layer against its descriptor, the signature, then the tree
-ID, the sequence numbers and each operation's digest. It reads no node
-state and writes nothing. It prints one JSON object and a newline:
+``tree show`` fetches the tree publication at
+``<repository>:<reference>`` (``reference`` defaults to ``stable``) and
+verifies it as ``tree sync`` does, against the certificate ``--cert``
+names instead of a config image: each layer against its descriptor, the
+signature, then the tree ID, the sequence numbers and each operation's
+digest. It reads no node state, writes no file and leaves the registry
+as it was. It prints one JSON object and a newline:
 
 .. code-block:: none
 
@@ -963,11 +963,12 @@ failed, each prints ``bpm <action>: enforcement is not active; run
 changes anything.
 
 ``install <source>/<name>[@<version>]`` takes the package from the index
-cached by ``repo update``: the given version, else the greatest. ``install
-oci://<registry>/<repository>:<tag>`` takes the package directly, with the
-tag as its version and the source ``direct``. The manifest is then fetched
-by tag and not checked against a digest. ``install`` does nothing when a
-package of that name is installed, whatever its version, and says so.
+cached by ``repo update``: the given version, else the greatest.
+``install oci://<registry>/<repository>:<tag>`` takes the package
+directly, with the tag as its version and the source ``direct``. The
+manifest is then fetched by tag and not checked against a digest. When a
+package of that name is installed, whatever its version, ``install``
+leaves it as it is and says so.
 
 Each change ends with one line to standard error and the journal:
 ``bpm install: <name> <version> installed from <source>``, ``bpm

@@ -286,10 +286,10 @@ interruption leaves the selection pending.
          the selection pending; extend the config PCR; read it back and
          compare; append to the events; revoke keys and mount the
          config; record it complete. A refusal before the pending record
-         records nothing. A stop or refusal from the pending record on
-         leaves the selection pending, and every command but status and
-         image status refuses until the next TPM boot, whose init records
-         a fresh boot event.
+         writes no record and extends no PCR. A stop or refusal from the
+         pending record on leaves the selection pending, and every
+         command but status and image status refuses until the next TPM
+         boot, whose init records a fresh boot event.
 
    Figure 3. Activating a config, live or at boot.
 
@@ -340,8 +340,9 @@ The reboot is the recovery. At the next boot, ``init`` selects the
 config the record names, pending or not, maps and checks it again,
 records a fresh boot event in the config PCR and completes. It never
 repeats the previous boot's extension. A TPM boot is the TPM's reset
-count: a resume from suspend or a TPM restart keeps it, so neither ends a
-pending activation, and ``init`` run by hand after one records nothing.
+count: a resume from suspend or a TPM restart keeps it, so neither ends
+a pending activation, and ``init`` run by hand after one records no
+event.
 
 A pending selection is one of three states in which every target
 command except ``shirudo status`` and ``shirudo image status`` refuses,

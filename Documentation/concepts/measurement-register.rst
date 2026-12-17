@@ -47,8 +47,8 @@ Why per boot
 ------------
 
 BPF programs do not survive a reboot. At every boot, ``init`` loads the
-archived upatches again and starts the register from zero, so the register
-describes this boot's kernel and nothing older.
+archived upatches again and starts the register from zero, so the
+register describes this boot's kernel and no earlier boot.
 
 A per-boot register has a second benefit. Its value is a function of four
 inputs: the trusted certificates, the upatch set restored at boot, the

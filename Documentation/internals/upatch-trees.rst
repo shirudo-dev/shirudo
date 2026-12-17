@@ -44,10 +44,10 @@ Committing the cursor before the operation loses the operation. A stop
 after the commit leaves a cursor past an operation that never ran, and
 the target never applies it.
 
-Committing the cursor after the operation repeats it. A stop between
-the extend and the commit makes the next sync apply the operation
-again, and its second ``tree_op`` event leaves a register that no
-longer folds from the tree, on a target that did nothing wrong.
+Committing the cursor after the operation repeats it. A stop between the
+extend and the commit makes the next sync apply the operation again, and
+its second ``tree_op`` event leaves a register that no longer folds from
+the tree, although no one tampered with the target.
 
 Writing everything at once is not possible. A rename can make a set of
 file writes atomic, but the extend happens in the TPM, and no file
@@ -235,7 +235,7 @@ Figure 1 shows a tree service moving a target from tree A to tree B.
          and the TPM. The sync sends its query with the AK name and the
          tenant token and gets the assignment of tree B. It fetches B,
          which is signed and accepts A, checks that B can be joined and
-         scans what A loaded, writing nothing. In a marked span it then
+         scans what A loaded, writing no file. In a marked span it then
          writes tree-leaving.json, unloads each upatch of A with a
          upatch_unload event of reason tree_leave, extends the register
          with the tree_leave event, writes tree-left.json, renames
@@ -278,7 +278,8 @@ starts from a zero tree root.
    * - ``tree-leaving.json``
      - Makes the whole leave from the record
    * - Some of the unloads
-     - Unloads the rest; an unload already made finds nothing loaded
+     - Unloads the rest; an unload made before the stop finds the
+       upatch unloaded
    * - The ``tree_leave`` event
      - Does not measure it again when it is the last tree record of this
        boot. After a reboot it unloads what ``init`` restored of A and
@@ -292,7 +293,7 @@ starts from a zero tree root.
    * - The state of B
      - Finds the target on B and only removes the record
    * - The removal of the record
-     - Nothing; the run that stopped had left A
+     - Finds no leave to finish, because the run that stopped had left A
 
 Rules that keep a target on one tree
 ------------------------------------
@@ -326,9 +327,9 @@ The ``tree_op`` and ``tree_leave`` events do not check
 ``eventlog.max_bytes`` (:ref:`U6 <tm-u6>` in
 :doc:`/security/threat-model`).
 
-A recorded leave that cannot finish, because an artifact of the old
-tree is damaged and the registry no longer serves it, fails every sync
-until it can, and the target applies nothing of either tree meanwhile.
+A recorded leave that cannot finish, because an artifact of the old tree
+is damaged and the registry no longer serves it, fails every sync until
+it can, and the target applies no operation of either tree meanwhile.
 
 A sync that fails is not retried before the next run of
 ``shirudo-bpm-tree-sync.timer``, 60 seconds after the run that failed

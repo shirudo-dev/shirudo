@@ -70,11 +70,11 @@ one by a task that shares its ``fs_struct`` with another process
 filter, because a tracer, the other process or a filter installed
 before the exec would control the trusted process.
 
-Figure 1 shows the states of a task's mark and what moves a task
-between them. ``lsm.s/bprm_committed_creds`` commits the candidate when
-an exec succeeds, so that every successful exec replaces the mark: a
-runtime file gives a fresh one, any other file none. A failed exec
-never reaches that hook and changes nothing. ``lsm/task_alloc`` gives
+Figure 1 shows the states of a task's mark and what moves a task between
+them. ``lsm.s/bprm_committed_creds`` commits the candidate when an exec
+succeeds, so that every successful exec replaces the mark: a runtime
+file gives a fresh one, any other file none. A failed exec never reaches
+that hook and leaves the task's mark as it was. ``lsm/task_alloc`` gives
 every child its parent's state.
 
 .. figure:: /images/internals-task-authority.svg
@@ -440,8 +440,8 @@ Bind mounts
 
 Existing descriptors
     The seal checks operations when they start. A descriptor opened for
-    writing, or a writable mapping, that exists before a file is
-    labeled keeps working; the seal revokes nothing.
+    writing, or a writable mapping, that exists before a file is labeled
+    keeps working; the seal revokes no descriptor and no mapping.
 
 Below the file system
     The hooks see VFS operations. Writes to the block device under the

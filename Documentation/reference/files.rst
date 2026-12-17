@@ -247,9 +247,10 @@ the label as foreign. In the initrd, ``init`` binds
        attestation key's name, the node ID, the ``enroll.url`` of the
        service and a digest of the tenant token, one per line, the
        digest under a dedicated tag, never the token's plain SHA-256,
-       which a backend may keep to check the token. ``attest enroll`` sends nothing
-       while it names the TPM's attestation key, the configured service
-       and the configured token, and ``status`` reports it. Removing it makes the target enroll again.
+       which a backend may keep to check the token. ``attest enroll``
+       sends no request while it names the TPM's attestation key, the
+       configured service and the configured token, and ``status``
+       reports it. Removing it makes the target enroll again.
 
 The paths in the table are relative to ``/var/lib/shirudo/``.
 
@@ -302,10 +303,11 @@ carries ``/run`` from the initrd into the root file system.
      - ``upatch load``, ``init``
      - seal, ``0644`` in a ``0755`` directory
      - The agent jar of a loaded Java upatch, readable by every JVM.
-       ``init`` makes and labels the directory, and writes each jar
-       from its archive at boot. An unload, a purge and every upatch
-       command replace a jar whose archive is not a Java load with one
-       whose agent does nothing, which stays until the next boot.
+       ``init`` makes and labels the directory, and writes each jar from
+       its archive at boot. An unload, a purge and every upatch command
+       replace a jar whose archive is not a Java load with a placeholder
+       jar whose agent changes no class, which stays until the next
+       boot.
    * - ``/run/environment.d/shirudo.conf``
      - ``upatch load``, ``upatch unload``, ``init``
      - none, ``0644``

@@ -130,11 +130,11 @@ command, as ``<command> [<subcommand>] --help`` does. ``shirudo`` alone
 prints the command list and exits with 2.
 
 ``shirudo --list-cmds`` and ``shirudo help --list-cmds`` print the
-command names one per line, ``<command> --list-cmds`` the subcommands
-of a group, and ``shirudo help <command> --list-cmds`` the subcommands
+command names one per line, ``<command> --list-cmds`` the subcommands of
+a group, and ``shirudo help <command> --list-cmds`` the subcommands
 ``help`` takes after that command. Bash completion reads them from
-there. A group and ``help`` have no options to list:
-``--list-opts`` on them prints nothing and exits with 0.
+there. A group and ``help`` have no options to list, so ``--list-opts``
+on them prints no line and exits with 0.
 
 Option forms
 ~~~~~~~~~~~~
@@ -185,10 +185,11 @@ Image gate
 ~~~~~~~~~~
 
 Before every command except ``init``, ``genkey``, ``build``, ``help``,
-``version``, ``image build`` and ``image verify``, ``shirudo`` checks the
-state of the target. On a host where enforcement is not up and the
+``version``, ``image build`` and ``image verify``, ``shirudo`` checks
+the state of the target. On a host where enforcement is not up and the
 identity pin ``/run/shirudo/bpffs/identity`` does not exist or cannot be
-read, the gate does nothing. Operator hosts are in this state.
+read, the gate lets the command run without a check. Operator hosts are
+in this state.
 
 Where enforcement is up, the gate checks the guard links and the
 runtime image, refuses the environment variables that

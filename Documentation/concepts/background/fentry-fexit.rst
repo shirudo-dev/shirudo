@@ -95,8 +95,8 @@ receives, and then calls the programs one by one.
 What follows depends on the programs:
 
 - With ``fentry`` programs only, the trampoline restores the argument
-  registers and returns into the body of the function. The function
-  runs as if nothing had happened and returns to its caller.
+  registers and returns into the body of the function. The body runs
+  unchanged and returns to the caller of the function.
 - With an ``fexit`` or ``fmod_ret`` program, the trampoline calls the
   body itself, so that control comes back to it. It stores the result
   behind the arguments, runs the ``fexit`` programs, and returns the

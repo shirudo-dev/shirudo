@@ -249,9 +249,9 @@ Options
      - none
      - off
      - Embed the compiled ``.bpf.c`` or the supplied ``.bpf.o`` as an
-       unsigned ELF object in a ``.upatch``. This mode signs nothing and
-       takes none of ``--keys-dir``, ``--key``, ``--cert``,
-       ``--sysroot`` and ``--uprobe-file``. See
+       unsigned ELF object in a ``.upatch``. This mode writes no
+       signature and takes none of ``--keys-dir``, ``--key``,
+       ``--cert``, ``--sysroot`` and ``--uprobe-file``. See
        :doc:`/reference/formats/upatch-format`.
    * - ``--unload``
      - ``<name>``

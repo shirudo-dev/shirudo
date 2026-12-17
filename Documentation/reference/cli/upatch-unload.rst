@@ -71,9 +71,9 @@ phase), and refuses with ``payload_mismatch`` unless the archive is the
 Java upatch with the directive's payload. Without an archive it reports
 ``already_unloaded``. It then extends the register with the
 ``java_unload`` event, replaces ``/run/shirudo-java/<name>.jar`` with a
-jar whose agent does nothing, removes the archive, and rewrites
-``/run/environment.d/shirudo.conf``. The jar stays until the next boot:
-a user manager started before the unload still names it in
+placeholder jar whose agent changes no class, removes the archive, and
+rewrites ``/run/environment.d/shirudo.conf``. The jar stays until the
+next boot: a user manager started before the unload still names it in
 ``JAVA_TOOL_OPTIONS``, and a JVM does not start when a ``-javaagent``
 jar is missing. A BPF unload directive that names a Java upatch is
 refused with ``payload_mismatch``.

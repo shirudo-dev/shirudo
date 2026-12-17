@@ -44,8 +44,8 @@ signed UKI on, as Figure 1 shows.
      - The config image's signed dm-verity root.
    * - Host file
      - ``/etc/shirudo/shirudo.conf`` on the root file system
-     - Nothing. Read on operator hosts. A target takes its settings from
-       the bootstrap files and the config image.
+     - Not authenticated. Read on operator hosts. A target takes its
+       settings from the bootstrap files and the config image.
    * - Export unit environment
      - ``etc/shirudo/map-export.env`` in the config image, read through the
        image mounted at ``/run/shirudo/config``
@@ -53,7 +53,7 @@ signed UKI on, as Figure 1 shows.
        variables. See :doc:`/reference/environment`.
    * - bpm unit environment
      - ``/etc/shirudo/bpm/environment`` on the root file system
-     - Nothing. See :doc:`/reference/environment`.
+     - Not authenticated. See :doc:`/reference/environment`.
 
 The two bootstrap files are different files with different required
 keys. ``shirudo-gen-initrd --bootstrap-conf <file>`` embeds the initrd
@@ -579,7 +579,7 @@ Tree subscription
 
 ``etc/shirudo/bpm/upatch-tree.conf`` in the config image, or
 ``/etc/shirudo/bpm/upatch-tree.conf`` on a host without one. Without the
-file, ``bpm tree sync`` does nothing.
+file, ``bpm tree sync`` syncs no tree.
 
 .. list-table::
    :header-rows: 1
@@ -612,11 +612,12 @@ file, ``bpm tree sync`` does nothing.
    * - ``tree_id``
      - Optional with an ``oci://`` endpoint and refused with a tree
        service, which names the tree. The ID of the tree the node
-       follows, a package name of at most 127 bytes. ``bpm tree sync`` then refuses a publication
-       of any other tree, and a node whose state names another tree
-       leaves that tree for this one: it unloads what the old tree
-       loaded and joins the new one as a node that has applied nothing
-       of it (:doc:`/reference/formats/upatch-tree`). Without the key, a node
+       follows, a package name of at most 127 bytes. ``bpm tree sync``
+       then refuses a publication of any other tree, and a node whose
+       state names another tree leaves that tree for this one: it
+       unloads what the old tree loaded and joins the new one as a node
+       that has applied no operation of it
+       (:doc:`/reference/formats/upatch-tree`). Without the key, a node
        that has recorded no tree takes the tree of the first publication
        it is served, and a node that follows a tree never leaves it.
 

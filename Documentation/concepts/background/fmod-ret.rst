@@ -144,9 +144,9 @@ returns errors is a target. A program on it returns 0, or an error that
 the function returns itself.
 
 The reasoning is that every caller of the function can already receive
-each of these errors, without any program. A program that returns one
-of them shows the callers nothing they have not been written for. It
-only decides on which call the failure happens.
+each of these errors, without any program. A program that returns one of
+them gives the callers no error they have not been written for. It only
+decides on which call the failure happens.
 
 Figure 3 shows the way from the linked kernel to a loaded program, with
 the function of the example above.
@@ -235,7 +235,7 @@ The scan looks at a function only when a program could attach to it and
 its result can carry an error:
 
 - It returns an integer or an enum of 4 or 8 bytes. A function that
-  returns a pointer, a ``bool`` or nothing gets no tag.
+  returns a pointer, a ``bool`` or ``void`` gets no tag.
 - No other function of ``vmlinux``, or of the module, has its name,
   because the type information knows a function by name alone.
 - A trampoline can pass its parameters: at most 12, each of at most 16
@@ -268,20 +268,20 @@ calls the unlock function with a pointer it computed from its own
 argument: the address of a member of the object the caller passed in.
 
 The tool generalizes that observation. It leaves an error out of the
-list when, on every path from the entry of the function to the return
-of that error, the function hands a pointer based on one of its pointer
-arguments to a callee that returns nothing. "Based on" means computed
+list when, on every path from the entry of the function to the return of
+that error, the function hands a pointer based on one of its pointer
+arguments to a callee that returns ``void``. "Based on" means computed
 without a load from memory, as ``&arg->lock`` is, so that the pointer
 still points into the caller's object.
 
 The condition needs no function names and no annotations. A callee that
-returns nothing cannot have failed, so whatever it did to the object is
+returns ``void`` cannot have failed, so whatever it did to the object is
 done when the error returns. Most unlock, put, free and init functions
 are of that kind, and the type information says which callees return
-nothing. A callee that returns a value may be the one that failed, and
+``void``. A callee that returns a value may be the one that failed, and
 does not count. A second analysis, forward from the entry, tracks which
-registers hold a based pointer and whether a path without such a call
-is left.
+registers hold a based pointer and whether a path without such a call is
+left.
 
 A function stays a target as long as its list keeps one error. In one
 x86-64 build the condition removed about 2,000 of 22,100 errors and 900
@@ -442,13 +442,13 @@ not prove that the kernel survives a skipped call.
   eight errors for ``vfs_fallocate()`` where the build of Figure 3 lists
   nine: it is built without swap, which compiles out the check that
   returns ``-ETXTBSY``. A program that loads on one kernel can be
-  refused on the next. A kernel instrumented with outline KASAN or
-  KCSAN loses most targets, because each instrumented access is a call
-  that takes a pointer and returns nothing.
+  refused on the next. A kernel instrumented with outline KASAN or KCSAN
+  loses most targets, because each instrumented access is a call that
+  takes a pointer and returns ``void``.
 - A program attaches to the entry of a function. Where the compiler
   inlined the function into a caller, that caller never passes the
   entry, and the program does not run for it.
-- A function that returns a pointer, a ``bool`` or nothing is no
+- A function that returns a pointer, a ``bool`` or ``void`` is no
   target, and neither is a place inside a function.
 - Pointer arguments are not trusted. The program can read through them,
   and such a read tolerates a fault, but kfuncs that require a trusted

@@ -116,9 +116,11 @@ Where it appears and what checks it:
        (``EPERM``). Without the option, nothing is compared.
 
 The ID keeps an operator and a target of different builds apart when the
-operator asks for it. It authenticates nothing (:ref:`R5 <tm-r5>` in
-:doc:`/security/threat-model`). :doc:`/operate/maintain/upgrade` says where to
-take the expected ID from.
+operator asks for it. It does not authenticate the binary (:ref:`R5
+<tm-r5>` in :doc:`/security/threat-model`). Outside a git checkout, a
+build of changed source with the same :src:`VERSION` and ``config.mk``
+gets the same ID. :doc:`/operate/maintain/upgrade` says where to take
+the expected ID from.
 
 Format and schema numbers
 -------------------------

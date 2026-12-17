@@ -796,7 +796,7 @@ Optional blocks
 ``status`` sizes its output buffer from the options, the eventlog size
 and the number of loaded upatches, at most 8 MiB. A document that does
 not fit is not printed: ``status`` writes ``status: json encode failed:
-<reason>`` to standard error, nothing to standard output, and exits 1.
+<reason>`` to standard error, leaves standard output empty and exits 1.
 With ``--otel`` the keepalive is sent all the same: it does not carry
 this document.
 

@@ -359,8 +359,8 @@ it.
       64-character value that marks an inode the seal protects. ``init``
       labels shirudo's writable state, and a new inode under a labeled
       directory inherits the label. The label marks a target, not an
-      authority, so copying it onto a binary grants nothing. See
-      :doc:`/internals/seal`.
+      authority, so copying it onto a binary grants that binary no
+      authority. See :doc:`/internals/seal`.
 
    segment
       A part of a upatch tree of up to 64 operations, or the number

@@ -45,8 +45,9 @@ Display
   it; ``--json`` adds the SHA-256 of each certificate
 - the ``.bpf`` and ``.dm-verity`` keyrings ``init`` froze: each one's
   serial, the frozen serial and a table of every member, whatever its
-  type, with ``FROZEN`` ``yes`` when ``init`` recorded it, ``no`` when it
-  did not and ``-`` when ``init`` froze nothing this boot
+  type, with ``FROZEN`` ``yes`` when ``init`` recorded it, ``no`` when
+  it did not and ``-`` when no frozen serial is recorded for that
+  keyring this boot
 
 The keys directory is ``--keys-dir``, else ``$SHIRUDO_KEYS_DIR``, else
 ``/var/lib/shirudo/keys``. On a target with an active config image it is
@@ -107,8 +108,8 @@ for another certificate with this operator's key:
 keys revoke
 -----------
 
-``keys revoke`` takes an optional fingerprint, changes nothing and
-always fails with:
+``keys revoke`` takes an optional fingerprint, leaves the keyrings
+unchanged and always fails with:
 
 .. code-block:: none
 
