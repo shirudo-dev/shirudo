@@ -108,6 +108,7 @@ struct bpm_build_spec {
 int bpm_build_parse_beefile(const __u8 *body, size_t len,
 			    struct bpm_build_spec *spec);
 void bpm_build_spec_free(struct bpm_build_spec *spec);
+/* Sort n rows in byte order. A list of zero rows may be NULL. */
 void bpm_strings_sort(char strings[][TREE_STRING_MAX], int n);
 bool bpm_fix_id_ok(const char *id);
 
