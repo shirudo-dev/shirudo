@@ -361,6 +361,19 @@ int bpm_tree_fetch_publication(struct bpm_oci_client *c,
 	return 0;
 }
 
+/*
+ * The publication the tag serves starts where the node joined, so the
+ * walk back of a repair fetches no segment by digest.
+ */
+int bpm_tree_fetch_named(struct bpm_oci_client *c, const char *repository,
+			 const char *named, struct tree_publication *pub,
+			 char *manifest_digest, size_t digest_sz)
+{
+	__CPROVER_assert(false,
+			 "a leave reads no segment by digest before the one the node joined at");
+	return -EIO;
+}
+
 int bpm_tree_fetch_snapshot(struct bpm_oci_client *c, const char *repository,
 			    const struct tree_publication *pub,
 			    struct tree_publication *snap)

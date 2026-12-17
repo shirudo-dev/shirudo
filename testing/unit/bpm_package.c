@@ -231,6 +231,30 @@ static void tree_manifest_is_the_publisher_form(void)
 	EXPECT_EQ(len, 0);
 }
 
+#define DOCUMENT_MANIFEST \
+	"{\"artifactType\":\"application/vnd.shirudo.upatch.tree.v1\"," \
+	"\"config\":{\"digest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\"," \
+	"\"mediaType\":\"application/vnd.oci.empty.v1+json\",\"size\":2}," \
+	"\"layers\":[{\"digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"," \
+	"\"mediaType\":\"application/vnd.shirudo.upatch.tree.v1+json\",\"size\":123}]," \
+	"\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\"," \
+	"\"schemaVersion\":2}"
+
+static void tree_manifest_without_signature(void)
+{
+	struct bpm_descriptor payload = {
+		.media = BPM_TREE_MEDIA,
+		.digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+		.size = 123,
+	};
+	char out[BPM_TREE_MANIFEST_CAP];
+	size_t len;
+
+	ASSERT_EQ(bpm_tree_manifest(&payload, NULL, out, sizeof(out), &len), 0);
+	EXPECT_EQ(len, strlen(out));
+	EXPECT_STREQ(out, DOCUMENT_MANIFEST);
+}
+
 #define SNAPSHOT_MANIFEST \
 	"{\"artifactType\":\"application/vnd.shirudo.upatch.tree.snapshot.v1\"," \
 	"\"config\":{\"digest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\"," \
@@ -397,6 +421,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(extract_takes_files_and_directories_of_one_tree_alone),
 	UNIT_CASE(extract_reaches_nothing_through_a_symbolic_link),
 	UNIT_CASE(tree_manifest_is_the_publisher_form),
+	UNIT_CASE(tree_manifest_without_signature),
 	UNIT_CASE(snapshot_manifest_is_the_publisher_form),
 	UNIT_CASE(index_entry_needs_its_package_size),
 	UNIT_CASE(semver_valid_is_semver_alone),

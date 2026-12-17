@@ -78,7 +78,9 @@ Steps of a sync
    finish goes on with it, see `Joining through a snapshot`_.
 #. It cuts the ``outcomes`` record back to ``last_seq``.
 #. It walks back from the publication to the segment ``last_seq`` lies
-   in, then forward through the segments, oldest first. For each, it
+   in, then forward through the segments, oldest first, each fetched by
+   the digest the publication after it names and held to that digest,
+   not to a signature. For each, it
    checks that the segment follows the state and starts from the
    target's history, completes an operation the stopped sync left in
    ``pending.json`` (the oldest segment only), records the segment in

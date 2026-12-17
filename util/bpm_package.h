@@ -118,16 +118,18 @@ int bpm_pkg_load_info(const char *archive, struct bpm_package_info *info);
 /*
  * The manifest of a tree publication whose payload and signature are the
  * layers payload and sig, as bpm tree append writes it, into out of cap
- * bytes with its length in *len. 0 or -errno.
+ * bytes with its length in *len; with sig NULL, the manifest of the
+ * payload alone, a form a publication named by digest may take. 0 or
+ * -errno.
  */
 int bpm_tree_manifest(const struct bpm_descriptor *payload,
 		      const struct bpm_descriptor *sig, char *out, size_t cap,
 		      size_t *len);
 
 /*
- * Fetch the signed tree publication at repository:reference, check every
- * layer against its descriptor and the payload against trusted, or
- * cert_path when trusted is NULL, and
+ * Fetch the signed tree publication at repository:reference, where a
+ * chain starts, check every layer against its descriptor and the payload
+ * against trusted, or cert_path when trusted is NULL, and
  * parse it. The manifest must be exactly bpm_tree_manifest() of its two
  * layers, -EBADMSG otherwise, so that the digest a node records and a
  * successor names follows from the signed layers alone. -ENOENT when the
@@ -147,6 +149,26 @@ int bpm_tree_fetch_publication(struct bpm_oci_client *c,
 			       const struct trusted_set *trusted,
 			       struct tree_publication *pub,
 			       char *manifest_digest, size_t digest_sz);
+
+/*
+ * A chain of tree publications is checked against a signature only where
+ * it starts, at the tag bpm_tree_fetch_publication() reads. Every
+ * publication reached from there is fetched by the digest that a
+ * publication already fetched names, held to that digest and never to a
+ * signature: these take no key and read no signature layer. The
+ * manifest must hash to named, -EKEYREJECTED otherwise, and be exactly
+ * bpm_tree_manifest() of its document, with or without a signature
+ * layer, -EBADMSG otherwise.
+ * bpm_tree_fetch_named_document() stops before the parse, as
+ * bpm_tree_fetch_document() does.
+ */
+int bpm_tree_fetch_named_document(struct bpm_oci_client *c,
+				  const char *repository, const char *named,
+				  struct bpm_buffer *payload,
+				  char *manifest_digest, size_t digest_sz);
+int bpm_tree_fetch_named(struct bpm_oci_client *c, const char *repository,
+			 const char *named, struct tree_publication *pub,
+			 char *manifest_digest, size_t digest_sz);
 
 /*
  * The manifest of a tree's snapshot whose document is the layer

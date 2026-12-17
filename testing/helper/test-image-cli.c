@@ -89,9 +89,9 @@ int main(int argc, const char **argv)
 		strscpy_literal(config.reference, "latest");
 		ret = tree_source_open(config.endpoint, &source);
 		if (!ret)
-			ret = tree_fetch_checked(&source, config.reference,
-						 &publication, digest,
-						 sizeof(digest));
+			ret = tree_fetch_signed(&source, config.reference,
+						&publication, digest,
+						sizeof(digest));
 		tree_source_clear(&source);
 	} else {
 		ret = 2;

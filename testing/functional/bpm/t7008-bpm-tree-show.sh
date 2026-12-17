@@ -9,7 +9,10 @@
 # tampered layer and a signed document sync would refuse with the errno
 # sync reports, and changes no file of the registry. With --walk it
 # prints every segment, oldest first, the open one included, then the
-# head, and refuses a lost segment.
+# head, and refuses a lost segment. Only the publication show starts
+# from is held to the certificate: a segment signed by another key that
+# a head signed with it names is printed by --walk and sealed by an
+# append, and refused as the reference show starts from.
 # Needs clang, shirudo-build, python3 and an OpenSSL >= 3.5 (ML-DSA).
 
 cd "$(dirname "$0")/../.."
@@ -394,6 +397,76 @@ test_expect_success 'show --walk refuses a tree whose sealed segment is gone' '
 	  ret=$?; } &&
 	mv "$WORK/sealed" "$REG/ns/segs/manifests/$g1" &&
 	test "$ret" -eq 0
+'
+
+# Publish the document of the open segment of ns/segs signed with the
+# keys in directory $1, under a new manifest, and at stable a head
+# signed with the operator key that names it in place of the old one.
+# Prints the new segment's manifest digest.
+resigned_segment() {
+	python3 - "$REG/ns/segs" "$WORK/rs" <<-\PY &&
+	import pathlib, sys
+	from tree_head import publication
+	repo, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+	head = publication(repo, "stable")
+	old = head["doc"]["base"]["segment_manifest_digest"]
+	(out / "segment.json").write_bytes(publication(repo, old)["document"])
+	(out / "old").write_text(old)
+	PY
+	sign "$WORK/rs/segment.json" "$1" &&
+	python3 - "$REG/ns/segs" "$WORK/rs" <<-\PY &&
+	import json, pathlib, sys
+	from tree_head import publication, sha
+	repo, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+	SIG = "application/vnd.shirudo.upatch.tree.signature.v1"
+	old = (out / "old").read_text()
+	sig = (out / "segment.json.sig").read_bytes()
+	manifest = json.loads(publication(repo, old)["manifest"])
+	layer = [l for l in manifest["layers"] if l["mediaType"] == SIG][0]
+	layer["digest"], layer["size"] = sha(sig), len(sig)
+	(repo / "blobs" / layer["digest"]).write_bytes(sig)
+	raw = json.dumps(manifest, separators=(",", ":")).encode()
+	new = sha(raw)
+	(repo / "manifests" / new).write_bytes(raw)
+	head = publication(repo, "stable")["document"]
+	assert head.count(old.encode()) == 2, head
+	(out / "head.json").write_bytes(head.replace(old.encode(), new.encode()))
+	(out / "new").write_text(new)
+	PY
+	sign "$WORK/rs/head.json" "$WORK/keys" &&
+	python3 - "$REG/ns/segs" "$WORK/rs" <<-\PY
+	import json, pathlib, sys
+	from tree_head import DOC, sha
+	repo, out = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+	path = repo / "manifests" / "stable"
+	manifest = json.loads(path.read_bytes())
+	for layer, name in zip(manifest["layers"], ("head.json", "head.json.sig")):
+	    body = (out / name).read_bytes()
+	    layer["digest"], layer["size"] = sha(body), len(body)
+	    (repo / "blobs" / layer["digest"]).write_bytes(body)
+	assert manifest["layers"][0]["mediaType"] == DOC, manifest
+	path.write_bytes(json.dumps(manifest, separators=(",", ":")).encode())
+	print((out / "new").read_text())
+	PY
+}
+
+test_expect_success 'a head signed with the certificate vouches for a segment signed by another key' '
+	cp -R "$REG/ns/segs" "$WORK/segs-saved" &&
+	mkdir -p "$WORK/rs" &&
+	new=$(resigned_segment "$WORK/other") &&
+	show "$SEGS" --cert "$CERT" --walk &&
+	test "$(grep -c "^{\"schema\":1,\"manifest_digest\"" "$WORK/out")" -eq 4 &&
+	sed -n 3p "$WORK/out" | grep -q "^{\"schema\":1,\"manifest_digest\":\"$new\"" &&
+	refused "Key was rejected by service" "$SEGS" --cert "$CERT" \
+		--reference "$new" &&
+	"$S" bpm tree append "$WORK/t7008-1.0.0.bee" "$SEGS" \
+		--tree-id t7008 --keys-dir "$WORK/keys" --segment-ops 1 \
+		--op delete >/dev/null &&
+	show "$SEGS" --cert "$CERT" --walk &&
+	test "$(grep -c "^{\"schema\":1,\"manifest_digest\"" "$WORK/out")" -eq 5 &&
+	sed -n 3p "$WORK/out" | grep -q "^{\"schema\":1,\"manifest_digest\":\"$new\"" &&
+	rm -rf "$REG/ns/segs" &&
+	cp -R "$WORK/segs-saved" "$REG/ns/segs"
 '
 
 test_done

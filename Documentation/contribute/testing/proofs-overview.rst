@@ -171,7 +171,9 @@ Package tree
 The :doc:`/reference/formats/upatch-tree` defines
 publication formats, selectors, and ordering across generations.
 Signer selection and segment traversal follow shirudo's protocol
-rules. Selector properties relate
+rules, under which a reader checks a signature only where a chain of
+publications starts, at the tag, and holds every publication past it
+to the digest that names it. Selector properties relate
 the publisher's disjointness and coverage checks to node matching.
 Sync and recovery govern how the pending record, measurement,
 logs and cursor change across interruptions. Treating a TPM extend

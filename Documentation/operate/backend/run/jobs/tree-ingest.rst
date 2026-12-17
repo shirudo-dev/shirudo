@@ -47,26 +47,27 @@ One JSON object per publication of the walk, oldest first, from the
 segment whose ``base.seq`` is 0 to the head the tag names, each
 ``{"schema":1,"manifest_digest":"sha256:<hex>","document":<publication document>}``
 followed by a newline, as ``bpm tree show --walk`` prints them once it
-has fetched every segment and verified its signature against the
-certificate. A document may span lines, so the job reads a stream of
-JSON values, not lines. ``bpm tree show`` without ``--walk`` prints the
-head alone, which does not reach ``base.seq`` 0 and is refused, unless
-the tree holds only the publication ``bpm tree create`` signed.
+has verified the signature of the publication the tag names against the
+certificate and held every segment to the digest the publication after
+it names. A document may span lines, so the job reads a stream of JSON
+values, not lines. ``bpm tree show`` without ``--walk`` prints the head
+alone, which does not reach ``base.seq`` 0 and is refused, unless the
+tree holds only the publication ``bpm tree create`` signed.
 
 The job checks no signature and trusts its input. Feed it only what
-``bpm tree show`` printed, which checks the signatures, and keep a
-stored output where nobody else can write. It checks only that the
-segments join up: the first has ``base.seq`` 0 and neither
-``base.segment_manifest_digest`` nor ``base.history_root``; every later
-one has both, the same ``tree_id``, a ``base.seq`` equal to the
-``head.seq`` of the one before, a ``segment_manifest_digest`` naming the
-manifest of the one before and a higher ``generation``; a document
-without operations has its ``head.seq`` at its ``base.seq`` and ends
-the walk, as a head does; and every operation's ``seq`` is above its
-segment's ``base.seq`` and at most its ``head.seq``. Input of another
-shape, an object or a document whose ``schema`` is not 1, or a walk
-that does not join up, is refused with a message and exit status 1,
-and nothing is inserted.
+``bpm tree show`` printed, which checks the signature at the tag and the
+digests from there, and keep a stored output where nobody else can
+write. It checks only that the segments join up: the first has
+``base.seq`` 0 and neither ``base.segment_manifest_digest`` nor
+``base.history_root``; every later one has both, the same ``tree_id``, a
+``base.seq`` equal to the ``head.seq`` of the one before, a
+``segment_manifest_digest`` naming the manifest of the one before and a
+higher ``generation``; a document without operations has its
+``head.seq`` at its ``base.seq`` and ends the walk, as a head does; and
+every operation's ``seq`` is above its segment's ``base.seq`` and at
+most its ``head.seq``. Input of another shape, an object or a document
+whose ``schema`` is not 1, or a walk that does not join up, is refused
+with a message and exit status 1, and nothing is inserted.
 
 What it writes
 --------------

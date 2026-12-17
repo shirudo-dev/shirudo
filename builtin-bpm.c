@@ -2339,26 +2339,47 @@ static void tree_failure_message(char *buf, size_t size)
 		bpm_copy_string(buf, size, tree_failure.phase);
 }
 
-/*
- * The publication reference names, a tag or a manifest digest, signed and
- * with what tree sync checks before it applies anything.
- */
-static int tree_fetch_checked(struct tree_source *src, const char *reference,
-			      struct tree_publication *pub,
-			      char *manifest_digest, size_t digest_sz)
+static int tree_publication_checked(struct tree_publication *pub)
 {
 	int bad_op, ret;
 
-	ret = bpm_tree_fetch_publication(&src->c, src->repository, reference,
-					 get_cert_path(), src->trusted, pub,
-					 manifest_digest, digest_sz);
-	if (ret)
-		return ret;
 	ret = tree_publication_verify(pub, &bad_op);
 	if (ret && bad_op >= 0)
 		tree_sync_report_error("operation_validate",
 				       &pub->operations[bad_op], ret);
 	return ret;
+}
+
+/*
+ * The publication at reference, where a chain of publications starts: the
+ * one whose signature the node checks, with what tree sync checks before
+ * it applies anything.
+ */
+static int tree_fetch_signed(struct tree_source *src, const char *reference,
+			     struct tree_publication *pub,
+			     char *manifest_digest, size_t digest_sz)
+{
+	int ret;
+
+	ret = bpm_tree_fetch_publication(&src->c, src->repository, reference,
+					 get_cert_path(), src->trusted, pub,
+					 manifest_digest, digest_sz);
+	return ret ? ret : tree_publication_checked(pub);
+}
+
+/*
+ * A publication of the chain past its start, by the digest a publication
+ * of the chain names: held to that digest, not to a signature.
+ */
+static int tree_fetch_named(struct tree_source *src, const char *named,
+			    struct tree_publication *pub,
+			    char *manifest_digest, size_t digest_sz)
+{
+	int ret;
+
+	ret = bpm_tree_fetch_named(&src->c, src->repository, named, pub,
+				   manifest_digest, digest_sz);
+	return ret ? ret : tree_publication_checked(pub);
 }
 
 /*
@@ -2443,8 +2464,8 @@ static int tree_walk_back(struct tree_source *src,
 			break;
 		}
 		tree_publication_free(&fetched[next]);
-		ret = tree_fetch_checked(src, succ->segment_manifest_digest,
-					 &fetched[next], digest, sizeof(digest));
+		ret = tree_fetch_named(src, succ->segment_manifest_digest,
+				       &fetched[next], digest, sizeof(digest));
 		if (ret) {
 			bpm_err("bpm tree sync: the segment %s, which ends at seq %lld, cannot be fetched or does not verify",
 				succ->segment_manifest_digest, succ->base_seq);
@@ -2766,7 +2787,7 @@ static int tree_walk_segment(struct tree_source *src,
 	int ret;
 
 	sha256_digest_encode(seg->manifest_digest, want);
-	ret = tree_fetch_checked(src, want, pub, digest, digest_sz);
+	ret = tree_fetch_named(src, want, pub, digest, digest_sz);
 	if (!ret && (sha256_digest_decode(digest, got) ||
 		     memcmp(got, seg->manifest_digest, sizeof(got))))
 		ret = -ERANGE;
@@ -3181,9 +3202,9 @@ static int cmd_bpm_tree_sync(const struct bpm_tree_config *cfg, bool dry_run,
 	}
 	ret = tree_source_open(cfg->endpoint, &src);
 	if (!ret)
-		ret = tree_fetch_checked(&src, cfg->reference, &pub,
-					 manifest_digest,
-					 sizeof(manifest_digest));
+		ret = tree_fetch_signed(&src, cfg->reference, &pub,
+					manifest_digest,
+					sizeof(manifest_digest));
 	if (ret) {
 		if (!tree_failure.phase)
 			tree_sync_report_error("publication_fetch", NULL, ret);
@@ -4292,9 +4313,9 @@ static int tree_snapshot_repair(struct tree_source *src,
  * of its operations, so the two hold every artifact the join applied.
  * A newer snapshot cannot stand for the segments since, because the cache
  * keeps the artifact of an operation that is no longer in effect and a
- * snapshot leaves that operation out. The publications are held to their
- * signatures and their chain alone: what is fetched is held to the digest
- * in its name, whichever publication named it.
+ * snapshot leaves that operation out. The publication at the tag is held
+ * to its signature and the others to their chain alone: what is fetched
+ * is held to the digest in its name, whichever publication named it.
  */
 static int tree_cache_repair(void)
 {
@@ -4314,8 +4335,8 @@ static int tree_cache_repair(void)
 		state.tree_id, state.endpoint);
 	ret = tree_source_open(state.endpoint, &src);
 	if (!ret)
-		ret = tree_fetch_checked(&src, state.reference, &pub, digest,
-					 sizeof(digest));
+		ret = tree_fetch_signed(&src, state.reference, &pub, digest,
+					sizeof(digest));
 	if (!ret)
 		ret = tree_publication_expected(&pub, state.tree_id);
 	if (!ret)
@@ -4715,8 +4736,8 @@ static int tree_leave_check(const struct bpm_tree_config *cfg,
 
 	ret = tree_source_open(cfg->endpoint, &src);
 	if (!ret)
-		ret = tree_fetch_checked(&src, cfg->reference, &pub, digest,
-					 sizeof(digest));
+		ret = tree_fetch_signed(&src, cfg->reference, &pub, digest,
+					sizeof(digest));
 	if (!ret)
 		ret = tree_expected_check(&pub, cfg);
 	/* A config that names the tree is signed; a service's answer is not. */

@@ -76,10 +76,14 @@ What is signed
    * - Object
      - Protection
      - Checked by
-   * - Publication document
+   * - Publication at ``<reference>``
      - Detached CMS signature over the exact document bytes.
      - ``bpm tree sync``, against the active config's non-revoked BPF
        signer set.
+   * - Segment and snapshot
+     - The digest of its manifest, which the publication after it
+       names. A signature layer of a segment is not read.
+     - ``bpm tree sync``, against that digest.
    * - Artifact manifest and ``.upatch`` layer
      - Not signed. Each signed operation pins them by
        ``manifest_digest``, ``layer_digest`` and ``payload_sha256``.
@@ -87,6 +91,14 @@ What is signed
    * - ``.upatch`` file
      - CMS signature, ML-DSA-87, over ``loader_insns || data``.
      - The kernel, at every load and unload.
+
+A tree is a chain of publications, and a reader checks a signature only
+where the chain starts, at the publication ``<reference>`` names. It
+fetches every segment and snapshot past it by the digest that a
+publication it already checked names, and holds it to that digest, so
+the signature at ``<reference>`` covers them all, whichever key signed
+them and whether they carry a signature at all. ``bpm tree show`` and
+``bpm tree append`` read a tree the same way.
 
 The detached signature uses the CMS profile of
 :doc:`bpm-formats`: DER ``SignedData``, no encapsulated content, no
@@ -129,6 +141,7 @@ Registry objects
        ``schemaVersion`` 2, ``artifactType``
        ``application/vnd.shirudo.upatch.tree.v1``, the empty config, and
        exactly one document layer and one signature layer, in that order.
+       A segment fetched by its digest may have the document layer alone.
        Its bytes are its JSON Canonicalization Scheme form, RFC 8785,
        which ``bpm tree append`` writes and any implementation of the RFC
        reproduces: the keys ``artifactType``, ``config``, ``layers``,
@@ -136,7 +149,7 @@ Registry objects
        ``digest``, ``mediaType`` and ``size``, with no space. A target and
        ``bpm tree append`` refuse a manifest in any other form, so that the
        manifest digest a target records and a successor names as its
-       parent or segment follows from the two signed layers.
+       parent or segment follows from its layers.
    * - Open segment
      - The publication manifest the head names in
        ``base.segment_manifest_digest``. Each append signs a generation
@@ -643,9 +656,12 @@ Target acceptance
 ``bpm tree sync`` applies a publication only when all of these hold:
 
 #. The manifest has one document layer and one signature layer, each
-   matching its descriptor's digest and size.
-#. The signature verifies against the active config's non-revoked BPF
-   signer set.
+   matching its descriptor's digest and size. A segment fetched by its
+   digest may have the document layer alone.
+#. The signature of the publication ``<reference>`` names verifies
+   against the active config's non-revoked BPF signer set. A segment
+   fetched by its digest hashes to that digest instead, and the node
+   reads no signature of it.
 #. The document parses with the rules above, ``tree_id`` is a package
    name, and every operation has a valid ``id``, ``op`` and digests, and a
    correct ``operation_digest``.
@@ -766,8 +782,9 @@ completed against the snapshot. A node that left another tree for this
 one goes on the same way: its leave checked the snapshot and wrote the
 state of step 2, see `Leaving a tree`_.
 
-The operator's signature on the publication that names a snapshot is
-what vouches for it.
+The operator's signature on the publication at ``<reference>``, which
+names the snapshot or the segment that names it, is what vouches for
+it.
 A node that joins through one never sees the operations the snapshot
 leaves out, so its projection root and its ``tree_op`` events differ
 from those of a node that processed every operation, with the same
@@ -1067,8 +1084,8 @@ A scan that finds an artifact it cannot read, or one whose bytes no
 longer hash to the layer digest in its name, repairs the cache and scans
 once more. The repair reads the tree again at the ``endpoint`` and
 ``reference`` of ``state.json``, from the publication the reference
-names back to where the node joined, each segment held to its signature
-and to the segment after it. For a node that joined at ``seq`` 1 that is
+names back to where the node joined, each segment held to the digest
+the segment after it names. For a node that joined at ``seq`` 1 that is
 the first segment. For a node that joined through a snapshot it is the
 segment the ``join_seq`` of ``state.json`` lies in, with the snapshot
 that segment names, held to it as a join holds it, in place of the
@@ -1170,15 +1187,15 @@ serves. A node that has applied no operation of the tree holds no upatch
 of it yet and is
 joining, so it gets the higher limit; a running node walks holding the
 bpm lock, which stops its keepalive, and gets the lower one. A higher
-limit only allows more verified fetches and never makes a node accept
+limit only allows more checked fetches and never makes a node accept
 what it would otherwise refuse. A join through a snapshot walks no
 segment, and its cost follows the operations in effect, at most 4,096, not
 the tree's length. The join of a tree without snapshots grows linearly
-with the tree: each segment of a walk costs two fetches of its manifest,
-document and signature and two signature checks, so a node that joins at
-the limit with the default 64 operations per segment walks 16,384
-segments, about 100,000 registry requests, besides fetching, loading and
-measuring each operation its selectors match. Both limits are
+with the tree: each segment of a walk costs two fetches of its manifest
+and its document and no signature check, so a node that joins at the
+limit with the default 64 operations per segment walks 16,384 segments,
+about 65,000 registry requests, besides fetching, loading and measuring
+each operation its selectors match. Both limits are
 compile-time defines, settled for now and to be revisited by experiment
 on live clusters; a node further behind than its limit is refused every
 sync of the tree.

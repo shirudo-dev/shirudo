@@ -606,6 +606,10 @@ With a second signer enrolled:
    compromised key signed, and publish them. Pass the compromised key's
    certificate as ``--previous-cert`` to the first ``bpm tree append``
    that the second key signs, as `Vouch for a standby signer`_ shows.
+   Targets take every segment that the append's head reaches by digest
+   on the head's signature, whichever key signed the segment, so read
+   the tree with ``bpm tree show --walk`` first and append only to a
+   history you published.
    ``bpm install`` and ``bpm upgrade`` take a package only when its
    ``cert.der`` holds the key of the target's
    ``/var/lib/shirudo/keys/cert.der``, so a package that the second key

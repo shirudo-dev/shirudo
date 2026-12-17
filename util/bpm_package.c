@@ -1037,7 +1037,7 @@ int bpm_tree_manifest(const struct bpm_descriptor *payload,
 	const struct bpm_descriptor *const layers[] = { payload, sig };
 
 	return tree_manifest_emit(BPM_TREE_ARTIFACT, layers,
-				  ARRAY_SIZE(layers), out, cap, len);
+				  sig ? ARRAY_SIZE(layers) : 1, out, cap, len);
 }
 
 int bpm_tree_snapshot_manifest(const struct bpm_descriptor *document,
@@ -1092,6 +1092,46 @@ static int tree_manifest_canonical(const struct bpm_buffer *manifest,
 				     signed_layers, ARRAY_SIZE(signed_layers));
 }
 
+/*
+ * A publication named by digest: the document alone, as bpm tree append
+ * writes a segment, or with a signature layer, which nothing reads.
+ */
+static int tree_manifest_named(const struct bpm_buffer *manifest,
+			       const struct bpm_descriptor *layers, int nl)
+{
+	const struct bpm_descriptor *const named_layers[] = {
+		&layers[0], &layers[1],
+	};
+
+	if (nl < 1 || nl > 2 || strcmp(layers[0].media, BPM_TREE_MEDIA) ||
+	    (nl == 2 && strcmp(layers[1].media, BPM_TREE_SIG_MEDIA)))
+		return -EBADMSG;
+	return tree_manifest_matches(manifest, BPM_TREE_ARTIFACT,
+				     named_layers, nl);
+}
+
+/* The manifest at reference and the digest of its bytes. */
+static int tree_manifest_get(struct bpm_oci_client *c, const char *repository,
+			     const char *reference,
+			     struct bpm_buffer *manifest,
+			     char *manifest_digest, size_t digest_sz)
+{
+	char url[PATH_MAX];
+	int ret;
+
+	if (!reference[0] || strchr(reference, '/') || strchr(reference, '?') ||
+	    strchr(reference, '#') || str_contains(reference, ".."))
+		return -EINVAL;
+	ret = bpm_oci_url(c, repository, "manifests", reference, url,
+			  sizeof(url));
+	if (!ret)
+		ret = bpm_oci_get_memory(c, url, BPM_MANIFEST_MEDIA, manifest);
+	if (!ret)
+		ret = bpm_sha256_digest(manifest->data, manifest->len,
+					manifest_digest, digest_sz);
+	return ret;
+}
+
 int bpm_tree_fetch_document(struct bpm_oci_client *c,
 			    const char *repository, const char *reference,
 			    const char *cert_path,
@@ -1101,21 +1141,10 @@ int bpm_tree_fetch_document(struct bpm_oci_client *c,
 {
 	struct bpm_buffer manifest = {}, sig = {};
 	struct bpm_descriptor *layers = NULL;
-	char url[PATH_MAX];
 	int nl = 0, ret;
 
-	if (!reference[0] || strchr(reference, '/') || strchr(reference, '?') ||
-	    strchr(reference, '#') || str_contains(reference, ".."))
-		return -EINVAL;
-	ret = bpm_oci_url(c, repository, "manifests", reference, url,
-			  sizeof(url));
-	if (ret)
-		return ret;
-	ret = bpm_oci_get_memory(c, url, BPM_MANIFEST_MEDIA, &manifest);
-	if (ret)
-		goto out;
-	ret = bpm_sha256_digest(manifest.data, manifest.len, manifest_digest,
-				digest_sz);
+	ret = tree_manifest_get(c, repository, reference, &manifest,
+				manifest_digest, digest_sz);
 	if (ret)
 		goto out;
 	layers = xcalloc(BPM_MAX_ENTRIES, sizeof(*layers));
@@ -1179,10 +1208,10 @@ static int tree_snapshot_layer(const struct bpm_buffer *manifest,
 	return ret;
 }
 
-static int tree_snapshot_document(struct bpm_oci_client *c,
-				  const char *repository,
-				  const struct bpm_descriptor *layer,
-				  struct bpm_buffer *document)
+/* The blob of layer, held to its size and digest. */
+static int tree_layer_fetch(struct bpm_oci_client *c, const char *repository,
+			    const struct bpm_descriptor *layer,
+			    struct bpm_buffer *document)
 {
 	char url[PATH_MAX], hex[65];
 	int ret;
@@ -1220,7 +1249,7 @@ static int tree_snapshot_fetch(struct bpm_oci_client *c,
 	if (!ret)
 		ret = tree_snapshot_layer(&manifest, named, &layer);
 	if (!ret)
-		ret = tree_snapshot_document(c, repository, &layer, &document);
+		ret = tree_layer_fetch(c, repository, &layer, &document);
 	if (!ret)
 		ret = tree_snapshot_parse((const char *)document.data,
 					  document.len, snap);
@@ -1295,6 +1324,49 @@ int bpm_tree_fetch_publication(struct bpm_oci_client *c,
 	ret = bpm_tree_fetch_document(c, repository, reference, cert_path,
 				      trusted, &payload, manifest_digest,
 				      digest_sz);
+	if (ret)
+		return ret;
+	ret = tree_parse((const char *)payload.data, payload.len, pub);
+	bpm_buffer_free(&payload);
+	return ret;
+}
+
+int bpm_tree_fetch_named_document(struct bpm_oci_client *c,
+				  const char *repository, const char *named,
+				  struct bpm_buffer *payload,
+				  char *manifest_digest, size_t digest_sz)
+{
+	struct bpm_descriptor layers[2];
+	struct bpm_buffer manifest = {};
+	int nl = 0, ret;
+
+	ret = tree_manifest_get(c, repository, named, &manifest,
+				manifest_digest, digest_sz);
+	if (!ret && strcmp(manifest_digest, named))
+		ret = -EKEYREJECTED;
+	if (!ret)
+		ret = bpm_oci_parse_manifest(manifest.data, manifest.len,
+					     layers, ARRAY_SIZE(layers), &nl,
+					     NULL, 0);
+	if (!ret)
+		ret = tree_manifest_named(&manifest, layers, nl);
+	if (!ret)
+		ret = tree_layer_fetch(c, repository, &layers[0], payload);
+	if (ret)
+		bpm_buffer_free(payload);
+	bpm_buffer_free(&manifest);
+	return ret;
+}
+
+int bpm_tree_fetch_named(struct bpm_oci_client *c, const char *repository,
+			 const char *named, struct tree_publication *pub,
+			 char *manifest_digest, size_t digest_sz)
+{
+	struct bpm_buffer payload = {};
+	int ret;
+
+	ret = bpm_tree_fetch_named_document(c, repository, named, &payload,
+					    manifest_digest, digest_sz);
 	if (ret)
 		return ret;
 	ret = tree_parse((const char *)payload.data, payload.len, pub);

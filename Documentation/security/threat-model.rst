@@ -616,8 +616,10 @@ ADV-F, holder of a compromised or revoked signing key
    are frozen against ``bpf()`` writes, not against programs. A upatch
    does what its author wrote, disabling enforcement included. Keys it
    vouched for stay admitted where a config lists them
-   (:ref:`U13 <tm-u13>`). Tree publications require a non-revoked member
-   of the active config's BPF signer set. A key that signs configs
+   (:ref:`U13 <tm-u13>`). The tree publication a sync starts from, at
+   the tag, requires a non-revoked member of the active config's BPF
+   signer set; the segments it names by digest are taken on that
+   signature, whichever key signed them. A key that signs configs
    (:ref:`A7 <tm-a7>`) chooses repositories, vouched signers and
    revocations.
 
@@ -1400,11 +1402,12 @@ for one whose signed publication accepts it, so the service chooses
 among what the operator signed and no more (:ref:`R28 <tm-r28>`,
 :ref:`R29 <tm-r29>`).
 
-``shirudo bpm tree sync`` fetches a signed tree publication and verifies
-it against the active config's non-revoked BPF signer set. Every
-member must also be present in the sealed ``.bpf`` keyring. A publication
-carries a digest for each operation, is the one the target recorded or
-has a higher generation, and names its parent, which the target
+``shirudo bpm tree sync`` fetches a signed tree publication at a tag and
+verifies it against the active config's non-revoked BPF signer set, the
+only signature of the tree it checks. Every member must also be present
+in the sealed ``.bpf`` keyring. A publication carries a digest for each
+operation, is the one the target recorded or has a higher generation,
+and names its parent, which the target
 compares when the generation is exactly one higher. That check never
 applies between two heads, the publications the tag names, which hold
 no operations and are two generations apart, because each append signs
@@ -1420,16 +1423,20 @@ segment's base has no root there, and the check of the operations alone
 holds that segment: its base root and its operations fold to the root
 the node joined with only when they are the tree's. It takes a
 publication only under the manifest that
-``bpm tree append`` writes for its two layers, byte for byte, so that the
-manifest digest it records and a successor names follows from the signed
+``bpm tree append`` writes for its two layers, byte for byte, or, for a
+segment fetched by digest, for its document layer alone, so that the
+manifest digest it records and a successor names follows from the
 layers: a registry that serves them under a different manifest, which
 would leave a node with one digest refusing the other for good, is
 refused before the node records anything. A node behind the head the
 tag names walks back through the open segment and the sealed segments
-by digest, each signed and naming the one
-before it, up to a limit of 65,536 operations, or 1,048,576 for a node
-that has processed none. Each segment it passes must start before the
-one after it, which a segment without operations cannot, so the walk
+by digest, each held to the digest the publication after it names and
+naming the one before it, up to a limit of 65,536 operations, or
+1,048,576 for a node that has processed none. It checks no signature of
+a segment: the digests carry the signature at the tag down the chain,
+so the registry can serve no segment that the signed publication at the
+tag does not name. Each segment it passes must start before the one
+after it, which a segment without operations cannot, so the walk
 fetches at most one segment per operation of that distance. A registry
 can neither splice another history in nor keep a node walking without
 end. A node that has
@@ -1490,8 +1497,9 @@ of the transport (:ref:`U3 <tm-u3>`).
    ``Shirudo.JsonString``, ``Shirudo.TreeSync``, ``bpm-tree-follows``,
    ``bpm-tree-sync-model``, ``bpm-tree-sync-application``,
    ``bpm-tree-sync-pending``, ``bpm-tree-recovery-model``,
-   ``bpm-tree-leave-model``, ``bpm-tree-leave-point``,
-   ``bpm-tree-state-pending``, ``bpm-tree-state-replay``,
+   ``bpm-tree-chain-signature``, ``bpm-tree-leave-model``,
+   ``bpm-tree-leave-point``, ``bpm-tree-state-pending``,
+   ``bpm-tree-state-replay``,
    ``bpm-tree-reader``, ``hex-digest``, ``tree-service-replies``,
    ``json-string``, ``json-limits``
 :Residual: :ref:`R8 <tm-r8>`, :ref:`R9 <tm-r9>`, :ref:`R28 <tm-r28>`,

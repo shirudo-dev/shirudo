@@ -27,7 +27,9 @@
  * before the node left its tree, wherever its cursor is, both before any
  * write, which the Lean run leaves out. checked() also holds
  * a publication to the list of trees it accepts nodes from, which Checked
- * leaves out.
+ * leaves out. Sync checks a signature on its first fetch alone, of the
+ * tag the subscription names, and fetches every later publication by a
+ * digest, checking no signature.
  *
  * A join through a snapshot is left out: a node without a state gets
  * publications that name none, and no state records a join, so sync
@@ -396,12 +398,25 @@ static char *served_name(int s)
 }
 
 /*
- * The first fetch is of the tag; the others name a digest, which sync
- * passes as it is or as "sha256:" and the hex of the byte the decode stub
- * takes, the one byte of a NUL-terminated hex_encode() of it. The
- * publication is filled on every path, though sync only frees it after a
- * failure: one left as it was there would make the count of operations
- * and where they are unknown to CBMC where sync reads them.
+ * The publication is filled on every path, though sync only frees it
+ * after a failure: one left as it was there would make the count of
+ * operations and where they are unknown to CBMC where sync reads them.
+ */
+static int serve(int s, struct tree_publication *pub, char *manifest_digest,
+		 bool failure)
+{
+	*pub = *served_pub(s);
+	if (failure)
+		return -EIO;
+	if (s < 0)
+		return -ENOENT;
+	copy_short(manifest_digest, served_name(s));
+	return 0;
+}
+
+/*
+ * The first fetch is of the tag the subscription names, where the chain
+ * of publications starts: the one fetch that checks a signature.
  */
 int bpm_tree_fetch_publication(struct bpm_oci_client *c,
 			       const char *repository, const char *reference,
@@ -410,18 +425,26 @@ int bpm_tree_fetch_publication(struct bpm_oci_client *c,
 			       struct tree_publication *pub,
 			       char *manifest_digest, size_t digest_sz)
 {
-	bool failure = fail_here();
-	int s = 0;
+	__CPROVER_assert(!fetches++ && !strcmp(reference, "r"),
+			 "sync checks a signature only on the first fetch, of the tag");
+	return serve(0, pub, manifest_digest, fail_here());
+}
 
-	if (!failure && fetches++)
-		s = served(reference[str_has_prefix(reference, "sha256:")]);
-	*pub = *served_pub(s);
-	if (failure)
-		return -EIO;
-	if (s < 0)
-		return -ENOENT;
-	copy_short(manifest_digest, served_name(s));
-	return 0;
+/*
+ * The others name a digest, which sync passes as it is or as "sha256:"
+ * and the hex of the byte the decode stub takes, the one byte of a
+ * NUL-terminated hex_encode() of it, and check no signature.
+ */
+int bpm_tree_fetch_named(struct bpm_oci_client *c, const char *repository,
+			 const char *named, struct tree_publication *pub,
+			 char *manifest_digest, size_t digest_sz)
+{
+	bool failure = fail_here();
+
+	__CPROVER_assert(fetches++ > 0,
+			 "every fetch past the tag is by digest and checks no signature");
+	return serve(served(named[str_has_prefix(named, "sha256:")]), pub,
+		     manifest_digest, failure);
 }
 
 static struct tree_segment walk_store[8];

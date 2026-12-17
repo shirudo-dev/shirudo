@@ -686,17 +686,38 @@ Package tree
        ``tree_merge`` unit cases and the ``tree-union`` fuzz target run.
    * - ``bpm-tree-manifest``
      - ``bpm_tree_manifest()``, ``tree_manifest_canonical()``,
-       ``bpm_tree_snapshot_manifest()`` and ``tree_snapshot_layer()``,
-       against ``bpm_oci_parse_manifest()``
+       ``tree_manifest_named()``, ``bpm_tree_snapshot_manifest()`` and
+       ``tree_snapshot_layer()``, against ``bpm_oci_parse_manifest()``
      - Payload and signature layers of fixed digests and sizes of 0 and
        0, 1 and 4096, and 2\ :sup:`63` - 1 and 1, a snapshot document
        of the first size of each; SHA-256 a stub.
      - The manifest bpm tree append writes reads back as its two
        layers, and a node takes it as their canonical form; the layers
        swapped, or two payloads in the publisher's own form, refused.
-       The manifest of a snapshot reads back as its one layer and is
-       taken under the digest it hashes to, refused under another, and
-       a publication's manifest is refused as a snapshot's.
+       The manifest of the payload alone reads back as its one layer; a
+       node takes it by digest and refuses it at a tag, takes the
+       manifest of two layers by digest as well and refuses there the
+       layers swapped and two payloads. The manifest of a snapshot
+       reads back as its one layer and is taken under the digest it
+       hashes to, refused under another, and a publication's manifest
+       is refused as a snapshot's.
+   * - ``bpm-tree-chain-signature``
+     - ``bpm_tree_fetch_document()`` and
+       ``bpm_tree_fetch_named_document()``, with
+       ``tree_manifest_canonical()``, ``tree_manifest_named()`` and
+       ``tree_layer_fetch()``; the registry, the manifest parser,
+       SHA-256, the signature checks and the JSON writer stubs
+     - A fetch at a tag, with a signer set or a certificate, or by a
+       digest; up to three layers, each a document, a signature or
+       another media type, of either of two digests and any size; a
+       manifest and a blob that hash to either digest; every failure of
+       the registry, the parser and the signature check, or none.
+     - A publication at a tag is taken only after its signature check
+       passed. One named by digest checks no signature, reads no
+       signature layer, and is taken only under the digest that named
+       it, its document the blob of a document layer held to that
+       layer's digest. The canonical form of the manifest, which the
+       JSON stubs leave empty, ``bpm-tree-manifest`` proves.
    * - ``bpm-tree-reserve``
      - ``tree_operations_reserve()``, the allocator a stub that may fail
      - Every count and capacity under every limit from 1 to
@@ -726,7 +747,7 @@ Package tree
        ``TREE_MAX_WALK_OPS`` from any other cursor, and a negative number
        is ``-EINVAL``.
    * - ``bpm-tree-signers``
-     - ``tree_source_open()``, ``tree_fetch_checked()``,
+     - ``tree_source_open()``, ``tree_fetch_signed()``,
        ``tree_source_clear()``
      - Active or inactive image config; every signing-set count through
        capacity, every unvouched count through the set size, and parse,
@@ -760,7 +781,9 @@ Package tree
        nothing is written after a failure or a refusal, every expected
        write happens when nothing fails, and sync refuses exactly what
        the model refuses, a publication of another tree than the
-       subscription names included. The harness also checks that
+       subscription names included. Sync checks a signature on its
+       first fetch alone, of the tag, and fetches every later
+       publication by a digest. The harness also checks that
        per-upatch status is updated before the cursor commits a matched
        operation.
    * - ``bpm-tree-sync-application``
@@ -827,8 +850,9 @@ Package tree
      - Unloads exactly what the tree loaded, in name order, each once,
        and removes an archive the tree left without a load, before the
        leave is measured; on a damaged artifact reads the tree again
-       only where the state says, from the segment the node joined at
-       and no segment before it, and the snapshot of that segment only
+       only where the state says, from the segment the node joined at,
+       which the tag serves, and fetches no segment by digest, and the
+       snapshot of that segment only
        for a node that joined through one, writes to the cache only a
        damaged artifact, as the bytes its name addresses and before
        anything is unloaded or measured, and goes on as with a whole

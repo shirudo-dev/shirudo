@@ -168,16 +168,16 @@ shared classes, and nothing is published. A Java upatch selects no class.
   the snapshot as it does one of the open segment.
 - A tree whose segments name no snapshot is walked instead: the append
   fetches each sealed segment by its digest, as a target that joins
-  such a tree does, and checks that it verifies against
-  ``--previous-cert``, that it is the segment its successor names, ends
-  where the successor starts and has a lower generation, and it passes
-  the checks of the open segment above. A segment that fails is
-  refused with ``bpm tree append: the sealed segment <digest>, which
-  ends at seq <n>, does not verify``. The walk covers at most 1,048,576
-  operations, the limit of a joining target; past it the append is
-  refused with ``bpm tree append: a joining node walks back <n>
-  operations, past the limit of 1048576, so the XDP device classes of
-  the sealed segments cannot be checked``.
+  such a tree does, and checks that it hashes to that digest, that it
+  ends where its successor starts and has a lower generation, and that
+  it passes the checks of the open segment above. Only the publication
+  at ``<reference>`` is checked against ``--previous-cert``. A segment
+  that fails is refused with ``bpm tree append: the sealed segment
+  <digest>, which ends at seq <n>, does not verify``. The walk covers at
+  most 1,048,576 operations, the limit of a joining target; past it the
+  append is refused with ``bpm tree append: a joining node walks back
+  <n> operations, past the limit of 1048576, so the XDP device classes
+  of the sealed segments cannot be checked``.
 - An ``add`` without XDP classes and a ``delete`` fetch no sealed
   segment.
 

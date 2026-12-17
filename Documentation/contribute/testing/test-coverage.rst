@@ -947,7 +947,10 @@ signed config image.
        and every segment of a tree sealed by ``--segment-ops 1`` oldest
        first and then the head, each as without it, stops at ``seq`` 0
        from a sealed segment, and refuses a tree whose sealed segment is
-       gone; ``bpm tree append`` refuses the ``beta`` tree served in
+       gone; a segment signed by another key that a head signed with the
+       certificate names is printed by ``--walk`` and sealed by ``bpm
+       tree append``, and refused as the reference ``show`` starts from;
+       ``bpm tree append`` refuses the ``beta`` tree served in
        place of ``stable``.
    * - ``t7009-bpm-tree-seal``
      - ``bpm tree append`` seals a segment at ``--segment-ops``, a value

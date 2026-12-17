@@ -987,8 +987,9 @@ Causes
      by digest, and a line before names the one that failed, such as
      ``bpm tree sync: the segment <digest>, which ends at seq <seq>,
      cannot be fetched or does not verify``.
-   - ``Key was rejected by service``: the publication is not signed by
-     a BPF signer of the active config, a layer does not match its
+   - ``Key was rejected by service``: the publication at the reference
+     is not signed by a BPF signer of the active config, a segment does
+     not hash to the digest that names it, a layer does not match its
      digest, or an operation does not match its digest.
    - An operation is malformed, or its digest is.
    - ``Invalid argument`` under ``publication_fetch``: the publication

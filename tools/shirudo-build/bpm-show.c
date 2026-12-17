@@ -67,12 +67,29 @@ static const struct help tree_show_help = {
 		      "      oci://quay.io/namespace/upatch-tree",
 };
 
-int build_tree_fetch_checked(struct bpm_oci_client *c, const char *repository,
-			     const char *reference, const char *cert_path,
-			     const struct trusted_set *trusted,
-			     struct bpm_buffer *document,
-			     struct tree_publication *pub,
-			     char *manifest_digest, size_t digest_sz)
+/* Parse and check the fetched bytes, which document keeps or which go. */
+static int tree_fetched_checked(struct bpm_buffer *bytes,
+				struct bpm_buffer *document,
+				struct tree_publication *pub)
+{
+	int ret;
+
+	ret = tree_parse((const char *)bytes->data, bytes->len, pub);
+	if (!ret)
+		ret = tree_publication_verify(pub, NULL);
+	if (ret || !document)
+		bpm_buffer_free(bytes);
+	else
+		*document = *bytes;
+	return ret;
+}
+
+int build_tree_fetch_signed(struct bpm_oci_client *c, const char *repository,
+			    const char *reference, const char *cert_path,
+			    const struct trusted_set *trusted,
+			    struct bpm_buffer *document,
+			    struct tree_publication *pub,
+			    char *manifest_digest, size_t digest_sz)
 {
 	struct bpm_buffer bytes = {};
 	int ret;
@@ -80,30 +97,32 @@ int build_tree_fetch_checked(struct bpm_oci_client *c, const char *repository,
 	ret = bpm_tree_fetch_document(c, repository, reference, cert_path,
 				      trusted, &bytes, manifest_digest,
 				      digest_sz);
-	if (!ret)
-		ret = tree_parse((const char *)bytes.data, bytes.len, pub);
-	if (!ret)
-		ret = tree_publication_verify(pub, NULL);
-	if (ret || !document)
-		bpm_buffer_free(&bytes);
-	else
-		*document = bytes;
-	return ret;
+	return ret ? ret : tree_fetched_checked(&bytes, document, pub);
+}
+
+int build_tree_fetch_named(struct bpm_oci_client *c, const char *repository,
+			   const char *named, struct bpm_buffer *document,
+			   struct tree_publication *pub,
+			   char *manifest_digest, size_t digest_sz)
+{
+	struct bpm_buffer bytes = {};
+	int ret;
+
+	ret = bpm_tree_fetch_named_document(c, repository, named, &bytes,
+					    manifest_digest, digest_sz);
+	return ret ? ret : tree_fetched_checked(&bytes, document, pub);
 }
 
 int build_tree_fetch_sealed(struct bpm_oci_client *c, const char *repository,
-			    const char *cert_path,
-			    const struct trusted_set *trusted,
 			    const struct tree_publication *succ,
 			    struct tree_publication *pred,
 			    char *manifest_digest, size_t digest_sz)
 {
 	int ret;
 
-	ret = build_tree_fetch_checked(c, repository,
-				       succ->segment_manifest_digest,
-				       cert_path, trusted, NULL, pred,
-				       manifest_digest, digest_sz);
+	ret = build_tree_fetch_named(c, repository,
+				     succ->segment_manifest_digest, NULL, pred,
+				     manifest_digest, digest_sz);
 	if (ret)
 		return ret;
 	return tree_segment_precedes(pred, manifest_digest, succ);
@@ -175,7 +194,6 @@ static int tree_show_walk_add(struct tree_show_walk *w,
  */
 static int tree_show_walk_back(struct bpm_oci_client *c,
 			       const char *repository,
-			       const struct trusted_set *trusted,
 			       const struct tree_publication *tag,
 			       struct tree_show_walk *w)
 {
@@ -190,8 +208,8 @@ static int tree_show_walk_back(struct bpm_oci_client *c,
 		       (long long)tag->base_seq, TREE_MAX_JOIN_OPS);
 	while (!ret && succ->base_seq > 0) {
 		tree_publication_free(&fetched[next]);
-		ret = build_tree_fetch_sealed(c, repository, NULL, trusted,
-					      succ, &fetched[next], digest,
+		ret = build_tree_fetch_sealed(c, repository, succ,
+					      &fetched[next], digest,
 					      sizeof(digest));
 		if (ret) {
 			pr_err("bpm tree show: the segment %s, which ends at seq %lld, cannot be fetched or does not verify",
@@ -210,7 +228,6 @@ static int tree_show_walk_back(struct bpm_oci_client *c,
 
 /* A sealed segment the walk back checked, fetched and printed again. */
 static int tree_show_sealed(struct bpm_oci_client *c, const char *repository,
-			    const struct trusted_set *trusted,
 			    const __u8 manifest_digest[32])
 {
 	char reference[BPM_MAX_DIGEST], digest[BPM_MAX_DIGEST];
@@ -219,12 +236,9 @@ static int tree_show_sealed(struct bpm_oci_client *c, const char *repository,
 	int ret;
 
 	sha256_digest_encode(manifest_digest, reference);
-	ret = build_tree_fetch_checked(c, repository, reference, NULL, trusted,
-				       &document, &pub, digest,
-				       sizeof(digest));
+	ret = build_tree_fetch_named(c, repository, reference, &document, &pub,
+				     digest, sizeof(digest));
 	tree_publication_free(&pub);
-	if (!ret && strcmp(digest, reference))
-		ret = -EKEYREJECTED;
 	if (ret)
 		pr_err("bpm tree show: the segment %s cannot be fetched again or changed",
 		       reference);
@@ -235,16 +249,14 @@ static int tree_show_sealed(struct bpm_oci_client *c, const char *repository,
 }
 
 static int tree_show_walk(struct bpm_oci_client *c, const char *repository,
-			  const struct trusted_set *trusted,
 			  const struct tree_publication *tag)
 {
 	struct tree_show_walk w = {};
 	int ret;
 
-	ret = tree_show_walk_back(c, repository, trusted, tag, &w);
+	ret = tree_show_walk_back(c, repository, tag, &w);
 	for (size_t i = w.n; !ret && i > 0; i--)
-		ret = tree_show_sealed(c, repository, trusted,
-				       w.digests[i - 1]);
+		ret = tree_show_sealed(c, repository, w.digests[i - 1]);
 	tree_show_walk_free(&w);
 	return ret;
 }
@@ -312,11 +324,11 @@ static int cmd_bpm_tree_show(int argc, const char **argv)
 		pr_err("bpm tree show: cannot read the certificate %s", cert);
 		goto out;
 	}
-	ret = build_tree_fetch_checked(&c, repository, reference, NULL,
-				       trusted, &document, &pub, digest,
-				       sizeof(digest));
+	ret = build_tree_fetch_signed(&c, repository, reference, NULL,
+				      trusted, &document, &pub, digest,
+				      sizeof(digest));
 	if (!ret && walk)
-		ret = tree_show_walk(&c, repository, trusted, &pub);
+		ret = tree_show_walk(&c, repository, &pub);
 	if (!ret)
 		ret = tree_show_print(digest, &document);
 	tree_publication_free(&pub);

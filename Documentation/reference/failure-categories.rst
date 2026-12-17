@@ -834,9 +834,10 @@ about each phase.
        the same snapshot.
    * - ``segment_fetch``
      - A segment of the walk cannot be fetched, ``ENOENT`` when
-       the registry does not serve its digest, or does not verify, or
-       has changed when it is fetched again. A line before it names its
-       digest. Nothing past it is applied.
+       the registry does not serve its digest, or does not hash to that
+       digest (``EKEYREJECTED``) or check, or has changed when it is
+       fetched again. A line before it names its digest. Nothing past it
+       is applied.
    * - ``segment_chain``
      - A segment is not the one its successor names: another
        digest, tree, head or a generation that is not lower, or it does

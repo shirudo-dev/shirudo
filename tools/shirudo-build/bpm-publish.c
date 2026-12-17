@@ -1092,15 +1092,14 @@ static int tree_refuse_shared_xdp_class(struct bpm_oci_client *c,
 
 /* The sealed segment succ names, as a node walking back fetches it. */
 static int tree_fetch_sealed(struct bpm_oci_client *c, const char *repository,
-			     const char *cert,
 			     const struct tree_publication *succ,
 			     struct tree_publication *pred)
 {
 	char digest[BPM_MAX_DIGEST];
 	int ret;
 
-	ret = build_tree_fetch_sealed(c, repository, cert, NULL, succ, pred,
-				      digest, sizeof(digest));
+	ret = build_tree_fetch_sealed(c, repository, succ, pred, digest,
+				      sizeof(digest));
 	if (ret)
 		publish_err("bpm tree append: the sealed segment %s, which ends at seq %lld, does not verify",
 			    succ->segment_manifest_digest,
@@ -1149,7 +1148,7 @@ static int tree_refuse_snapshot_xdp_class(struct bpm_oci_client *c,
  */
 static int tree_refuse_sealed_xdp_class(struct bpm_oci_client *c,
 					const char *repository,
-					const char *repo_ref, const char *cert,
+					const char *repo_ref,
 					const struct tree_publication *cur,
 					const struct tree_publication *sealed,
 					const struct tree_operation *op,
@@ -1176,7 +1175,7 @@ static int tree_refuse_sealed_xdp_class(struct bpm_oci_client *c,
 			if (!succ->base_seq)
 				break;
 			tree_publication_free(&fetched[next]);
-			ret = tree_fetch_sealed(c, repository, cert, succ,
+			ret = tree_fetch_sealed(c, repository, succ,
 						&fetched[next]);
 			if (ret)
 				break;
@@ -1952,11 +1951,10 @@ static int tree_append_open_segment(struct tree_append *ta)
 			ta->parent);
 	if (ta->pub.n_operations || !ta->pub.base_seq)
 		return 0;
-	ret = build_tree_fetch_checked(&ta->c, ta->repository,
-				       ta->pub.segment_manifest_digest,
-				       ta->previous_cert, NULL, &document,
-				       &segment, ta->segment_digest,
-				       sizeof(ta->segment_digest));
+	ret = build_tree_fetch_named(&ta->c, ta->repository,
+				     ta->pub.segment_manifest_digest, &document,
+				     &segment, ta->segment_digest,
+				     sizeof(ta->segment_digest));
 	if (!ret)
 		ret = tree_segment_precedes(&segment, ta->segment_digest,
 					    &ta->pub);
@@ -2220,9 +2218,8 @@ static int tree_refuse_xdp_classes(struct tree_append *ta, __u32 classes)
 						      &ta->snapshot, ta->op,
 						      classes);
 	return tree_refuse_sealed_xdp_class(&ta->c, ta->repository,
-					    ta->repo_ref, ta->previous_cert,
-					    &ta->pub, ta->sealed, ta->op,
-					    classes);
+					    ta->repo_ref, &ta->pub, ta->sealed,
+					    ta->op, classes);
 }
 
 static int tree_refuse_body_xdp_classes(struct tree_append *ta,
@@ -2857,10 +2854,10 @@ static int tree_merge_fetch_head(const struct tree_append *ta,
 	ret = bpm_oci_parse_tree_repo(endpoint, &c, repository,
 				      sizeof(repository));
 	if (!ret)
-		ret = build_tree_fetch_checked(&c, repository, ta->reference,
-					       ta->previous_cert, NULL,
-					       document, pub, digest,
-					       BPM_MAX_DIGEST);
+		ret = build_tree_fetch_signed(&c, repository, ta->reference,
+					      ta->previous_cert, NULL,
+					      document, pub, digest,
+					      BPM_MAX_DIGEST);
 	/* A source read by the merged tree's own run names that tree. */
 	if (ret) {
 		publish_err("%s: cannot read tree %s at %s:%s with the certificate of tree %s",
@@ -3322,21 +3319,27 @@ static void tree_merge_read_free(struct tree_merge_read *rd)
 }
 
 /*
- * A segment of the source by reference, its head or a sealed one's
- * digest, checked with the merged tree's certificate, with its fixes,
- * into r->segment.
+ * A publication of the source with its fixes, into r->segment: the one at
+ * the tag, checked with the merged tree's certificate, or one it names,
+ * by its digest.
  */
 static int tree_source_read_segment(const struct tree_append *ta,
-				    struct tree_source *r,
+				    struct tree_source *r, bool at_tag,
 				    const char *reference, char *digest)
 {
 	struct bpm_buffer document = {};
 	int ret;
 
 	tree_publication_free(&r->segment);
-	ret = build_tree_fetch_checked(&r->c, r->repository, reference,
-				       ta->previous_cert, NULL, &document,
-				       &r->segment, digest, BPM_MAX_DIGEST);
+	if (at_tag)
+		ret = build_tree_fetch_signed(&r->c, r->repository, reference,
+					      ta->previous_cert, NULL,
+					      &document, &r->segment, digest,
+					      BPM_MAX_DIGEST);
+	else
+		ret = build_tree_fetch_named(&r->c, r->repository, reference,
+					     &document, &r->segment, digest,
+					     BPM_MAX_DIGEST);
 	if (ret)
 		return ret;
 	tree_fixes_clear(r->segment_fixes, TREE_MAX_OPS);
@@ -3355,8 +3358,8 @@ static int tree_source_step_back(const struct tree_append *ta,
 	int ret;
 
 	r->segment = (struct tree_publication){};
-	ret = tree_source_read_segment(ta, r, succ.segment_manifest_digest,
-				       digest);
+	ret = tree_source_read_segment(ta, r, false,
+				       succ.segment_manifest_digest, digest);
 	if (!ret)
 		ret = tree_segment_precedes(&r->segment, digest, &succ);
 	tree_publication_free(&succ);
@@ -3371,7 +3374,7 @@ static int tree_source_head(const struct tree_append *ta,
 	__u8 root[32];
 	int ret;
 
-	ret = tree_source_read_segment(ta, r, ta->reference, r->head);
+	ret = tree_source_read_segment(ta, r, true, ta->reference, r->head);
 	if (ret) {
 		publish_err("bpm tree merge: cannot read tree %s at %s:%s with the certificate of tree %s",
 			    s->tree_id, s->endpoint, ta->reference, ta->tree_id);
@@ -3475,7 +3478,7 @@ static int tree_source_state(const struct tree_append *ta,
 	back = xcalloc(cap, sizeof(*back));
 	if (!back)
 		return -ENOMEM;
-	ret = tree_source_read_segment(ta, r, r->head, back[0]);
+	ret = tree_source_read_segment(ta, r, false, r->head, back[0]);
 	while (!ret && r->segment.base_seq &&
 	       !r->segment.snapshot_manifest_digest[0]) {
 		if (++n == cap) {
@@ -3499,7 +3502,7 @@ static int tree_source_state(const struct tree_append *ta,
 		if (ret || !n)
 			break;
 		n--;
-		ret = tree_source_read_segment(ta, r, back[n], digest);
+		ret = tree_source_read_segment(ta, r, false, back[n], digest);
 	}
 	xfree(back, cap * sizeof(*back));
 	return ret;
