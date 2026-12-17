@@ -35,8 +35,8 @@ What to back up
    * - Item
      - Why it matters
    * - ``/var/lib/shirudo/eventlog``
-     - The target's measurement history across boots. Nothing else holds
-       it, so it is evidence you cannot recreate.
+     - The target's measurement history across boots. The target keeps no
+       other copy of it, so it is evidence you cannot recreate.
    * - ``/var/lib/shirudo/config-update/``
      - The config activation journal: each activation with its TPM reset
        and restart counts. Evidence, tied to this target's TPM.

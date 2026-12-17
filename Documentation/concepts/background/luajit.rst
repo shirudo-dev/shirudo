@@ -22,7 +22,7 @@ A serializer walks an arena structure in kernel context and writes
 fixed-size records into 4096-byte pages. The pages are correct and
 complete, but they are bytes: a timestamp in boot-time nanoseconds at
 offset 16, a command name of up to 16 bytes at offset 96, a counter per
-CPU. A collector cannot do anything with them until someone applies the
+CPU. A collector cannot read a field of them until someone applies the
 record layout.
 
 The obvious places to put that knowledge do not work. Built into shirudo,

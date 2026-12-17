@@ -283,11 +283,12 @@ it.
       :doc:`/concepts/upatches-and-packages`.
 
    pin
-      A file in a BPF file system that keeps a BPF object, such as a link
-      or a map, alive after the process that created it exits. shirudo's
-      commands are one-shot, so every link and map that must stay is
-      pinned in the private bpffs. Removing a pin detaches a link once
-      nothing else holds it. See :doc:`/concepts/background/bpf`.
+      A file in a BPF file system that keeps a BPF object, such as a
+      link or a map, alive after the process that created it exits.
+      shirudo's commands are one-shot, so every link and map that must
+      stay is pinned in the private bpffs. Removing a pin detaches a
+      link once no open file descriptor holds it either. See
+      :doc:`/concepts/background/bpf`.
 
    predict
       ``shirudo attest predict``, which computes on the operator host the

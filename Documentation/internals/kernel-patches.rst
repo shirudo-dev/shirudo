@@ -180,7 +180,7 @@ Without it
     A riscv64 kernel built with LLVM 20 or later has no vmlinux BTF.
     No ``lsm``, ``fentry``, ``fexit`` or ``fmod_ret`` program loads on
     it, and the pre-flight checks that read the BTF fail, so ``init``
-    stops before it loads anything. x86-64 and arm64 builds are not
+    stops before it loads a BPF object. x86-64 and arm64 builds are not
     affected.
 
 TPM command LSM hook

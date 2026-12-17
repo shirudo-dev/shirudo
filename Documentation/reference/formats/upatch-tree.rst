@@ -925,17 +925,17 @@ names when it is told to follow another one:
 A file with an ``oci://`` endpoint and no ``tree_id`` never makes a node
 leave: a publication of another tree is then refused, as before.
 
-Before it changes anything, ``bpm tree sync`` checks that it can join the
-tree it is told to follow: the publication verifies, is of that tree,
-accepts the node's tree when a service named it, is
-not older than the node left that tree at if it did, and the snapshot
-it names is served and is the one named or, for a tree without
-snapshots, the walk back to its first operation is within the limit and
-every segment of it is served. It then scans ``artifacts/`` for what the
-tree loaded, as the unload step does. A check or a scan that fails
-leaves the node on its tree, with what the tree loaded still loaded and
-no leave recorded, so the next sync reads ``upatch-tree.conf`` again.
-The sync then makes these steps, in this order:
+Before it unloads or loads a upatch, ``bpm tree sync`` checks that it
+can join the tree it is told to follow: the publication verifies, is of
+that tree, accepts the node's tree when a service named it, is not older
+than the node left that tree at if it did, and the snapshot it names is
+served and is the one named or, for a tree without snapshots, the walk
+back to its first operation is within the limit and every segment of it
+is served. It then scans ``artifacts/`` for what the tree loaded, as the
+unload step does. A check or a scan that fails leaves the node on its
+tree, with what the tree loaded still loaded and no leave recorded, so
+the next sync reads ``upatch-tree.conf`` again. The sync then makes
+these steps, in this order:
 
 #. It writes ``/var/lib/shirudo/bpm/tree-leaving.json``: the tree it
    leaves, the generation, cursor and projection root it leaves it at,

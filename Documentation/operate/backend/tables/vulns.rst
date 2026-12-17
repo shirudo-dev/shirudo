@@ -135,8 +135,8 @@ shirudo.node_vulns
    :bytes: 3e+08
 
    One row per node and finding, plus one row with an empty vuln_id for a
-   node with none, so a clean node differs from a missing one. This is what
-   a UI reads for exposure.
+   node with none, so a clean node differs from a missing one. A UI reads
+   it for exposure.
 
    - A row says where the node is, not where the tree is.
    - A stale scan keeps its findings and sets sbom_stale. It never makes a

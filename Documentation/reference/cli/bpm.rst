@@ -858,7 +858,7 @@ key
   certificate, a PEM certificate included, and a certificate whose key
   is not ML-DSA-87: a trusted set reads DER alone and takes no other
   key. Each refusal has the message of ``config register add`` and
-  comes before ``add`` writes anything. On a target with a config image
+  comes before ``add`` writes a file. On a target with a config image
   ``add`` is refused.
 - ``key list`` prints the fingerprints of the certificates in
   ``/var/lib/shirudo/keys``, sorted, under the heading ``Package
@@ -960,8 +960,8 @@ install, upgrade, uninstall and list
 ``install``, ``upgrade`` and ``uninstall`` run only where enforcement is
 active. On a host that ran no ``shirudo init``, or whose ``init``
 failed, each prints ``bpm <action>: enforcement is not active; run
-`shirudo init` first`` and exits with status 1, before it reads or
-changes anything.
+`shirudo init` first`` and exits with status 1 without installing,
+upgrading or removing a package.
 
 ``install <source>/<name>[@<version>]`` takes the package from the index
 cached by ``repo update``: the given version, else the greatest.

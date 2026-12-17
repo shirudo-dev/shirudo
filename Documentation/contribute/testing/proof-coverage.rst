@@ -1634,7 +1634,7 @@ CLI, status, logging and telemetry
      - Properties
    * - ``keepalive-emit``
      - ``keepalive_emit()``
-     - Three fixed bodies, without a tree, with a tree and nothing else
+     - Three fixed bodies, without a tree, with a tree and no other field
        that may be null, and with every value, counters of 20, 2 and 1
        digits among them; the last of these with a last number of up to
        4 digits in a buffer that holds 0 to 3 of them; rooms of 0, 1 and

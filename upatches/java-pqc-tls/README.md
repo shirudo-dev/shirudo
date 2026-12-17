@@ -66,7 +66,7 @@ the agent, in `JAVA_TOOL_OPTIONS` or in a unit.
 
 | Mode | Behavior |
 |---|---|
-| `strict` (default) | The hybrid groups `X25519MLKEM768`, `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` on TLS 1.3, and nothing else. A peer without a hybrid group gets a `handshake_failure`. |
+| `strict` (default) | The hybrid groups `X25519MLKEM768`, `SecP256r1MLKEM768` and `SecP384r1MLKEM1024` on TLS 1.3, and no other group or protocol version. A peer without a hybrid group gets a `handshake_failure`. |
 | `prefer` | Hybrid groups first, classical groups when the peer has no hybrid. |
 
 A Java upatch gets no options of its own from shirudo, so the mode is a
@@ -188,7 +188,7 @@ Two applications ran with the agent on both JDKs:
   service of a systemd user manager that started after the load. In
   `prefer` mode its connectors on an RSA key and on an EC key negotiated
   `X25519MLKEM768` with OpenSSL, and X25519 or TLS 1.2 with a client
-  that had nothing else. In `strict` mode they refused such a client,
+  that offered only those. In `strict` mode they refused such a client,
   and a connector set to `protocols="TLSv1.2"` or to `groups="x25519"`
   served nobody.
 - Apache Maven 3.9.16, with the agent in `JAVA_TOOL_OPTIONS`, fetched

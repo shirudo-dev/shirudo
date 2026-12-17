@@ -391,8 +391,8 @@ LSM hooks
        ``inode_link``
 
 A hook the kernel's BTF lacks fails the pre-flight check
-``kernel_lsm_hooks``, before ``init`` loads anything. :doc:`enforcement`
-gives each hook's verdicts.
+``kernel_lsm_hooks``, before ``init`` loads a BPF object.
+:doc:`enforcement` gives each hook's verdicts.
 
 Kfuncs and helpers
 ------------------

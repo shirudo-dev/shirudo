@@ -183,8 +183,8 @@ shirudo.upatch_fixes
    :reference: negligible
    :bytes: 100000
 
-   Which advisory an operation's upatch shields against. This is what turns
-   a vulnerability into shielded, pending or withdrawn in node_vulns.
+   Which advisory an operation's upatch shields against. node_vulns marks
+   a vulnerability shielded, pending or withdrawn from it.
 
    - When both exist for the same operation, fixes (signed in the
      publication) ranks above manual.

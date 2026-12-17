@@ -236,12 +236,12 @@ keeps on purpose.
 How shirudo uses trampolines
 ----------------------------
 
-shirudo's enforcement runs on trampolines. Every program of its
-``bpf2`` and ``seal`` objects is an ``lsm`` program, and an ``lsm``
-program attaches through the trampoline of the empty function the BPF
-LSM provides for its hook (see :doc:`bpf-lsm`). That is why BPF
-trampolines and ftrace direct calls are among the kernel options
-shirudo cannot do without (:doc:`/operate/plan/system-requirements`).
+shirudo's enforcement runs on trampolines. Every program of its ``bpf2``
+and ``seal`` objects is an ``lsm`` program, and an ``lsm`` program
+attaches through the trampoline of the empty function the BPF LSM
+provides for its hook (see :doc:`bpf-lsm`), so BPF trampolines and
+ftrace direct calls are among the kernel options shirudo requires
+(:doc:`/operate/plan/system-requirements`).
 
 A upatch uses them for its own programs. ``shirudo build`` accepts
 ``fentry/<function>`` and ``fexit/<function>`` sections and their ``.s``

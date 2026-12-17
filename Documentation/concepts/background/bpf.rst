@@ -85,8 +85,8 @@ Pinning in bpffs
 
 Programs, maps and links are reference counted. A file descriptor holds
 a reference, and so does a program's use of a map. When a process
-exits, its descriptors close, and an object that nothing else holds is
-freed. An attached program detaches with its link.
+exits, its descriptors close, and an object whose last reference was
+among them is freed. An attached program detaches with its link.
 
 To make an object outlive the process that created it, userspace pins
 it. ``BPF_OBJ_PIN`` creates a file for the object in a BPF file system,

@@ -613,7 +613,8 @@ Boot and init
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Meaning
-   One of the checks ``init`` runs before it changes anything failed.
+   ``init`` runs its pre-flight checks before it loads a BPF object, and
+   one of them failed.
    ``init`` prints a table with ``FAIL`` and a detail for each failed
    check, then ``init: pre-flight failed, <failed> of <total> checks``.
    In the initrd the table is in the journal of
@@ -897,7 +898,7 @@ the next sync a minute after the failed sync started, so a sync that
 fails the same way at every run holds the node at its ``last_seq``. The
 entries below group the phases by what to do.
 
-Before you change anything, compare what the node recorded with what the
+Before you change the node, compare what the node recorded with what the
 registry serves. ``status`` prints the tree's ID, generation and last
 ``seq`` under ``upatch tree``, and a dry run reports what the next sync
 would apply:

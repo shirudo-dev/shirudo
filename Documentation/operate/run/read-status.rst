@@ -1169,7 +1169,7 @@ Check a copy outside the runtime image
 --------------------------------------
 
 Only the runtime image's binary has runtime authority. Any other copy of
-the binary is refused before it reads anything:
+the binary is refused at its first read of shirudo's state:
 
 .. code-block:: console
 

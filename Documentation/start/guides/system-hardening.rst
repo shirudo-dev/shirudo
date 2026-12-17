@@ -262,9 +262,9 @@ Release the server
       connect 127.0.0.1 port 8443: ok
       connect 1.1.1.1 port 80: ok
 
-   The rules went with the upatch. This is what the sandbox held back:
-   the same server, with nothing around it, plants the script, runs the
-   command and reaches the internet.
+   The rules went with the upatch. Without the sandbox, the same server
+   plants the script, runs the command and reaches the internet, the
+   three steps the sandbox held back.
 
 3. Stop Apache and remove it from the target:
 

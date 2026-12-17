@@ -326,7 +326,7 @@ earlier drop-in names. To install it:
 A drop-in or override you add keeps every ``ExecStart=`` on the
 runtime image's binary. A shirudo binary outside the image has no
 runtime authority on an enforcing target, and shirudo refuses it before
-it does anything.
+it runs the command.
 
 :doc:`/reference/systemd-units` lists the units and their schedules.
 

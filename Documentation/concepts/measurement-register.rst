@@ -185,7 +185,7 @@ passes them.
 
 Register and log advance together. A load or unload that would push the
 eventlog past the ``eventlog.max_bytes`` setting refuses with
-``eventlog_full`` before it changes anything.
+``eventlog_full`` before it loads or unloads a program.
 
 Config image activations are measured separately, into a static PCR that
 the runtime image's bootstrap settings select. :doc:`/internals/config-images`

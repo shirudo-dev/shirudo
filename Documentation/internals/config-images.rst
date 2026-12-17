@@ -347,8 +347,8 @@ event.
 A pending selection is one of three states in which every target
 command except ``shirudo status`` and ``shirudo image status`` refuses,
 ``init`` too while the TPM boot is the same. The table compares them; a
-stale next-boot record is none of them, since ``init`` ignores it with a
-warning.
+stale next-boot record is not among them, because ``init`` ignores it
+with a warning.
 
 .. list-table::
    :header-rows: 1

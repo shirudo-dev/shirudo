@@ -192,9 +192,9 @@ the value with the hash of the old value and the new digest. A TPM
 keeps one bank of PCRs per hash algorithm, typically SHA-1 and
 SHA-256, and an extension names a digest for each bank it changes. A
 PC Client TPM has 24 PCRs per bank. A TPM reset or restart returns
-them to their initial values (Table 2). Apart from a few PCRs that are
-resettable on purpose, such as PCR 23 for applications, nothing else
-does. Any process that can send commands
+them to their initial values (Table 2). Only those two events reset a
+PCR, apart from a few PCRs that can be reset on purpose, such as PCR 23
+for applications. Any process that can send commands
 to the TPM can read the PCRs and extend the ones the operating system
 uses. :doc:`boot` lists who extends which PCR during a boot.
 
@@ -235,7 +235,7 @@ identifier, attributes, policy and size. ``TPMA_NV_WRITTEN`` is one of
 the attributes, so the Name changes at the first write. Unlike a PCR,
 an index can be deleted with ``TPM2_NV_UndefineSpace`` and defined
 again by anyone who satisfies the owner authorization. A recreated
-index starts empty. This is why shirudo extends PCR 9 with the
+index starts empty, so shirudo extends PCR 9 with the
 :term:`anchor`, which incorporates the :term:`measurement register`'s
 Name after its first write. Deleting the NV index does not remove
 that anchor from PCR 9. A deletion and recreation of the NV index

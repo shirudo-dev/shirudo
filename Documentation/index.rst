@@ -68,8 +68,8 @@ Properties
   kernel verifies before it runs
 - Measured: a TPM-backed register records every operation on upatches,
   and the TPM signs it for a remote verifier
-- Lightweight core: shirudo protects its own assets and nothing else.
-  Everything else ships as upatches
+- Lightweight core: shirudo protects only its own assets. Protection for
+  a device or a workload ships as upatches
 - Plain BPF C: upatches are small BPF C programs that engineers and
   agents can read, generate and maintain. Commands take and produce
   structured data

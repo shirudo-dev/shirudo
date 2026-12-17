@@ -145,8 +145,8 @@ shirudo.node_sets
    :bytes: 7e+08
 
    Per node, the newest operation of every upatch it applied, from node_ops
-   rows with code 1. This is what the node's history leaves loaded, used by
-   check 6 when a window starts past seq 0.
+   rows with code 1, which is what the node's history leaves loaded. Check
+   6 reads it when a window starts past seq 0.
 
    :tenant: The node's tenant, as in keepalive_latest; the tree is that
       tenant's.
@@ -205,8 +205,8 @@ shirudo.node_status
    :reference: 10,000 rows, about 7 MB, rewritten every minute
    :bytes: 7e+06
 
-   One row per node with the outcome of all seven checks. This is what a UI
-   reads, as often as it likes.
+   One row per node with the outcome of all seven checks. A UI reads it as
+   often as it likes.
 
    - Checks: 1 signed, 2 fresh, 3 reported, 4 chain, 5 head, 6 set, 7 peers.
      Each means something only if the ones before it passed.

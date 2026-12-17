@@ -196,7 +196,7 @@ without the protection.
      - Partly. The pre-flight checks ``signed_loader_kernel_abi`` and
        ``kernel_lsm_hooks`` test the ABI and every LSM hook the
        programs attach to, ``tpm_command`` and ``mm_read_access``
-       included, before ``init`` loads anything. Without the sleepable
+       included, before ``init`` loads a BPF object. Without the sleepable
        hooks and the trusted parent the ``seal`` object does not load;
        ``init`` fails either way. Without the
        label read, the seal falls back to its marks where a read fails
@@ -1664,7 +1664,8 @@ the config's files through the held root and refuses symbolic links and
 special files. A config never authorizes an executable, supplies no
 bootstrap key or TPM setting, and cannot enroll a key while the target
 runs: a live activation that would trust a key the ``.bpf`` keyring does
-not hold refuses before it changes anything.
+not hold refuses and leaves the active config, the ``.bpf`` keyring and
+the config PCR as they were.
 
 The configured certificate set determines which keys can sign a config
 (:ref:`A7 <tm-a7>`).
@@ -2647,7 +2648,7 @@ R28 A tree service is trusted with the choice of a tree
    A target whose tree subscription names a tree service asks it which
    tree to follow. Whoever controls the service decides what each
    target that asks it is told. What the service
-   cannot do is make a target load anything unsigned: the tree it names
+   cannot do is make a target load an unsigned upatch: the tree it names
    is fetched from the registry and verified against the config's signer
    set as any tree is, the tree ID it names is held against the
    publication, and a target that follows a tree leaves it only for a
@@ -3067,7 +3068,7 @@ The verifier:
   and ``--tree-root``, or ``--expect-chain`` (:ref:`U1 <tm-u1>`)
 - Gives ``--expect-config-root`` with ``--expect-config-pcr``
   (:ref:`R14 <tm-r14>`)
-- Gives ``--strict-anchor`` where nothing else measures into PCR 9
+- Gives ``--strict-anchor`` where no other component measures into PCR 9
   after ``init`` (:ref:`R11 <tm-r11>`), and ``--expect-pcr`` for the
   firmware, kernel and initrd values its policy accepts
 - Treats ``bound_in``, the eventlog's content beyond the replay,

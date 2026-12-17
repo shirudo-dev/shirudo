@@ -8,7 +8,8 @@
 Post-quantum cryptography
 =========================
 
-shirudo signs everything it ships with ML-DSA-87 and negotiates TLS
+shirudo signs upatch loaders, config image roots, vouches, repository
+indexes and tree publications with ML-DSA-87 and negotiates TLS
 with a hybrid post-quantum key exchange. This page explains why a
 fleet that exists today has to care about quantum computers, what the
 new algorithms are, where the industry stands, and exactly which parts

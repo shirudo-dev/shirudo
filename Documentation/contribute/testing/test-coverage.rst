@@ -1463,8 +1463,8 @@ signed config image.
        node's next query kept without an answer, so that the sync
        ``shirudo-bpm-tree-sync.timer`` starts fails under
        ``assignment_fetch`` after 30 seconds and leaves the node at its
-       seq with its upatch loaded; the timer starting the sync again a
-       minute after that run, with nothing else starting it, the
+       seq with its upatch loaded; the timer, and only the timer, starting
+       the sync again a minute after that run, the
        service answering, and the node applying the operation and
        loading its upatch
    * - ``t9122-tree-snapshots``
