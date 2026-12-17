@@ -38,6 +38,7 @@ Then go through the pages each kind of change has:
 | Threat closed or opened, residual risk | `security/threat-model.rst` |
 | Test or fuzz target | `contribute/testing/test-coverage.rst` |
 | Carried kernel patch | `internals/kernel-patches.rst` |
+| Distribution, release or architecture a CI job builds or tests on | "Distributions in CI" in `operate/plan/system-requirements.rst` |
 | How a mechanism works | its page under `internals/` |
 
 ## Write

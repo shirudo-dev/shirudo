@@ -36,6 +36,63 @@ All three are little-endian, the byte order of the ``.upatch`` container.
 :doc:`/contribute/arch-support` compares how far each architecture is
 tested and what the kernel supports on it.
 
+Distributions in CI
+-------------------
+
+CI builds and tests shirudo on the distributions of the table below.
+The table records what CI runs and is not a promise of support. What a
+distribution needs is on the rest of this page. The target binary is a
+static PIE, so the target packages do not depend on the distribution's
+libraries. The operator package links the host's shared libraries and
+is built on the distribution it is for.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 16 58
+
+   * - Distribution
+     - Architectures
+     - What CI does there
+   * - Ubuntu 26.04 server cloud image, the guest of the test VM, with
+       the pinned test kernel
+     - x86-64
+     - Installs the target from the test bundle and runs the functional
+       tests in four shards and the end-to-end tests, on every pull
+       request and push to ``main``. The operator VM of the end-to-end
+       tests builds and installs the operator Debian package. The Linux
+       quickstart workflow runs the quickstart in the same guest when
+       started by hand.
+   * - Ubuntu 26.04, a GitHub runner
+     - x86-64
+     - Builds the production kernel packages for x86-64, arm64 and
+       riscv64 every night. Installs the operator Debian package and
+       builds the AWS image assets with it.
+   * - Debian unstable, the LVH guest image with a bpf-next kernel
+     - x86-64
+     - Builds shirudo with GCC and with clang and runs the unit tests.
+       Builds the target and operator Debian packages, the installer
+       tarballs and the target RPM package. Installs the tarballs into a
+       staging directory, and the operator package to create a key, a
+       runtime image and a upatch. Runs the sanitizer builds and the
+       fuzz targets.
+   * - Debian testing, a container
+     - x86-64, arm64, riscv64
+     - Builds shirudo and runs the unit tests on arm64, and on pushes to
+       ``main`` also on riscv64 under QEMU user emulation. Runs clang's
+       static analyzer on x86-64.
+   * - Fedora 45, a container
+     - x86-64
+     - Builds the operator RPM package. Installs the target RPM package
+       and then the operator package, creates a key, builds and inspects
+       a upatch, and removes both.
+   * - Ubuntu 24.04, GitHub's ``ubuntu-24.04-arm`` runner
+     - arm64
+     - Runs the unit tests and the host functional tests.
+   * - GitHub's ``ubuntu-latest`` runner, whose Ubuntu release GitHub
+       chooses
+     - x86-64
+     - Runs the unit tests.
+
 Target kernel
 -------------
 
