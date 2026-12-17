@@ -35,7 +35,7 @@ Before you begin
 - For the tests that boot a VM: a readable and writable ``/dev/kvm``,
   a locked-memory limit (``ulimit -l``) of ``unlimited``, which the
   shirudo binaries the runner calls require, an x86-64 or arm64 host,
-  and podman or Docker, in which the bundle a VM boots builds; with
+  and Podman or Docker, in which the bundle a VM boots builds; with
   ``BUILD_CONTAINER=0`` it builds on the host instead, which then needs
   what ``make target`` needs. On Ubuntu,
   ``.github/scripts/tests.sh setup`` installs ``cloud-image-utils``,
@@ -245,7 +245,7 @@ Test tiers
 
 ``make tests`` in the checkout root, or ``make -C testing``, runs the
 unit, CI check, functional, end-to-end and backend tiers in that order.
-``BACKEND=0`` leaves out the backend tier, which needs docker or podman
+``BACKEND=0`` leaves out the backend tier, which needs Docker or Podman
 and reads no C: the sanitizer runs pass it. The fuzz targets and the
 proofs run on their own. CI runs the
 proofs every night on main, in the ``Proofs`` workflow, never on a pull
@@ -401,7 +401,7 @@ uses the binaries in the checkout root, so build them first:
 A target test runs only in a VM, with its family or by hand in an
 interactive VM, see :ref:`testing-by-hand`.
 
-CI builds with both GCC and Clang using ``-Werror``.
+CI builds with both GCC and clang using ``-Werror``.
 Use ``-B`` when switching ``CC`` to avoid reusing objects:
 
 .. code-block:: console
@@ -442,7 +442,7 @@ Run under the sanitizers
 
 ``SANITIZE`` instruments the host binaries and the test helpers. The BPF
 objects are unaffected. Recovery is off, so every report fails the run.
-CI runs the same with gcc on each pull request, and with gcc and with
+CI runs the same with GCC on each pull request, and with GCC and with
 clang on each push to ``main``.
 
 ``SANITIZE=thread`` runs the same tests under ThreadSanitizer, which
@@ -1969,8 +1969,8 @@ prerequisite scripts or skip the normal build and VM setup.
 Run the backend tests
 ---------------------
 
-The SQL tests of the backend start a ClickHouse container with docker
-or podman, at the image :src:`testing/vm/stack-lib.sh` pins, install
+The SQL tests of the backend start a ClickHouse container with Docker
+or Podman, at the image :src:`testing/vm/stack-lib.sh` pins, install
 :src:`tools/backend/test/stub-quote-check.sh` as ``tpm_quote_check``,
 and run every ``test/<name>.sql`` against a freshly loaded schema,
 comparing what it prints with ``test/<name>.expected``:

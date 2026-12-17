@@ -93,7 +93,7 @@ x86-64
 
 - Targets need upstream commit ``31ac959c915c``, which shirudo carried
   until bpf-next took it. Without it, a kernel whose functions can start
-  at an odd address, such as one built with gcc 13 and
+  at an odd address, such as one built with GCC 13 and
   ``CONFIG_CC_OPTIMIZE_FOR_SIZE=y``, can crash when a BPF trampoline is
   updated. :doc:`/operate/plan/system-requirements` says which
   kernels need it.

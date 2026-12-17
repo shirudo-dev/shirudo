@@ -72,7 +72,7 @@ Kernel source
        7.4. Without it, detaching one BPF program from a hook that others
        share can crash tasks that run the hook during the update, on
        kernels where an ftrace callback starts at an odd address (seen
-       with gcc 13 and ``CONFIG_CC_OPTIMIZE_FOR_SIZE=y``). Unloading a
+       with GCC 13 and ``CONFIG_CC_OPTIMIZE_FOR_SIZE=y``). Unloading a
        upatch detaches its programs from hooks that other programs
        share. Apply it to an x86-64 tree that predates it.
    * - ``tpm_command`` LSM hook

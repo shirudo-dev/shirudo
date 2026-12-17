@@ -274,7 +274,7 @@ and LuaJIT archives.
    hash as well, for example
    ``make target-deps OPENSSL_VERSION=<version> OPENSSL_SHA256=<hash>``.
    For curl and tpm2-tss the variables are ``CURL_SHA256`` and
-   ``TSS_SHA256``. The TPM2-TSS signer key fingerprint is
+   ``TSS_SHA256``. The tpm2-tss signer key fingerprint is
    ``TSS_SIGNER_FINGERPRINT``.
 
 3. Verify that the result is a static PIE without an interpreter,
