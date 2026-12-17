@@ -262,8 +262,12 @@ Segments and registry retention
 A tree grows as a chain of segments. Once the current segment holds 64
 operations, or the number ``--segment-ops`` gives, ``tree append`` seals
 it, tags it ``segment-<k>`` and publishes the new operations as the next
-segment, which ``<tree>:stable`` names. Figure 1 shows the namespace this
-leaves, and :doc:`/reference/cli/bpm` the exact rule.
+segment, which ``<tree>:stable`` names. The seal also writes the tree's
+snapshot, the operations still in effect where the sealed segment ends,
+tagged ``snapshot-<hex>``. The new segment names it by digest, and a
+target that joins the tree fetches it in place of the sealed segments.
+Figure 1 shows the namespace this leaves, without the snapshots, and
+:doc:`/reference/cli/bpm` the exact rule.
 
 .. figure:: /images/reference-tree-registry.svg
    :alt: One registry namespace holds a package repository with its
@@ -284,15 +288,17 @@ leaves, and :doc:`/reference/cli/bpm` the exact rule.
    a target at seq 70 that is behind.
 
 Keep the tags: ``:<version>``, ``bpm-index:stable``, ``stable``,
-``segment-*``, ``upatch-*`` and ``unload-*``. A target fetches packages,
-sealed segments and artifacts by digest, so a retention policy that
-prunes old tags, or a registry that then deletes untagged manifests,
-removes an object a target may still have to fetch: ``bpm tree sync``
-then refuses rather than skip it, and an install or upgrade fails.
-``bpm tree merge`` finds the unload directive of an ``add`` by its
-``unload-*`` tag, and fails without it where a merged tree has to delete
-that ``add``. A superseded generation of a segment or of the index,
-which the next append or push took the tag from, may be collected.
+``segment-*``, ``snapshot-*``, ``upatch-*`` and ``unload-*``. A target
+fetches packages, sealed segments, snapshots and artifacts by digest, so
+a retention policy that prunes old tags, or a registry that then deletes
+untagged manifests, removes an object a target may still have to fetch:
+``bpm tree sync`` then refuses rather than skip it, and an install or
+upgrade fails. ``bpm tree append`` reads the snapshot the current
+segment names at every append, and fails without it. ``bpm tree merge``
+finds the unload directive of an ``add`` by its ``unload-*`` tag, and
+fails without it where a merged tree has to delete that ``add``. A
+superseded generation of a segment or of the index, which the next
+append or push took the tag from, may be collected.
 
 An ``add`` whose XDP programs select a device class makes ``tree
 append`` fetch every sealed segment, so its class check covers the whole
