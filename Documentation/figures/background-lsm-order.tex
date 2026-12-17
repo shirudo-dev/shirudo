@@ -3,7 +3,7 @@
 %
 % One open() for writing through the LSM hook it reaches: the permission
 % check, the active LSMs in their order, the BPF LSM's programs newest
-% first, and the first refusal, which ends the call
+% first, and the exit to the refusal from each step that can refuse
 % (concepts/background/bpf-lsm.rst).
 \documentclass[tikz,dvisvgm]{standalone}
 \usepackage{shirudo-figure}
@@ -51,7 +51,7 @@
       418/434, 474/490, 530/562, 602/618, 658/692}
     \draw[flow] (341,\a) -- (341,\b-2);
 
-  % Each refusal ends the call.
+  % The exit to the refusal from each step that can refuse.
   \draw[link] (486,92) -- (660,92) -- (660,690);
   \draw[flow] (660,600) -- (660,690);
   \foreach \y/\x in {272/486, 342/476, 454/476, 582/486}

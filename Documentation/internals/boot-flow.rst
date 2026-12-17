@@ -102,19 +102,18 @@ the switch to the root file system. It needs
 #. Restore the archived upatches from ``/var/lib/shirudo/upatches`` in
    sorted order through the signed loader path. An entry without the
    seal label, one that is not a valid artifact, or one whose load the
-   eventlog does not record as still loaded, is ignored. The
-   first failure stops the restore; upatches restored before it stay
-   loaded. A upatch whose uprobe target is missing or another build
-   than it was made for is no failure: no later boot loads it either
-   while that file stays, so the restore leaves it out of the set the
-   register measures, removes its archive and leaves a mark for
+   eventlog does not record as still loaded, is ignored. ``init`` stops
+   the restore at the first failure, and the upatches it restored before
+   the failure stay loaded. A upatch whose uprobe target is missing or another
+   build than it was made for is no failure: no later boot loads it
+   either while that file stays, so the restore leaves it out of the set
+   the register measures, removes its archive and leaves a mark for
    ``status`` under ``unrestored/`` in the private bpffs, which lasts
    until the next boot. A path the signed metadata of a upatch names,
-   the binary of
-   a uprobe or a file that takes a policy label, is opened in the root
-   file system below ``/sysroot``, where a symbolic link resolves as it
-   does after the switch. The initrd has no file at such a path, or a
-   copy that no process of the root file system runs.
+   the binary of a uprobe or a file that takes a policy label, is opened
+   in the root file system below ``/sysroot``, where a symbolic link
+   resolves as it does after the switch. The initrd has no file at such
+   a path, or a copy that no process of the root file system runs.
 #. Bind the measurement register, extend it with one ``init`` event that
    covers the trust set, the restored set and the tree root, extend
    PCR 9 with the anchor, and write the record to

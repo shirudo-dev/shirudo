@@ -310,17 +310,17 @@ Order at run time
 -----------------
 
 The programs on one hook run in the reverse of the order in which they
-attached, and the first refusal ends the call, as
-:ref:`Figure 1 of BPF LSM <bpf-lsm-order-figure>` shows for one
-``open()``. Where ``bpf2`` and ``seal`` share a hook
-(``bprm_check_security``, ``file_open``, ``inode_unlink``,
-``inode_rmdir``, ``inode_rename``, ``inode_setxattr``,
+attached. When one returns an error, the BPF trampoline runs none of the
+programs after it, and the hook returns that error, as :ref:`Figure 1 of
+BPF LSM <bpf-lsm-order-figure>` shows for one ``open()``. Where ``bpf2``
+and ``seal`` share a hook (``bprm_check_security``, ``file_open``,
+``inode_unlink``, ``inode_rmdir``, ``inode_rename``, ``inode_setxattr``,
 ``inode_removexattr``, ``inode_mkdir``, ``inode_symlink``,
 ``inode_link``), the ``seal`` program runs first, and when it refuses,
 its errno and counter are the ones the caller sees. A traced exec of a
 runtime file, for example, fails with ``EACCES`` from ``seal`` rather
-than ``EPERM`` from ``bpf2``. A upatch's ``lsm`` program attaches
-after both and runs before them.
+than ``EPERM`` from ``bpf2``. A upatch's ``lsm`` program attaches after
+both and runs before them.
 
 The BPF LSM is one LSM among those the kernel runs. shirudo's verdicts
 can only add refusals to those of SELinux, AppArmor, Smack or Yama; they

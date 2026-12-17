@@ -35,10 +35,11 @@ Stacking and order
 ------------------
 
 Several LSMs can be active at once: SELinux or AppArmor, Yama, Landlock,
-IMA, the BPF LSM and others. For each hook, the kernel calls every active
-LSM that has a function for it, in a fixed order, and the first refusal
-ends the call. Figure 1 follows one ``open()`` for writing through the
-``file_open`` hook.
+IMA, the BPF LSM and others. For each hook, the kernel calls every
+active LSM that has a function for it, in the order described after
+Figure 1. When one of them returns an error, the kernel returns that
+error from the hook and calls none of the LSMs after it. Figure 1
+follows one ``open()`` for writing through the ``file_open`` hook.
 
 .. _bpf-lsm-order-figure:
 
@@ -48,11 +49,11 @@ ends the call. Figure 1 follows one ``open()`` for writing through the
          order is lockdown and capability, which have no function for
          it, the LSMs listed before bpf, the BPF LSM's programs newest
          first (the lsm programs of upatches, seal's lsm.s/file_open,
-         bpf2's lsm/file_open and the default function), the LSMs
-         listed after bpf, and IMA and EVM, which have no function for
-         it either. Every step that can refuse has an exit to the
-         refusal, which ends the call. seal's program refuses this open
-         with EACCES and counts SealWrite.
+         bpf2's lsm/file_open and the default function), the LSMs listed
+         after bpf, and IMA and EVM, which have no function for it
+         either. Every step that can refuse has an exit to the refusal,
+         where the call fails with that step's errno. seal's program
+         refuses this open with EACCES and counts SealWrite.
 
    Figure 1. One ``open()`` for writing, by root, of a file the seal
    labels. Dashed boxes are LSMs without a ``file_open`` function,

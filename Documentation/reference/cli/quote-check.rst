@@ -152,7 +152,8 @@ each asks of the key and how it reports differ:
      - No
      - Yes
    * - After a check fails
-     - Stops: the first failure decides the reason
+     - Stops at the first check that fails and gives it as the
+       ``reason``
      - Goes on and reports every check, unless a structure does not
        parse
 

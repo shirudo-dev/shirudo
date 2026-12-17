@@ -259,9 +259,9 @@ JSON
    * - ``json-limits``
      - The bounds of ``json_walk()`` and ``json_parse()``
      - Fixed documents at small bounds
-     - Past the size or depth limit ``-E2BIG`` before any read; a
-       callback's error ends the walk; a declared key named twice,
-       null or not, refused
+     - Past the size or depth limit ``-E2BIG`` before any read; the
+       walk stops at a callback's error and returns it; a declared key
+       named twice, null or not, refused
    * - ``json-emit-string``
      - ``put_string_n()`` of the JSON writer, strict and lossy
      - Strings of 0 to 4 bytes

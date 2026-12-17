@@ -332,10 +332,10 @@ Action
 upatch load and unload failures
 -------------------------------
 
-Each failure ends in one category, which the JSON report of
-``--report`` carries. The journal holds the messages, but not every
-load failure names its category there, so pass ``--report`` when you
-need it. Nothing changed on the target unless the entry says otherwise.
+Each failure has one category, which the JSON report of ``--report``
+carries. The journal holds the messages, but not every load failure
+names its category there, so pass ``--report`` when you need it. Nothing
+changed on the target unless the entry says otherwise.
 
 ``tampered``, message ``chain_drift``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

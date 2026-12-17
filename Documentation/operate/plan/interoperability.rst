@@ -354,8 +354,8 @@ Other LSMs
    decides who sees the attempt. With ``bpf`` after SELinux, AppArmor,
    Smack or Landlock, an operation one of them refuses never reaches
    shirudo's programs and moves no counter. With ``bpf`` before them,
-   shirudo's refusal ends the walk and the other LSM does not see or log
-   the attempt.
+   the kernel stops at shirudo's refusal, and the other LSM does not see
+   or log the attempt.
 :Seal labels: With the kernel project patch, the seal reads a file's
    label as the in-kernel LSMs read theirs, without the caller's read
    permission, and no other LSM's ``inode_permission`` policy can hide

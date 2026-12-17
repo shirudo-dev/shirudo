@@ -230,10 +230,11 @@ left to fill in, and stays a program that reads. With it, ``x`` runs
 them in order, without a shell and with xtop's environment, which is
 where ``bpm tree append`` and ``tree-ingest`` take their registry's CA
 and their ClickHouse client from. Each command shows ``✓`` and its last
-line, or ``✗`` and what it printed, and a failure stops the ones after
-it; ``x`` again runs from the command that failed. Once all have
-succeeded xtop returns to the table, which then lists the tree. xtop then signs with
-the operator's key: set the variable only on the operator's host.
+line, or ``✗`` and what it printed. When a command fails, xtop runs none
+of the commands after it, and ``x`` runs again from the command that
+failed. Once all have succeeded, xtop returns to the table, which then
+lists the tree. xtop then signs with the operator's key: set the
+variable only on the operator's host.
 
 .. list-table::
    :header-rows: 1

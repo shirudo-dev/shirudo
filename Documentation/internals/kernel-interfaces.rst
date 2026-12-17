@@ -501,12 +501,14 @@ Process setup and prctl
    * - ``personality(PER_LINUX)``
      - Drops the personality flags the caller passed down, ``UNAME26``
        among them, which would have ``uname()`` report a 2.6 release to
-       the tree selector. A failure ends the command.
+       the tree selector. If the call fails, shirudo exits with status 1
+       before it runs the command.
    * - ``setrlimit(RLIMIT_FSIZE, RLIMIT_CPU)`` to unlimited,
        ``setitimer()`` of the three interval timers to zero
      - Exec keeps the limits and timers the caller set, with which the
        kernel would stop the command by ``SIGXFSZ``, ``SIGXCPU`` or
-       ``SIGALRM``. A failure ends the command.
+       ``SIGALRM``. If a call fails, shirudo exits with status 1 before
+       it runs the command.
    * - ``prctl(PR_SET_DUMPABLE, 0)``, ``prctl(PR_SET_NO_NEW_PRIVS, 1)``,
        ``prctl(PR_SET_PTRACER, 0)``
      - Process hardening before every command.
