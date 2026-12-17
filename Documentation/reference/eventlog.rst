@@ -368,14 +368,15 @@ Size limits
      - Behavior
    * - ``eventlog.max_bytes``
      - Signed config setting, default ``0`` (unlimited), see
-       :doc:`configuration`. ``init``, ``upatch load`` and
-       ``upatch unload`` refuse before they change anything when the
-       eventlog size plus 4096 bytes exceeds it. ``upatch load`` and
-       ``upatch unload`` report category ``eventlog_full`` (``ENOSPC``,
-       phase ``pre_flight``). ``init`` fails without binding the
-       register. ``tree_op``, ``tree_leave``, ``key_revoke`` and the
-       ``upatch_unload`` records of a revocation or a leave are appended
-       without this check.
+       :doc:`configuration`. ``upatch load`` and ``upatch unload``
+       refuse before they load or unload a program when the eventlog
+       size plus 4096 bytes exceeds it, and report category
+       ``eventlog_full`` (``ENOSPC``, phase ``pre_flight``). ``init``
+       checks it when it binds the register, after it has extended the
+       config PCR and restored the archived upatches, and then fails
+       without binding the register. ``tree_op``, ``tree_leave``,
+       ``key_revoke`` and the ``upatch_unload`` records of a revocation
+       or a leave are appended without this check.
    * - Reader cap, 8 MiB
      - Readers load at most 8,388,608 bytes: the eventlog alone, and the
        eventlog and the pending record together. Above that the replay
