@@ -2157,25 +2157,30 @@ R22 Labeled inodes are interchangeable
    The label carries no identity. Any labeled inode passes shirudo's
    checks at any sealed path, and ``lsm/sb_mount`` does not guard the
    file system that holds ``/var/lib/shirudo``. In a mount namespace of
-   its own, root can bind one labeled inode over another sealed path
-   for a shirudo command it runs there. U9 is one consequence; others
-   are a hidden eventlog, which makes measuring commands fail, and
-   package or tree state read from the wrong file. What root can bind is
-   what shirudo labeled: no target command writes a temporary file,
-   which a sealed directory bound over ``/tmp`` would have labeled with
-   content from a registry (``t7002``). This is a reading of
-   the code and is not reproduced. A bind mount over the state root in
-   ``init``'s namespace, an idmapped one among them, was reproduced:
-   every command refuses the state as foreign from then on. The lock
-   that keeps the register in step rests on no label: a lock file
-   beside the eventlog would let a command in root's namespace lock a
-   decoy and undo the pins of a load still in flight in another, which
-   then measures a upatch nothing runs. The register lock is the root
-   of the private bpffs, which takes no mount and no entry from root, so
-   a command in any namespace waits for the same inode (``t6128``).
-   BPM commands on an enforcing target lock the state
-   root directory itself. Init records its device and inode in the frozen
-   identity map before enforcement starts. BPM verifies both on the open
+   its own, root can bind one labeled inode over another sealed path for
+   a shirudo command it runs there. U9 is one consequence; others are a
+   hidden eventlog, which makes measuring commands fail, and package or
+   tree state read from the wrong file. This is a reading of the code
+   and is not reproduced. Root can bind only what shirudo labeled, and
+   no target command writes a temporary file, which a sealed directory
+   bound over ``/tmp`` would label with content from a registry
+   (``t7002``).
+
+   A bind mount over the state root in ``init``'s namespace, an idmapped
+   one among them, was reproduced: every command refuses the state as
+   foreign from then on.
+
+   The lock that keeps the register in step does not depend on a label.
+   With a lock file beside the eventlog, a command in root's namespace
+   could lock a decoy and undo the pins of a load still in flight in
+   another namespace, which would then measure a upatch nothing runs.
+   The register lock is the root of the private bpffs, which takes no
+   mount and no entry from root, so a command in any namespace waits for
+   the same inode (``t6128``).
+
+   BPM commands on an enforcing target lock the state root directory
+   itself. ``init`` records its device and inode in the frozen identity
+   map before enforcement starts. BPM verifies both on the open
    directory, which also has to carry the seal and reside outside bpffs.
    Package install and upgrade stage the archive, extract the version,
    read its certificate, load its members and unload the version they

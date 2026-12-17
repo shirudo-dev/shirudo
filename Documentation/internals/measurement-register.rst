@@ -37,7 +37,7 @@ use. Their write policy lets any process append, though. For shirudo
 that is not enough: a public append lets root measure a load that never
 happened, and evidence would then vouch for a state the kernel is not in.
 
-We use an NV extend index like systemd does, and add an authorized
+shirudo uses an NV extend index, as systemd does, and adds an authorized
 writer: an extension needs a signature from a TPM-held key, and the
 kernel refuses the extension command itself to every task without
 runtime authority.

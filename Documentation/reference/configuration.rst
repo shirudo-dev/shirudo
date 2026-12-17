@@ -376,9 +376,10 @@ How each reader treats a bad value:
    * - Line containing a NUL byte
      - The file is refused with ``EINVAL``.
 
-The config image's ``etc/shirudo/shirudo.conf`` is checked again when an
-image is validated, before its root is extended into the config PCR. The
-image is refused when:
+``image update``, ``image stage`` and ``init`` check the config image's
+``etc/shirudo/shirudo.conf`` again before they accept the image, and so
+before ``image update`` or ``init`` extends its root into the config
+PCR. They refuse the image when:
 
 - the file is missing;
 - a line is longer than 1023 bytes or contains a NUL byte (``E2BIG``);
