@@ -204,6 +204,71 @@ from one of them, or narrow its selector. ``bpm tree append`` refuses a
 merged tree: append to a source instead. :doc:`/reference/cli/bpm` has
 the exact rules.
 
+Back out a bad version
+----------------------
+
+No command takes a version out of the signed index or an operation out
+of a tree. You back out a bad version with a newer publication.
+
+In a repository, push a version greater than the bad version:
+
+1. Build the last good source, or a fixed source, under a greater
+   version:
+
+   .. code-block:: console
+
+      operator$ shirudo bpm build <package-dir> --version <next-version> \
+          --keys-dir <keys-dir>
+
+   ``<next-version>`` is greater than the bad version.
+
+2. Push it, as `Push it to a repository`_ says.
+
+``bpm upgrade`` installs only a version greater than the installed
+version, so the index cannot take a target back to an earlier version.
+At its next run, 60 seconds after the previous run ended,
+``shirudo-bpm-repo-update.timer`` upgrades each target that has the
+package installed: it unloads the bad version with its own unload
+directives and loads the new version. Where the bad version failed to
+load, the upgrade loaded the version before it again, stopped the run at
+that package and tried again at each run since. That target, too, takes
+the new version at its next run. The index still lists the bad version,
+and ``bpm install <source>/<name>@<version>`` installs it by its number.
+
+In a tree, append the ``delete`` of the bad build and then the ``add`` of
+a good build:
+
+1. Publish the bad build's unload directive, from its package:
+
+   .. code-block:: console
+
+      operator$ shirudo bpm tree append <name>-<bad-version>.bee \
+          oci://<registry>/<namespace>/<tree> --tree-id <tree-id> \
+          --keys-dir <keys-dir> --op delete
+
+2. Append the good build, as `Append it to the tree`_ says:
+
+   .. code-block:: console
+
+      operator$ shirudo bpm tree append <name>-<next-version>.bee \
+          oci://<registry>/<namespace>/<tree> --tree-id <tree-id> \
+          --keys-dir <keys-dir>
+
+For a merged tree, append both to the source that holds the bad build,
+then run ``bpm tree merge``.
+
+A target that loaded the bad build unloads it at its next sync and loads
+the good build. A target on which the bad build failed to load is still
+at its ``add``. Its sync stops there, tries the load again every minute
+and never reaches the ``delete``.
+:doc:`/operate/troubleshoot/troubleshooting` gives the causes under
+``upatch_install``. Remove the cause on such a target, or move the
+target to another tree, which unloads what the old tree loaded.
+:doc:`/concepts/upatch-trees` says how a target leaves a tree.
+
+Append a new build to a canary tree, at another ``--reference``, before
+you append it to the tree most targets follow.
+
 Publish every shield at once
 ----------------------------
 
