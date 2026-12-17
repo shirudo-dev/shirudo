@@ -152,5 +152,5 @@ not only from ``.dm-verity``. On a kernel whose builtin, secondary or
 platform keyring holds other keys, such as a distribution's module
 signing key, those keys pass the kernel's check of a configuration
 root. They do not pass shirudo's own check before it, which admits only
-the config certificates (assumption A7 of the
+the config certificates (assumption :ref:`A7 <tm-a7>` of the
 :doc:`/security/threat-model`).

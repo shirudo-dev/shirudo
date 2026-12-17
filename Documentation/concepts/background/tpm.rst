@@ -677,7 +677,7 @@ its fixed template, and Azure's certificate does not cover that key.
 Azure and Alibaba Cloud document neither an EK certificate nor an API
 for the EK. On a TPM without either, the operator can learn the EK only
 from the target and enrolls with ``--trust-presented-ek``, which shows
-only that the same TPM answers each time (R10 in
+only that the same TPM answers each time (:ref:`R10 <tm-r10>` in
 :doc:`/security/threat-model`).
 
 Limits

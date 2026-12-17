@@ -305,8 +305,9 @@ No file state in the evidence
 
 A uprobe works in the inode its load found at the signed path, and a
 policy label is an xattr of an inode. Whether that path still names
-that inode changes with a rename, and no register event records it (R21
-and R23 of :doc:`/security/threat-model`). ``status`` reports it as
+that inode changes with a rename, and no register event records it
+(:ref:`R21 <tm-r21>` and :ref:`R23 <tm-r23>` of
+:doc:`/security/threat-model`). ``status`` reports it as
 ``BinariesCovered``, and the keepalive carries that condition and the
 verdict in the body the TPM quotes.
 

@@ -1454,8 +1454,8 @@ roots of their ``outcomes``; that both nodes are ``healthy``, the edge
 node's ``base_root`` verified and node B's log reading ``base unverified
 (gap)`` and ``set unverified (gap)``; and that ``node_vulns`` still reads
 the kernel advisory ``shielded`` by ``xfs-fix`` at seq 3, below the
-window, on the edge node and ``unknown`` on node B, as threat U20 of
-:doc:`/security/threat-model` says.
+window, on the edge node and ``unknown`` on node B, as threat
+:ref:`U20 <tm-u20>` of :doc:`/security/threat-model` says.
 
 .. _testing-activation:
 

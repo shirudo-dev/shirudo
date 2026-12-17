@@ -136,7 +136,7 @@ The service takes two ``POST`` requests under ``enroll.url``:
 challenge, and ``/v1/enroll/answer`` with the target's answer,
 answered with the result. A key it enrolls reads ``enrolled`` in the
 backend from then on, so the service has the authority of whoever runs
-``enroll-put`` (R26 of :doc:`/security/threat-model`).
+``enroll-put`` (:ref:`R26 <tm-r26>` of :doc:`/security/threat-model`).
 
 Answer a request
 ~~~~~~~~~~~~~~~~
@@ -295,7 +295,7 @@ or ``unassigned``. Every target asks at every ``bpm tree sync``, which
 answer after 30 seconds. An assignment is not signed. The target
 fetches the tree it names, verifies it against the signers of its
 config and holds it to the tree ID, as it does a tree its config names
-(R28 of :doc:`/security/threat-model`).
+(:ref:`R28 <tm-r28>` of :doc:`/security/threat-model`).
 
 Before you answer:
 
@@ -407,5 +407,5 @@ Next steps
   target between them
 - :doc:`/reference/formats/enroll` and
   :doc:`/reference/formats/tree-service` for the messages
-- :doc:`/security/threat-model`, R26 to R29, for what each service is
-  trusted with
+- :doc:`/security/threat-model`, :ref:`R26 <tm-r26>` to
+  :ref:`R29 <tm-r29>`, for what each service is trusted with

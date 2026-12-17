@@ -908,7 +908,7 @@ What a verifier cannot check
   already, and the evidence does not say which.
 - What a snapshot left out. A target that joined through a snapshot
   that leaves out an operation still in effect never sees that
-  operation, and its evidence has no event for it (R30 of
+  operation, and its evidence has no event for it (:ref:`R30 <tm-r30>` of
   :doc:`/security/threat-model`). ``bpm tree show --walk`` prints every
   segment to compare the snapshot with.
 - Which tree a tree service named. A ``tree_op`` event covers the

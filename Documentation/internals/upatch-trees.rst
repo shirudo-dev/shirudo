@@ -323,7 +323,8 @@ its eventlog record leaves the target refusing every upatch load and
 unload as ``tampered`` until the next boot.
 
 The ``tree_op`` and ``tree_leave`` events do not check
-``eventlog.max_bytes`` (U6 in :doc:`/security/threat-model`).
+``eventlog.max_bytes`` (:ref:`U6 <tm-u6>` in
+:doc:`/security/threat-model`).
 
 A recorded leave that cannot finish, because an artifact of the old
 tree is damaged and the registry no longer serves it, fails every sync

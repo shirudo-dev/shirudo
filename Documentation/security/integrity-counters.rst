@@ -16,8 +16,9 @@ counter, and the guard adds one to it when it refuses. The counters
 live in the array map ``shirudo_integrity``, which ``init`` creates,
 freezes and pins at ``/run/shirudo/bpffs/integrity`` at every boot, so
 they count this boot's refusals. No task resets them from userspace;
-only the hooks add to them. Threat T6 of the :doc:`threat-model` says
-what the guards keep, and T10 why they count.
+only the hooks add to them. Threat :ref:`T6 <tm-t6>` of the
+:doc:`threat-model` says what the guards keep, and :ref:`T10 <tm-t10>`
+why they count.
 
 Counters
 --------
@@ -157,5 +158,5 @@ Related
 -------
 
 - :doc:`tamper-counters` for the attempts on shirudo's own state
-- :doc:`threat-model`, threats T6 and T10
+- :doc:`threat-model`, threats :ref:`T6 <tm-t6>` and :ref:`T10 <tm-t10>`
 - :doc:`/internals/enforcement` for the hooks

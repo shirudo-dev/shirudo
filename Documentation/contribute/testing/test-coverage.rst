@@ -1902,44 +1902,44 @@ The threats are those of :doc:`/security/threat-model`.
 
    * - Threat
      - Tests
-   * - T1 Loading unsigned BPF
+   * - :ref:`T1 <tm-t1>` Loading unsigned BPF
      - ``t2002``, ``t3101``, ``t3131``, ``t6102``, ``t6103``,
        ``t6104``, ``t6107``, ``t6108``, ``t6138``
-   * - T2 Detaching or replacing enforcement
+   * - :ref:`T2 <tm-t2>` Detaching or replacing enforcement
      - ``t6101``, ``t6105``, ``t6106``, ``t6107``, ``t6108``,
        ``t6109``, ``t6116``, ``t6119``, ``t6120``, ``t6121``,
        ``t6138``, ``t6159``
-   * - T3 Tampering with shirudo's files and process
+   * - :ref:`T3 <tm-t3>` Tampering with shirudo's files and process
      - ``t6001``, ``t6006``, ``t6007``, ``t6110``, ``t6111``,
        ``t6112``, ``t6114``, ``t6115``, ``t6118``, ``t6123``,
        ``t6124``, ``t6127``, ``t6129``, ``t6133``, ``t6134``,
        ``t6135``, ``t6136``, ``t6137``
-   * - T4 Substituting artifacts
+   * - :ref:`T4 <tm-t4>` Substituting artifacts
      - ``t3001``, ``t3011``, ``t3104``, ``t3105``, ``t6117``,
        ``t6138``
-   * - T5 Silent state change
+   * - :ref:`T5 <tm-t5>` Silent state change
      - ``t2005``, ``t4002``, ``t4003``, ``t4102``, ``t4103``,
        ``t5007``, ``t6115``, ``t6122``, ``t6125``, ``t6128``
-   * - T6 The boot window
+   * - :ref:`T6 <tm-t6>` The boot window
      - ``t1006``, ``t4101``, ``t6115``, ``t6126``
-   * - T7 The delivery path
+   * - :ref:`T7 <tm-t7>` The delivery path
      - ``t7002``, ``t7003``, ``t7005``, ``t7101``, ``t7102``,
        ``t7103``, ``t7104``, ``t7105``, ``t7106``, ``t7107``, ``t7108``,
        ``t8005``, ``t9105``
-   * - T8 Quantum and cryptanalytic attacks
+   * - :ref:`T8 <tm-t8>` Quantum and cryptanalytic attacks
      - ``t2001``, ``t2002``, ``t2003``, ``t2004``, ``t5001``, ``t5003``,
        ``t5010``, ``t5101``, ``t7001``, ``t7003``, ``t7008``, ``t8005``.
        Unit: ``bpm_package``, ``crypto_openssl``, ``keys``
-   * - T9 A target lying about its state
+   * - :ref:`T9 <tm-t9>` A target lying about its state
      - ``t4001``, ``t4003``, ``t4004``, ``t4102``, ``t9105``, ``t9112``
-   * - T10 An attempt that leaves no trace
+   * - :ref:`T10 <tm-t10>` An attempt that leaves no trace
      - ``t6003``, ``t6108``, ``t6118``, ``t6119``, ``t6120``,
        ``t6121``, ``t6124``, ``t6126``, ``t6135``, ``t6137``, ``t6158``
-   * - T11 Image-mode config and executable substitution
+   * - :ref:`T11 <tm-t11>` Image-mode config and executable substitution
      - ``t5001``, ``t5002``, ``t5003``, ``t5006``, ``t5008``,
        ``t5101``, ``t5102``, ``t5103``, ``t5104``, ``t6112``,
        ``t6113``, ``t6127``, ``t6130``, ``t6131``, ``t6132``
-   * - T12 Interrupted image activation
+   * - :ref:`T12 <tm-t12>` Interrupted image activation
      - ``t4004``, ``t5007``, ``t5105``, ``t6004``
 
 Coverage of tamper counters

@@ -212,11 +212,12 @@ BPF loaded before init
 ----------------------
 
 :Mechanism: Before ``init`` attaches ``lsm/bpf`` in the initrd, any
-   process can load and attach BPF, and what it attaches stays (R7 in
-   :doc:`/security/threat-model`). It stays as long as something holds
-   it: a pin, an open descriptor, or an attachment that needs neither,
-   such as ``BPF_PROG_ATTACH`` to a cgroup. In-kernel loaders, such as
-   the ``bpf_preload`` module, pass the gates at any time (R18).
+   process can load and attach BPF, and what it attaches stays
+   (:ref:`R7 <tm-r7>` in :doc:`/security/threat-model`). It stays as
+   long as something holds it: a pin, an open descriptor, or an
+   attachment that needs neither, such as ``BPF_PROG_ATTACH`` to a
+   cgroup. In-kernel loaders, such as the ``bpf_preload`` module, pass
+   the gates at any time (:ref:`R18 <tm-r18>`).
 :Symptom: After ``init``, the owner of such a program can no longer
    detach it with ``bpf()`` (``BpfCommand``), write or delete map
    elements (``MapWrite``, ``BpfCommand``), or reopen its maps and links
@@ -251,9 +252,9 @@ systemd-keyring-setup
    boot with dm_verity.keyring_unsealed=1: Required key not available``,
    which names the boot parameter even when it is set. ``init: BPF
    keyring initialization failed`` follows. The boot then continues
-   without enforcement (U11). If ``init`` ran first, the tool's run on
-   the root file system is refused by ``lsm/key_permission`` and moves
-   ``KeyringWrite``.
+   without enforcement (:ref:`U11 <tm-u11>`). If ``init`` ran first, the
+   tool's run on the root file system is refused by
+   ``lsm/key_permission`` and moves ``KeyringWrite``.
 :What to do: Keep ``systemd-keyring-setup`` off targets: do not install
    it in the initrd or on the root file system, or mask its unit in both.
 
@@ -278,17 +279,17 @@ Shutdown initramfs and soft reboot
 
 :Mechanism: The mount guards keep the private bpffs and every mount above
    it in place in the host's mount namespace, so that nothing detaches
-   the pins (R3 in :doc:`/security/threat-model`). Host PID 1 is exempt
-   only while it switches from the initrd root to the root file system,
-   and the exemption ends when it has unmounted the initrd root. From
-   then on ``lsm/sb_mount`` refuses every caller a legacy request to make
-   ``/`` or another mount above the bpffs private and a legacy
-   ``MS_MOVE`` in that namespace, and ``lsm/sb_pivotroot`` every pivot
-   there. systemd changes root a second time in two places, both as
-   PID 1: ``systemd-shutdown`` returns to a shutdown initramfs unpacked
-   at ``/run/initramfs``, and a soft reboot enters ``/run/nextroot``.
-   Each begins by making ``/`` recursively private, then pivots, then
-   falls back to ``MS_MOVE``.
+   the pins (:ref:`R3 <tm-r3>` in :doc:`/security/threat-model`). Host
+   PID 1 is exempt only while it switches from the initrd root to the
+   root file system, and the exemption ends when it has unmounted the
+   initrd root. From then on ``lsm/sb_mount`` refuses every caller a
+   legacy request to make ``/`` or another mount above the bpffs private
+   and a legacy ``MS_MOVE`` in that namespace, and ``lsm/sb_pivotroot``
+   every pivot there. systemd changes root a second time in two places,
+   both as PID 1: ``systemd-shutdown`` returns to a shutdown initramfs
+   unpacked at ``/run/initramfs``, and a soft reboot enters
+   ``/run/nextroot``. Each begins by making ``/`` recursively private,
+   then pivots, then falls back to ``MS_MOVE``.
 :Symptom: Every shutdown moves ``BpffsMount`` once: ``systemd-shutdown``
    asks for private mounts before it unmounts, logs ``Failed to make
    mounts private, ignoring`` and goes on. With an executable
@@ -321,9 +322,9 @@ Module loading and kernel live patching
    the module's signature. When the signature is missing or the kernel
    cannot verify it, and the kernel does not refuse the module itself,
    it asks lockdown, and ``lsm/locked_down`` refuses it from ``init`` on
-   (A4 in :doc:`/security/threat-model`). A livepatch module, as kpatch
-   or the kernel's ``klp-build`` produce, is a kernel module like any
-   other.
+   (:ref:`A4 <tm-a4>` in :doc:`/security/threat-model`). A livepatch
+   module, as kpatch or the kernel's ``klp-build`` produce, is a kernel
+   module like any other.
 :Symptom: ``init_module(2)`` and ``finit_module(2)`` of an unsigned
    module fail with ``EPERM`` (``modprobe`` prints ``Operation not
    permitted``), and the integrity counter ``ModuleSignature`` counts
@@ -337,9 +338,9 @@ Module loading and kernel live patching
    says which keys the production kernel trusts. A signed module runs
    as kernel code outside every shirudo check. Unloading a
    module that a kprobe upatch targets leaves the upatch loaded and
-   measured but without effect, a reading of the kernel source (R21).
-   shirudo's tests do not cover a livepatch and a upatch on the same
-   function.
+   measured but without effect, a reading of the kernel source
+   (:ref:`R21 <tm-r21>`). shirudo's tests do not cover a livepatch and a
+   upatch on the same function.
 
 Other LSMs
 ----------
@@ -377,7 +378,7 @@ Hibernation and suspend
 :Mechanism: shirudo refuses hibernation from ``init`` on:
    ``lsm/locked_down`` refuses the kernel's hibernation check, and
    ``lsm/file_open`` the write of the ``HibernateLocation`` EFI variable
-   from which systemd's initrd would resume (A9 in
+   from which systemd's initrd would resume (:ref:`A9 <tm-a9>` in
    :doc:`/security/threat-model`). The behavior of the register across
    hibernation is not analyzed. Before a suspend, the kernel's TPM
    driver sends ``TPM2_Shutdown(STATE)`` to a TPM 2.0 unless the TPM
@@ -432,9 +433,9 @@ Containers and Kubernetes
    and no counter for the others. An unmount of a mount above them in
    another namespace is refused only when it propagates into the bpffs
    mount of ``init``'s namespace or a mount above it
-   (``BpffsUmountAbove``). Tearing a namespace down is not affected. R3
-   in :doc:`/security/threat-model` lists the mount operations the guards
-   do not see.
+   (``BpffsUmountAbove``). Tearing a namespace down is not affected.
+   :ref:`R3 <tm-r3>` in :doc:`/security/threat-model` lists the mount
+   operations the guards do not see.
 :Pins: Directories of the private bpffs stay listable. Opening a pin is
    refused (``ObjGet``).
 :What to do: Run shirudo commands on the host, not in a container.
@@ -496,7 +497,8 @@ Debuggers, tracing and /proc
      - none
 
 A task-bound perf event that a process opened before the exec that marks
-the task is not refused (D9 in :doc:`/security/threat-model`).
+the task is not refused (:ref:`D9 <tm-d9>` in
+:doc:`/security/threat-model`).
 
 XFS dump and restore
 --------------------
@@ -529,9 +531,9 @@ TPM tools
    returns ``EACCES`` and ``TpmExtend`` moves. Every other command works:
    reading PCRs and NV indices, quotes, keys, other NV indices.
 :Not refused: Extending PCRs, which a verifier then sees in PCR 9 or the
-   config PCR (R4, R11), and undefining the register with the owner
-   password, after which measuring commands refuse until the next TPM
-   reset (R20).
+   config PCR (:ref:`R4 <tm-r4>`, :ref:`R11 <tm-r11>`), and undefining
+   the register with the owner password, after which measuring commands
+   refuse until the next TPM reset (:ref:`R20 <tm-r20>`).
 :What to do: Keep other software from measuring into PCR 9, PCR 11 and
    the config PCR, and keep the owner password from tools that do not
    need it.

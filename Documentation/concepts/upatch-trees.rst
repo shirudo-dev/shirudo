@@ -80,7 +80,7 @@ the same on every target at the same ``seq``. A publication whose
 operations up to the cursor do not fold to that root is refused. A
 registry can withhold the newest generation, but it cannot take a target
 back to an older generation or give it operations other than those it
-already processed (R8 in :doc:`/security/threat-model`).
+already processed (:ref:`R8 <tm-r8>` in :doc:`/security/threat-model`).
 
 Selectors and node labels
 -------------------------
@@ -174,9 +174,10 @@ operations it leaves out, so its projection root and its ``tree_op``
 events differ from those of a target that processed every operation,
 with the same upatches loaded. No target compares a snapshot with the
 segments before it, so a wrong snapshot reaches only the targets that
-join through it (R30 in :doc:`/security/threat-model`). A target fetches
-sealed segments and snapshots by digest, so the registry has to keep
-them: :doc:`/upatches/publish/publishing` lists the tags to keep.
+join through it (:ref:`R30 <tm-r30>` in :doc:`/security/threat-model`).
+A target fetches sealed segments and snapshots by digest, so the
+registry has to keep them: :doc:`/upatches/publish/publishing` lists the
+tags to keep.
 
 Merged trees
 ------------
@@ -260,10 +261,11 @@ names gets too. A service can therefore name only trees the operator
 signed. Among those, the target takes the service's answer. A target
 that follows no tree yet takes whichever tree the service names, and a
 target that follows a tree moves to any tree whose publication accepts
-it (R28 in :doc:`/security/threat-model`). An ``unassigned`` answer
-leaves the target where it is, with what it loaded. A service that does
-not answer leaves it there too, and the target applies nothing appended
-to its tree until a later sync gets an answer.
+it (:ref:`R28 <tm-r28>` in :doc:`/security/threat-model`). An
+``unassigned`` answer leaves the target where it is, with what it
+loaded. A service that does not answer leaves it there too, and the
+target applies nothing appended to its tree until a later sync gets an
+answer.
 
 Tenants
 -------
@@ -306,7 +308,8 @@ of the service, never of the ``shirudo`` binary. These parties learn it:
 - the tree service, which decides it
 - anyone who can reach the service and holds the tenant's token, from
   any config image of the tenant, and the name of one of the tenant's
-  attestation keys, when the service answers by those two (R28)
+  attestation keys, when the service answers by those two
+  (:ref:`R28 <tm-r28>`)
 - the registry, which serves the tree's publications and artifacts to
   the target
 - the collector of the target's keepalive, which names the tree, its
@@ -399,7 +402,8 @@ over, not loaded and not reached apart
 targets at the same place of a tree. The TPM quotes the keepalive, but
 root on the target can have it quote a body of root's choosing, so the
 evidence that ``shirudo attest verify`` checks is what shows which
-operations a target applied (R17 in :doc:`/security/threat-model`).
+operations a target applied (:ref:`R17 <tm-r17>` in
+:doc:`/security/threat-model`).
 
 Limits
 ------
@@ -407,18 +411,18 @@ Limits
 The registry decides what a target sees of a tree. It can withhold the
 newest generation or a sealed segment, which stops the target where it
 is, and keep serving a stale tag, which the target takes for current
-until a later one reaches it (R8).
+until a later one reaches it (:ref:`R8 <tm-r8>`).
 
 A tree service decides which of the signed trees each target follows,
 within the ``accepts`` lists, and can move a target between trees that
-accept each other as often as it answers (R28).
+accept each other as often as it answers (:ref:`R28 <tm-r28>`).
 
 A snapshot is checked against its segment's signature, not against the
-segments it stands for (R30).
+segments it stands for (:ref:`R30 <tm-r30>`).
 
 The ``tree_op`` and ``tree_leave`` events do not check
-``eventlog.max_bytes`` (U6). :doc:`/security/threat-model` describes
-each of these.
+``eventlog.max_bytes`` (:ref:`U6 <tm-u6>`).
+:doc:`/security/threat-model` describes each of these.
 
 Related
 -------

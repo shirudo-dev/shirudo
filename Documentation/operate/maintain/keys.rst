@@ -208,7 +208,7 @@ infrastructure, and the TPM keys exist only in the TPM.
      - Your firmware's key hierarchy
      - The host that signs UKIs, the operator host in most deployments.
      - UKIs, which the firmware boots. shirudo does not check Secure
-       Boot (A6 in :doc:`/security/threat-model`).
+       Boot (:ref:`A6 <tm-a6>` in :doc:`/security/threat-model`).
      - A new shirudo build or kernel needs a new UKI, which then needs
        a key the firmware trusts.
    * - Module signing key
@@ -218,7 +218,7 @@ infrastructure, and the TPM keys exist only in the TPM.
        and written beside the packages as
        ``module-signing-cert-<release>.der``.
      - The kernel's modules. shirudo does not check which keys the
-       kernel trusts for modules (A4).
+       kernel trusts for modules (:ref:`A4 <tm-a4>`).
      - The next kernel build signs with a new key.
    * - Endorsement key (EK) and attestation key (AK)
      - The TPM, from fixed templates
@@ -582,11 +582,12 @@ Respond to a compromised key
 
 A key is compromised when someone other than you may hold its private
 part. Until a target has acted on your response, the holder can do there
-what :doc:`/security/threat-model` gives for ADV-F, the holder of a BPF
-signing key, and A7, the holder of a config signing key. A target that
-has not received the change still trusts the key (R13), so check every
-target with evidence afterwards (:doc:`/operate/run/attest`). When one
-key holds several roles, follow the steps of each role.
+what :doc:`/security/threat-model` gives for :ref:`ADV-F <tm-adv-f>`,
+the holder of a BPF signing key, and :ref:`A7 <tm-a7>`, the holder of a
+config signing key. A target that has not received the change still
+trusts the key (:ref:`R13 <tm-r13>`), so check every target with
+evidence afterwards (:doc:`/operate/run/attest`). When one key holds
+several roles, follow the steps of each role.
 
 A BPF signing key
 ~~~~~~~~~~~~~~~~~
@@ -612,7 +613,8 @@ With a second signer enrolled:
 2. Build a config that revokes the compromised key, as `Revoke a
    signer`_ describes. Revoke as well each certificate that the
    compromised key vouched for and that you no longer trust: a revoked
-   key's vouch still admits the certificate it vouched for (U13).
+   key's vouch still admits the certificate it vouched for
+   (:ref:`U13 <tm-u13>`).
 
 3. Activate the config on every target with ``shirudo image update``.
    The activation unlinks the key from ``.bpf``, extends the register
@@ -626,11 +628,11 @@ With a second signer enrolled:
 5. When the compromised key is the runtime primary, ``init`` enrolls it
    at every boot and unlinks it again once the selected config revokes
    it, so an older config that a change to the selection journal brings
-   back keeps it trusted (R14). Build a runtime image and an initrd with
-   the second key's certificate as ``--cert``, and boot them as
-   :doc:`upgrade` describes. Every certificate under ``keys/trusted`` of
-   the selected config must then chain from the second key (`What can
-   change when`_).
+   back keeps it trusted (:ref:`R14 <tm-r14>`). Build a runtime image
+   and an initrd with the second key's certificate as ``--cert``, and
+   boot them as :doc:`upgrade` describes. Every certificate under
+   ``keys/trusted`` of the selected config must then chain from the
+   second key (`What can change when`_).
 
 Without a second signer:
 
@@ -638,7 +640,7 @@ Without a second signer:
    vouch for it with the compromised key. Build a config that lists the
    new certificate under ``keys/trusted`` and revokes the compromised
    key. The vouch still admits the new key once its voucher is revoked
-   (U13).
+   (:ref:`U13 <tm-u13>`).
 
 2. Stage the config on each target with ``shirudo image stage``, and
    reboot the target. ``image update`` refuses the config, because the
@@ -663,10 +665,10 @@ A config signing key
 Every target whose runtime image lists the certificate verifies a config
 the compromised key signs. Such a config becomes active where root runs
 ``image update`` with it, or where a change to the selection journal
-selects it from the cache at a boot (R14). It chooses repositories and
-their certificates, the upatch tree, revocations, export endpoints and
-the enrollment and tenant settings. It adds a BPF signer only with a
-vouch from a key in the set (A7).
+selects it from the cache at a boot (:ref:`R14 <tm-r14>`). It chooses
+repositories and their certificates, the upatch tree, revocations,
+export endpoints and the enrollment and tenant settings. It adds a BPF
+signer only with a vouch from a key in the set (:ref:`A7 <tm-a7>`).
 
 1. Create a new config signing key and rotate to it, as `Rotate a config
    signing key`_ describes. Until the last step of the rotation, the
@@ -682,10 +684,11 @@ A tenant token
 ~~~~~~~~~~~~~~
 
 Whoever holds a tenant token can send the enrollment service requests in
-the tenant's name (R26), learn from the tree service which tree an
-attestation key of the tenant follows when the holder knows the key's
-name (R28), and send telemetry with the token. Every config image of the
-tenant carries the token, so anyone who can read one of them holds it.
+the tenant's name (:ref:`R26 <tm-r26>`), learn from the tree service
+which tree an attestation key of the tenant follows when the holder
+knows the key's name (:ref:`R28 <tm-r28>`), and send telemetry with the
+token. Every config image of the tenant carries the token, so anyone who
+can read one of them holds it.
 
 1. Make a new token, and add it to both services next to the old one
    (:doc:`/operate/run/services`).
@@ -709,9 +712,9 @@ A registry credential
 A credential with write access lets its holder change what the registry
 serves. The holder cannot sign, but can withhold and replay signed
 content, and make the next ``bpm push`` or ``bpm tree append`` build on
-an older index or publication (R8). The targets' credential is in
-``/etc/shirudo/bpm/environment``, or an auth file it names, on every
-target, where root can read it.
+an older index or publication (:ref:`R8 <tm-r8>`). The targets'
+credential is in ``/etc/shirudo/bpm/environment``, or an auth file it
+names, on every target, where root can read it.
 
 1. Issue a new credential at the registry. For the targets, write it to
    ``/etc/shirudo/bpm/environment``, or to the auth file it names, on
@@ -729,10 +732,11 @@ A TLS key or a certificate authority
 
 The key of a server, or of a CA a target trusts, lets its holder answer
 in the server's place. As the registry, it can withhold and replay
-signed content (R8). As the tree service, it names the tree a target
-follows (R28). As the enrollment service, it answers ``enrolled``, and
-the target asks no more. As the collector, it receives the telemetry and
-the tenant token, so handle the token as leaked too.
+signed content (:ref:`R8 <tm-r8>`). As the tree service, it names the
+tree a target follows (:ref:`R28 <tm-r28>`). As the enrollment service,
+it answers ``enrolled``, and the target asks no more. As the collector,
+it receives the telemetry and the tenant token, so handle the token as
+leaked too.
 
 1. Replace the server's key and certificate.
 
@@ -742,10 +746,10 @@ the tenant token, so handle the token as leaked too.
    collector, activated with ``shirudo image update``.
 
 A compromised Secure Boot key or module signing key is outside shirudo,
-which checks neither the Secure Boot chain (A6) nor the keys the kernel
-trusts for modules (A4). A UKI other than yours changes the PCR values
-that ``init`` records when it binds the register, which ``attest
-verify`` pins with ``--expect-bind-pcr``.
+which checks neither the Secure Boot chain (:ref:`A6 <tm-a6>`) nor the
+keys the kernel trusts for modules (:ref:`A4 <tm-a4>`). A UKI other than
+yours changes the PCR values that ``init`` records when it binds the
+register, which ``attest verify`` pins with ``--expect-bind-pcr``.
 
 Limits
 ------

@@ -137,8 +137,8 @@ operation. In a later update he writes that a source he calls reliable
 told him P-256 was broken. He does not know the details. He also notes
 that the post-quantum algorithms are newer and less studied, so they
 may be more vulnerable to cryptanalysis by AI models [#schneier]_.
-`Transport`_ lists where shirudo uses X25519 and P-256. R25 of the
-:doc:`/security/threat-model` describes the
+`Transport`_ lists where shirudo uses X25519 and P-256.
+:ref:`R25 <tm-r25>` of the :doc:`/security/threat-model` describes the
 effect of a break of ML-DSA-87.
 
 What shirudo signs

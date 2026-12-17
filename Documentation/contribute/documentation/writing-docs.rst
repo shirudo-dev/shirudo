@@ -86,13 +86,14 @@ the ``facts`` class:
 
    .. rst-class:: facts
 
-   :Adversary: ADV-B, root on the target without the signing key
+   :Adversary: :ref:`ADV-B <tm-adv-b>`, root on the target without the
+      signing key
    :Enforced at: ``lsm/bpf``, ``lsm/inode_unlink``, ``lsm/sb_umount``
    :Refusal: ``EACCES`` from the denied system call
    :Counters: ``BpfCommand``, ``PinUnlink``, ``BpffsUmount``
    :Tests: ``t6106``, ``t6107``, ``t6120``
    :Proofs: ``upatch-header``, ``Shirudo.Chain``
-   :Residual: R3
+   :Residual: :ref:`R3 <tm-r3>`
 
 Name only hooks, counters, tests and proofs that exist, a hook by the
 section of its program, ``lsm/`` or ``lsm.s/``, a proof by its name in
@@ -102,6 +103,11 @@ Every LSM program of :src:`bpf/` stands in the ``:Enforced at:`` field
 of some threat, one that refuses nothing after the others with what it
 does, and every tamper counter in a ``:Counters:`` field. ``make -C
 Documentation check`` verifies all of this against the tree.
+
+Every entry of the threat model has a label, ``tm-`` followed by its ID
+in lowercase, such as ``tm-r17`` or ``tm-adv-b``. Cite an entry on any
+page by its ID, linked to that label: ``:ref:`R17 <tm-r17>```. The
+build fails on a link to an entry that no longer exists.
 
 Page metadata
 -------------

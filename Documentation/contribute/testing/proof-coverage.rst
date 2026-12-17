@@ -2392,21 +2392,22 @@ Config activation and system inputs
      - Commands one at a time; atomic renames of ``state`` and
        ``next-boot``; a crash leaves a prefix of a line; only shirudo
        writes the config mount during a boot; only shirudo writes the
-       journal, between boots too, which R14 says root can, for all but
-       ``boot_completion`` and ``completion_by_complete``, which hold
-       from any journal; PCRs reset only at a reboot, a TPM reset or a
-       TPM Restart; PCRs compared as their lists of extensions, which
-       ``pcr_value_eq_iff`` justifies for the idealized hash of
-       ``register_injective`` and SHA-256 meets unless it collides among
-       the values compared. The TPM boot is the reset count; the restart
-       count, which only refuses more, is left out. All but
-       ``journal_wellformed``, ``mounted_selected``, ``boot_completion``,
+       journal, between boots too, which :ref:`R14 <tm-r14>` says root
+       can, for all but ``boot_completion`` and
+       ``completion_by_complete``, which hold from any journal; PCRs
+       reset only at a reboot, a TPM reset or a TPM Restart; PCRs
+       compared as their lists of extensions, which ``pcr_value_eq_iff``
+       justifies for the idealized hash of ``register_injective`` and
+       SHA-256 meets unless it collides among the values compared. The
+       TPM boot is the reset count; the restart count, which only
+       refuses more, is left out. All but ``journal_wellformed``,
+       ``mounted_selected``, ``boot_completion``,
        ``completion_by_complete``, ``extension_follows_save`` and
        ``pending_until_reboot`` also take a calm TPM, whose reset count
        changes only between commands and never to a value it had, and
        which restarts without a reboot only by a resume between commands,
        which root breaks with a suspend, a TPM restart or ``TPM2_Clear``
-       (R4 of :doc:`/security/threat-model`)
+       (:ref:`R4 <tm-r4>` of :doc:`/security/threat-model`)
      - Review; CBMC, ``config-update-follows``, for ``event_follows()`` and
        ``same_event()``
 
@@ -2452,18 +2453,19 @@ upatch format, metadata and writers
        files; pin directory removals, archive renames and appends are
        whole; a reboot clears pins and register and ``init`` runs as one
        step; no TPM Restart without a reboot, because hibernation is
-       refused (A9 of :doc:`/security/threat-model`); root changes only
-       unlabeled archive files and brings files back; an archive file a
-       boot removes without a record, for a revoked key before the
-       restore or for a uprobe target that is missing or another build
-       during it, goes in a separate step, at any time. For
-       ``replay_differs`` the idealized hash of ``register_injective``;
-       for the undo pass, which reads the set only when this boot's
-       records fold to the register's value, those records taken as the
-       register's events. Left out: the boot in which enforcement never
-       came up, where ``image_enter()`` admits commands without an init
-       record; a restore that fails, which is ``rebootFail``; key
-       revocations and tree operations, which extend the same register
+       refused (:ref:`A9 <tm-a9>` of :doc:`/security/threat-model`);
+       root changes only unlabeled archive files and brings files back;
+       an archive file a boot removes without a record, for a revoked
+       key before the restore or for a uprobe target that is missing or
+       another build during it, goes in a separate step, at any time.
+       For ``replay_differs`` the idealized hash of
+       ``register_injective``; for the undo pass, which reads the set
+       only when this boot's records fold to the register's value, those
+       records taken as the register's events. Left out: the boot in
+       which enforcement never came up, where ``image_enter()`` admits
+       commands without an init record; a restore that fails, which is
+       ``rebootFail``; key revocations and tree operations, which extend
+       the same register
      - CBMC, ``measured-fold-model``, for ``measured_event()`` and
        ``measured_holds()`` up to six records; review for the rest
 

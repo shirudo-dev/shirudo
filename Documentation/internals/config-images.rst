@@ -355,15 +355,16 @@ changes. The other theorems take a TPM whose reset count changes only
 between commands and never back to a value it had, and which restarts
 without a reboot only by a resume between commands. Root can break that
 with a suspend in the middle of a command, a TPM restart or
-``TPM2_Clear`` (R4 in :doc:`/security/threat-model`); then one activation
-can be extended twice in one TPM boot, and only the journal, the mount,
-the save before each extension and ``init``'s completion stay proven.
-The model also covers which root ``init`` selects: a staged one only when
-the stage copies the completed record ``init`` starts from and was made
-in an earlier TPM boot. It does not model the signature and vouch checks
-of a staged config, which the staging tests exercise. CBMC shows that
-``event_follows()`` accepts exactly the records the model lets follow.
-The proofs are in :doc:`/contribute/testing/proof-coverage`.
+``TPM2_Clear`` (:ref:`R4 <tm-r4>` in :doc:`/security/threat-model`);
+then one activation can be extended twice in one TPM boot, and only the
+journal, the mount, the save before each extension and ``init``'s
+completion stay proven. The model also covers which root ``init``
+selects: a staged one only when the stage copies the completed record
+``init`` starts from and was made in an earlier TPM boot. It does not
+model the signature and vouch checks of a staged config, which the
+staging tests exercise. CBMC shows that ``event_follows()`` accepts
+exactly the records the model lets follow. The proofs are in
+:doc:`/contribute/testing/proof-coverage`.
 
 What can change without a reboot
 --------------------------------

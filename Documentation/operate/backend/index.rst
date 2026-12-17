@@ -60,7 +60,7 @@ genuine TPM, so every node reads ``untrusted`` until you enroll its key
 into ``shirudo.nodes``. Neither says that the body is true: root on a
 target can have its TPM quote a body it wrote, so
 ``healthy`` is the target's own account until ``shirudo attest verify``
-confirms it (R17 of :doc:`/security/threat-model`).
+confirms it (:ref:`R17 <tm-r17>` of :doc:`/security/threat-model`).
 
 Files
 -----

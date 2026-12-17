@@ -572,8 +572,8 @@ Hooks in seal
        next command undoes what it left.
      - None; counts ``SealSignal``
      - Which signal is an attack: a stop by root and one by systemd
-       count alike (R2). The kernel's own signals and the freezer pass
-       no hook.
+       count alike (:ref:`R2 <tm-r2>`). The kernel's own signals and the
+       freezer pass no hook.
    * - ``lsm/task_setrlimit``
      - A change of a marked task's resource limits by another task
        without authority, ``prlimit``, which could have the kernel

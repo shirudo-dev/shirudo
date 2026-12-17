@@ -166,7 +166,7 @@ shirudo limits
      - A load is undone as unmeasured (``tpm_error``), ``init`` stops,
        and status, replay and attestation fail. With
        ``eventlog.max_bytes`` set, loads, unloads and ``init`` refuse
-       ``eventlog_full`` first. See U6 in the
+       ``eventlog_full`` first. See :ref:`U6 <tm-u6>` in the
        :doc:`/security/threat-model`.
    * - ``upatch list --json``
      - 8 MiB, about 170 bytes plus the name per upatch: some 44,000

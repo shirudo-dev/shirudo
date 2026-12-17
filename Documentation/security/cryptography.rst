@@ -46,7 +46,8 @@ Signatures
      - The operator's image tooling, with the config key
      - shirudo against the runtime bootstrap's config certificates
        before it creates the mapping, then the kernel against the
-       keyrings of assumption A7; ``shirudo image verify`` offline
+       keyrings of assumption :ref:`A7 <tm-a7>`; ``shirudo image
+       verify`` offline
    * - Vouch
      - The bytes ``shirudo-key-vouch``, a NUL byte, and the DER of the
        vouched certificate
@@ -93,7 +94,7 @@ which does not know the rule:
        certificate in ``.bpf``. ``init`` enrolls only ML-DSA-87
        certificates there: it refuses a trusted set in which the runtime
        image's certificate or a vouched signer holds any other key
-       (threat model T8).
+       (threat model :ref:`T8 <tm-t8>`).
    * - shirudo, indexes, tree publications, vouches and Java upatches
      - ML-DSA-87 alone. A certificate with any other key verifies
        nothing, whatever signed the content.
@@ -101,13 +102,15 @@ which does not know the rule:
      - ML-DSA-87 under one of the runtime bootstrap's config certificates.
        The target checks this exact set before the kernel's dm-verity
        signature check, which otherwise accepts any algorithm the kernel
-       supports (threat model A7).
+       supports (threat model :ref:`A7 <tm-a7>`).
    * - TLS peers
-     - Whatever their certificate authorities use (residual risk R9).
+     - Whatever their certificate authorities use (residual risk
+       :ref:`R9 <tm-r9>`).
    * - Endorsement key certificates
      - A certificate for the P-384 or RSA-2048 endorsement key of the
        evidence, with a chain that passes authentication level 2 (the TPM
-       table below, residual risks R9 and R10).
+       table below, residual risks :ref:`R9 <tm-r9>` and
+       :ref:`R10 <tm-r10>`).
 
 Certificate validity
 --------------------
@@ -121,7 +124,8 @@ signatures carry none: every one is made with OpenSSL's
 the certificate's ``notAfter`` is ``99991231235959Z``, the value RFC 5280
 gives a certificate with no well-defined expiration. ``shirudo status``
 and ``shirudo keys`` show only the date a certificate was issued. Retire
-a key by revoking it (residual risks R13 and R16).
+a key by revoking it (residual risks :ref:`R13 <tm-r13>` and
+:ref:`R16 <tm-r16>`).
 
 Digests
 -------
@@ -302,7 +306,7 @@ Key custody
        is in the identity map and is not secret.
    * - TPM owner password
      - ``tpm.owner_auth`` in the runtime image's settings
-     - Readable by root on the target (residual risk R20).
+     - Readable by root on the target (residual risk :ref:`R20 <tm-r20>`).
    * - OTLP client key
      - The PEM file that ``OTEL_EXPORTER_OTLP_[<SIGNAL>_]CLIENT_KEY``
        names, on the host that exports
@@ -313,8 +317,9 @@ Key custody
 Related
 -------
 
-- :doc:`threat-model`, assumption A16, threats T5, T8 and T9,
-  and residual risks R9 and R25
+- :doc:`threat-model`, assumption :ref:`A16 <tm-a16>`, threats
+  :ref:`T5 <tm-t5>`, :ref:`T8 <tm-t8>` and :ref:`T9 <tm-t9>`, and
+  residual risks :ref:`R9 <tm-r9>` and :ref:`R25 <tm-r25>`
 - :doc:`/concepts/background/bpf-signing` and
   :doc:`/concepts/background/tpm` for the background
 - :doc:`/concepts/background/pqc` for which uses are post-quantum and

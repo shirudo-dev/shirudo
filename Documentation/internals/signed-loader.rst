@@ -25,8 +25,9 @@ the decision has to sit where root cannot step around it.
 A Java upatch is the exception: it carries a jar and no loader, so it
 never takes this path. The target checks its signature in userspace, as
 the Java payloads section of :doc:`/reference/formats/upatch-format`
-describes, and :doc:`/security/threat-model` (T15, R24) says why that
-makes it a mitigation and not a boundary against root.
+describes, and :doc:`/security/threat-model` (:ref:`T15 <tm-t15>`,
+:ref:`R24 <tm-r24>`) says why that makes it a mitigation and not a
+boundary against root.
 
 Why a check in userspace fails
 ------------------------------

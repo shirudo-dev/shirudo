@@ -283,8 +283,8 @@ What can root still do on a target?
 Run any command of the runtime binary. Root can apply any published
 unload directive and load any artifact ever signed, an older vulnerable
 version included. The register records each, so a verifier that expects
-a state sees the change. See R1, R2 and R16 in
-:doc:`/security/threat-model`.
+a state sees the change. See :ref:`R1 <tm-r1>`, :ref:`R2 <tm-r2>` and
+:ref:`R16 <tm-r16>` in :doc:`/security/threat-model`.
 
 Is shirudo ready for production?
 --------------------------------

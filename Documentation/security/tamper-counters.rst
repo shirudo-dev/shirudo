@@ -15,8 +15,8 @@ task without authority, which no hook refuses. The counters live in
 the array map ``shirudo_tamper``, which ``init`` creates, freezes and
 pins at ``/run/shirudo/bpffs/tamper`` at every boot, so they count this
 boot's refusals. No task resets them from userspace; only the hooks add
-to them. Threat T10 of the :doc:`threat-model` explains their purpose.
-Refusals of changes to the running kernel count apart, as
+to them. Threat :ref:`T10 <tm-t10>` of the :doc:`threat-model` explains
+their purpose. Refusals of changes to the running kernel count apart, as
 :doc:`integrity-counters`.
 
 Counters
@@ -401,5 +401,6 @@ Related
 -------
 
 - :doc:`integrity-counters` for the attempts on the running kernel
-- :doc:`threat-model`, threat T10, for the purpose and the limits
+- :doc:`threat-model`, threat :ref:`T10 <tm-t10>`, for the purpose and
+  the limits
 - :doc:`/internals/enforcement` for the hooks

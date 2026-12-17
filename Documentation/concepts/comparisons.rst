@@ -209,7 +209,8 @@ the operator verifies off the target is proof
 rollout orchestration or remote response; those stay with the
 infrastructure that already runs the fleet. Its own limits are in
 :doc:`/security/threat-model`: root can run every command of the
-runtime binary (R2), and telemetry has no proof of origin (R17).
+runtime binary (:ref:`R2 <tm-r2>`), and telemetry has no proof of origin
+(:ref:`R17 <tm-r17>`).
 
 A BPF upatch passes the BPF verifier before it loads. The verifier
 refuses a program that could reach memory out of bounds or never
@@ -241,7 +242,8 @@ whatever bytes carried the exploit. A Java agent upatch works inside
 the JVM, as runtime self-protection does, signed and measured like
 every upatch. A upatch also stays until someone removes it. There is no
 expiry, so a signed unload directive or a tree ``delete`` takes it back
-once the targets run the fix (R16 in :doc:`/security/threat-model`).
+once the targets run the fix (:ref:`R16 <tm-r16>` in
+:doc:`/security/threat-model`).
 
 Network filtering ships as upatches too. BPF networking programs filter
 a host's traffic at layers 2 to 4 (:doc:`/upatches/write/attach-kinds`).

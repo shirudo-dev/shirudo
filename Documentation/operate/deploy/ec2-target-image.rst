@@ -113,7 +113,7 @@ What the image leaves out
 - The build does not set up Secure Boot. It does not sign the UKI, and
   it registers the AMI without a UEFI variable store, which is where
   EC2 takes Secure Boot keys (:ref:`tpm-cloud-providers`). An instance
-  therefore does not meet assumption A6 of the threat model
+  therefore does not meet assumption :ref:`A6 <tm-a6>` of the threat model
   (:ref:`tm-assumptions`).
 - The build has no input for a BPF certificate of yours. The ``.bpf``
   keyring starts from :src:`infra/certs/shirudo.der`, and a config adds

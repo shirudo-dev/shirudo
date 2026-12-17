@@ -295,9 +295,10 @@ upatch against the ``.bpf`` keyring, wherever the bytes came from. A
 config image verifies against the config verification certificates of
 the runtime image. A registry or a server of config images, and anyone
 who impersonates one, can withhold and replay signed content but cannot
-change it (R8 in :doc:`/security/threat-model`). The answers of
-the tree service and the enrollment service are not signed, and R26 and
-R28 say what each of them decides.
+change it (:ref:`R8 <tm-r8>` in :doc:`/security/threat-model`). The
+answers of the tree service and the enrollment service are not signed,
+and :ref:`R26 <tm-r26>` and :ref:`R28 <tm-r28>` say what each of them
+decides.
 
 The authorities of the tree service and the enrollment service, the
 tenant token and ``map-export.env`` come from the signed config image,
@@ -305,9 +306,9 @@ so root on a target can read them but not change them.
 ``OTEL_EXPORTER_OTLP_CERTIFICATE`` names a path on the target, a file of
 the config image only when the path lies under ``/run/shirudo/config``.
 The registry credential and ``BPM_OCI_CA_FILE`` come from
-``/etc/shirudo/bpm/environment``, a host file that root can change (U3).
-:doc:`/operate/maintain/keys` lists every key and credential of a
-deployment and who holds it.
+``/etc/shirudo/bpm/environment``, a host file that root can change
+(:ref:`U3 <tm-u3>`). :doc:`/operate/maintain/keys` lists every key and
+credential of a deployment and who holds it.
 
 Changes reach targets in two ways. A new version of an installed package
 and a tree operation reach the targets that install the package or

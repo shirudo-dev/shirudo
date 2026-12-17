@@ -116,7 +116,7 @@ Where it appears and what checks it:
        (``EPERM``). Without the option, nothing is compared.
 
 The ID keeps an operator and a target of different builds apart when the
-operator asks for it. It authenticates nothing (R5 in
+operator asks for it. It authenticates nothing (:ref:`R5 <tm-r5>` in
 :doc:`/security/threat-model`). :doc:`/operate/maintain/upgrade` says where to
 take the expected ID from.
 
