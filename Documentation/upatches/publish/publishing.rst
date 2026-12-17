@@ -124,10 +124,12 @@ Append it to the tree
    load directive whose upatch name equals the entry's ``id``, pushes the
    artifact as an artifact of its own, and appends an operation with the
    entry's selector and, when the entry has one, its ``fixes`` list. It
-   then signs the next generation, which names the previous
-   publication's digest as its parent, and prints the tree's reference
-   and new digest. Every earlier operation goes into the new generation
-   as it was, its ``fixes`` included.
+   also pushes the package's unload directive of that build, tagged
+   ``unload-<id>-<hex>``, so that a merged tree can delete the ``add``
+   without the package. It then signs the next generation, which names
+   the previous publication's digest as its parent, and prints the
+   tree's reference and new digest. Every earlier operation goes into
+   the new generation as it was, its ``fixes`` included.
 
    A repository without a publication starts a new tree at generation 1,
    with the id ``--tree-id`` gives, else the package name at ``stable``
@@ -248,13 +250,15 @@ leaves, and :doc:`/reference/cli/bpm` the exact rule.
    a target at seq 70 that is behind.
 
 Keep the tags: ``:<version>``, ``bpm-index:stable``, ``stable``,
-``segment-*`` and ``upatch-*``. A target fetches packages, sealed
-segments and artifacts by digest, so a retention policy that prunes old
-tags, or a registry that then deletes untagged manifests, removes an
-object a target may still have to fetch: ``bpm tree sync`` then refuses
-rather than skip it, and an install or upgrade fails. A superseded
-generation of a segment or of the index, which the next append or push
-took the tag from, may be collected.
+``segment-*``, ``upatch-*`` and ``unload-*``. A target fetches packages,
+sealed segments and artifacts by digest, so a retention policy that
+prunes old tags, or a registry that then deletes untagged manifests,
+removes an object a target may still have to fetch: ``bpm tree sync``
+then refuses rather than skip it, and an install or upgrade fails.
+``bpm tree merge`` finds the unload directive of an ``add`` by its
+``unload-*`` tag, and fails without it where a merged tree has to delete
+that ``add``. A superseded generation of a segment or of the index,
+which the next append or push took the tag from, may be collected.
 
 An ``add`` whose XDP programs select a device class makes ``tree
 append`` fetch every sealed segment, so its class check covers the whole
