@@ -167,12 +167,14 @@ operation it refuses with ``base_in_use``, and the sync stops there.
 An example
 ----------
 
-``app-sandbox`` of :src:`upatches/app-sandbox/` is a base with one
-slot: its programs restrict the tasks of each sandbox by the rules they
-find in slot 0 of ``sandbox_slots``, and nothing while the slot is
-empty. The rules are the config upatch ``app-sandbox-policy``, a
+``app-sandbox`` of :src:`upatches/app-sandbox/` is a base with eight
+slots: its programs restrict the tasks of each sandbox by the rules
+they find in the slots of ``sandbox_slots``, each slot for the
+sandboxes its rules name, and a sandbox no slot names in nothing. The
+rules of slot 0 are the config upatch ``app-sandbox-policy``, a
 separate package in :src:`upatches/app-sandbox/policy/`, so that a
 new version of the rules replaces the old one on a target while the
-programs stay attached. :src:`upatches/app-sandbox/sandbox.h` declares
+programs stay attached; slots 1 to 7 take the rules of one application
+each. :src:`upatches/app-sandbox/sandbox.h` declares
 the layout of the rules for both, and :doc:`/upatches/learn/examples`
 describes the two packages.

@@ -10,13 +10,17 @@ one of its files, and the tasks those start, in three things:
   none whose name matches a pattern it denies.
 
 The upatch holds the programs and the files that put a task in each
-sandbox. The rules of the sandboxes come from the `app-sandbox-policy`
-package of `policy/`, a config upatch that fills slot 0 of the
-programs' `sandbox_slots` map. Rules change more often than programs,
-and a new version of `app-sandbox-policy` replaces them on a target
-without a load of the programs, which stay attached. Until the rules
-are loaded, and between their unload and the next load, the programs
-restrict nothing.
+sandbox. The rules of the sandboxes come from config upatches in the
+eight slots of the programs' `sandbox_slots` map: the
+`app-sandbox-policy` package of `policy/` fills slot 0, and slots 1 to
+7 take a config upatch each, as "Add the rules of one application"
+below says. Each slot restricts the sandboxes its rules name, and a
+task in sandboxes that two slots name is held to the rules of both.
+Rules change more often than programs, and a new version of a config
+upatch replaces its rules on a target without a load of the programs,
+which stay attached. A sandbox that no loaded rules name, before their
+load and between their unload and the next load, is restricted in
+nothing.
 
 The packages ship sandboxes for Apache httpd and PHP-FPM that keep a
 web application from writing the PHP files it serves, from starting
@@ -134,6 +138,28 @@ upgrade` and `bpm install <source>/app-sandbox-policy` do the same;
 `bpm upgrade` with the rules installed stops at `app-sandbox` with
 `base_in_use`.
 
+## Add the rules of one application
+
+A config upatch in slots 1 to 7 holds the rules of the sandboxes of
+one application, so that they come and go without the rules of the
+others. Its sandboxes are declared in the `Beefile` of this package
+like every other, with a bit and their paths, because the load of
+`app-sandbox` labels the files. Build it as a copy of `policy/` with a
+`sandbox.toml` that gives only its sandboxes, `app-sandbox-policy.bpf.c`
+renamed for it, as the file name is the upatch's name, and in its
+`Beefile` that source, another package name and tree id, and the slot
+as the key:
+
+```toml
+[upatches.config]
+base = "app-sandbox"
+map = "sandbox_slots"
+key = 1
+```
+
+A target refuses a config whose slot another config holds. Append it
+to the tree after `app-sandbox`, as `policy/`, and delete it before.
+
 ## What a load does
 
 The load of `app-sandbox` labels each path of the Beefile that exists
@@ -142,8 +168,8 @@ xattr. shirudo
 gives a task the bits of every file it executes, and its children
 inherit them, so a task enters a sandbox at its next `execve()` of a
 labeled file: restart the application after the first load. The load
-of `app-sandbox-policy` puts the rules in the programs' slot, and they
-apply from the next hook a task reaches. An unload leaves the labels,
+of a config upatch puts its rules in its slot, and they apply from the
+next hook a task reaches. An unload leaves the labels,
 which restrict nothing once the upatch is gone.
 
 Every refusal is `EACCES`.
@@ -182,14 +208,14 @@ walks through it.
 ## Kernels and cost
 
 The programs keep no state of their own: they read the task's policy
-bits and the rules in the slot. A run takes the rules of one config
-upatch whole, the old ones or the new ones, because the kernel keeps a map
-taken from the slot until the run ends, so the programs are right on
+bits and the rules in each slot. A run takes the rules of each config
+upatch whole, the old ones or the new ones, because the kernel keeps a
+map taken from a slot until the run ends, so the programs are right on
 every preemption model.
 
 A task without a policy bit pays one task-storage lookup at each hook,
-and none when it opens a file for reading; a task with one pays the two
-lookups of the slot and its rules on top. The hooks are the LSM hooks of
+and none when it opens a file for reading; a task with one pays two
+lookups for each of the eight slots on top, a slot and its rules. The hooks are the LSM hooks of
 `execve()`, `connect()`, `sendmsg()`, `socket()`, the creation, linking
 and renaming of a directory entry, an open for writing and a change of
 size. A task in a sandbox pays a scan of the rules on top: at most 128

@@ -153,9 +153,9 @@ app-sandbox
        :src:`upatches/app-sandbox/policy/Beefile`
    * - upatches
      - ``app-sandbox``, built from ``app-sandbox.bpf.c``: twelve ``lsm``
-       programs and the outer map ``sandbox_slots`` of one slot, and no
-       other state; ``app-sandbox-policy``, a config
-       upatch for that slot built from ``app-sandbox-policy.bpf.c``
+       programs and the outer map ``sandbox_slots`` of eight slots, and
+       no other state; ``app-sandbox-policy``, a config
+       upatch for slot 0 built from ``app-sandbox-policy.bpf.c``
    * - Policy labels
      - one ``[[upatches.policy]]`` table per sandbox in the Beefile of
        ``app-sandbox``, ``apache`` and ``php-fpm``, each a bit and the
@@ -173,8 +173,9 @@ app-sandbox
 
 A task that executed a file of a sandbox carries its policy bit in
 ``shirudo_task_policy``, and so do its children. The programs read that
-bit and the rules of ``sandbox_policy`` in the slot, and refuse with
-``EACCES``; with the slot empty they refuse nothing:
+bit and the rules of ``sandbox_policy`` in each slot, and refuse with
+``EACCES`` what the rules of any slot refuse for one of the task's
+sandboxes; a sandbox that no slot's rules name is refused nothing:
 
 .. list-table::
    :header-rows: 1

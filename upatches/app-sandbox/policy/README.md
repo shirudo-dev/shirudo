@@ -5,7 +5,8 @@ upatch, the rules of the sandboxes of the `app-sandbox` upatch: what a
 task in each sandbox executes, where it connects and which files it
 does not write. It is a config upatch without programs. Its load puts
 the rules in slot 0 of the `sandbox_slots` map of `app-sandbox`, and
-its unload empties the slot, after which the sandboxes restrict nothing.
+its unload empties the slot, after which its sandboxes are restricted
+only by the rules other slots hold for them.
 A target loads it only while `app-sandbox` is loaded and signed by the
 same key, and keeps `app-sandbox` loaded while it is.
 `../README.md` describes the sandboxes and how to publish both.
