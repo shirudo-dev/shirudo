@@ -64,6 +64,7 @@
 !/testing/helper/enroll-mock.py
 !/testing/helper/check_socket_file.py
 !/testing/helper/check_tracing.py
+!/testing/helper/check_rust_core.py
 !/testing/helper/otel-mock.py
 !/testing/helper/otel-s3-mock.py
 !/testing/helper/tree-mock.py

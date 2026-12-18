@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+
+[package]
+name = "bpf-cargo-example"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "build.rs"
+
+[build-dependencies]
+bpf-build = { path = "../../../../vendor/bpf-rs/bpf-build" }
+bpf-btf = { path = "../../../../vendor/bpf-rs/bpf-btf" }

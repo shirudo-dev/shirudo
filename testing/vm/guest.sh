@@ -364,8 +364,14 @@ prepare_operator()
 	mkdir -p "$src"
 	rsync -a --from0 --files-from="$files" --ignore-missing-args \
 		"$LOWER"/ "$src"/
+	if ! sh "$src/.github/scripts/prepare-package-rust.sh" >"$build_log" 2>&1; then
+		tail -40 "$build_log"
+		log "the Rust toolchain did not install; see operator-build.log"
+		return 1
+	fi
+	export PATH="$HOME/.cargo/bin:$PATH"
 	if ! make -C "$src/packaging" -j"$(nproc)" bindeb-pkg PKG_ROLES=operator \
-		>"$build_log" 2>&1; then
+		>>"$build_log" 2>&1; then
 		tail -40 "$build_log"
 		log "the operator package did not build; see operator-build.log"
 		return 1

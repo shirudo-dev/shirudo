@@ -265,7 +265,7 @@ test_expect_success 'a Rust-only Beefile accepts an existing --vmlinux and print
 	sed "9,13d" "$work/pkg/Beefile" >"$work/pkg/OnlyRust" &&
 	RUSTUP_HOME="$test_rustup" build_package --version 1.2.0 --file pkg/OnlyRust \
 		--vmlinux "$repo/vendor/linux/vmlinux.h" 2>"$work/error" &&
-	grep -Fxq "bpm build: note: Rust members do not use --vmlinux yet" "$work/error" &&
+	grep -Fxq "bpm build: note: no member uses --vmlinux" "$work/error" &&
 	test -s "$work/rust-test-1.2.0.bee"
 '
 

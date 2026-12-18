@@ -79,6 +79,7 @@ jobs:
             systemctl start host.mount
             cd /host
             sh .github/scripts/lvh-prepare.sh
+            export PATH="\$HOME/.cargo/bin:\$PATH"
 
             cd /host
 
@@ -450,6 +451,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Install pinned Rust toolchain
+        run: |
+          sh .github/scripts/prepare-package-rust.sh
+          printf '%s\n' "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Restore the quote checker's static OpenSSL
         id: quote-check-openssl

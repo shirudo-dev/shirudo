@@ -502,6 +502,8 @@ unit tests offline with the pinned Rust toolchain.
        user-namespace counter and decoder, and paired tracing hooks
        before load, while attached and after unload. The final eight
        load and unload events carry the signed payload digests.
+       When supplied with ``rust-core-e2e.bpf.o``, it also checks Rust
+       CO-RE field reads, a helper, a kfunc and the signed event chain.
 
 ``tpm`` (4)
 ~~~~~~~~~~~

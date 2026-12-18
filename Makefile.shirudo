@@ -81,6 +81,11 @@ SHIRUDO_CLANG_PATH ?= /usr/bin/clang
 # -target bpf. Empty on a distribution without one.
 SHIRUDO_BPF_SYS_INCDIR ?= $(patsubst %/asm,%,$(wildcard /usr/include/$(shell uname -m)-linux-gnu/asm))
 SHIRUDO_LLC_PATH ?= $(or $(wildcard /usr/bin/llc-23),$(dir $(SHIRUDO_CLANG_PATH))llc)
+SHIRUDO_LLVM_LINK_PATH ?= $(dir $(SHIRUDO_LLC_PATH))$(if $(filter llc-23,$(notdir $(SHIRUDO_LLC_PATH))),llvm-link-23,llvm-link)
+SHIRUDO_OPT_PATH ?= $(dir $(SHIRUDO_LLC_PATH))$(if $(filter llc-23,$(notdir $(SHIRUDO_LLC_PATH))),opt-23,opt)
+SHIRUDO_LLVM_AR_PATH ?= $(dir $(SHIRUDO_LLC_PATH))$(if $(filter llc-23,$(notdir $(SHIRUDO_LLC_PATH))),llvm-ar-23,llvm-ar)
+SHIRUDO_BPF_BUILD_PATH ?= $(SHIRUDO_LIBEXEC_DIR)/bpf-build
+SHIRUDO_BPF_SOURCE_PATH ?= $(sharedir)/shirudo/bpf/rust/src/lib.rs
 SHIRUDO_RUSTC_PATH ?=
 SHIRUDO_RUST_SYSROOT := $(sharedir)/shirudo/rust-bpf/$(SHIRUDO_RUST_VERSION)-v4
 
@@ -158,6 +163,11 @@ CFLAGS_BASE := -O2 $(DEBUG_CFLAGS) -std=gnu11 $(WARNINGS) $(CC_WARNINGS) \
                -DVMLINUX_PATH='"$(SHIRUDO_VMLINUX_PATH)"' \
                -DCLANG_PATH='"$(SHIRUDO_CLANG_PATH)"' \
                -DLLC_PATH='"$(SHIRUDO_LLC_PATH)"' \
+               -DLLVM_LINK_PATH='"$(SHIRUDO_LLVM_LINK_PATH)"' \
+               -DOPT_PATH='"$(SHIRUDO_OPT_PATH)"' \
+               -DLLVM_AR_PATH='"$(SHIRUDO_LLVM_AR_PATH)"' \
+               -DBPF_BUILD_PATH='"$(SHIRUDO_BPF_BUILD_PATH)"' \
+               -DBPF_SOURCE_PATH='"$(SHIRUDO_BPF_SOURCE_PATH)"' \
                -DRUSTC_PATH='"$(SHIRUDO_RUSTC_PATH)"' \
                -DRUST_VERSION='"$(SHIRUDO_RUST_VERSION)"' \
                -DRUST_SYSROOT='"$(SHIRUDO_RUST_SYSROOT)"'
@@ -777,11 +787,14 @@ install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.se
 	$(Q)install -m 0644 systemd/90-shirudo-xdp-reconcile.rules \
 	    $(DESTDIR)$(udevrulesdir)/
 
-install-operator: install shirudo-build quote-check $(VMLINUX_H) $(BPF_LIBBPF_HEADERS) $(BPF_LIB_HEADERS)
+install-operator: install shirudo-build bpf-rs-driver quote-check $(VMLINUX_H) $(BPF_LIBBPF_HEADERS) $(BPF_LIB_HEADERS)
 	@printf '  INSTALL $(DESTDIR)$(libexecdir)/shirudo/shirudo-build\n'
 	$(Q)install -d $(DESTDIR)$(libexecdir)/shirudo
 	$(Q)install -m 0755 tools/shirudo-build/shirudo-build \
 	    $(DESTDIR)$(libexecdir)/shirudo/shirudo-build
+	$(Q)install -m 0755 vendor/bpf-rs/target/release/bpf-build $(DESTDIR)$(libexecdir)/shirudo/bpf-build
+	$(Q)install -d $(DESTDIR)$(sharedir)/shirudo/bpf/rust/src
+	$(Q)cp -R vendor/bpf-rs/bpf-progs/src/. $(DESTDIR)$(sharedir)/shirudo/bpf/rust/src/
 	@printf '  INSTALL $(DESTDIR)$(bindir)/shirudo-quote-check\n'
 	$(Q)install -m 0755 tools/quote-check/shirudo-quote-check \
 	    $(DESTDIR)$(bindir)/shirudo-quote-check
@@ -1585,3 +1598,7 @@ clean:
 
 distclean:
 	$(Q)rm -f $(VMLINUX_GEN)
+
+.PHONY: bpf-rs-driver
+bpf-rs-driver:
+	$(Q)cd vendor/bpf-rs && cargo +$(SHIRUDO_RUST_VERSION) build --offline --locked --release --manifest-path bpf-build/Cargo.toml

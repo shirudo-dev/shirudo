@@ -22,7 +22,7 @@ Usage
 
    shirudo bpm build [<context>] --version <version> [--file <file.bee>]
                      [--keys-dir <dir>] [--vmlinux <vmlinux.h>]
-                     [--rust-sysroot <dir>]
+                     [--rust-sysroot <dir>] [--experimental-rust-core]
                      [--rodata-input <name>=<path>]...
                      [--sysroot <dir>] [--uprobe-file <path>=<file>]...
    shirudo bpm push <file.bee> oci://<registry>/<repository>

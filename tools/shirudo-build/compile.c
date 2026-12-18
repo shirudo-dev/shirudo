@@ -17,6 +17,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <shirudo/misc.h>
 #include <shirudo/string.h>
 
 #include "compile.h"
@@ -478,6 +479,21 @@ int build_find_rust(struct build_rust_toolchain *toolchain, const char *sysroot)
 	return ret;
 }
 
+int build_core_versions(char **clang, char **opt, char **link)
+{
+	const char *const clang_args[] = { CLANG_PATH, "--version", NULL };
+	const char *const opt_args[] = { OPT_PATH, "--version", NULL };
+	const char *const link_args[] = { LLVM_LINK_PATH, "--version", NULL };
+	int ret;
+
+	ret = run_compiler(CLANG_PATH, clang_args, clang);
+	if (!ret)
+		ret = run_compiler(OPT_PATH, opt_args, opt);
+	if (!ret)
+		ret = run_compiler(LLVM_LINK_PATH, link_args, link);
+	return ret;
+}
+
 int build_compile_rust(const char *source, const char *output,
 		       const struct build_rust_toolchain *toolchain)
 {
@@ -507,5 +523,53 @@ int build_compile_rust(const char *source, const char *output,
 	if (!ret)
 		ret = run_compiler(LLC_PATH, llc_args, NULL);
 	unlink(bitcode);
+	return ret;
+}
+
+int build_compile_rust_core(const char *source, const char *output,
+			    const char *rustc, const char *sysroot,
+			    const char *vmlinux_h)
+{
+	static const char *const files[] = {
+		"libbpf_progs.rlib", "probe.a", "probe.bc", "probe.o", "shim.c",
+		"shim.bc", "clean.a", "clean.bc", "linked.bc", "optimized.bc", "result.o",
+	};
+	char inc_libbpf[PATH_MAX + 8], inc_own[PATH_MAX + 8];
+	char dir[] = "/tmp/shirudo-rust-core-XXXXXX";
+	char path[PATH_MAX];
+	const char *argv[15];
+	size_t i;
+	int ret;
+
+	if (BPF_BUILD_PATH[0] != '/' || BPF_SOURCE_PATH[0] != '/') {
+		pr_err("build: Rust BPF driver and crate paths must be absolute");
+		return -EINVAL;
+	}
+	ret = bpf_includes(source, inc_libbpf, inc_own, sizeof(inc_libbpf));
+	if (ret)
+		return ret;
+	if (!mkdtemp(dir))
+		return -errno;
+	argv[0] = BPF_BUILD_PATH;
+	argv[1] = source;
+	argv[2] = output;
+	argv[3] = dir;
+	argv[4] = vmlinux_h;
+	argv[5] = inc_libbpf + 2;
+	argv[6] = BPF_SOURCE_PATH;
+	argv[7] = rustc;
+	argv[8] = sysroot ? sysroot : "";
+	argv[9] = CLANG_PATH;
+	argv[10] = LLVM_LINK_PATH;
+	argv[11] = OPT_PATH;
+	argv[12] = LLC_PATH;
+	argv[13] = LLVM_AR_PATH;
+	argv[14] = NULL;
+	ret = run_compiler(BPF_BUILD_PATH, argv, NULL);
+	for (i = 0; i < ARRAY_SIZE(files); i++) {
+		if (strsprintf(path, sizeof(path), "%s/%s", dir, files[i]) >= 0)
+			unlink(path);
+	}
+	rmdir(dir);
 	return ret;
 }

@@ -4,7 +4,7 @@
 //! Read raw BTF and emit the subset of Rust declarations used by BPF hooks.
 
 mod elf;
-pub use elf::{elf_section, elf_sections, undefined_symbols};
+pub use elf::{defined_globals, elf_section, elf_sections, undefined_symbols};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 

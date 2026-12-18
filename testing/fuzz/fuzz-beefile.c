@@ -53,6 +53,18 @@ int build_compile_rust(const char *source, const char *output,
 	return -ENOSYS;
 }
 
+int build_core_versions(char **clang, char **opt, char **link)
+{
+	return -ENOSYS;
+}
+
+int build_compile_rust_core(const char *source, const char *output,
+			    const char *rustc, const char *sysroot,
+			    const char *vmlinux_h)
+{
+	return -ENOSYS;
+}
+
 const char *build_locate_vmlinux(const char *override)
 {
 	return NULL;

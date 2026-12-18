@@ -122,20 +122,39 @@ pub fn elf_section<'a>(data: &'a [u8], name: &str) -> Result<&'a [u8], String> {
 pub fn elf_sections(data: &[u8], name: &str) -> Result<Vec<u8>, String> {
     let elf = Elf::open(data)?;
     let mut result = Vec::new();
-    let mut found = false;
     elf.sections(|_, sh, n| {
         if n == name {
-            found = true;
             result.extend_from_slice(bytes(data, sh, name)?);
         }
         Ok(())
     })?;
-    if !found {
-        return Err(format!("ELF section {name} not found"));
-    }
     Ok(result)
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sections_allow_an_absent_name_but_reject_invalid_elf() {
+        let executable = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+        assert!(!elf_sections(&executable, ".text").unwrap().is_empty());
+        assert!(elf_sections(&executable, ".bpf.core").unwrap().is_empty());
+        assert!(elf_sections(b"not an ELF", ".bpf.core").is_err());
+    }
+}
+/// The names of the undefined symbols of an ELF object.
 pub fn undefined_symbols(data: &[u8]) -> Result<Vec<String>, String> {
+    symbol_names(data, |sym| sym.shndx == 0)
+}
+
+/// The names of the global symbols an ELF object defines.
+pub fn defined_globals(data: &[u8]) -> Result<Vec<String>, String> {
+    // STB_GLOBAL is 1 in the upper nibble of st_info.
+    symbol_names(data, |sym| sym.shndx != 0 && sym.info >> 4 == 1)
+}
+
+fn symbol_names(data: &[u8], keep: impl Fn(&Sym) -> bool) -> Result<Vec<String>, String> {
     let elf = Elf::open(data)?;
     let mut names = Vec::new();
     elf.sections(|scn, sh, _| {
@@ -156,7 +175,7 @@ pub fn undefined_symbols(data: &[u8]) -> Result<Vec<String>, String> {
                 if gelf_getsym(symbols, i, &mut sym).is_null() {
                     return Err("invalid symbol table".into());
                 }
-                if sym.shndx != 0 || sym.name == 0 {
+                if !keep(&sym) || sym.name == 0 {
                     continue;
                 }
                 let p = elf_strptr(elf.0, sh.link as usize, sym.name as usize);

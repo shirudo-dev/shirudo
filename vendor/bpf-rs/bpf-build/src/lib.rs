@@ -163,8 +163,18 @@ impl Build<'_> {
             .arg(&clean)
             .arg("-o")
             .arg(&linked))?;
+        // The shim's accessors are global so that the Rust bitcode can
+        // reach them. Once inlined they are dead: keep public only what
+        // the program itself defines, as the probe object shows, so that
+        // globaldce drops the accessors and llc emits no code or BTF for
+        // them.
+        let public = bpf_btf::defined_globals(&object)?;
+        if public.is_empty() {
+            return Err("the probe object defines no global symbol".into());
+        }
         run(Command::new(self.opt)
-            .arg("-passes=always-inline")
+            .arg("-passes=always-inline,internalize,globaldce")
+            .arg(format!("-internalize-public-api-list={}", public.join(",")))
             .arg(&linked)
             .arg("-o")
             .arg(&optimized))?;

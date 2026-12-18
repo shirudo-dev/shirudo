@@ -342,6 +342,28 @@ before load and after unload, and omit ``--unloaded`` while attached. The
 metric. The ``rust-fentry-fexit`` test checks the paired file allocation
 hooks, including a successful call and an error return.
 
+Test the experimental Rust CO-RE path
+-------------------------------------
+
+With a prepared Rust BPF sysroot, the existing Rust fixture objects and
+the staged test kernel, run:
+
+.. code-block:: sh
+
+   export TEST_BPF_SYSROOT="$BPF_SYSROOT"
+   export TEST_VM_RUST_OBJECTS="<rust-fixture-objects>"
+   export KERNEL_DIR="$PWD/artifacts/bpf-next-kernel-debs"
+   testing/fixtures/rust-core/run.sh
+
+The script prints the directory under ``~/dev/scratch/shirudo/bpf-rs-e2e``
+that holds its logs. It builds the Cargo example and the single-command
+path, loads with ``bpftool``, checks a relocated inode read against
+``stat``, and runs the signed fixture in the upatch VM. Pass
+``--host-only`` to stop before the guest run. The two kernels must have
+different ``inode.i_ino`` offsets, and the host kernel must provide
+``bpf_strlen``.
+The test uses the pinned stable Rust toolchain and the vendored ``bpf-progs`` crate.
+
 Next steps
 ----------
 

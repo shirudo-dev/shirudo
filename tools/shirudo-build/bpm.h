@@ -96,6 +96,7 @@ struct bpm_build_spec {
 	size_t build_file_len;
 	char *rustc_version;
 	char *llc_version;
+	char *clang_version, *opt_version, *llvm_link_version;
 	struct bpm_build_file files[BPM_BUILD_MAX_ENTRIES];
 	size_t n_files;
 	struct bpm_build_upatch upatches[BPM_BUILD_MAX_ENTRIES];

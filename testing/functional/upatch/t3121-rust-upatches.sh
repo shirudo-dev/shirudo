@@ -66,4 +66,26 @@ test_expect_success 'the eight Rust fixture events match their payloads and the 
 	assert events[-8:] == expected, events[-8:]
 	PYTHON
 '
+
+if [ -f "$fixtures/rust-core-e2e.upatch" ]; then
+	exercise_core() (
+		"$SHIRUDO_BIN" upatch load "$fixtures/rust-core-e2e.upatch" || exit 1
+		trap '"$SHIRUDO_BIN" upatch unload "$fixtures/rust-core-e2e.unload.upatch" || :' EXIT
+		python3 helper/check_rust_core.py "$SHIRUDO_BIN" || exit 1
+		"$SHIRUDO_BIN" upatch unload "$fixtures/rust-core-e2e.unload.upatch" || exit 1
+		trap - EXIT
+	)
+	test_expect_success 'Rust CO-RE fixture records fields and kfunc output' '
+		exercise_core &&
+		"$SHIRUDO_BIN" status --json --include-eventlog >"$work/core-status" &&
+		python3 - "$work/core-status" "$fixtures/rust-core-e2e.upatch" "$SHIRUDO_BIN" <<-PYTHON
+		import json, subprocess, sys
+		status = json.load(open(sys.argv[1]))
+		info = json.loads(subprocess.check_output([sys.argv[3], "upatch", "info", "--json", sys.argv[2]]))
+		assert status["tpm"]["chain_matches_eventlog"] is True
+		events = [e for e in status["tpm"]["eventlog"]["events"] if e["type"] in ("upatch_load", "upatch_unload")]
+		assert [(e["type"], e["upatch"]["name"], e["upatch"]["payload_sha256"]) for e in events[-2:]] == [(op, "rust-core-e2e", info["payload_sha256"]) for op in ("upatch_load", "upatch_unload")]
+		PYTHON
+	'
+fi
 test_done

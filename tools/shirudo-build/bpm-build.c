@@ -830,6 +830,9 @@ void bpm_build_spec_free(struct bpm_build_spec *spec)
 	}
 	xstrfree(spec->rustc_version);
 	xstrfree(spec->llc_version);
+	xstrfree(spec->clang_version);
+	xstrfree(spec->opt_version);
+	xstrfree(spec->llvm_link_version);
 	xfree(spec->build_file, spec->build_file_len + 1);
 	xfree(spec, sizeof(*spec));
 }
@@ -1448,6 +1451,7 @@ static int build_policy_labels(const struct bpm_build_upatch *u,
 struct build_compilers {
 	const char *vmlinux;
 	struct build_rust_toolchain rust;
+	bool rust_core;
 };
 
 static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
@@ -1491,7 +1495,17 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 			if (strsprintf(object, sizeof(object), "%s.bpf.o", load) < 0)
 				return -ENAMETOOLONG;
 			if (rust_source) {
-				ret = build_compile_rust(source, object, &compilers->rust);
+				if (compilers->rust_core && !vmlinux_h) {
+					pr_err("bpm build: vmlinux.h not found");
+					return -ENOENT;
+				}
+				if (compilers->rust_core)
+					ret = build_compile_rust_core(source, object,
+								      compilers->rust.rustc,
+								      compilers->rust.sysroot,
+								      vmlinux_h);
+				else
+					ret = build_compile_rust(source, object, &compilers->rust);
 			} else {
 				if (!vmlinux_h) {
 					pr_err("bpm build: vmlinux.h not found (tried "
@@ -1584,6 +1598,11 @@ static int build_environment(const struct bpm_build_spec *spec,
 		json_obj_open_key(&e, "rust_toolchain");
 		json_kv_string(&e, "rustc_version", spec->rustc_version);
 		json_kv_string(&e, "llc_version", spec->llc_version);
+		if (spec->clang_version) {
+			json_kv_string(&e, "clang_version", spec->clang_version);
+			json_kv_string(&e, "opt_version", spec->opt_version);
+			json_kv_string(&e, "llvm_link_version", spec->llvm_link_version);
+		}
 		json_obj_close(&e);
 	}
 	json_arr_open(&e, "upatches");
@@ -1823,6 +1842,7 @@ enum bpm_build_opt {
 	BPM_BUILD_KEYS_DIR,
 	BPM_BUILD_VMLINUX,
 	BPM_BUILD_RUST_SYSROOT,
+	BPM_BUILD_RUST_CORE,
 	BPM_BUILD_RODATA_INPUT,
 	BPM_BUILD_SYSROOT,
 	BPM_BUILD_UPROBE_FILE,
@@ -1836,9 +1856,11 @@ static const struct opt_spec bpm_build_opts[] = {
 	[BPM_BUILD_KEYS_DIR] = { "--keys-dir", 0, 0, "<dir>",
 		"read signing_key.pem and cert.der from <dir>" },
 	[BPM_BUILD_VMLINUX] = { "--vmlinux", 0, 0, "<vmlinux.h>",
-		"kernel header for C sources, or a checked path when the package has no C source" },
+		"kernel header for C and Rust CO-RE sources" },
 	[BPM_BUILD_RUST_SYSROOT] = { "--rust-sysroot", 0, 0, "<dir>",
 		"Rust sysroot containing core for bpfel-unknown-none" },
+	[BPM_BUILD_RUST_CORE] = { "--experimental-rust-core", 0, 0, NULL,
+		"generate Rust CO-RE accessors (experimental)" },
 	[BPM_BUILD_RODATA_INPUT] = { "--rodata-input", 0, OPT_REPEAT,
 		"<name>=<path>", "a file for a .rodata input (repeatable)" },
 	[BPM_BUILD_SYSROOT] = { "--sysroot", 0, 0, "<dir>",
@@ -1858,7 +1880,7 @@ static const struct help bpm_build_help = {
 		      "[--file <file.bee>]\n"
 		      "                         [--keys-dir <dir>] "
 		      "[--vmlinux <vmlinux.h>]\n"
-		      "                         [--rust-sysroot <dir>]\n"
+		      "                         [--rust-sysroot <dir>] [--experimental-rust-core]\n"
 		      "                         [--rodata-input <name>=<path>]...\n"
 		      "                         [--sysroot <dir>] "
 		      "[--uprobe-file <path>=<file>]...",
@@ -1957,21 +1979,24 @@ static int build_select_compilers(struct bpm_build_spec *spec,
 		       strerror(-ret));
 		return ret;
 	}
-	if (vmlinux && !has_c) {
-		if (has_rust)
-			pr_info("bpm build: note: Rust members do not use --vmlinux yet");
-		else
-			pr_info("bpm build: note: no member uses --vmlinux");
-	}
-	if (has_c && vmlinux)
+	if (vmlinux && !has_c && !compilers->rust_core)
+		pr_info("bpm build: note: no member uses --vmlinux");
+	if ((has_c || compilers->rust_core) && vmlinux)
 		compilers->vmlinux = vmlinux_abs;
-	else if (has_c)
+	else if (has_c || compilers->rust_core)
 		compilers->vmlinux = build_vmlinux_from_cwd(vmlinux_abs, PATH_MAX);
+	if (compilers->rust_core && !has_rust) {
+		opt_usage(opts, "--experimental-rust-core requires a .bpf.rs input");
+		return EXIT_USAGE;
+	}
 	if (!has_rust)
 		return 0;
 	ret = build_find_rust(&compilers->rust, rust_sysroot);
 	spec->rustc_version = compilers->rust.rustc_version;
 	spec->llc_version = compilers->rust.llc_version;
+	if (!ret && compilers->rust_core)
+		ret = build_core_versions(&spec->clang_version, &spec->opt_version,
+					  &spec->llvm_link_version);
 	return ret;
 }
 
@@ -2014,6 +2039,9 @@ static int __build_bpm_build(int argc, const char **argv,
 			break;
 		case BPM_BUILD_RUST_SYSROOT:
 			rust_sysroot = p.value;
+			break;
+		case BPM_BUILD_RUST_CORE:
+			compilers.rust_core = true;
 			break;
 		case BPM_BUILD_RODATA_INPUT:
 			ret = parse_rodata_input(p.value, overrides,

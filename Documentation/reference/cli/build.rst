@@ -25,7 +25,7 @@ Usage
                  [--keys-dir <dir>] [--key <signing_key.pem>] [--cert <cert.der>]
                  [--vmlinux <vmlinux.h>] [--extra-cflags '<flags>']
                  [--sysroot <dir>] [--uprobe-file <path>=<file>]...
-                 [--rust-sysroot <dir>]
+                 [--rust-sysroot <dir>] [--experimental-rust-core]
                  [--emit-artifacts] [--bpf]
    shirudo build --unload <upatch-name> [-o <path>]
                  [--payload-sha256 <hex> [--java]]
@@ -271,6 +271,10 @@ Options
      - see above
      - Root containing ``lib/rustlib/bpfel-unknown-none/lib/`` with
        ``core`` and ``compiler_builtins`` for that compiler.
+   * - ``--experimental-rust-core``
+     - flag
+     - off
+     - Use the experimental Rust CO-RE driver. Requires a ``.bpf.rs`` input.
    * - ``--extra-cflags``
      - ``<flags>``, one argument
      - none

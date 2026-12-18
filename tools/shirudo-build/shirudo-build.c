@@ -45,6 +45,7 @@ enum build_opt {
 	BUILD_VMLINUX,
 	BUILD_EXTRA_CFLAGS,
 	BUILD_RUST_SYSROOT,
+	BUILD_RUST_CORE,
 	BUILD_UNLOAD,
 	BUILD_PAYLOAD_SHA256,
 	BUILD_JAVA,
@@ -75,6 +76,8 @@ static const struct opt_spec build_opts[] = {
 		"more flags for clang" },
 	[BUILD_RUST_SYSROOT] = { "--rust-sysroot", 0, 0, "<dir>",
 		"Rust sysroot containing core for bpfel-unknown-none" },
+	[BUILD_RUST_CORE] = { "--experimental-rust-core", 0, 0, NULL,
+		"generate Rust CO-RE accessors (experimental)" },
 	[BUILD_UNLOAD] = { "--unload", 0, 0, "<upatch-name>",
 		"sign the UNLOAD directive of the named upatch" },
 	[BUILD_PAYLOAD_SHA256] = { "--payload-sha256", 0, 0, "<hex>",
@@ -188,13 +191,16 @@ int build_check_keys(const char *pkey, const char *cert)
 }
 
 static int compile_rust_source(const char *input, const char *output,
-			       const char *sysroot)
+			       const char *sysroot, bool core, const char *vmlinux_h)
 {
 	struct build_rust_toolchain toolchain = {};
 	int ret;
 
 	ret = build_find_rust(&toolchain, sysroot);
-	if (!ret)
+	if (!ret && core)
+		ret = build_compile_rust_core(input, output, toolchain.rustc,
+					      toolchain.sysroot, vmlinux_h);
+	else if (!ret)
 		ret = build_compile_rust(input, output, &toolchain);
 	xstrfree(toolchain.rustc_version);
 	xstrfree(toolchain.llc_version);
@@ -212,7 +218,7 @@ static int build_upatch_main(int argc, const char **args,
 	const char *vmlinux_override = NULL;
 	const char *extra_cflags = NULL;
 	const char *rust_sysroot = NULL;
-	bool rust_source;
+	bool rust_source, rust_core = false;
 	__u8 payload_sha256[32] = {};
 	const char *unload_name = NULL;
 	const char *output = NULL;
@@ -262,6 +268,9 @@ static int build_upatch_main(int argc, const char **args,
 			break;
 		case BUILD_RUST_SYSROOT:
 			rust_sysroot = p.value;
+			break;
+		case BUILD_RUST_CORE:
+			rust_core = true;
 			break;
 		case BUILD_UNLOAD:
 			unload_name = p.value;
@@ -343,11 +352,15 @@ static int build_upatch_main(int argc, const char **args,
 		opt_usage(&p, "--rust-sysroot requires a .bpf.rs input");
 		return EXIT_USAGE;
 	}
+	if (rust_core && !rust_source) {
+		opt_usage(&p, "--experimental-rust-core requires a .bpf.rs input");
+		return EXIT_USAGE;
+	}
 	if (rust_source && extra_cflags) {
 		opt_usage(&p, "--extra-cflags applies to C source");
 		return EXIT_USAGE;
 	}
-	if (rust_source && vmlinux_override) {
+	if (rust_source && vmlinux_override && !rust_core) {
 		opt_usage(&p, "--vmlinux applies to C source");
 		return EXIT_USAGE;
 	}
@@ -475,7 +488,7 @@ static int build_upatch_main(int argc, const char **args,
 	if (rust_source || name_has_suffix(input, strlen(input), ".bpf.c")) {
 		const char *vmlinux_h = NULL;
 
-		if (!rust_source) {
+		if (!rust_source || rust_core) {
 			vmlinux_h = build_locate_vmlinux(vmlinux_override);
 			if (!vmlinux_h) {
 				pr_err("%s: vmlinux.h not found (tried %s, ./vmlinux.h, "
@@ -504,7 +517,7 @@ static int build_upatch_main(int argc, const char **args,
 			bpf_o = temp_bpf_o;
 		}
 		if (rust_source)
-			ret = compile_rust_source(input, bpf_o, rust_sysroot);
+			ret = compile_rust_source(input, bpf_o, rust_sysroot, rust_core, vmlinux_h);
 		else
 			ret = build_compile(input, bpf_o, vmlinux_h, extra_cflags);
 		if (ret) {

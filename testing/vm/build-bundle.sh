@@ -371,6 +371,9 @@ prepare_runtime_image()
 
 rust_inputs=(af-alg.bpf.o rust-noatime.bpf.o rust-userns-unshare-counter.bpf.o
 	     rust-fentry-fexit.bpf.o decoders/userns_unshare.lua)
+if [[ -n ${TEST_VM_RUST_OBJECTS:-} && -f "$TEST_VM_RUST_OBJECTS/rust-core-e2e.bpf.o" ]]; then
+	rust_inputs+=(rust-core-e2e.bpf.o)
+fi
 
 bundle_is_current()
 {
@@ -391,6 +394,11 @@ bundle_is_current()
 	[[ "$built" == "${COVERAGE:-0}" ]] || return 1
 	if [[ -n ${TEST_VM_RUST_OBJECTS:-} ]]; then
 		[[ -s "$BUNDLE_DIR/fixtures/rust/inputs.sha256" ]] || return 1
+		if [[ -f "$TEST_VM_RUST_OBJECTS/rust-core-e2e.bpf.o" ]]; then
+			[[ -s "$BUNDLE_DIR/fixtures/rust/rust-core-e2e.upatch" ]] || return 1
+		elif [[ -e "$BUNDLE_DIR/fixtures/rust/rust-core-e2e.upatch" ]]; then
+			return 1
+		fi
 		for name in af-alg rust-noatime rust-userns-unshare-counter rust-fentry-fexit; do
 			[[ -s "$BUNDLE_DIR/fixtures/rust/$name.upatch" &&
 			   -s "$BUNDLE_DIR/fixtures/rust/$name.unload.upatch" ]] || return 1

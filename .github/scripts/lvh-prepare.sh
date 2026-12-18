@@ -48,6 +48,8 @@ apt-get install -y --no-install-recommends \
 	gpgv \
 	git
 
+sh .github/scripts/prepare-package-rust.sh
+
 sh .github/scripts/install-static-libcrypto-deps.sh
 
 git config --global --add safe.directory /host
