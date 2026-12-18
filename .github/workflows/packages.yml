@@ -443,6 +443,8 @@ jobs:
             cryptsetup openssl openssl-devel libcurl-devel tpm2-tss-devel \
             elfutils-libelf-devel zlib-ng-compat-devel luajit-devel jq \
             glibc-static perl curl zstd rustup
+          # Keep the zstd command matched to the library pulled in above.
+          dnf -q upgrade -y zstd
 
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
