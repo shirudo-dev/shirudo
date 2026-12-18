@@ -137,6 +137,27 @@ test_expect_success 'an operator package lists libbpf alone and needs no target 
 	doc shirudo-operator_1.0_amd64.deb "[.packages[].name] | sort == [\"libbpf\", \"shirudo-operator\"]"
 '
 
+test_expect_success 'Rust sysroot packages describe the verified archive' '
+	v=$(make -s -C .. rust-version) &&
+	sum=$(printf archive | sha256sum | cut -d" " -f1) &&
+	printf "%s\n" "$sum" >"$W/checksum" &&
+	for pkg in "shirudo-rust-bpf-$v"_"$v"-1_all.deb "shirudo-rust-bpf-$v"-"$v"-1.noarch.rpm; do
+		printf package >"$W/out/$pkg" &&
+		run env RUST_BPF_CHECKSUM_FILE="$W/checksum" sh "$S" "$W/out/$pkg" &&
+		doc "$pkg" ".spdxVersion == \"SPDX-2.3\" and ([.packages[].name] | sort) == [\"rust-std\", \"shirudo-rust-bpf-$v\"]" &&
+		doc "$pkg" ".packages[] | select(.name == \"rust-std\") | .versionInfo == \"$v\" and .licenseDeclared == \"MIT AND Apache-2.0 WITH LLVM-exception\" and .checksums[0].checksumValue == \"$sum\" and .downloadLocation == \"https://github.com/shirudo-dev/shirudo/releases/download/rust-bpf-sysroot-$v-v4/rust-std-$v-bpfel-unknown-none-v4.tar.zst\"" || return 1
+	done
+'
+
+test_expect_success 'a missing or malformed Rust archive checksum fails' '
+	v=$(make -s -C .. rust-version) &&
+	pkg=shirudo-rust-bpf-${v}_${v}-1_all.deb &&
+	printf invalid >"$W/checksum" &&
+	! run env RUST_BPF_CHECKSUM_FILE="$W/checksum" sh "$S" "$W/out/$pkg" &&
+	grep -q "invalid Rust BPF archive checksum" "$W/err" &&
+	! run env -u RUST_BPF_CHECKSUM_FILE sh "$S" "$W/out/$pkg"
+'
+
 test_expect_success 'a static archive no package installed fails' '
 	echo jent >"$W/deps/lib/libjitterentropy.a" &&
 	! run sh "$S" "$W/out/$T" &&

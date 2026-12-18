@@ -24,6 +24,7 @@ if [ -z "$assets" ]; then
 fi
 assets=$(CDPATH= cd "$assets" && pwd)
 "$(dirname "$0")/../.github/scripts/check-rust-bpf-assets.sh" "$assets" "$archive" rustc-vV.txt
+sha256sum "$assets/$archive" | cut -d" " -f1 >"$stage.sha256"
 dest=$stage$sharedir/shirudo/rust-bpf/$version-v4
 mkdir -p "$dest"
 tar --zstd -xf "$assets/$archive" -C "$dest"

@@ -17,7 +17,8 @@
 # static libdir has to be one of the source-built dependencies or belong
 # to a distribution package, or the script fails rather than leave it
 # out. The shirudo version is SHIRUDO_CI_VERSION, else git describe.
-# CC must match the compiler used to link the target runtime.
+# CC must match the compiler used to link the target runtime. A Rust BPF
+# package needs RUST_BPF_CHECKSUM_FILE, written by rust-bpf-stage.sh.
 
 set -eu
 
@@ -194,12 +195,37 @@ for pkg; do
 	shirudo-operator_*.deb|shirudo-operator-*.rpm)
 		role=operator
 		;;
+	shirudo-rust-bpf-*.deb|shirudo-rust-bpf-*.rpm)
+		role=rust-bpf
+		;;
 	*)
 		die "$pkg: not a shirudo package"
 		;;
 	esac
 
-	cp "$work/common" "$work/components"
+	package_name=shirudo-$role
+	package_version=$version
+	package_license=BSD-2-Clause
+	if [ "$role" = rust-bpf ]; then
+		rust_version=$(make -s -C "$root" rust-version)
+		package_name=shirudo-rust-bpf-$rust_version
+		case ${pkg##*/} in
+		"$package_name"_*.deb|"$package_name"-*.rpm) ;;
+		*) die "$pkg: Rust version does not match $rust_version" ;;
+		esac
+		package_version=$rust_version
+		package_license='MIT AND Apache-2.0 WITH LLVM-exception'
+		checksum_file=${RUST_BPF_CHECKSUM_FILE:?RUST_BPF_CHECKSUM_FILE is required}
+		rust_sum=$(cat "$checksum_file")
+		printf '%s\n' "$rust_sum" | grep -Eq '^[0-9a-f]{64}$' || die 'invalid Rust BPF archive checksum'
+		archive=rust-std-$rust_version-bpfel-unknown-none-v4.tar.zst
+		component rust-std "$rust_version" "$package_license" \
+			"$HOMEPAGE/releases/download/rust-bpf-sysroot-$rust_version-v4/$archive" \
+			"pkg:generic/rust-std@$rust_version?target=bpfel-unknown-none" '' |
+			jq -c --arg sum "$rust_sum" '. + {checksums: [{algorithm: "SHA256", checksumValue: $sum}]}' >"$work/components"
+	else
+		cp "$work/common" "$work/components"
+	fi
 	if [ $role = target ]; then
 		if [ ! -f "$work/target" ]; then
 			if [ -z "${TARGET_SYSTEM_LIBDIR:-}" ]; then
@@ -217,8 +243,9 @@ for pkg; do
 
 	base=${pkg##*/}
 	sum=$(sha256sum "$pkg" | cut -d' ' -f1)
-	jq -n --slurpfile comps "$work/components" --arg name "shirudo-$role" \
-		--arg file "$base" --arg ver "$version" --arg sum "$sum" \
+	jq -n --slurpfile comps "$work/components" --arg name "$package_name" \
+		--arg file "$base" --arg ver "$package_version" --arg sum "$sum" \
+		--arg license "$package_license" \
 		--arg created "$created" --arg home "$HOMEPAGE" \
 		--arg ns "$HOMEPAGE/spdx/$base-$sum" '
 		($comps | unique_by(.SPDXID)) as $c |
@@ -243,7 +270,7 @@ for pkg; do
 				filesAnalyzed: false,
 				checksums: [{algorithm: "SHA256", checksumValue: $sum}],
 				licenseConcluded: "NOASSERTION",
-				licenseDeclared: "BSD-2-Clause",
+				licenseDeclared: $license,
 				copyrightText: "NOASSERTION",
 				primaryPackagePurpose: "INSTALL"
 			}] + $c),

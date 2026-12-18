@@ -52,7 +52,7 @@ signed config image.
      - ``ci-commit-range.sh``: the ranges for a pull request, a push and
        a force push
    * - ``t0005-gen-sbom``
-     - ``gen-sbom.sh``: the SPDX documents of a target and an operator
+     - ``gen-sbom.sh``: the SPDX documents of a target, an operator and a Rust sysroot
        package, and the archives it refuses to leave out
    * - ``t0006-check-coccinelle``
      - ``testing/coccinelle/check-coccinelle.sh``: a match that fails the

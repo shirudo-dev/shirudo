@@ -131,6 +131,7 @@ jobs:
               .github/scripts/gen-sbom.sh shirudo-*.deb
 
             make -C packaging rust-bpf-deb
+            RUST_BPF_CHECKSUM_FILE=build/rust-bpf-package/deb.sha256 .github/scripts/gen-sbom.sh shirudo-rust-bpf-*.deb
             apt-get update
             apt-get install -y /host/shirudo-operator_*.deb /host/shirudo-rust-bpf-*.deb
             /usr/bin/llc-23 --version
@@ -485,6 +486,7 @@ jobs:
           rpm -qp --requires shirudo-operator-*.rpm | grep -qx 'clang >= 23'
           rpm -qp --requires shirudo-operator-*.rpm | grep -qx 'llvm >= 23'
           .github/scripts/gen-sbom.sh shirudo-operator-*.rpm
+          RUST_BPF_CHECKSUM_FILE=build/rust-bpf-package/rpm.sha256 .github/scripts/gen-sbom.sh shirudo-rust-bpf-*.rpm
 
       - name: Save the quote checker's static OpenSSL
         if: always() && steps.quote-check-openssl.outputs.cache-hit != 'true' && hashFiles('build/quote-check-openssl/lib/libcrypto.a') != ''
@@ -535,6 +537,7 @@ jobs:
             shirudo-operator-*.rpm
             shirudo-operator-*.rpm.spdx.json
             shirudo-rust-bpf-*.rpm
+            shirudo-rust-bpf-*.rpm.spdx.json
           if-no-files-found: error
 
   publish-rpm:
