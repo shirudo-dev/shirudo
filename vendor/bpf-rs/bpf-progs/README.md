@@ -27,6 +27,13 @@ constants alongside `Errno` and `Result`.
 padding. The struct must also implement `Copy`. The standalone build driver
 compiles the derive for the host before compiling the BPF program.
 
+`#[derive(bpf_progs::ReadOnly)]` generates volatile scalar getters for a
+non-generic `#[repr(C)]` config struct. An integer array getter accepts an
+index and returns `Option<T>`; an array of `ReadOnly` structs returns an
+`Option<&T>` so its fields can be read through their getters. Scalar fields
+must implement `Pod`. The caller still declares the static and its `.rodata`
+section, allowing libbpf to set the initial bytes before load.
+
 ## Kernel fields and kfuncs
 
 `kernel_types!` declares partial kernel structs and field constants.

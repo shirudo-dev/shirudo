@@ -27,7 +27,36 @@
 #![no_std]
 
 extern crate self as bpf_progs;
-pub use bpf_progs_derive::Pod;
+pub use bpf_progs_derive::{Pod, ReadOnly};
+
+/// A read-only configuration type with generated field getters.
+///
+/// # Safety
+///
+/// Every bit pattern must be a valid value of the type and its fields,
+/// including fields in nested structs. This permits an array getter to
+/// form a reference after libbpf has populated the configuration bytes.
+///
+/// `#[derive(bpf_progs::ReadOnly)]` supports named fields on non-generic
+/// `#[repr(C)]` structs. Integer fields are read with volatile loads.
+/// Integer arrays have bounds-checked element getters; arrays of another
+/// `ReadOnly` struct have bounds-checked getters returning a view.
+///
+/// ```
+/// #[repr(C)]
+/// #[derive(bpf_progs::ReadOnly)]
+/// struct Rule { allowed: u64 }
+/// #[repr(C)]
+/// #[derive(bpf_progs::ReadOnly)]
+/// struct Policy { count: u32, exec: [Rule; 1], bytes: [u8; 2] }
+/// static POLICY: Policy = Policy { count: 1, exec: [Rule { allowed: 7 }], bytes: [3, 4] };
+/// assert_eq!(POLICY.count(), 1);
+/// assert_eq!(POLICY.exec(0).unwrap().allowed(), 7);
+/// assert!(POLICY.exec(1).is_none());
+/// assert_eq!(POLICY.bytes(1), Some(4));
+/// assert_eq!(POLICY.bytes(2), None);
+/// ```
+pub unsafe trait ReadOnly {}
 
 pub mod address;
 pub mod atomic;
