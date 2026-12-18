@@ -68,7 +68,8 @@ test_expect_success 'buildrpm.sh builds the target package' '
 test_expect_success 'target package metadata names, conflicts and version' '
 	rpm -qp --qf "%{NAME} %{VERSION} %{RELEASE} %{ARCH} %{LICENSE}\n" "$WORK/target.rpm" \
 		>"$WORK/target.info" 2>/dev/null &&
-	grep -qx "shirudo-target 1.2.3 1.5.gabc123 $ARCH BSD-2-Clause" "$WORK/target.info" &&
+	grep -qx "shirudo-target 1.2.3 1.5.gabc123 $ARCH BSD-2-Clause AND Apache-2.0 AND curl AND MIT AND Zlib AND BSD-3-Clause AND LGPL-2.1-or-later AND LGPL-3.0-or-later AND (GPL-3.0-or-later WITH GCC-exception-3.1)" \
+		"$WORK/target.info" &&
 	rpm -qp --conflicts "$WORK/target.rpm" | grep -qx "shirudo-operator" &&
 	rpm -qp --qf "%{PACKAGER}\n" "$WORK/target.rpm" | grep -q "test@example.invalid"
 '
@@ -81,9 +82,11 @@ test_expect_success 'target package lists the binary, every unit and the complet
 	grep -qx /usr/lib/systemd/system/shirudo-bpm-tree-sync.timer "$WORK/target.files" &&
 	grep -qx /usr/lib/systemd/system/shirudo-enroll.service "$WORK/target.files" &&
 	grep -qx /usr/share/bash-completion/completions/shirudo "$WORK/target.files" &&
+	grep -qx /usr/share/licenses/shirudo-target "$WORK/target.files" &&
+	grep -qx /usr/share/licenses/shirudo-target/THIRD-PARTY-NOTICES "$WORK/target.files" &&
 	! grep -qx /usr/bin "$WORK/target.files" &&
 	! grep -q "libexec/shirudo" "$WORK/target.files" &&
-	test "$(wc -l <"$WORK/target.files")" -eq 12
+	test "$(wc -l <"$WORK/target.files")" -eq 14
 '
 
 test_expect_success 'library requirements come from the ELF dependency generator' '
@@ -120,7 +123,10 @@ test_expect_success 'buildrpm.sh gives the operator its compiler and verity tool
 	rpm -qp --requires "$WORK/operator.rpm" | grep -qx "clang >= 23" &&
 	rpm -qp --requires "$WORK/operator.rpm" | grep -qx llvm &&
 	rpm -qp --requires "$WORK/operator.rpm" | grep -qx cryptsetup &&
+	rpm -qp --qf "%{LICENSE}\n" "$WORK/operator.rpm" | grep -qx \
+		"BSD-2-Clause AND Apache-2.0 AND LGPL-2.1-or-later AND (GPL-3.0-or-later WITH GCC-exception-3.1)" &&
 	rpm -qpl "$WORK/operator.rpm" >"$WORK/operator.files" &&
+	grep -qx /usr/share/licenses/shirudo-operator/THIRD-PARTY-NOTICES "$WORK/operator.files" &&
 	grep -qx /usr/libexec/shirudo "$WORK/operator.files" &&
 	grep -qx /usr/libexec/shirudo/shirudo-build "$WORK/operator.files" &&
 	grep -qx /usr/share/shirudo/vmlinux.h "$WORK/operator.files" &&
@@ -138,6 +144,10 @@ if command -v dpkg-deb >/dev/null 2>&1; then
 			"Test <test@example.invalid>" "$WORK/operator.deb" >/dev/null &&
 		dpkg-deb -f "$WORK/target.deb" Depends >"$WORK/target.deb.requires" &&
 		dpkg-deb -f "$WORK/operator.deb" Depends >"$WORK/operator.deb.requires" &&
+		dpkg-deb -c "$WORK/target.deb" |
+			grep -q 'usr/share/doc/shirudo-target/copyright' &&
+		dpkg-deb -c "$WORK/operator.deb" |
+			grep -q 'usr/share/doc/shirudo-operator/copyright' &&
 		! grep -q cryptsetup "$WORK/target.deb.requires" &&
 		! grep -q clang "$WORK/target.deb.requires" &&
 		grep -Eq "(^|, )cryptsetup-bin(,|$)" "$WORK/operator.deb.requires" &&

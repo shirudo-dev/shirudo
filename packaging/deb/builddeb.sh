@@ -68,6 +68,13 @@ size=$(du -s -k "$stage" 2>/dev/null | cut -f1)
 
 mkdir -p "$stage/DEBIAN"
 
+# Debian policy wants the copyright and license notices of a package's
+# contents under /usr/share/doc/<package>/copyright; the statically linked
+# third-party components' notices are kept in packaging/THIRD-PARTY-NOTICES.
+install -d "$stage/usr/share/doc/$pkg"
+install -m 0644 "$here/../THIRD-PARTY-NOTICES" \
+	"$stage/usr/share/doc/$pkg/copyright"
+
 {
 	printf 'Package: %s\n' "$pkg"
 	printf 'Version: %s\n' "$version"

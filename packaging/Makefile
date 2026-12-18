@@ -125,7 +125,10 @@ bintar-pkg: config $(ROOT)/packaging/tar/install.sh
 	    DESTDIR=$(INSTALLER_ROOT_PATH) \
 	    install-target
 	$(Q)install -m 0755 $(ROOT)/packaging/tar/install.sh $(INSTALLER_STAGE_PATH)/install.sh
-	$(Q)install -m 0644 $(ROOT)/LICENSE $(ROOT)/README.md $(ROOT)/VERSION $(INSTALLER_STAGE_PATH)/
+	$(Q)install -D -m 0644 $(ROOT)/packaging/THIRD-PARTY-NOTICES \
+	    $(INSTALLER_ROOT_PATH)$(sharedir)/doc/shirudo/copyright
+	$(Q)install -m 0644 $(ROOT)/LICENSE $(ROOT)/README.md $(ROOT)/VERSION \
+	    $(ROOT)/packaging/THIRD-PARTY-NOTICES $(INSTALLER_STAGE_PATH)/
 	@printf '  TAR     $(INSTALLER_TARBALL_PATH)\n'
 	$(Q)tar -C $(dir $(INSTALLER_STAGE_PATH)) -czf $(INSTALLER_TARBALL_PATH) \
 	    $(notdir $(INSTALLER_STAGE_PATH))
@@ -135,7 +138,8 @@ bintar-pkg: config $(ROOT)/packaging/tar/install.sh
 	$(Q)cp -a $(INSTALLER_ROOT_PATH) $(STATIC_IMAGE_ROOT_PATH)
 	$(Q)install -m 0755 $(ROOT)/packaging/tar/install.sh \
 	    $(STATIC_IMAGE_STAGE_PATH)/install.sh
-	$(Q)install -m 0644 $(ROOT)/LICENSE $(ROOT)/README.md $(ROOT)/VERSION $(STATIC_IMAGE_STAGE_PATH)/
+	$(Q)install -m 0644 $(ROOT)/LICENSE $(ROOT)/README.md $(ROOT)/VERSION \
+	    $(ROOT)/packaging/THIRD-PARTY-NOTICES $(STATIC_IMAGE_STAGE_PATH)/
 	@printf '  TAR     $(STATIC_IMAGE_TARBALL_PATH)\n'
 	$(Q)tar -C $(dir $(STATIC_IMAGE_STAGE_PATH)) -czf $(STATIC_IMAGE_TARBALL_PATH) \
 	    $(notdir $(STATIC_IMAGE_STAGE_PATH))
