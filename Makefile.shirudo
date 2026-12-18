@@ -1247,6 +1247,11 @@ UNIT_COVERAGE_CFLAGS = $(if $(filter --coverage,$(CFLAGS)),-DUNIT_GCOV)
 UNIT_MSAN_CFLAGS = $(if $(SANITIZE_MEMORY),-DUNIT_MSAN \
 		   -Wl$(comma)--wrap=scandirat64)
 
+build/unit/java_metrics: testing/unit/java_metrics_test.h
+build/unit/java_metrics: LDFLAGS += -Wl,--wrap=java_agent_payload \
+	-Wl,--wrap=bpf_obj_get,--wrap=bpf_map_get_info_by_fd \
+	-Wl,--wrap=bpf_map_lookup_elem,--wrap=bpf_map_update_elem
+
 build/unit/%: testing/unit/%.c testing/unit/unit.c testing/unit/unit.h \
 		testing/unit/unit_msan.h $(UNIT_LIB) $(LIBBPF_A)
 	@printf '  CC      $@\n'
@@ -1402,6 +1407,8 @@ $(FUZZ_OUT)/fuzz-eventlog: FUZZ_LIBS += $(LIBBPF_A) $(LIBELF_LIBS) $(ZLIB_LIBS)
 $(FUZZ_OUT)/fuzz-metric-path: testing/fuzz/fuzz-metric-path.c $(FUZZ_BASE) \
                              upatches/metrics-bridge/metric_path.h bpf/lib/java_metrics_abi.h
 $(FUZZ_OUT)/fuzz-metric-path: FUZZ_CFLAGS += -idirafter bpf/lib
+build/unit/metric_path: CFLAGS += -idirafter bpf/lib
+build/unit/metric_path: upatches/metrics-bridge/metric_path.h bpf/lib/java_metrics_abi.h
 
 $(FUZZ_OUT)/fuzz-kernel: testing/fuzz/fuzz-kernel.c $(FUZZ_BASE) \
                           util/kernel_build_id.c
