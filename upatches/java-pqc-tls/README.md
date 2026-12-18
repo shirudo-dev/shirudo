@@ -120,6 +120,38 @@ and what holds one, stays on BouncyCastle, and so does the factory
 first call. SunJSSE reads `jdk.tls.disabledAlgorithms` once: a JVM that
 used SunJSSE while the shield ran keeps TLS 1.2 disabled there.
 
+## Metrics
+
+The shield reports through the `metrics-bridge` package, which counts a
+`stat()` of a path that never exists. The path carries a key that the
+operator gives the shield when it builds the jar, with the prefix `pqctls.`
+paired to it in the package's table of reporters (see its README):
+
+```sh
+PQCTLS_METRICS_KEY=<key> upatches/java-pqc-tls/build.sh 0.1.0
+```
+
+A shield built without a key reports no metrics and makes no call. With a
+key, a node without the package answers the call with `ENOENT` and
+nothing else happens, and a node whose package does not list the key
+counts each report as unauthorized. The map export sends each name as
+`shirudo.app.<name>` with the cgroup of the JVM:
+
+| Name | Type | Reported when |
+|---|---|---|
+| `pqctls.agent_loaded` | counter | the shield installs in a JVM as it starts |
+| `pqctls.agent_attached` | counter | the shield installs in a JVM that runs already |
+| `pqctls.mode_strict` | gauge | the shield installs, 1 for `strict` and 0 for `prefer` |
+| `pqctls.bc_loaded` | counter | BouncyCastle loads, at the first TLS use or at an attach |
+| `pqctls.bc_load_failed` | counter | BouncyCastle does not load, and TLS in that JVM fails from then on |
+| `pqctls.sslcontexts` | counter | BCJSSE makes an `SSLContext` for the application |
+| `pqctls.pin_rewrites` | counter | a call that pins SunJSSE gets BCJSSE |
+
+These show that the shield is in the JVM and that the application's TLS
+goes through BCJSSE, which `java-watch` alone cannot show. They do not
+say which key exchange a connection negotiated: that stays with the
+peer.
+
 ## Build
 
 The build needs a JDK of release 24 or newer on `PATH`, the shield API
@@ -194,7 +226,14 @@ For each JDK it checks that:
   with an OpenSSL client and refuses one that offers X25519 alone or
   TLS 1.2 alone;
 - an EC key in a key manager of the JDK's default algorithm serves a JVM
-  server and signs for a client certificate on TLS 1.3.
+  server and signs for a client certificate on TLS 1.3;
+- with the `metrics-bridge` upatch loaded, and a copy of the agent built
+  with the key of its reporter, the agent reports that it loaded, that
+  BouncyCastle loaded, the contexts it made, its mode and the pins it
+  rewrote, a copy built with another key is counted as unauthorized, and
+  a JVM without the agent makes no report. These cases need root on
+  Linux with `bpftool`, `clang` and `jq`, and a JDK of release 24 or
+  newer to build the copies. Without them the script prints a skip line.
 
 As a shield of `java-agent`, the 37 cases of JDK 25.0.5.1 passed on
 Linux x86-64 with BouncyCastle 1.87, ASM 9.11.1 and OpenSSL 3.5.5. They
@@ -256,7 +295,7 @@ Not tested: Java 8, 11 and 17.
   drops class data sharing for the application's classes.
 - It does not log which key exchange a connection used. The peer can
   tell, as OpenSSL does in the tests, and so does `tls-pqc-kex` on the
-  server side.
+  server side. The metrics above count contexts, not handshakes.
 - The jar carries BouncyCastle 1.87. A BouncyCastle fix needs a new
   upatch with a new payload under the name. `java-agent` installs it in
   the running JVMs in place of the old one, which the contexts made

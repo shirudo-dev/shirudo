@@ -14,6 +14,13 @@
 # Run fetch-libs.sh, then build.sh --jar-only here and in java-agent,
 # first. Needs keytool, nc, sha256sum and zip.
 #
+# One case per JDK checks the metrics the shield reports: it loads the
+# metrics-bridge upatch with a reporter for the prefix pqctls., builds a
+# copy of the shield with that reporter's key and with another key, and
+# reads the maps of the upatch after each run. It needs root on Linux
+# with bpftool, clang 23, jq and a JDK of release 24 or newer to build
+# the copies, and is skipped without them.
+#
 #   JDKS     JAVA_HOME directories, space separated. Default: Homebrew's
 #            openjdk@21 and openjdk@25
 #   OPENSSL  an OpenSSL 3.5 or newer, the peer. Default: openssl
@@ -21,6 +28,8 @@
 #   AGENT    the agent's jar. Default: java-agent.jar of upatches/java-agent
 #   LIBS     the directory of the jars fetch-libs.sh fetched, which the
 #            test application takes its own BouncyCastle from
+#   CLANG    the compiler of the metrics-bridge upatch. Default: clang
+#   BPFTOOL  Default: bpftool
 #
 # Exit status: 0 when every case passes, 1 when one fails, 2 when the
 # test cannot run.
@@ -33,6 +42,9 @@ jar=${JAR:-$pkg/java-pqc-tls.jar}
 agent_jar=${AGENT:-$(dirname "$pkg")/java-agent/java-agent.jar}
 libs=${LIBS:-$pkg/target/libs}
 openssl=${OPENSSL:-openssl}
+clang=${CLANG:-clang}
+bpftool=${BPFTOOL:-bpftool}
+root=$(cd "$pkg/../.." && pwd)
 jdks=${JDKS:-"/opt/homebrew/opt/openjdk@21 /opt/homebrew/opt/openjdk@25"}
 
 hybrid="Negotiated TLS1.3 group: X25519MLKEM768"
@@ -42,9 +54,12 @@ port=14600
 rc=0
 spid=
 work=
+mpins=
+metrics=0
 
 cleanup() {
 	[ -z "$spid" ] || kill "$spid" 2>/dev/null || true
+	[ -z "$mpins" ] || rm -rf "$mpins" "$mpins-maps" || true
 	[ -z "$work" ] || rm -rf "$work" || true
 }
 trap cleanup EXIT
@@ -212,6 +227,72 @@ jserve() {
 		sleep 0.1
 	done
 }
+
+# jdk_feature <jdk>: the feature release of a JDK, 8 for 1.8.
+jdk_feature() {
+	v=$("$1/bin/java" -version 2>&1 | sed -n '1s/.*"\(.*\)".*/\1/p')
+	case $v in
+	1.*) v=${v#1.} ;;
+	esac
+	printf '%s\n' "${v%%[!0-9]*}"
+}
+
+# build_jar <key> <dir> <jdk>: a copy of the shield with that key in
+# <dir>/java-pqc-tls, built with the JDK, which has to be of release 24 or
+# newer, against the shield API of java-agent beside it.
+build_jar() {
+	mkdir -p "$2/java-pqc-tls" "$2/java-agent"
+	cp -R "$pkg/src" "$pkg/src24" "$pkg/build.sh" "$pkg/libs.sha256" "$2/java-pqc-tls/"
+	cp -R "$root/upatches/java-agent/src" "$2/java-agent/"
+	(cd "$2/java-pqc-tls" && JAVA_HOME=$3 PATH="$3/bin:$PATH" LIBS=$libs PQCTLS_METRICS_KEY=$1 \
+		sh build.sh --jar-only) >"$work/build.log" 2>&1
+}
+
+# mval <name>: the value of the metric of that name in the metrics map of
+# the upatch, added over cgroups. mstat <index>: accepted 0, rejected 1,
+# dropped 2, unauthorized 3, added over CPUs.
+mval() {
+	"$bpftool" -j map dump pinned "$mpins-maps/metrics" | jq -r --arg n "$1" \
+		'[.[] | select(.formatted.key.name == $n) | .formatted.value.value] | add // 0'
+}
+
+mstat() {
+	"$bpftool" -j map dump pinned "$mpins-maps/metric_stats" | jq -r --argjson i "$1" \
+		'[.[] | select(.formatted.key == $i) | .formatted.values[].value] | add // 0'
+}
+
+# The upatch with one reporter, whose key the shield copy carries.
+if [ "$(uname -s)" != Linux ] || [ "$(id -u)" -ne 0 ]; then
+	printf 'skip metrics: needs root on Linux\n'
+elif ! command -v "$bpftool" >/dev/null || ! command -v "$clang" >/dev/null || ! command -v jq >/dev/null; then
+	printf 'skip metrics: needs bpftool, clang and jq\n'
+else
+	bjdk=
+	for jdk in $jdks; do
+		[ -n "$bjdk" ] || [ "$(jdk_feature "$jdk")" -lt 24 ] || bjdk=$jdk
+	done
+	if [ -z "$bjdk" ]; then
+		printf 'skip metrics: no JDK of release 24 or newer to build the shield copies\n'
+	else
+		mkey=$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')
+		wkey=$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')
+		mkdir "$work/reporters"
+		printf 'METRIC_REPORTER("%s", "pqctls.")\n' "$mkey" >"$work/reporters/metrics-bridge-reporters.h"
+		"$clang" -target bpf -mcpu=v4 -fno-jump-tables -O2 -g -Wno-missing-declarations \
+			-I"$work/reporters" -I"$root/vendor/linux" -I"$root/vendor/libbpf" -I"$root/bpf/lib" \
+			-c "$root/upatches/metrics-bridge/metrics-bridge.bpf.c" -o "$work/metrics-bridge.o" ||
+			die "cannot compile the metrics-bridge upatch"
+		mpins=/sys/fs/bpf/pqctls-test-$$
+		mkdir "$mpins-maps"
+		"$bpftool" prog loadall "$work/metrics-bridge.o" "$mpins" autoattach pinmaps "$mpins-maps" ||
+			die "cannot load the metrics-bridge upatch"
+		build_jar "$mkey" "$work/keyed" "$bjdk" || die "cannot build the shield copy: $(tail -3 "$work/build.log")"
+		build_jar "$wkey" "$work/wrong" "$bjdk" || die "cannot build the shield copy: $(tail -3 "$work/build.log")"
+		keyed=$(run "$work/keyed/run" "$work/keyed/java-pqc-tls/java-pqc-tls.jar")
+		wrong=$(run "$work/wrong/run" "$work/wrong/java-pqc-tls/java-pqc-tls.jar")
+		metrics=1
+	fi
+fi
 
 for jdk in $jdks; do
 	ver=$("$jdk/bin/java" -version 2>&1 | sed -n '1s/.*"\(.*\)".*/\1/p')
@@ -572,6 +653,67 @@ for jdk in $jdks; do
 		ok "client, EC key in a SunX509 key manager: sends its certificate"
 	else
 		bad "client, EC key: rc=$rc $(tr '\n' ' ' <"$work/probe.out") $(tail -2 "$work/server.log" | tr '\n' ' ')"
+	fi
+
+	# 15. The metrics the shield reports to the metrics-bridge upatch.
+	[ "$metrics" -eq 1 ] || continue
+	kopts="-javaagent:$keyed"
+	loaded=$(mval pqctls.agent_loaded)
+	bcl=$(mval pqctls.bc_loaded)
+	ctxs=$(mval pqctls.sslcontexts)
+	accepted=$(mstat 0)
+	serve X25519MLKEM768:X25519 1
+	probe "$jdk" "$kopts -Dshirudo.pqctls.mode=strict" tls
+	reap
+	if [ "$rc" -eq 0 ] && [ $(($(mval pqctls.agent_loaded) - loaded)) -eq 1 ] &&
+	   [ $(($(mval pqctls.bc_loaded) - bcl)) -eq 1 ] && [ $(($(mval pqctls.sslcontexts) - ctxs)) -ge 1 ] &&
+	   [ "$(mval pqctls.mode_strict)" -eq 1 ] && [ $(($(mstat 0) - accepted)) -ge 3 ]; then
+		ok "metrics: the shield reports that it installed, loaded BouncyCastle and made a context, in strict mode"
+	else
+		bad "metrics, strict: rc=$rc loaded=$(($(mval pqctls.agent_loaded) - loaded)) bc=$(($(mval pqctls.bc_loaded) - bcl)) contexts=$(($(mval pqctls.sslcontexts) - ctxs)) strict=$(mval pqctls.mode_strict)"
+	fi
+
+	loaded=$(mval pqctls.agent_loaded)
+	serve X25519MLKEM768:X25519 1
+	probe "$jdk" "$kopts -Dshirudo.pqctls.mode=prefer" tls
+	reap
+	if [ "$rc" -eq 0 ] && [ $(($(mval pqctls.agent_loaded) - loaded)) -eq 1 ] &&
+	   [ "$(mval pqctls.mode_strict)" -eq 0 ]; then
+		ok "metrics: the gauge shows prefer mode"
+	else
+		bad "metrics, prefer: rc=$rc loaded=$(($(mval pqctls.agent_loaded) - loaded)) strict=$(mval pqctls.mode_strict)"
+	fi
+
+	pins=$(mval pqctls.pin_rewrites)
+	serve X25519MLKEM768:X25519 1
+	probe "$jdk" "$kopts" pinned
+	reap
+	if [ "$rc" -eq 0 ] && [ $(($(mval pqctls.pin_rewrites) - pins)) -ge 1 ]; then
+		ok "metrics: a SunJSSE pin that the shield rewrites is counted"
+	else
+		bad "metrics, pin: rc=$rc rewrites=$(($(mval pqctls.pin_rewrites) - pins))"
+	fi
+
+	accepted=$(mstat 0)
+	unauthorized=$(mstat 3)
+	serve X25519MLKEM768:X25519 1
+	probe "$jdk" "-javaagent:$wrong" tls
+	reap
+	if [ "$rc" -eq 0 ] && [ "$(mstat 0)" -eq "$accepted" ] && [ $(($(mstat 3) - unauthorized)) -ge 3 ]; then
+		ok "metrics: a shield with a key that is not listed is counted as unauthorized"
+	else
+		bad "metrics, wrong key: rc=$rc accepted=$(($(mstat 0) - accepted)) unauthorized=$(($(mstat 3) - unauthorized))"
+	fi
+
+	accepted=$(mstat 0)
+	unauthorized=$(mstat 3)
+	serve X25519MLKEM768:X25519 1
+	probe "$jdk" "" tls
+	reap
+	if [ "$(mstat 0)" -eq "$accepted" ] && [ "$(mstat 3)" -eq "$unauthorized" ]; then
+		ok "metrics: a JVM without the shield makes no report"
+	else
+		bad "metrics, no agent: accepted=$(($(mstat 0) - accepted)) unauthorized=$(($(mstat 3) - unauthorized))"
 	fi
 done
 
