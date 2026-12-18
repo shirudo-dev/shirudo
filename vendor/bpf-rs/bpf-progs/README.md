@@ -34,6 +34,13 @@ index and returns `Option<T>`; an array of `ReadOnly` structs returns an
 must implement `Pod`. The caller still declares the static and its `.rodata`
 section, allowing libbpf to set the initial bytes before load.
 
+`AtomicTaskStorage<T>` exposes only typed atomic field operations, not a
+whole-value copy. Use `task_atomic_field!(T, field: u32)` or `u64` to name
+an aligned field. A lookup takes a `Kptr<task_struct>` and an `RcuGuard`;
+the returned handle cannot outlive the guard. Declare
+`task_iterator_support!()` for the guard. All programs sharing the map must
+use compatible atomics for each field.
+
 ## Kernel fields and kfuncs
 
 `kernel_types!` declares partial kernel structs and field constants.

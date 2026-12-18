@@ -6,5 +6,5 @@
 pub use crate::errno::*;
 pub use crate::helpers;
 pub use crate::kernel::Kptr;
-pub use crate::maps::{Array, PerCpuArray, Pod, SkStorage, TaskStorage};
+pub use crate::maps::{Array, AtomicTaskStorage, PerCpuArray, Pod, SkStorage, TaskStorage};
 pub use crate::{fentry, fexit, kernel_types, kfunc, license, lsm, lsm_sleepable, maps, printk, tp_btf};

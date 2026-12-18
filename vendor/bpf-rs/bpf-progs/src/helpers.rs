@@ -152,6 +152,19 @@ pub fn get_current_pid_tgid() -> u64 {
 #[derive(Clone, Copy)]
 pub struct CurrentTask(());
 
+impl CurrentTask {
+    /// Obtains the current task for the duration of this RCU guard.
+    #[inline(always)]
+    pub fn as_kptr<'a, T: crate::kernel::TaskType>(
+        self,
+        _guard: &'a crate::iter::RcuGuard,
+    ) -> crate::Kptr<'a, T> {
+        // SAFETY: this helper returns the running task, which remains live
+        // for the program invocation; T names struct task_struct.
+        unsafe { crate::Kptr::from_raw(raw::bpf_get_current_task_btf().cast()) }
+    }
+}
+
 /// Selects the task running the current BPF program.
 #[inline(always)]
 pub const fn current_task() -> CurrentTask {

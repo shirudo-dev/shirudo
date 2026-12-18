@@ -77,4 +77,4 @@ pub mod __private;
 
 pub use errno::{Errno, Result};
 pub use kernel::Kptr;
-pub use maps::{Array, PerCpuArray, Pod, SkStorage, TaskStorage};
+pub use maps::{Array, AtomicTaskStorage, PerCpuArray, Pod, SkStorage, TaskStorage};

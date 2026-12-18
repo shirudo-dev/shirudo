@@ -67,6 +67,22 @@
 use core::marker::PhantomData;
 use core::ptr::NonNull;
 
+/// A kernel type that names `struct task_struct`.
+///
+/// # Safety
+/// This type must represent the kernel's `struct task_struct`.
+pub unsafe trait TaskType {}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __task_type {
+    (task_struct) => {
+        // SAFETY: kernel_types! names this type after struct task_struct.
+        unsafe impl $crate::kernel::TaskType for task_struct {}
+    };
+    ($other:ident) => {};
+}
+
 /// A pointer to a kernel object of type `T`, valid for the hook invocation
 /// that received it (`'a`).
 ///
@@ -281,6 +297,7 @@ macro_rules! __kernel_type {
         $(#[$meta])*
         #[allow(non_camel_case_types)]
         $vis enum $ty {}
+        $crate::__task_type!($ty);
 
         #[allow(non_upper_case_globals, dead_code)]
         impl $ty {

@@ -184,6 +184,9 @@ pub struct PerCpuHash<K, V, const N: usize>(PhantomData<(K, V)>);
 /// [`maps!`](crate::maps!).
 pub struct TaskStorage<T, const F: usize = 0>(PhantomData<T>);
 
+/// A task storage map accessed only through atomic fields.
+pub struct AtomicTaskStorage<T, const F: usize = 0>(PhantomData<T>);
+
 /// A socket local storage map: one value of type `T` per socket, created
 /// with `BPF_F_NO_PREALLOC` and the extra flags `F`. Use it in
 /// [`maps!`](crate::maps!).
@@ -527,6 +530,67 @@ macro_rules! __task_storage_current {
 
 #[doc(hidden)]
 #[macro_export]
+macro_rules! __map_atomic_task_storage {
+    ($(#[$meta:meta])* $vis:vis $name:ident, $value:ty, $flags:expr) => {
+        #[allow(non_camel_case_types, dead_code)]
+        #[repr(C)]
+        $vis struct $name {
+            r#type: *const [i32; $crate::maps::kind::TASK_STORAGE],
+            map_flags: *const [i32; $crate::maps::map_flags::NO_PREALLOC | ($flags)],
+            key: *const i32,
+            value: *const $value,
+        }
+        // SAFETY: the definition contains only null map description pointers.
+        unsafe impl ::core::marker::Sync for $name {}
+        const _: () = $crate::__private::assert_map_value::<$value>();
+        const _: () = assert!(::core::mem::align_of::<$value>() <= 8);
+        $crate::shared_atomic_support!();
+        $(#[$meta])*
+        #[unsafe(no_mangle)]
+        #[unsafe(link_section = ".maps")]
+        $vis static $name: $name = $name {
+            r#type: ::core::ptr::null(), map_flags: ::core::ptr::null(),
+            key: ::core::ptr::null(), value: ::core::ptr::null(),
+        };
+        #[allow(dead_code)]
+        impl $name {
+            /// Looks up a task's storage, retaining the RCU guard's lifetime.
+            #[inline(always)]
+            pub fn get<'a, T: $crate::kernel::TaskType>(
+                &self, guard: &'a $crate::iter::RcuGuard,
+                task: $crate::Kptr<'_, T>, flags: u64,
+            ) -> ::core::option::Option<$crate::atomic::AtomicTaskValue<'a, $value>> {
+                // SAFETY: the map value is `$value`, task is struct
+                // task_struct and the guard protects the lookup.
+                let ptr = unsafe {
+                    $crate::helpers::raw::bpf_task_storage_get(
+                        (self as *const Self).cast_mut().cast(),
+                        task.as_ptr().cast_mut().cast(), ::core::ptr::null_mut(), flags,
+                    )
+                }.cast::<$value>();
+                if ptr.is_null() { ::core::option::Option::None } else {
+                    // SAFETY: the value stays live under the RCU guard.
+                    ::core::option::Option::Some(unsafe {
+                        $crate::atomic::AtomicTaskValue::from_raw(ptr, guard)
+                    })
+                }
+            }
+            /// Deletes a task's storage.
+            #[inline(always)]
+            pub fn delete<T: $crate::kernel::TaskType>(
+                &self, _guard: &$crate::iter::RcuGuard, task: $crate::Kptr<'_, T>,
+            ) -> $crate::Result {
+                // SAFETY: this is task storage and T is struct task_struct.
+                let ret = unsafe { $crate::helpers::raw::bpf_task_storage_delete(
+                    (self as *const Self).cast_mut().cast(), task.as_ptr().cast_mut().cast()) };
+                $crate::Errno::check(ret).map(|_| ())
+            }
+        }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
 macro_rules! __map_percpu_hash {
     ($(#[$meta:meta])* $vis:vis $name:ident, $key:ty, $value:ty, $entries:tt) => {
         #[allow(non_camel_case_types, dead_code)]
@@ -597,6 +661,10 @@ macro_rules! maps {
     ($(#[$meta:meta])* $vis:vis static $name:ident : Array<$value:ty, $entries:tt>; $($rest:tt)*) => {
         $crate::__map_def!($(#[$meta])* $vis $name, $crate::maps::kind::ARRAY, $value, $entries);
         $crate::__map_array!($name, $value);
+        $crate::maps!($($rest)*);
+    };
+    ($(#[$meta:meta])* $vis:vis static $name:ident : AtomicTaskStorage<$value:ty $(, $flags:tt)?>; $($rest:tt)*) => {
+        $crate::__map_atomic_task_storage!($(#[$meta])* $vis $name, $value, 0 $(| $flags)?);
         $crate::maps!($($rest)*);
     };
     ($(#[$meta:meta])* $vis:vis static $name:ident : TaskStorage<$value:ty $(, $flags:tt)?>; $($rest:tt)*) => {

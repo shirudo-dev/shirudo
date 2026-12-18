@@ -280,6 +280,7 @@ pub fn generate(data: &[u8]) -> Result<String, String> {
     }
     if shared_atomic {
         out.push_str("__attribute__((always_inline)) unsigned int __bpf_shared_cmpxchg_u32(unsigned int *p, unsigned int old, unsigned int new) { return __sync_val_compare_and_swap(p, old, new); }\n__attribute__((always_inline)) unsigned int __bpf_shared_load_acquire_u32(unsigned int *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }\n");
+        out.push_str("__attribute__((always_inline)) void __bpf_shared_store_release_u32(unsigned int *p, unsigned int v) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }\n__attribute__((always_inline)) unsigned long long __bpf_shared_load_acquire_u64(unsigned long long *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }\n__attribute__((always_inline)) void __bpf_shared_store_release_u64(unsigned long long *p, unsigned long long v) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }\n__attribute__((always_inline)) unsigned long long __bpf_shared_cmpxchg_u64(unsigned long long *p, unsigned long long old, unsigned long long new) { return __sync_val_compare_and_swap(p, old, new); }\n");
     }
     if arena || !arena_maps.is_empty() {
         out.push_str("#define __bpf_arena __attribute__((address_space(1))) __attribute__((btf_type_tag(\"arena\")))\n");
