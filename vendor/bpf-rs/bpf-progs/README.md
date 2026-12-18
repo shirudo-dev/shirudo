@@ -55,6 +55,11 @@ keys and values; `get_ptr` returns map memory for the current CPU, and
 `set` takes the kernel update flags. `atomic_fetch_add!` adds to a `u64`
 field through a valid map-memory pointer inside an unsafe block.
 
+`bpf_loop!(count, &mut context, callback, ContextType)` calls a named
+function with the iteration index and mutable context. The callback
+returns `LoopControl::Continue` or `LoopControl::Break`. The macro
+returns the helper's iteration count or negative error.
+
 `fetch_add` uses a C helper because Rust's `AtomicU64::fetch_add` is not
 available on the BPF target. The build driver selects the C shim. The
 macro emits a distinct map struct for each map to avoid generic BTF
