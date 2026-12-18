@@ -34,6 +34,8 @@ html_domain_indices = False
 html_use_index = False
 html_permalinks_icon = "#"
 html_context = {
+    "website": "https://shirudo.dev/",
+    "organization": "https://github.com/shirudo-dev",
     "repository": "https://github.com/shirudo-dev/shirudo",
     "branch": "main",
 }

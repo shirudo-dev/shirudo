@@ -30,8 +30,33 @@
     if (button) label();
   }
 
+  // The cookie the documentation and shirudo.dev share, else the storage
+  // of this origin; the documentation theme keeps the choice in both.
+  function savedTheme() {
+    try {
+      const saved = document.cookie.match(/(?:^|;\s*)shirudo-theme=(light|dark)(?=;|$)/);
+      if (saved) return saved[1];
+    } catch {
+      // A sandboxed frame has no cookies.
+    }
+    return localStorage.getItem(key);
+  }
+
+  function rememberTheme(theme) {
+    const host = location.hostname;
+    let cookie = key + "=" + theme + "; path=/; max-age=31536000; samesite=lax";
+    if (host === "shirudo.dev" || host.endsWith(".shirudo.dev")) cookie += "; domain=shirudo.dev";
+    if (location.protocol === "https:") cookie += "; secure";
+    try {
+      document.cookie = cookie;
+    } catch {
+      // A sandboxed frame has no cookies.
+    }
+    localStorage.setItem(key, theme);
+  }
+
   try {
-    applyTheme(localStorage.getItem(key));
+    applyTheme(savedTheme());
     window.addEventListener("storage", event => {
       if (event.storageArea === localStorage && (event.key === key || event.key === null)) {
         applyTheme(event.newValue);
@@ -47,7 +72,7 @@
       const next = nextTheme();
       applyTheme(next);
       try {
-        localStorage.setItem(key, next);
+        rememberTheme(next);
       } catch {
         // Keep the choice for the current page.
       }

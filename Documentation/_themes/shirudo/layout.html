@@ -18,7 +18,17 @@
   gtag('config', 'G-6YTVLWGMKX');
 </script>
 
-<script>try { var t = localStorage.getItem("shirudo-theme"); if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t); } catch (e) {}</script>
+<!-- The theme the reader picked with the toggle, here or on shirudo.dev,
+     before the page is drawn: the cookie both sites share, else the
+     storage of this origin. -->
+<script>
+(function () {
+  var t = null;
+  try { t = (document.cookie.match(/(?:^|;\s*)shirudo-theme=(light|dark)(?=;|$)/) || [])[1]; } catch (e) {}
+  if (!t) try { t = localStorage.getItem("shirudo-theme"); } catch (e) {}
+  if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+})();
+</script>
 <script src="{{ pathto('_static/shirudo.js', 1) }}" defer></script>
 {%- endblock %}
 
@@ -28,11 +38,17 @@
 {%- block header %}
 <header class="bar">
   <div class="bar-in">
-    <a class="brand" href="{{ pathto(root_doc) }}" aria-label="shirudo documentation home">
-      <img class="logo" src="{{ pathto('_static/shirudo-horizontal-for-light-back.svg', 1) }}" alt="shirudo">
-      <img class="logo on-dark" src="{{ pathto('_static/shirudo-horizontal-for-dark-back.svg', 1) }}" alt="shirudo">
-      <span>docs</span>
+    <a class="brand" href="{{ website }}" aria-label="shirudo, to the front page">
+      <img class="logo" src="{{ pathto('_static/shirudo-horizontal-for-light-back.svg', 1) }}" alt="shirudo" width="368" height="80">
+      <img class="logo on-dark" src="{{ pathto('_static/shirudo-horizontal-for-dark-back.svg', 1) }}" alt="shirudo" width="368" height="80">
     </a>
+    <nav class="links" aria-label="Site">
+      <a href="{{ pathto(root_doc) }}" aria-current="{{ 'page' if pagename == root_doc else 'true' }}">Docs</a>
+      <a class="wide" href="{{ organization }}">Source</a>
+      <a class="wide" href="{{ website }}news.html">News</a>
+      <a class="wide" href="{{ website }}media.html">Media</a>
+      <a class="wide" href="{{ website }}community.html">Community</a>
+    </nav>
     <div class="tools">
       <form class="search" action="{{ pathto('search') }}" method="get" role="search">
         <input type="search" name="q" placeholder="Search docs" aria-label="Search the documentation">
