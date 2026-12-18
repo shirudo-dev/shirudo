@@ -131,6 +131,7 @@ jobs:
 
             apt-get update
             apt-get install -y /host/shirudo-operator_*.deb
+            /usr/bin/llc-23 --version
 
             sh .github/scripts/check-operator-linkage.sh /usr/bin/shirudo \
               /usr/libexec/shirudo/shirudo-build
@@ -478,6 +479,7 @@ jobs:
           cmp bpf-next/vmlinux.h build/rpm/operator/usr/share/shirudo/vmlinux.h
           rpm -qpi shirudo-operator-*.rpm
           rpm -qp --requires shirudo-operator-*.rpm | grep -qx 'clang >= 23'
+          rpm -qp --requires shirudo-operator-*.rpm | grep -qx 'llvm >= 23'
           .github/scripts/gen-sbom.sh shirudo-operator-*.rpm
 
       - name: Save the quote checker's static OpenSSL
@@ -503,6 +505,7 @@ jobs:
           fi
           dnf -q remove -y shirudo-target
           dnf -q install -y ./shirudo-operator-*.rpm
+          /usr/bin/llc-23 --version
           rpm -q shirudo-operator clang
           rpm -qV shirudo-operator
           sh .github/scripts/check-operator-linkage.sh /usr/bin/shirudo \

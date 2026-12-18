@@ -118,7 +118,7 @@ test_expect_success 'buildrpm.sh gives the operator its compiler and verity tool
 		grep -qx "shirudo-operator 1.2.3 1" &&
 	rpm -qp --conflicts "$WORK/operator.rpm" | grep -qx "shirudo-target" &&
 	rpm -qp --requires "$WORK/operator.rpm" | grep -qx "clang >= 23" &&
-	rpm -qp --requires "$WORK/operator.rpm" | grep -qx llvm &&
+	rpm -qp --requires "$WORK/operator.rpm" | grep -qx "llvm >= 23" &&
 	rpm -qp --requires "$WORK/operator.rpm" | grep -qx cryptsetup &&
 	rpm -qpl "$WORK/operator.rpm" >"$WORK/operator.files" &&
 	grep -qx /usr/libexec/shirudo "$WORK/operator.files" &&
@@ -141,7 +141,8 @@ if command -v dpkg-deb >/dev/null 2>&1; then
 		! grep -q cryptsetup "$WORK/target.deb.requires" &&
 		! grep -q clang "$WORK/target.deb.requires" &&
 		grep -Eq "(^|, )cryptsetup-bin(,|$)" "$WORK/operator.deb.requires" &&
-		grep -Eq "(^|, )clang-23(,|$)" "$WORK/operator.deb.requires"
+		grep -Eq "(^|, )clang-23(,|$)" "$WORK/operator.deb.requires" &&
+		grep -Eq "(^|, )llvm-23(,|$)" "$WORK/operator.deb.requires"
 	'
 else
 	TAP_COUNT=$((TAP_COUNT + 1))
