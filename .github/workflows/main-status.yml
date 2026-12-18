@@ -21,6 +21,7 @@ on:
       - Documentation
       - Lint
       - Proofs
+      - Publish Rust BPF sysroot
       - Sanitizers
       - Scorecard
       - Stale

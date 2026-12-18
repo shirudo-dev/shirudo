@@ -1,0 +1,57 @@
+name: Publish Rust BPF sysroot
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact Rust release version (defaults to current stable)
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: publish-rust-bpf-sysroot
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'shirudo-dev/shirudo' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the build and publishing scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select a Rust release without a published sysroot
+        id: rust
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION_OVERRIDE: ${{ inputs.version }}
+        run: .github/scripts/publish-rust-bpf-sysroot.sh select "$VERSION_OVERRIDE"
+
+      - name: Install LLVM 23 and zstd
+        if: steps.rust.outputs.version != ''
+        run: sudo sh .github/scripts/install-clang.sh zstd
+
+      - name: Build and verify the sysroot
+        if: steps.rust.outputs.version != ''
+        env:
+          RUST_VERSION: ${{ steps.rust.outputs.version }}
+          RUST_COMMIT: ${{ steps.rust.outputs.commit }}
+        run: .github/scripts/build-rust-bpf-sysroot.sh "$RUST_VERSION" "$RUNNER_TEMP/rust-bpf-sysroot"
+
+      - name: Publish the verified sysroot
+        if: steps.rust.outputs.version != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUST_VERSION: ${{ steps.rust.outputs.version }}
+          RUST_COMMIT: ${{ steps.rust.outputs.commit }}
+          RUST_DATE: ${{ steps.rust.outputs.date }}
+        run: .github/scripts/publish-rust-bpf-sysroot.sh publish "$RUNNER_TEMP/rust-bpf-sysroot"

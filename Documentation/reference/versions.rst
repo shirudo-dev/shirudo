@@ -42,7 +42,7 @@ version ID (:doc:`/reference/cli/version`)::
        the content of the :src:`VERSION` file, ``0.0.0-dev``, outside a git
        checkout. Without tags, describe prints the abbreviated commit,
        with ``-dirty`` for uncommitted changes. The command excludes
-       ``test-kernel-*`` tags.
+       ``test-kernel-*`` and ``rust-bpf-sysroot-*`` tags.
    * - ``<extraversion>``
      - ``EXTRAVERSION`` in the top-level ``Makefile``, ``-rc0``.
    * - ``<release-name>``

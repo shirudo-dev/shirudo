@@ -130,6 +130,12 @@ signed config image.
        ``lvh-target-deps.sh``, ``msan-deps.sh``,
        ``sanitizer-openssl-deps.sh``, ``vm-toolchain.sh`` and the
        Coverity workflow match ``Makefile.target-deps``
+   * - ``t0013-publish-rust-bpf-sysroot``
+     - Stable manifest and version override selection, skipping an
+       existing release or a Rust release with its own BPF component,
+       refusing a bare tag, a failed lookup or an altered asset, and
+       publishing a pre-release for the build commit, matching archive
+       compiler metadata and excluding release tags from version discovery
 
 ``build`` (1)
 ~~~~~~~~~~~~~

@@ -115,6 +115,27 @@ Land kernel input changes first. After publishing their bundles, update
 the pin in the same change as any shirudo code that requires the new
 kernel.
 
+``Publish Rust BPF sysroot`` checks Rust's stable channel daily and
+publishes ``rust-bpf-sysroot-<version>-v4`` in the `GitHub pre-releases
+<https://github.com/shirudo-dev/shirudo/releases>`__ for versions whose
+``rust-std`` lacks ``bpfel-unknown-none``. Download the release assets
+and extract the archive to a versioned shirudo directory:
+
+.. code-block:: sh
+
+   version=1.100.1
+   sysroot="/usr/share/shirudo/rust-bpf/$version-v4"
+   rustup toolchain install "$version" --profile minimal &&
+   sha256sum --check SHA256SUMS &&
+   sudo mkdir -p "$sysroot" &&
+   sudo tar -xf "rust-std-$version-bpfel-unknown-none-v4.tar.zst" -C "$sysroot"
+
+For direct compilation, pass ``--sysroot "$sysroot"`` to rustc. Use the
+rustup compiler whose version and commit hash match
+``rustc-vV.txt`` in the archive or the separate release asset. The archive
+contains libraries compiled for BPF CPU
+``v4``. See ``build-info.txt`` for the Rust flags and Cargo settings.
+
 The merge queue and the schedule start the runs on ``main``, so GitHub
 tells no one when one fails. The ``Main status`` workflow opens an issue
 labeled ``area/ci/main`` instead, ``main: <workflow> fails``, with the

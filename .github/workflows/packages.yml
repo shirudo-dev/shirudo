@@ -52,7 +52,7 @@ jobs:
           if [ "$REF_TYPE" = tag ]; then
             version=$REF_NAME
           else
-            version=$(git describe --tags --always --dirty --exclude 'test-kernel-*')
+            version=$(git describe --tags --always --dirty --exclude 'test-kernel-*' --exclude 'rust-bpf-sysroot-*')
           fi
           mkdir -p build
           printf '%s\n' "$version" > build/ci-version
@@ -305,7 +305,7 @@ jobs:
           if [ "$REF_TYPE" = tag ]; then
             version=$REF_NAME
           else
-            version=$(git describe --tags --always --dirty --exclude 'test-kernel-*')
+            version=$(git describe --tags --always --dirty --exclude 'test-kernel-*' --exclude 'rust-bpf-sysroot-*')
           fi
           mkdir -p build
           printf '%s\n' "$version" > build/ci-version
