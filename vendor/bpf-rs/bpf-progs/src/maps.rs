@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: BSD-2-Clause
+
+//! Map definitions.
+//!
+//! [`maps!`](crate::maps!) declares maps in the `.maps` section with the BTF
+//! layout libbpf reads, the same as libbpf's `__uint` and `__type` macros
+//! in C:
+//!
+//! ```c
+//! struct {
+//!     __uint(type, BPF_MAP_TYPE_ARRAY);   // int (*type)[2];
+//!     __uint(max_entries, 2);             // int (*max_entries)[2];
+//!     __type(key, __u32);                 // __u32 *key;
+//!     __type(value, __u64);               // __u64 *value;
+//! } SEEN SEC(".maps");
+//! ```
+//!
+//! Each map gets its own non-generic struct, named like the map. The kernel
+//! rejects a generic Rust type name such as `Map<u64, 2>` in map BTF.
+//!
+//! A map value type implements [`Pod`]. The map's memory starts zeroed,
+//! and user space and other programs may write any bytes into it, so a
+//! type whose values are not valid for every bit pattern (`bool`,
+//! `NonZeroU32`, references, [`Kptr`](crate::Kptr)) cannot be a map value.
+//! The integer types and arrays of `Pod` implement it; a `#[repr(C)]`
+//! struct of `Pod` fields without padding can implement it too:
+//!
+//! ```ignore
+//! #[derive(Clone, Copy)]
+//! #[repr(C)]
+//! struct Stats {
+//!     calls: u64,
+//!     cpu: u32,
+//!     _pad: u32,
+//! }
+//!
+//! // SAFETY: repr(C), only integer fields, no padding.
+//! unsafe impl bpf_progs::Pod for Stats {}
+//! ```
+//!
+//! The value type's name goes into the map's BTF, and the kernel accepts
+//! only C identifiers there. A value type with a generic name
+//! (`Wrapper<u64>`) or a tuple compiles but fails to load. `Pod` is not
+//! implemented for tuples or generic wrappers for that reason; do not
+//! implement it for a generic type of your own either.
+//!
+//! A map value can change at any time: other CPUs, other programs and user
+//! space write it, and so do `set` and `fetch_add`. A reference into the
+//! map would promise a value that does not change while the reference
+//! lives, which nothing guarantees, so the maps hand out no references.
+//! `get` returns a copy, made with a volatile read, and `set` writes a whole
+//! value through `bpf_map_update_elem`.
+//!
+//! - A copy of a value that someone writes at the same time can mix old and
+//!   new bytes. It is still a valid value, because the type is [`Pod`].
+//! - A `get` followed by a `set` is not atomic: a write in between is lost.
+//!   For a counter in an [`Array`], which every CPU shares, use
+//!   `fetch_add` (see [`atomic`](crate::atomic)).
+//! - A [`PerCpuArray`] has one copy of each value per CPU, so programs on
+//!   other CPUs do not write the current CPU's copy. Two runs on one CPU
+//!   can still interleave on a preemptible kernel, where a task running a
+//!   program can be preempted by another that runs a program on the same
+//!   map, and user space can write every CPU's copy at any time.
+
+use core::ffi::c_void;
+use core::marker::PhantomData;
+
+use crate::errno::{Errno, Result};
+use crate::helpers::raw;
+
+/// Map type numbers, as `enum bpf_map_type` in the kernel UAPI.
+pub mod kind {
+    /// `BPF_MAP_TYPE_ARRAY`
+    pub const ARRAY: usize = 2;
+    /// `BPF_MAP_TYPE_PERCPU_ARRAY`
+    pub const PERCPU_ARRAY: usize = 6;
+}
+
+/// Update flags for `bpf_map_update_elem`, as in the kernel UAPI.
+pub mod flags {
+    /// `BPF_ANY`: create or update.
+    pub const ANY: u64 = 0;
+    /// `BPF_NOEXIST`: create only.
+    pub const NOEXIST: u64 = 1;
+    /// `BPF_EXIST`: update only.
+    pub const EXIST: u64 = 2;
+}
+
+/// A type that can be a map value: every bit pattern of its size is a
+/// valid value.
+///
+/// # Safety
+///
+/// Implementing `Pod` promises that the type:
+///
+/// - is valid for every bit pattern, including all zeroes: no `bool`,
+///   `char`, enum, `NonZero*` or other type with invalid values, at any
+///   depth;
+/// - holds no pointers or references, which a write from user space
+///   could point anywhere;
+/// - has no padding bytes, because a value is copied into the map byte for
+///   byte: add explicit fields for the space instead;
+/// - has no invariants between its fields that other writers could break;
+/// - is `#[repr(C)]` (or `#[repr(transparent)]`) when it is a struct, so
+///   that user space sees the layout the program does.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be a map value: it does not implement `bpf_progs::Pod`",
+    note = "a map value must be valid for every bit pattern and hold no pointers or references; \
+            see the documentation of `bpf_progs::Pod`"
+)]
+pub unsafe trait Pod: Copy + 'static {}
+
+macro_rules! pod {
+    ($($t:ty),*) => {$(
+        // SAFETY: integers are valid for every bit pattern.
+        unsafe impl Pod for $t {}
+    )*};
+}
+
+pod!(u8, u16, u32, u64, i8, i16, i32, i64);
+
+// SAFETY: an array of `Pod` has no padding between its elements and is
+// valid for every bit pattern when its elements are.
+unsafe impl<T: Pod, const N: usize> Pod for [T; N] {}
+
+/// An array map of `N` values of type `T`, shared by all CPUs. Use it in
+/// [`maps!`](crate::maps!).
+pub struct Array<T, const N: usize>(PhantomData<T>);
+
+/// An array map of `N` values of type `T`, with one copy per CPU. Use it in
+/// [`maps!`](crate::maps!).
+pub struct PerCpuArray<T, const N: usize>(PhantomData<T>);
+
+/// Looks up `index` in an array map.
+///
+/// # Safety
+///
+/// `map` must be a map definition in `.maps` whose value type is `T`.
+#[doc(hidden)]
+#[inline(always)]
+pub unsafe fn array_lookup<T>(map: *const c_void, index: u32) -> *mut T {
+    let key = index;
+    unsafe { raw::bpf_map_lookup_elem(map.cast_mut(), (&raw const key).cast()) }.cast()
+}
+
+/// Writes `value` at `index` in an array map.
+///
+/// # Safety
+///
+/// As [`array_lookup`].
+#[doc(hidden)]
+#[inline(always)]
+pub unsafe fn array_update<T>(map: *const c_void, index: u32, value: &T) -> Result {
+    let key = index;
+    let ret = unsafe {
+        raw::bpf_map_update_elem(
+            map.cast_mut(),
+            (&raw const key).cast(),
+            (value as *const T).cast(),
+            flags::ANY,
+        )
+    };
+    Errno::check(ret).map(|_| ())
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __map_def {
+    ($(#[$meta:meta])* $vis:vis $name:ident, $kind:expr, $value:ty, $entries:tt) => {
+        // BTF for libbpf: each member is a pointer whose target encodes the
+        // setting, so its value is never read.
+        #[allow(non_camel_case_types, dead_code)]
+        #[repr(C)]
+        $vis struct $name {
+            r#type: *const [i32; $kind],
+            max_entries: *const [i32; $entries],
+            key: *const u32,
+            value: *const $value,
+        }
+
+        // SAFETY: the struct holds only null pointers that describe the map;
+        // the map's contents are reached through helpers.
+        unsafe impl ::core::marker::Sync for $name {}
+
+        const _: () = $crate::__private::assert_map_value::<$value>();
+
+        $(#[$meta])*
+        #[unsafe(no_mangle)]
+        #[unsafe(link_section = ".maps")]
+        $vis static $name: $name = $name {
+            r#type: ::core::ptr::null(),
+            max_entries: ::core::ptr::null(),
+            key: ::core::ptr::null(),
+            value: ::core::ptr::null(),
+        };
+
+        #[allow(dead_code)]
+        impl $name {
+            /// The number of entries.
+            pub const MAX_ENTRIES: u32 = $entries as u32;
+
+            #[inline(always)]
+            fn as_map(&self) -> *const ::core::ffi::c_void {
+                (self as *const Self).cast()
+            }
+
+            /// A copy of the value at `index`, or `None` when `index` is out
+            /// of range. In a per-CPU map this reads the current CPU's copy.
+            /// Others may change the value right after the read.
+            #[inline(always)]
+            pub fn get(&self, index: u32) -> ::core::option::Option<$value> {
+                // SAFETY: the map's value type is `$value`.
+                let ptr = unsafe { $crate::maps::array_lookup::<$value>(self.as_map(), index) };
+                if ptr.is_null() {
+                    ::core::option::Option::None
+                } else {
+                    // SAFETY: a lookup that succeeds returns a pointer to a
+                    // value of the map, which lives as long as the map and
+                    // is 8-byte aligned, enough for any map value type.
+                    // The type is `Pod`, so any bytes are a valid value.
+                    ::core::option::Option::Some(unsafe { ::core::ptr::read_volatile(ptr) })
+                }
+            }
+
+            /// Writes `value` at `index` with `bpf_map_update_elem`, which
+            /// copies it into the map. In a per-CPU map this writes the
+            /// current CPU's copy.
+            #[inline(always)]
+            pub fn set(&self, index: u32, value: &$value) -> $crate::Result {
+                // SAFETY: the map's value type is `$value`.
+                unsafe { $crate::maps::array_update::<$value>(self.as_map(), index, value) }
+            }
+        }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __map_array {
+    ($name:ident, $value:ty) => {
+        #[allow(dead_code)]
+        impl $name {
+            /// Adds `value` to the value at `index` in one atomic
+            /// instruction and returns the value before the addition, or
+            /// `None` when `index` is out of range. Other CPUs adding to
+            /// the same value lose no increments. Available for `u64`
+            /// values; see the `bpf_progs::atomic` module.
+            #[inline(always)]
+            pub fn fetch_add<V: $crate::atomic::FetchAdd<$value>>(
+                &self,
+                index: u32,
+                value: V,
+            ) -> ::core::option::Option<V> {
+                $crate::__core_atomic_use!(V, "fetch_add");
+                // SAFETY: the map's value type is `$value`.
+                let ptr = unsafe { $crate::maps::array_lookup::<$value>(self.as_map(), index) };
+                if ptr.is_null() {
+                    ::core::option::Option::None
+                } else {
+                    // SAFETY: a lookup that succeeds returns a pointer to a
+                    // value of the map, which lives as long as the map; the
+                    // use is recorded above.
+                    ::core::option::Option::Some(unsafe { V::fetch_add(ptr, value) })
+                }
+            }
+        }
+    };
+}
+
+/// Declares maps.
+///
+/// ```ignore
+/// bpf_progs::maps! {
+///     static SEEN: Array<u64, 2>;
+///     /// Per-CPU counters.
+///     pub static PER_CPU: PerCpuArray<u64, 1>;
+/// }
+/// ```
+///
+/// `Array` and `PerCpuArray` are written as is, without a path: the macro
+/// matches them by name. The entry count is a literal, a constant, or a
+/// braced expression (`{ 2 * N }`). The value type implements [`Pod`]. Each
+/// map becomes a static of a struct
+/// with the same name, with `get` and `set` methods (and `fetch_add` for an
+/// `Array`). The key is always `u32`.
+#[macro_export]
+macro_rules! maps {
+    () => {};
+    ($(#[$meta:meta])* $vis:vis static $name:ident : Array<$value:ty, $entries:tt>; $($rest:tt)*) => {
+        $crate::__map_def!($(#[$meta])* $vis $name, $crate::maps::kind::ARRAY, $value, $entries);
+        $crate::__map_array!($name, $value);
+        $crate::maps!($($rest)*);
+    };
+    ($(#[$meta:meta])* $vis:vis static $name:ident : PerCpuArray<$value:ty, $entries:tt>; $($rest:tt)*) => {
+        $crate::__map_def!($(#[$meta])* $vis $name, $crate::maps::kind::PERCPU_ARRAY, $value, $entries);
+        $crate::maps!($($rest)*);
+    };
+}

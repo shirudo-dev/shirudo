@@ -24,6 +24,9 @@ Operator tests (``t?0??``) run on the build host. Target tests
 initialized from the initrd with the dm-verity runtime image and a
 signed config image.
 
+CI unit tests also build the in-tree Rust BPF workspace and run its host
+unit tests offline with the pinned Rust toolchain.
+
 ``ci-checks`` (0)
 ~~~~~~~~~~~~~~~~~
 

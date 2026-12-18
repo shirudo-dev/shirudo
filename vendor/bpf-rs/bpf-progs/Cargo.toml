@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+
+[package]
+name = "bpf-progs"
+description = "Write Linux BPF programs in no_std Rust"
+categories = ["no-std", "embedded"]
+keywords = ["bpf", "ebpf", "linux"]
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[features]
+default = ["panic-handler"]
+# Provide the #[panic_handler] for BPF targets. Turn it off to supply your
+# own. With plain rustc, pass --cfg 'feature="panic-handler"' to turn it on.
+panic-handler = []
+
+[lints]
+workspace = true

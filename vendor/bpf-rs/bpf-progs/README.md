@@ -1,0 +1,40 @@
+# bpf-progs
+
+`bpf-progs` supplies `no_std` APIs for Rust BPF programs. Import it as
+`bpf_progs`; `prelude` exports the common types and macros. The source
+modules document each API and its safety requirements.
+
+## Hooks and license
+
+`fentry!`, `fexit!` and `tp_btf!` define typed tracing hooks. `lsm!`
+defines a non-sleepable LSM hook returning `Result<(), Errno>`: `Ok(())`
+allows the operation and `Err(errno)` returns a negative errno. The
+macro supports hooks whose return is 0 or a negative errno, not void or
+boolean hooks. It does not emit sleepable `lsm.s/` sections. `license!`
+emits the license section.
+
+## Kernel fields and kfuncs
+
+`kernel_types!` declares partial kernel structs and field constants.
+`Kptr<T>` holds a kernel pointer for the hook invocation; field access
+uses generated CO-RE accessors. `try_get` returns `None` when a field is
+absent or a pointer field is null. Hook arguments use
+`Option<Kptr<T>>`. `Kptr::from_raw` is unsafe: the caller must ensure the
+pointer is non-null and valid for the hook lifetime. `kfunc!` declares kfuncs;
+the driver generates the shim needed to retain their BTF references.
+
+## Maps, helpers and atomics
+
+`maps!` declares `Array<T, N>` and `PerCpuArray<T, N>` maps with `u32`
+keys. Values implement `Pod`; `get` and `set` copy values and array maps
+also support `fetch_add` for `u64`. `Pod` is an unsafe trait: its values
+must be valid as bytes copied through a map. Task and socket storage
+helpers are in `helpers::raw`; there are no typed storage wrappers.
+Raw helpers are unsafe and callers must satisfy their kernel contracts.
+The `helpers` module also exposes selected safe wrappers and `printk!`.
+
+`fetch_add` uses a C helper because Rust's `AtomicU64::fetch_add` is not
+available on the BPF target. The build driver selects the C shim. The
+macro emits a distinct map struct for each map to avoid generic BTF
+names. Use `try_get` with a field constant on stable Rust; generated
+`try_` method names require a nightly macro feature.

@@ -1,0 +1,185 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 Authors of shirudo
+
+//! Two-pass Rust BPF compilation using a temporary Clang CO-RE shim.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// Paths and tools for a build. The caller owns and cleans `work_dir`.
+pub struct Build<'a> {
+    pub source: &'a Path,
+    pub output: &'a Path,
+    pub work_dir: &'a Path,
+    pub header: &'a Path,
+    pub include: &'a Path,
+    pub bpf_source: &'a Path,
+    pub kernel_types: Option<&'a Path>,
+    pub core: bool,
+    pub rustc: &'a Path,
+    pub sysroot: Option<&'a Path>,
+    pub clang: &'a Path,
+    pub llvm_link: &'a Path,
+    pub opt: &'a Path,
+    pub llc: &'a Path,
+    pub ar: &'a Path,
+}
+
+fn run(cmd: &mut Command) -> Result<(), String> {
+    let status = cmd.status().map_err(|e| format!("run {cmd:?}: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{cmd:?} failed: {status}"))
+    }
+}
+
+impl Build<'_> {
+    fn rust(
+        &self,
+        source: &Path,
+        output: &Path,
+        probe: bool,
+        support: Option<&Path>,
+    ) -> Result<(), String> {
+        let mut cmd = Command::new(self.rustc);
+        cmd.args([
+            "--edition=2024",
+            if support.is_some() {
+                "--crate-type=staticlib"
+            } else {
+                "--crate-type=rlib"
+            },
+            "--crate-name",
+            if support.is_some() {
+                "bpf_program"
+            } else {
+                "bpf_progs"
+            },
+            "--target",
+            "bpfel-unknown-none",
+            "-Ctarget-cpu=v4",
+            "-Cjump-tables=no",
+            "-Copt-level=2",
+            "-Cdebuginfo=2",
+            "-Cpanic=abort",
+            "-Dwarnings",
+        ]);
+        if let Some(sysroot) = self.sysroot {
+            cmd.arg("--sysroot").arg(sysroot);
+        }
+        if let Some(rlib) = support {
+            if let Some(types) = self.kernel_types {
+                cmd.env("BPF_KERNEL_TYPES", types);
+            }
+            cmd.args(["-Clto=fat", "-Cembed-bitcode=yes", "-Ccodegen-units=1"]);
+            if self.core {
+                cmd.args(["--cfg", "bpf_core_shim", "--cfg", "bpf_c_shim"]);
+            }
+            if probe {
+                cmd.args(["--cfg", "bpf_core_probe"]);
+            }
+            cmd.arg("--extern").arg(format!("bpf_progs={}", rlib.display()));
+        } else {
+            cmd.args(["-Cembed-bitcode=yes", "--cfg", "feature=\"panic-handler\""]);
+        }
+        cmd.arg("-o").arg(output).arg(source);
+        run(&mut cmd)
+    }
+
+    fn bitcode(&self, archive: &Path, output: &Path) -> Result<(), String> {
+        let members = Command::new(self.ar)
+            .arg("t")
+            .arg(archive)
+            .output()
+            .map_err(|e| format!("run ar: {e}"))?;
+        if !members.status.success()
+            || members
+                .stdout
+                .split(|&b| b == b'\n')
+                .filter(|s| !s.is_empty())
+                .count()
+                != 1
+        {
+            return Err("Rust static archive must contain one bitcode member".into());
+        }
+        let file = fs::File::create(output).map_err(|e| e.to_string())?;
+        run(Command::new(self.ar)
+            .arg("p")
+            .arg(archive)
+            .stdout(Stdio::from(file)))
+    }
+
+    /// Build a normal BPF ELF object, leaving intermediate files in `work_dir`.
+    pub fn build(&self) -> Result<(), String> {
+        for path in [self.rustc, self.clang, self.llvm_link, self.opt, self.llc, self.ar] {
+            if !path.is_absolute() {
+                return Err(format!("tool path must be absolute: {}", path.display()));
+            }
+        }
+        fs::create_dir_all(self.work_dir).map_err(|e| e.to_string())?;
+        let path = |name| -> PathBuf { self.work_dir.join(name) };
+        let support = path("libbpf_progs.rlib");
+        let probe = path("probe.bc");
+        let probe_archive = path("probe.a");
+        let probe_obj = path("probe.o");
+        let c = path("shim.c");
+        let cbc = path("shim.bc");
+        let clean = path("clean.bc");
+        let clean_archive = path("clean.a");
+        let linked = path("linked.bc");
+        let optimized = path("optimized.bc");
+        let result = path("result.o");
+        self.rust(self.bpf_source, &support, false, None)?;
+        if !self.core {
+            self.rust(self.source, &clean_archive, false, Some(&support))?;
+            self.bitcode(&clean_archive, &clean)?;
+            run(Command::new(self.llc)
+                .args(["-march=bpfel", "-mcpu=v4", "-O=2", "-filetype=obj", "-o"])
+                .arg(&result)
+                .arg(&clean))?;
+            let output = fs::read(&result).map_err(|e| e.to_string())?;
+            if let Some(symbol) = bpf_btf::undefined_symbols(&output)?.first() {
+                return Err(format!("unexpected undefined symbol {symbol}"));
+            }
+            fs::copy(&result, self.output).map_err(|e| e.to_string())?;
+            return Ok(());
+        }
+        self.rust(self.source, &probe_archive, true, Some(&support))?;
+        self.bitcode(&probe_archive, &probe)?;
+        run(Command::new(self.llc)
+            .args(["-march=bpfel", "-mcpu=v4", "-O=2", "-filetype=obj", "-o"])
+            .arg(&probe_obj)
+            .arg(&probe))?;
+        let object = fs::read(&probe_obj).map_err(|e| e.to_string())?;
+        let records = bpf_btf::elf_sections(&object, ".bpf.core")?;
+        fs::write(&c, bpf_shim::generate(&records)?).map_err(|e| e.to_string())?;
+        bpf_shim::compile(self.clang, &c, &cbc, self.header, &[self.include])?;
+        self.rust(self.source, &clean_archive, false, Some(&support))?;
+        self.bitcode(&clean_archive, &clean)?;
+        run(Command::new(self.llvm_link)
+            .arg(&cbc)
+            .arg(&clean)
+            .arg("-o")
+            .arg(&linked))?;
+        run(Command::new(self.opt)
+            .arg("-passes=always-inline")
+            .arg(&linked)
+            .arg("-o")
+            .arg(&optimized))?;
+        run(Command::new(self.llc)
+            .args(["-march=bpfel", "-mcpu=v4", "-O=2", "-filetype=obj", "-o"])
+            .arg(&result)
+            .arg(&optimized))?;
+        let allowed = bpf_shim::kfunc_names(&records)?;
+        let output = fs::read(&result).map_err(|e| e.to_string())?;
+        for symbol in bpf_btf::undefined_symbols(&output)? {
+            if !allowed.contains(&symbol) {
+                return Err(format!("unexpected undefined symbol {symbol}"));
+            }
+        }
+        fs::copy(&result, self.output).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}

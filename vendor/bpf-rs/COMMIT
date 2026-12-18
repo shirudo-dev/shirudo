@@ -1,0 +1,5 @@
+# Written by tools/bpf-rs-deps/bpf-rs-deps.sh; do not edit.
+source=in-tree
+commit=none
+describe=unpublished
+updated=none

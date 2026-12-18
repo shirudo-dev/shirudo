@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: BSD-2-Clause
+
+//! Atomic operations on map values.
+//!
+//! An [`Array`](crate::Array) value is shared by every CPU, so a counter
+//! that several CPUs increment needs an atomic add, or increments get lost.
+//! A map of `u64` declared with [`maps!`](crate::maps!) has `fetch_add`:
+//!
+//! ```ignore
+//! bpf_progs::maps! {
+//!     static CALLS: Array<u64, 1>;
+//! }
+//!
+//! let before: Option<u64> = CALLS.fetch_add(0, 1);
+//! ```
+//!
+//! `fetch_add(index, value)` adds `value` to the value at `index` in one
+//! atomic instruction and returns the value before the addition, or `None`
+//! when `index` is out of range. It compiles to the `BPF_ATOMIC` `BPF_ADD`
+//! instruction with `BPF_FETCH`.
+//!
+//! Rust's `AtomicU64::fetch_add` is not available for the BPF targets,
+//! whose `core` has atomic loads and stores only. Until it is, the add goes
+//! through a C function that the build driver generates and links, which
+//! compiles to the instruction; the driver says so with `--cfg bpf_c_shim`.
+//! Calling `fetch_add` without it fails to compile.
+
+mod sealed {
+    pub trait Sealed {}
+    impl Sealed for u64 {}
+}
+
+/// A value type with an atomic fetch-and-add on map values of type `T`.
+/// Implemented for `u64` on `u64` values.
+pub trait FetchAdd<T>: sealed::Sealed + Copy {
+    /// Adds `value` to `*ptr` atomically and returns the old value.
+    ///
+    /// # Safety
+    ///
+    /// `ptr` must point to a map value of type `T`, and the calling
+    /// function must record the use with the crate's private
+    /// `__core_atomic_use!`.
+    #[doc(hidden)]
+    unsafe fn fetch_add(ptr: *mut T, value: Self) -> Self;
+}
+
+impl FetchAdd<u64> for u64 {
+    #[inline(always)]
+    unsafe fn fetch_add(ptr: *mut u64, value: u64) -> u64 {
+        // SAFETY: the caller passes a pointer to a u64 map value.
+        unsafe { crate::__private::atomic_fetch_add_u64(ptr, value) }
+    }
+}

@@ -180,6 +180,10 @@ jobs:
           KERNEL_CI_ARTIFACT_DIR: ${{ format('{0}/build/kernel-ci-artifact', github.workspace) }}
         run: .github/scripts/tests.sh setup
 
+      - name: Check the Rust BPF workspace
+        if: github.event_name != 'merge_group' && matrix.suite == 'unit'
+        run: .github/scripts/test-bpf-rs.sh
+
       - name: Run unit tests
         if: github.event_name != 'merge_group' && (matrix.suite == 'unit' || matrix.suite == 'host')
         env:

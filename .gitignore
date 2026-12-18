@@ -116,3 +116,6 @@ __pycache__/
 /testing/proofs/lean4/.lake/
 # Final runtime is linked separately from the bootstrap target.
 /shirudo-runtime
+
+/vendor/bpf-rs/*/target/
+/vendor/bpf-rs/target/
