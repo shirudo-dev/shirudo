@@ -16,9 +16,9 @@
 # and t9113 runs against it. A fourth fresh edge node and an empty
 # registry are for t9114, a fifth for t9122 and the tree service it
 # starts, a third pair of an edge node and node B for t9123, a fourth
-# pair for t9124, and on x86-64, which tls-pqc-kex is written for, a
-# sixth edge node for t9115.
-# The trees shard runs t9122 to t9124 with its own registry and nodes.
+# pair for t9124, a fifth for t9125, and on x86-64, which tls-pqc-kex is
+# written for, a sixth edge node for t9115.
+# The trees shard runs t9122 to t9125 with its own registry and nodes.
 
 set -eu
 
@@ -232,6 +232,13 @@ tree_tests() {
 
 	fresh_pair -8 fourth
 	host_test t9124-tree-merge-update
+	node_down edge ""
+	node_clean edge
+	node_down b ""
+	node_clean b
+
+	fresh_pair -9 fifth
+	host_test t9125-tree-head-segments
 	node_down edge ""
 	node_clean edge
 	node_down b ""

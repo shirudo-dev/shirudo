@@ -301,17 +301,69 @@ def requests(log, start, end, repository):
     raise SystemExit(f"pipeline_checks.py: no marks {start} and {end} in order")
 
 
+TREE_DOCUMENT = "application/vnd.shirudo.upatch.tree.v1+json"
+TREE_SIGNATURE = "application/vnd.shirudo.upatch.tree.signature.v1"
+
+
+def fetch(registry, ca, repository, kind, reference):
+    """What the registry serves at /v2/<repository>/<kind>/<reference>."""
+    ctx = ssl.create_default_context(cafile=ca)
+    request = urllib.request.Request(
+        f"https://{registry}/v2/{repository}/{kind}/{reference}",
+        headers={"Accept": "application/vnd.oci.image.manifest.v1+json"})
+    with urllib.request.urlopen(request, context=ctx) as response:
+        return response.read()
+
+
+def by_digest(registry, ca, repository, kind, digest):
+    """What the registry serves at a digest, held to it."""
+    raw = fetch(registry, ca, repository, kind, digest)
+    assert hashlib.sha256(raw).hexdigest() == hexdigest(digest), digest
+    return raw
+
+
 def tags(registry, ca, repository, count):
     """The manifest digests of the tags segment-1 to segment-<count>."""
-    ctx = ssl.create_default_context(cafile=ca)
+    return [hashlib.sha256(fetch(registry, ca, repository, "manifests",
+                                 f"segment-{k}")).hexdigest()
+            for k in range(1, count + 1)]
+
+
+def signed(registry, ca, repository, walk_path):
+    """For each publication of a walk, fetched by its manifest digest,
+    "signed" when its manifest holds the document and its signature and
+    "unsigned" when it holds the document alone."""
+    forms = {(TREE_DOCUMENT, TREE_SIGNATURE): "signed",
+             (TREE_DOCUMENT,): "unsigned"}
     out = []
-    for k in range(1, count + 1):
-        request = urllib.request.Request(
-            f"https://{registry}/v2/{repository}/manifests/segment-{k}",
-            headers={"Accept": "application/vnd.oci.image.manifest.v1+json"})
-        with urllib.request.urlopen(request, context=ctx) as response:
-            out.append(hashlib.sha256(response.read()).hexdigest())
+    for segment in walk(walk_path):
+        raw = by_digest(registry, ca, repository, "manifests",
+                        segment["manifest_digest"])
+        layers = tuple(layer["mediaType"] for layer in json.loads(raw)["layers"])
+        out.append(forms[layers])
     return out
+
+
+def held(registry, ca, repository, walk_path):
+    """The seq of each operation in the snapshot that the last publication
+    of a walk names, fetched by its digest. The snapshot is the one of
+    that publication's base, with its history_root and as many
+    operations as it says, and holds what is in effect there."""
+    publications = walk(walk_path)
+    base = publications[-1]["document"]["base"]
+    named = base["snapshot"]
+    manifest = json.loads(by_digest(registry, ca, repository, "manifests",
+                                    named["manifest_digest"]))
+    layer, = manifest["layers"]
+    snapshot = json.loads(by_digest(registry, ca, repository, "blobs",
+                                    layer["digest"]))
+    assert snapshot["seq"] == base["seq"], snapshot["seq"]
+    assert snapshot["history_root"] == base["history_root"], snapshot
+    assert len(snapshot["operations"]) == named["operations"], named
+    ops = [op for publication in publications
+           for op in publication["document"]["operations"]]
+    assert snapshot["operations"] == in_effect(ops), snapshot["operations"]
+    return [op["seq"] for op in snapshot["operations"]]
 
 
 def main():
@@ -330,6 +382,10 @@ def main():
         print(*artifacts(args[0], *args[1:]), sep="\n")
     elif command == "tags":
         print(*tags(args[0], args[1], args[2], int(args[3])), sep="\n")
+    elif command == "signed":
+        print(*signed(*args), sep="\n")
+    elif command == "held":
+        print(*held(*args))
     elif command == "snapshot":
         print(snapshot(args[0]))
     elif command == "expect":

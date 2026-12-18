@@ -1022,6 +1022,7 @@ test_expect_success 'the runners split the tests by number' '
 	test -e end2end/t9122-tree-snapshots.sh &&
 	test -e end2end/t9123-tree-merge.sh &&
 	test -e end2end/t9124-tree-merge-update.sh &&
+	test -e end2end/t9125-tree-head-segments.sh &&
 	grep -Fqx "	end2end/t9109-pipeline.sh | end2end/t9110-keepalive-history.sh) continue ;;" \
 		run-target-tests.sh &&
 	grep -Fqx "	end2end/t9111-pipeline-segments.sh | end2end/t9112-activation.sh) continue ;;" \
@@ -1045,7 +1046,10 @@ test_expect_success 'the runners split the tests by number' '
 	grep -Fqx "	host_test t9123-tree-merge" end2end/host.sh &&
 	grep -Fqx "	end2end/t9124-tree-merge-update.sh) continue ;;" \
 		run-target-tests.sh &&
-	grep -Fqx "	host_test t9124-tree-merge-update" end2end/host.sh
+	grep -Fqx "	host_test t9124-tree-merge-update" end2end/host.sh &&
+	grep -Fqx "	end2end/t9125-tree-head-segments.sh) continue ;;" \
+		run-target-tests.sh &&
+	grep -Fqx "	host_test t9125-tree-head-segments" end2end/host.sh
 '
 
 test_expect_success 'test-vm rejects unknown policy modes before boot' '

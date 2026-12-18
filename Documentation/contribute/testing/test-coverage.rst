@@ -1480,6 +1480,23 @@ signed config image.
        ``net-audit`` and keeps its ``xfs-fix`` loaded, each with the
        ``tree_op`` events it applied; and a merge with nothing new
        leaves the merged tree's publication as it was
+   * - ``t9125-tree-head-segments``
+     - A tree whose tag names a head without operations, from its first
+       generation to its third segment, run by ``host.sh`` after
+       ``t9124`` on a fifth fresh edge node and node B: ``bpm tree
+       create`` signing generation 1, which node B records at seq 0;
+       eight appends with ``--segment-ops 4``, each writing the open
+       segment without a signature and a signed head after it, sealing
+       ``segment-1`` and ``segment-2`` and naming a snapshot of the
+       operations in effect at each head; node B syncing at seq 2, 4
+       and 6 from the open segment alone, then walking back through the
+       open segment and ``segment-2`` by their digests to apply seq 7 to
+       10, the most a running node of the test VM walks, with the
+       artifact of seq 10 from its cache; the edge node joining at seq
+       10 through the snapshot without a request for a segment, as the
+       registry's access log shows; both nodes ending with the same
+       ``history_root`` and upatches, and a later sync fetching
+       ``stable`` alone
    * - ``t9115-tls-pqc-kex``
      - The ``tls-pqc-kex`` upatch from its sources to a node and back,
        run by ``host.sh`` last, on x86-64, on a sixth fresh edge node
@@ -1899,7 +1916,7 @@ Coverage by area
        ``t7015``, ``t7101``, ``t7102``, ``t7103``, ``t7104``, ``t7105``, ``t7106``,
        ``t7107``, ``t7108``, ``t7109``, ``t7110``, ``t7113``,
        ``t9105``, ``t9109``, ``t9110``, ``t9111``, ``t9121``,
-       ``t9122``, ``t9123``, ``t9124``.
+       ``t9122``, ``t9123``, ``t9124``, ``t9125``.
        Fuzz: ``tree``, ``tree-merge``, ``tree-union``,
        ``tree-service``, ``tree-state``, ``kconfig``. Unit: ``bpm_tree``,
        ``bpm_tree_overlap``, ``bpm_tree_state``, ``tree_classes``,

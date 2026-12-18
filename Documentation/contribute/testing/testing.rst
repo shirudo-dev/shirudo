@@ -69,7 +69,7 @@ families, and the remaining families, each booting two families' VMs at
 a time. The arm64 host job runs unit, script, and host functional tests
 together.
 The end-to-end tests run in two shards. The trees shard runs ``t9122`` to
-``t9124`` with a registry and fresh target VMs on a separate runner.
+``t9125`` with a registry and fresh target VMs on a separate runner.
 The main shard runs the other end-to-end tests with the operator VM and
 the keepalive backend. The required ``CI end-to-end tests`` check waits
 for both shards.
@@ -371,11 +371,12 @@ is the second of the kind: it checks that ``init`` refuses a boot config
 that vouches for a signer whose key is not ML-DSA-87, and runs in a
 separate VM that the ``image`` family boots with such a config.
 
-``t9109`` to ``t9115`` and ``t9121`` to ``t9124`` carry target numbers but
+``t9109`` to ``t9115`` and ``t9121`` to ``t9125`` carry target numbers but
 run on the host: :src:`testing/end2end/host.sh` runs them after node A's
 suite, ``t9109``, ``t9110``, ``t9112``, ``t9111``, ``t9121``, ``t9113``,
-``t9114``, ``t9122``, ``t9123``, ``t9124`` and then ``t9115``, against other nodes (see
-:ref:`testing-two-nodes`), and node A's runner leaves them out.
+``t9114``, ``t9122``, ``t9123``, ``t9124``, ``t9125`` and then
+``t9115``, against other nodes (see :ref:`testing-two-nodes`), and node
+A's runner leaves them out.
 
 Run the tests
 -------------
@@ -1126,8 +1127,10 @@ shows the run in order.
          boots and t9122 runs on the host; the registry starts again
          empty, a third pair boots and t9123 runs on the host; the
          registry starts again empty, a fourth pair boots and t9124 runs
-         on the host; on x86-64 only, the registry starts again empty, a
-         sixth edge node boots and t9115 runs on the host, then teardown.
+         on the host; the registry starts again empty, a fifth pair boots
+         and t9125 runs on the host; on x86-64 only, the registry starts
+         again empty, a sixth edge node boots and t9115 runs on the host,
+         then teardown.
 
    Figure 1. The end-to-end run in order, not to scale. Tinted bars run
    tests.
@@ -1179,7 +1182,9 @@ shows the run in order.
    ``t9123`` runs on the host against them (:ref:`testing-merged`).
    The registry starts again without a volume and a fourth pair boots;
    ``t9124`` runs on the host against them
-   (:ref:`testing-merge-update`). On
+   (:ref:`testing-merge-update`). The registry starts again without a
+   volume and a fifth pair boots; ``t9125`` runs on the host against
+   them (:ref:`testing-head-segments`). On
    x86-64, the registry then starts again without a volume and a sixth
    fresh edge node boots alone; ``t9115`` runs on the host against it
    (:ref:`testing-tls`). Then the nodes and the containers stop.
@@ -1198,7 +1203,7 @@ and node A name the registry ``registry.test``, at QEMU's address for
 the host, so the tree names it as node A reaches it. The host's own
 build and the operator key it keeps still play the operator for the
 keepalive backend's example tree and for ``t9109`` to ``t9115`` and
-``t9121`` to ``t9124``, which run on the host.
+``t9121`` to ``t9125``, which run on the host.
 
 To check the collector, :src:`testing/end2end/check-otlp.py` relies on
 the earlier ``kernel-obs`` tests, which export each map snapshot as
@@ -1250,9 +1255,10 @@ ClickHouse, both through QEMU's address for the host. After node A,
 :ref:`testing-pipeline`, :ref:`testing-history`,
 :ref:`testing-activation`, :ref:`testing-walk`, :ref:`testing-shield`,
 :ref:`testing-sandbox` and :ref:`testing-tls`, and ``t9121`` to
-``t9124``, which use no backend, see :ref:`testing-service-retry`,
-:ref:`testing-snapshots`, :ref:`testing-merged` and
-:ref:`testing-merge-update`. ``host.sh`` writes
+``t9125``, which use no backend, see :ref:`testing-service-retry`,
+:ref:`testing-snapshots`, :ref:`testing-merged`,
+:ref:`testing-merge-update` and :ref:`testing-head-segments`.
+``host.sh`` writes
 the example tree's digest to ``build/test-vm/end2end/backend-tree.digest``
 when it publishes the tree, and removes it when the backend's tree
 ingest job does not load the tree and when ``host.sh`` stops. Without
@@ -1339,7 +1345,8 @@ repository that the registry held before, and the second pair needs no
 separate config image. The pair boots once the first has stopped, so two
 guests still run at most; their boot costs the tier two more boots.
 ``t9123`` and ``t9124`` need two such nodes of different roles as well,
-and get a third and a fourth pair the same way.
+and get a third and a fourth pair the same way. ``t9125`` needs two
+nodes that follow its tree from different points, and gets a fifth.
 
 All nodes declare an image: :src:`testing/vm/files/end2end.os-release`,
 ``IMAGE_ID=fleet-os`` and ``IMAGE_VERSION=end2end-1``, is added to their
@@ -1594,7 +1601,7 @@ with ``5 head: pass, seq 5 of 5, generation 10`` and ``7 peers: no
 peers``, each with its base and its set unverified, as for any node
 whose history the backend does not hold from seq 1.
 :src:`testing/end2end/pipeline-lib.sh` holds what ``t9109`` to ``t9115``
-and ``t9121`` to ``t9124`` do to the nodes, the registry and ClickHouse,
+and ``t9121`` to ``t9125`` do to the nodes, the registry and ClickHouse,
 how they build the packages of the pipeline fixtures, and how they start
 and stop the tree service.
 
@@ -1797,6 +1804,62 @@ no tree, without the backend, and its output is
    keeps ``xfs-fix`` 1.1.0 loaded;
 #. runs the merge once more, which leaves the merged tree's
    publication as it was.
+
+.. _testing-head-segments:
+
+A tree from its first generation to its third segment
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9125`` follows a tree from the publication ``bpm tree create`` writes
+to its third segment, and two nodes that reach its end, one by a walk
+back and one through its snapshot. ``host.sh`` runs it after ``t9124``,
+against a fifth fresh pair of an edge node and node B and a registry
+that holds no tree, without the backend, and its output is
+``build/test-vm/end2end/t9125.log``. It:
+
+#. builds the packages ``fixes`` 1.0.0 and 1.1.0, each with ``xfs-fix``
+   and ``net-guard``, and ``extras`` 1.0.0 with ``dns-guard`` and
+   ``tcp-guard``, copies of ``net-guard`` under other names, all for
+   every node and each with another program name and so another
+   payload;
+#. creates ``shirudo/pipeline-tree`` as the tree ``edge-fixes``. Its one
+   publication, generation 1, is signed and holds no operation. Node B
+   syncs, records generation 1 at seq 0 and loads no upatch;
+#. appends ``fixes`` 1.0.0 with ``--segment-ops 4``, which writes the
+   open segment at generation 2, with seq 1 and 2 and no signature, and
+   the head at generation 3, which holds no operation, is signed and
+   names the segment and the snapshot at seq 2. Node B fetches
+   ``stable``, the segment by its digest and the packages of seq 1 and
+   2, and loads both upatches;
+#. appends the delete of ``xfs-fix`` and ``xfs-fix`` 1.1.0, which fill
+   the open segment, generation 6, to seq 4. Node B applies seq 3 and 4
+   from it;
+#. appends ``extras`` 1.0.0. The open segment is full, so the append
+   seals it as ``segment-1`` and writes seq 5 and 6 to the next,
+   generation 8. Node B fetches that segment alone, by its digest, and
+   no tag ``segment-<k>``;
+#. appends the delete of ``net-guard``, ``net-guard`` 1.1.0, the delete
+   of ``dns-guard`` and ``dns-guard`` again. They seal generation 12 as
+   ``segment-2`` and leave the open segment at generation 16 and the
+   head at generation 17, whose snapshot holds seq 4, 6, 8 and 10, the
+   operations still in effect;
+#. syncs the edge node, which has followed no tree. It joins at seq 10
+   through that snapshot and fetches ``stable``, the snapshot and the
+   packages of seq 4, 6, 8 and 10, and no segment;
+#. syncs node B, at seq 6 and four operations behind, the most a
+   running node of the test VM walks. It fetches the open segment and
+   ``segment-2`` by their digests, neither of them signed, applies seq 7
+   to 10 and ends with the edge node's ``history_root`` and the same
+   upatches loaded. It fetches no package for seq 10: that operation
+   adds ``dns-guard`` from the artifact of seq 5, which the node's cache
+   holds;
+#. syncs both nodes once more, and each fetches ``stable`` alone.
+
+After each append the test reads the walk that ``bpm tree show --walk``
+prints back to seq 0 and checks it against the registry: every segment
+holds its document alone, the head is signed, the tags ``segment-<k>``
+name the sealed segments and no other manifest, and the snapshot the
+head names holds the operations in effect at its seq.
 
 .. _testing-shield:
 
