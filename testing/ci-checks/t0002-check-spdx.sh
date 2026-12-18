@@ -93,7 +93,9 @@ put "$B/bpf/sub/inner.h" '/* SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause */
 	'#include "../deep.h"'
 put "$B/bpf/deep.h" '/* SPDX-License-Identifier: BSD-2-Clause */'
 put "$B/fx/a.bpf.c" '// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause' \
-	'#include "common.h"'
+	'#include "common.h"' '#include "shared types.h"'
+put "$B/fx/shared types.h" '/* SPDX-License-Identifier: BSD-2-Clause */'
+put "$B/fx/types.h" '/* SPDX-License-Identifier: BSD-2-Clause */'
 put "$B/bpf/lib/common.h" '/* SPDX-License-Identifier: BSD-2-Clause */'
 put "$B/pkg/Beefile" '[package]' 'license = "GPL-2.0 OR BSD-2-Clause"' \
 	'[[files]]' 'source = "decoders/x.lua"' '[[files]]' 'source = "gen.py"'
@@ -109,7 +111,7 @@ put "$B/notag.toml" 'name = "x"'
 
 test_expect_success 'a tree of badly tagged files fails' '
 	! check "$B" &&
-	grep -q "^19 SPDX problems" "$W/err"
+	grep -q "^20 SPDX problems" "$W/err"
 '
 
 test_expect_success 'the form of the tag follows the file type' '
@@ -136,6 +138,8 @@ test_expect_success 'BPF objects and the headers they include carry the dual lic
 	grep -q "^bpf/lib.h: compiled into a BPF object (included from bpf/lsm.c) but licensed" "$W/err" &&
 	grep -q "^bpf/deep.h: compiled into a BPF object (included from bpf/sub/inner.h) but licensed" "$W/err" &&
 	grep -q "^bpf/lib/common.h: compiled into a BPF object (included from fx/a.bpf.c) but licensed" "$W/err" &&
+	grep -qF "fx/shared types.h: compiled into a BPF object (included from fx/a.bpf.c)" "$W/err" &&
+	! grep -q "^fx/types.h:" "$W/err" &&
 	! grep -q "^bpf/sub/inner.h" "$W/err"
 '
 

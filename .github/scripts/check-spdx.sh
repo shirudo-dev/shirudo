@@ -238,7 +238,8 @@ while [ -s "$work/bpf.pending" ]; do
 		if [ "$expr" != "$DUAL" ]; then
 			report "$f" "compiled into a BPF object${from:+ (included from $from)} but licensed '${expr:-no tag}'; BPF objects carry '$DUAL'"
 		fi
-		for inc in $(sed -n 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"\([^"]*\)".*/\1/p' "$f"); do
+		sed -n 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"\([^"]*\)".*/\1/p' "$f" >"$work/includes"
+		while IFS= read -r inc; do
 			for dir in "$(dirname "$f")" bpf/lib; do
 				[ -f "$dir/$inc" ] || continue
 				cand=$(realpath --relative-to=. "$dir/$inc")
@@ -247,7 +248,7 @@ while [ -s "$work/bpf.pending" ]; do
 				fi
 				break
 			done
-		done
+		done <"$work/includes"
 	done <"$work/bpf.pending"
 	mv "$work/bpf.next" "$work/bpf.pending"
 done

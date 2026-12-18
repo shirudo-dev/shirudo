@@ -39,8 +39,9 @@ signed config image.
        match, merge commits
    * - ``t0002-check-spdx``
      - ``check-spdx.sh``: tag form by file type, the two expressions,
-       the dual license of BPF sources and package files, vendored
-       licenses, the upstream tag of a carried file, and the tree itself
+       quoted header names with spaces, the dual license of BPF
+       sources and package files, vendored licenses, the upstream tag
+       of a carried file, and the tree itself
    * - ``t0003-check-style``
      - ``check-style.sh``: checkpatch at 100 columns, the block-comment
        opener, the subject length, the integer, parser, copy, format,
