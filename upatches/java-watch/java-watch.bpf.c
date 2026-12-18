@@ -12,6 +12,7 @@
 #include <bpf/bpf_tracing.h>
 #include <bpf/bpf_core_read.h>
 #include "decoder.h"
+#include "java_metrics_abi.h"
 #include "serializer.h"
 #include "xattr.h"
 
@@ -143,6 +144,13 @@ struct {
 	__type(key, int);
 	__type(value, struct jw_ref);
 } obs_i_jvm_task SEC(".maps");
+
+struct {
+	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__type(key, int);
+	__type(value, struct java_metrics_registration);
+} java_issued SEC(".maps");
 
 /* bpf_get_file_xattr() sleeps and reads into map memory, never the stack. */
 struct {
@@ -359,8 +367,12 @@ static __always_inline void jw_claim(const struct jw_found *found, struct jw_ref
 
 		ref->idx = idx;
 		ref->seq = seq + JW_LIVE;
-		if (!jw_leave(ref, JW_REF_READY))
+		bpf_task_storage_get(&java_issued, found->leader, NULL,
+				     BPF_LOCAL_STORAGE_GET_F_CREATE);
+		if (!jw_leave(ref, JW_REF_READY)) {
+			bpf_task_storage_delete(&java_issued, found->leader);
 			jw_free(idx, seq + JW_LIVE);
+		}
 		return;
 	}
 
@@ -543,6 +555,7 @@ int BPF_PROG(jw_exec, const struct linux_binprm *bprm)
 	struct task_struct *task = bpf_get_current_task_btf();
 	struct jw_ref *ref;
 
+	bpf_task_storage_delete(&java_issued, task);
 	ref = bpf_task_storage_get(&obs_i_jvm_task, task, 0, 0);
 	if (!ref) {
 		jw_free_process(task->tgid, task->start_boottime);

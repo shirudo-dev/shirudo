@@ -53,6 +53,7 @@ local function record(input, boot_now, slot)
 		pid = slot:u32(8),
 		euid = slot:u32(12),
 		started_unix_nano = unix_nano(input, boot_now, slot:u64(16)),
+		start_boottime_ns = slot:u64(16),
 		cgroup_id = slot:u64(24),
 		seen_unix_nano = unix_nano(input, boot_now, slot:u64(32)),
 		mnt_ns = slot:u32(40),

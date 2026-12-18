@@ -53,6 +53,7 @@ timer sends the whole list every time it runs. The decoder returns:
 | --- | --- |
 | `jvms[].pid` | the process ID in the initial PID namespace |
 | `jvms[].euid` | the effective user ID of the thread that mapped `libjvm.so` |
+| `jvms[].start_boottime_ns` | process start in nanoseconds on the boot clock |
 | `jvms[].started_unix_nano` | when the process started |
 | `jvms[].seen_unix_nano` | when it mapped `libjvm.so` |
 | `jvms[].cgroup_id` | its cgroup, which names the service or container |
@@ -69,6 +70,9 @@ timer sends the whole list every time it runs. The decoder returns:
 
 For a JVM the load found running, `seen_unix_nano` is the time of the
 load, not of its mapping.
+
+The upatch also keeps a task storage slot for each listed JVM. A target
+can use the slot with a pidfd while the process lives. An exec clears it.
 
 The table holds 512 JVMs. A JVM that finds none of the 16 slots its
 process ID selects free is not listed and is counted in `overflow`.
