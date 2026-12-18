@@ -71,6 +71,8 @@ use crate::helpers::raw;
 
 /// Map type numbers, as `enum bpf_map_type` in the kernel UAPI.
 pub mod kind {
+    /// `BPF_MAP_TYPE_PERCPU_HASH`
+    pub const PERCPU_HASH: usize = 5;
     /// `BPF_MAP_TYPE_ARRAY`
     pub const ARRAY: usize = 2;
     /// `BPF_MAP_TYPE_PERCPU_ARRAY`
@@ -131,6 +133,9 @@ pub struct Array<T, const N: usize>(PhantomData<T>);
 /// An array map of `N` values of type `T`, with one copy per CPU. Use it in
 /// [`maps!`](crate::maps!).
 pub struct PerCpuArray<T, const N: usize>(PhantomData<T>);
+
+/// A hash map with one value per CPU for each key.
+pub struct PerCpuHash<K, V, const N: usize>(PhantomData<(K, V)>);
 
 /// Looks up `index` in an array map.
 ///
@@ -268,6 +273,50 @@ macro_rules! __map_array {
     };
 }
 
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __map_percpu_hash {
+    ($(#[$meta:meta])* $vis:vis $name:ident, $key:ty, $value:ty, $entries:tt) => {
+        #[allow(non_camel_case_types, dead_code)]
+        #[repr(C)]
+        $vis struct $name {
+            r#type: *const [i32; $crate::maps::kind::PERCPU_HASH],
+            max_entries: *const [i32; $entries],
+            key: *const $key,
+            value: *const $value,
+        }
+        unsafe impl ::core::marker::Sync for $name {}
+        const _: () = $crate::__private::assert_map_value::<$key>();
+        const _: () = $crate::__private::assert_map_value::<$value>();
+        $(#[$meta])*
+        #[unsafe(no_mangle)]
+        #[unsafe(link_section = ".maps")]
+        $vis static $name: $name = $name {
+            r#type: ::core::ptr::null(), max_entries: ::core::ptr::null(),
+            key: ::core::ptr::null(), value: ::core::ptr::null(),
+        };
+        #[allow(dead_code)]
+        impl $name {
+            /// Returns map memory for the current CPU, or null. Concurrent
+            /// programs and userspace may change it.
+            #[inline(always)]
+            pub fn get_ptr(&self, key: &$key) -> *mut $value {
+                unsafe { $crate::helpers::raw::bpf_map_lookup_elem(
+                    (self as *const Self).cast_mut().cast(),
+                    (key as *const $key).cast()) }.cast()
+            }
+            /// Inserts or updates the current CPU's value.
+            #[inline(always)]
+            pub fn set(&self, key: &$key, value: &$value, flags: u64) -> $crate::Result {
+                let ret = unsafe { $crate::helpers::raw::bpf_map_update_elem(
+                    (self as *const Self).cast_mut().cast(),
+                    (key as *const $key).cast(), (value as *const $value).cast(), flags) };
+                $crate::Errno::check(ret).map(|_| ())
+            }
+        }
+    };
+}
+
 /// Declares maps.
 ///
 /// ```ignore
@@ -287,6 +336,10 @@ macro_rules! __map_array {
 #[macro_export]
 macro_rules! maps {
     () => {};
+    ($(#[$meta:meta])* $vis:vis static $name:ident : PerCpuHash<$key:ty, $value:ty, $entries:tt>; $($rest:tt)*) => {
+        $crate::__map_percpu_hash!($(#[$meta])* $vis $name, $key, $value, $entries);
+        $crate::maps!($($rest)*);
+    };
     ($(#[$meta:meta])* $vis:vis static $name:ident : Array<$value:ty, $entries:tt>; $($rest:tt)*) => {
         $crate::__map_def!($(#[$meta])* $vis $name, $crate::maps::kind::ARRAY, $value, $entries);
         $crate::__map_array!($name, $value);

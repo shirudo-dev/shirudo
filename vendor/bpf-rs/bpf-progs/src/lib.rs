@@ -35,6 +35,7 @@ pub mod kfunc;
 pub mod maps;
 pub mod prelude;
 pub mod program;
+pub mod uprobe;
 
 #[doc(hidden)]
 pub mod __private;

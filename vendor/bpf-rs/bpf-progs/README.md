@@ -11,8 +11,14 @@ sets the rules for adding and naming interfaces.
 defines a non-sleepable LSM hook returning `Result<(), Errno>`: `Ok(())`
 allows the operation and `Err(errno)` returns a negative errno. The
 macro supports hooks whose return is 0 or a negative errno, not void or
-boolean hooks. It does not emit sleepable `lsm.s/` sections. `license!`
-emits the license section.
+boolean hooks. It does not emit sleepable `lsm.s/` sections.
+`uprobe_x86!` defines an x86-64 uprobe at a file offset or symbol. Its
+`X86Context` reads the first six System V arguments and can write the
+return register and advance the instruction pointer. Those writes require
+knowing the target binary and its calling convention. `UserAddr` holds a
+user address separately from a kernel pointer, and `read` copies a `Pod`
+value through `bpf_probe_read_user`, returning `None` on a fault.
+`license!` emits the license section.
 
 ## Kernel fields and kfuncs
 
@@ -31,7 +37,11 @@ keys. Values implement `Pod`; `get` and `set` copy values and array maps
 also support `fetch_add` for `u64`. `Pod` is an unsafe trait: its values
 must be valid as bytes copied through a map. Task and socket storage
 helpers are in `helpers::raw`; there are no typed storage wrappers.
-Raw helpers are unsafe and callers must satisfy their kernel contracts.
+`PerCpuHash<K, V, N>` uses `Pod` keys and values; `get_ptr` returns map
+memory for the current CPU, and `set` takes the kernel update flags.
+`atomic_fetch_add!` adds to a `u64` field through a valid map-memory
+pointer inside an unsafe block. Raw helpers are unsafe and callers must
+satisfy their kernel contracts.
 The `helpers` module also exposes selected safe wrappers and `printk!`.
 
 `fetch_add` uses a C helper because Rust's `AtomicU64::fetch_add` is not

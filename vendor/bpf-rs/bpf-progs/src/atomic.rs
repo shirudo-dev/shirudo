@@ -52,3 +52,36 @@ impl FetchAdd<u64> for u64 {
         unsafe { crate::__private::atomic_fetch_add_u64(ptr, value) }
     }
 }
+
+/// Adds to a `u64` in map memory and returns the previous value.
+///
+/// The pointer must be aligned, non-null, and point to a writable `u64`
+/// in map memory for the duration of this call. The caller must enforce
+/// those requirements in an `unsafe` block.
+#[macro_export]
+macro_rules! atomic_fetch_add {
+    ($ptr:expr, $value:expr) => {{
+        $crate::__core_atomic_use!(u64, "atomic_fetch_add");
+        $crate::__private::atomic_fetch_add_u64($ptr, $value)
+    }};
+}
+
+#[cfg(all(test, bpf_c_shim))]
+mod fetch_add_tests {
+    use core::sync::atomic::{AtomicU64, Ordering};
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn __bpf_atomic_fetch_add_u64(ptr: *mut u64, value: u64) -> u64 {
+        // SAFETY: the test passes a properly aligned AtomicU64.
+        unsafe { (&*ptr.cast::<AtomicU64>()).fetch_add(value, Ordering::SeqCst) }
+    }
+
+    #[test]
+    fn add_returns_previous_value() {
+        let count = AtomicU64::new(4);
+        // SAFETY: the pointer is aligned and lives for the call.
+        let old = unsafe { crate::atomic_fetch_add!(count.as_ptr(), 3) };
+        assert_eq!(old, 4);
+        assert_eq!(count.load(Ordering::SeqCst), 7);
+    }
+}
