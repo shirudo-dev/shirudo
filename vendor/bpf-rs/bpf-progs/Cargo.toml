@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: BSD-2-Clause
+# SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
 
 [package]
 name = "bpf-progs"
@@ -6,7 +6,7 @@ description = "Write Linux BPF programs in no_std Rust"
 categories = ["no-std", "embedded"]
 keywords = ["bpf", "ebpf", "linux"]
 edition.workspace = true
-license.workspace = true
+license = "GPL-2.0 OR BSD-2-Clause"
 version.workspace = true
 
 [features]

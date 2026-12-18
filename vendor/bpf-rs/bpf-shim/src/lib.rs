@@ -152,7 +152,7 @@ pub fn generate(data: &[u8]) -> Result<String, String> {
             Record::Atomic => atomic = true,
         }
     }
-    let mut out = String::from("#include <bpf/bpf_helpers.h>\n");
+    let mut out = String::from("// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause\n// Copyright (c) 2026 Authors of shirudo\n#include <bpf/bpf_helpers.h>\n");
     if atomic {
         out.push_str("__attribute__((always_inline)) unsigned long long __bpf_atomic_fetch_add_u64(unsigned long long *p, unsigned long long v) { return __sync_fetch_and_add(p, v); }\n");
     }
