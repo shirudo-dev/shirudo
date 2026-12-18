@@ -204,7 +204,7 @@ static int walk_lines(const char *buf, bool all,
 	int ret = 0;
 	size_t len;
 
-	eventlog_boot_id(boot_id, sizeof(boot_id));
+	boot_id_read(boot_id, sizeof(boot_id));
 	for_each_token(line, len, buf, strlen(buf), "\n") {
 		struct json_field f[] = {
 			{ "boot_id", JSON_T_STRING, line_boot,
@@ -805,33 +805,13 @@ void eventlog_timestamp(char *out, size_t cap)
 	iso8601(time(NULL), out, cap);
 }
 
-void eventlog_boot_id(char *out, size_t cap)
-{
-	ssize_t n;
-	int fd;
-
-	out[0] = '\0';
-	fd = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC);
-	if (fd < 0)
-		return;
-	n = read(fd, out, cap - 1);
-	close(fd);
-	if (n <= 0) {
-		out[0] = '\0';
-		return;
-	}
-	out[n] = '\0';
-	while (n > 0 && (out[n - 1] == '\n' || out[n - 1] == '\r'))
-		out[--n] = '\0';
-}
-
 void eventlog_record_open(struct json_emit *e, const char *type,
 			  const __u8 digest[32])
 {
 	char ts[32], boot_id[64], nv_index[16], digest_hex[65];
 
 	eventlog_timestamp(ts, sizeof(ts));
-	eventlog_boot_id(boot_id, sizeof(boot_id));
+	boot_id_read(boot_id, sizeof(boot_id));
 	if (strsprintf(nv_index, sizeof(nv_index), "0x%08X",
 		       NV_INDEX) < 0 && !e->err)
 		e->err = -E2BIG;

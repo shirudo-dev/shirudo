@@ -72,7 +72,8 @@ assert set(rl) == {"resource", "scopeLogs"}
 resource={x["key"]:x["value"] for x in rl["resource"]["attributes"]}
 assert resource == {"service.name": {"stringValue": "shirudo"},
                     "service.version": {"stringValue": "test-1"},
-                    "host.name": {"stringValue": socket.gethostname()}}, resource
+                    "host.name": {"stringValue": socket.gethostname()},
+                    "shirudo.boot_id": {"stringValue": open("/proc/sys/kernel/random/boot_id").read().strip()}}, resource
 sl=rl["scopeLogs"][0]
 assert set(sl) == {"scope", "logRecords"}
 assert sl["scope"] == {"name": "shirudo.upatch.maps", "version": "test-1"}
@@ -123,10 +124,17 @@ assert set(rm) == {"resource", "scopeMetrics"}
 resource={x["key"]:x["value"] for x in rm["resource"]["attributes"]}
 assert resource == {"service.name": {"stringValue": "shirudo"},
                     "service.version": {"stringValue": "test-1"},
-                    "host.name": {"stringValue": socket.gethostname()}}, resource
+                    "host.name": {"stringValue": socket.gethostname()},
+                    "shirudo.boot_id": {"stringValue": open("/proc/sys/kernel/random/boot_id").read().strip()}}, resource
 sm=rm["scopeMetrics"][0]
 assert set(sm) == {"scope", "metrics"}
+scope_attrs={x["key"]:x["value"] for x in sm["scope"].pop("attributes")}
 assert sm["scope"] == {"name": "shirudo.upatch.maps", "version": "test-1"}
+assert scope_attrs == {
+    "shirudo.upatch.name": {"stringValue": "test-upatch"},
+    "shirudo.upatch.payload_sha256": {"stringValue": "ab" * 32},
+    "shirudo.map.name": {"stringValue": "hits_total"},
+}, scope_attrs
 assert len(sm["metrics"]) == 1
 m=sm["metrics"][0]
 assert m["unit"] == "1"

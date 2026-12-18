@@ -11,6 +11,7 @@
 
 #include "eventlog.h"
 #include "fuzz.h"
+#include "io.h"
 #include "malloc.h"
 
 /* A boot ID in the seeds, replaced with the running one. */
@@ -25,7 +26,7 @@ static int on_line(const char *line, size_t len, void *ctx)
 
 int LLVMFuzzerInitialize(int *argc, char ***argv)
 {
-	eventlog_boot_id(boot, sizeof(boot));
+	boot_id_read(boot, sizeof(boot));
 	if (strlen(boot) != sizeof(seed_boot) - 1)
 		abort();
 	setenv("SHIRUDO_EVENTLOG_PENDING_PATH", "/nonexistent/eventlog", 1);

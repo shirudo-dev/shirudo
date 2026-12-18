@@ -411,7 +411,7 @@ int attest_evidence_config(const __u8 *nonce, size_t nonce_len,
 	*cap = need;
 
 	eventlog_timestamp(ts, sizeof(ts));
-	eventlog_boot_id(boot_id, sizeof(boot_id));
+	boot_id_read(boot_id, sizeof(boot_id));
 	if (strsprintf(nv_index, sizeof(nv_index), "0x%08X",
 		       NV_INDEX) < 0) {
 		ret = -E2BIG;

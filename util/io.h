@@ -101,4 +101,7 @@ __u32 kernel_dev(dev_t dev);
  */
 int bpffs_mounted_at(const char *path);
 
+/* The kernel's boot ID, or "" when it cannot be read. */
+void boot_id_read(char *out, size_t cap);
+
 #endif /* SHIRUDO_IO_H */
