@@ -173,7 +173,8 @@ app-sandbox
 
 A task that executed a file of a sandbox carries its policy bit in
 ``shirudo_task_policy``, and so do its children. The programs read that
-bit and the rules of ``sandbox_policy`` in each slot, and refuse with
+bit and the rules of ``sandbox_policy`` in the slot of the bit, slot k
+for bits 8k to 8k + 7, and refuse with
 ``EACCES`` what the rules of any slot refuse for one of the task's
 sandboxes; a sandbox that no slot's rules name is refused nothing:
 

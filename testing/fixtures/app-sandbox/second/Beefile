@@ -16,7 +16,7 @@ source = "app-sandbox-second.bpf.c"
 [[upatches.rodata]]
 symbol = "sandbox_policy"
 input = "sandbox.toml"
-generator = ["python3", "gen_policy.py", "--base-beefile", "../Beefile"]
+generator = ["python3", "gen_policy.py", "--base-beefile", "../Beefile", "--beefile", "Beefile"]
 update = ["python3", "gen_policy.py"]
 
 [upatches.config]

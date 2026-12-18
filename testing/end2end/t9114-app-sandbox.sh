@@ -237,7 +237,7 @@ test_expect_success 'the node pulls the tree, loads the programs and labels the 
 	sync_to 1 1 &&
 	on edge "[ -d $PINS ] && [ ! -e $RULES_PINS ]" &&
 	test "$(policy_bits "$APP_DIR/app")" = 0x1 &&
-	test "$(policy_bits "$APP_DIR/second")" = 0x4 &&
+	test "$(policy_bits "$APP_DIR/second")" = 0x100 &&
 	test "$(policy_bits "$APP_DIR/helper-a")" = 0x2 &&
 	test "$(policy_bits "$APP_DIR/helper-b")" = 0x2 &&
 	test "$(policy_bits "$APP_DIR/other")" = none
@@ -346,6 +346,17 @@ test_expect_success 'without rules of its own, the second application is denied 
 	test ! -s "$W/denied"
 '
 
+test_expect_success 'rules of slot 1 that name a bit of slot 0 fail the build' '
+	stage wrong-slot &&
+	cp "$PWD/fixtures/$UPATCH/probe.Beefile" "$W/wrong-slot/Beefile" &&
+	stage_second wrong-slot &&
+	sed -i "s/^second = 0x100\$/probe = 0x1/; s/^\\[sandbox.second/[sandbox.probe/" \
+		"$W/wrong-slot/second/sandbox.toml" &&
+	! (cd "$W" && "$S" bpm build wrong-slot/second --version "$VERSION" \
+		--keys-dir "$KEYS") 2>"$W/wrong-slot.err" &&
+	grep -qF "bit 0x1 is not in slot 1" "$W/wrong-slot.err"
+'
+
 test_expect_success 'the operator publishes the rules of the second application, for slot 1' '
 	stage_second "pkg/$UPATCH" &&
 	SHIRUDO=$S "$REPO/tools/put-shields" --version "$VERSION" --keys-dir "$KEYS" \
@@ -409,7 +420,7 @@ test_expect_success 'the node pulls the deletes and unloads both' '
 	sync_to 8 "1 2 3 4 5 6 7 8" &&
 	on edge "[ ! -e $PINS ] && [ ! -e $RULES_PINS ] && [ ! -e $SECOND_PINS ]" &&
 	test "$(policy_bits "$APP_DIR/app")" = 0x1 &&
-	test "$(policy_bits "$APP_DIR/second")" = 0x4
+	test "$(policy_bits "$APP_DIR/second")" = 0x100
 '
 
 test_expect_success 'both applications are denied nothing again' '

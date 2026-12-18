@@ -2049,7 +2049,7 @@ and prints which of them the kernel denied. The test:
    ingest job;
 #. syncs the node, which reaches seq 1, pins the programs and labels
    the first application with policy bit ``0x1``, the second with
-   ``0x4``, and both programs the
+   ``0x100``, a bit of slot 1, and both programs the
    pattern matches with ``0x2``, and not ``other``, though the link to
    it matches too, and runs the probe: without the rules no call of the
    probe is denied;
@@ -2072,6 +2072,8 @@ and prints which of them the kernel denied. The test:
    network rules alone;
 #. runs the probe in the second application, which the rules of slot
    0 do not name: nothing is denied;
+#. builds rules for slot 1 that give the sandbox ``probe`` its bit of
+   slot 0, which ``gen_policy.py`` refuses;
 #. publishes ``app-sandbox-second`` with ``put-shields``, appends it,
    and syncs the node, which reaches seq 5 with both slots filled; the
    probe in the second application is denied the 8 operations its

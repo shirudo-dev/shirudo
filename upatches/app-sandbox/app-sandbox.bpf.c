@@ -39,8 +39,14 @@ union sandbox_addr {
 	__u64	halves[2];
 };
 
-/* Slot 0 takes app-sandbox-policy, the others a config each. */
+/*
+ * Slot 0 takes app-sandbox-policy, the others a config each. Slot k holds
+ * the rules of policy bits 8k to 8k + 7, so a hook looks up only the
+ * slots of the task's bits, and a config cannot restrict a sandbox of
+ * another slot.
+ */
 #define SANDBOX_SLOTS		8
+#define SANDBOX_SLOT_BITS	8
 
 /* What libbpf makes of the .rodata of app-sandbox-policy. */
 struct sandbox_rules {
@@ -96,8 +102,9 @@ static __always_inline __u64 current_sandboxes(void)
 
 /*
  * The rules in a slot and which of the task's sandboxes they name in
- * *sandboxes, or NULL for a slot no config filled. A slot a config left
- * holds the empty map, whose zeroed rules name no sandbox.
+ * *sandboxes, or NULL for a slot that holds none of the task's bits or
+ * that no config filled. A slot a config left holds the empty map, whose
+ * zeroed rules name no sandbox.
  */
 static __always_inline const struct sandbox_policy *
 slot_rules(__u32 slot, __u64 active, __u64 *sandboxes)
@@ -107,6 +114,9 @@ slot_rules(__u32 slot, __u64 active, __u64 *sandboxes)
 	void *inner;
 
 	*sandboxes = 0;
+	active &= ((1ULL << SANDBOX_SLOT_BITS) - 1) << (slot * SANDBOX_SLOT_BITS);
+	if (!active)
+		return NULL;
 	inner = bpf_map_lookup_elem(&sandbox_slots, &slot);
 	if (!inner)
 		return NULL;

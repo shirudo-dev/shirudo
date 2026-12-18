@@ -6,7 +6,7 @@
 # held to any network.
 
 [policies]
-second = 0x4
+second = 0x100
 
 [sandbox.second]
 exec = []

@@ -14,8 +14,10 @@ sandbox. The rules of the sandboxes come from config upatches in the
 eight slots of the programs' `sandbox_slots` map: the
 `app-sandbox-policy` package of `policy/` fills slot 0, and slots 1 to
 7 take a config upatch each, as "Add the rules of one application"
-below says. Each slot restricts the sandboxes its rules name, and a
-task in sandboxes that two slots name is held to the rules of both.
+below says. Slot k holds the rules of policy bits 8k to 8k + 7, 0x1
+to 0x80 in slot 0 and 0x100 to 0x8000 in slot 1, so up to eight
+sandboxes in each slot, and a task in sandboxes of two slots is held to
+the rules of both.
 Rules change more often than programs, and a new version of a config
 upatch replaces its rules on a target without a load of the programs,
 which stay attached. A sandbox that no loaded rules name, before their
@@ -44,7 +46,8 @@ replaced after the load is a new file without the label, see "Limits".
 ## Define a sandbox
 
 A sandbox has two parts. The `Beefile` of this package gives it a name,
-a policy bit and the executables that put a task in it, as a
+a policy bit of the slot of its rules and the executables that put a
+task in it, as a
 `[[upatches.policy]]` table (see
 `Documentation/reference/formats/beefile.rst`):
 
@@ -143,8 +146,11 @@ upgrade` and `bpm install <source>/app-sandbox-policy` do the same;
 A config upatch in slots 1 to 7 holds the rules of the sandboxes of
 one application, so that they come and go without the rules of the
 others. Its sandboxes are declared in the `Beefile` of this package
-like every other, with a bit and their paths, because the load of
-`app-sandbox` labels the files. Build it as a copy of `policy/` with a
+like every other, with a bit of the slot and their paths, because the
+load of `app-sandbox` labels the files. `gen_policy.py` fails the build
+of rules that restrict a sandbox with a bit of another slot, and the
+programs ignore such rules on a target. An `exec` list may name a
+sandbox of any slot, so that one application may start another. Build it as a copy of `policy/` with a
 `sandbox.toml` that gives only its sandboxes, `app-sandbox-policy.bpf.c`
 renamed for it, as the file name is the upatch's name, and in its
 `Beefile` that source, another package name and tree id, and the slot
@@ -215,7 +221,8 @@ every preemption model.
 
 A task without a policy bit pays one task-storage lookup at each hook,
 and none when it opens a file for reading; a task with one pays two
-lookups for each of the eight slots on top, a slot and its rules. The hooks are the LSM hooks of
+lookups on top for each slot that holds one of its bits, a slot and its
+rules. The hooks are the LSM hooks of
 `execve()`, `connect()`, `sendmsg()`, `socket()`, the creation, linking
 and renaming of a directory entry, an open for writing and a change of
 size. A task in a sandbox pays a scan of the rules on top: at most 128

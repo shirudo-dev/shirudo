@@ -169,8 +169,9 @@ An example
 
 ``app-sandbox`` of :src:`upatches/app-sandbox/` is a base with eight
 slots: its programs restrict the tasks of each sandbox by the rules
-they find in the slots of ``sandbox_slots``, each slot for the
-sandboxes its rules name, and a sandbox no slot names in nothing. The
+they find in the slots of ``sandbox_slots``, slot k for the sandboxes
+of policy bits 8k to 8k + 7 that its rules name, and a sandbox no slot
+names in nothing. The
 rules of slot 0 are the config upatch ``app-sandbox-policy``, a
 separate package in :src:`upatches/app-sandbox/policy/`, so that a
 new version of the rules replaces the old one on a target while the

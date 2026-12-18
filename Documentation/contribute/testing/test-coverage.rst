@@ -1540,8 +1540,8 @@ signed config image.
        run by ``host.sh`` last, on a fourth fresh edge node and an empty
        registry: ``bpm build`` generating the rules with the
        ``[[upatches.rodata]]`` generator and refusing a sandbox without
-       a bit in ``[policies]`` and a bit the programs' Beefile does not
-       give that policy, ``put-shields`` of two packages and
+       a bit in ``[policies]``, a bit the programs' Beefile does not
+       give that policy and a bit of another slot, ``put-shields`` of two packages and
        ``shields-put``, ``bpm tree append`` by reference and
        ``--package-digest``, the node loading the programs at seq 1 and
        labeling the sandbox's files, those a pattern of the Beefile

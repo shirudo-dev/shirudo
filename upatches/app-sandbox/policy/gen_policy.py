@@ -5,7 +5,11 @@
 
 The rules of each sandbox and its policy bit come from the input. With
 --base-beefile, every bit must be the one the [[upatches.policy]] table
-of that name in the Beefile of app-sandbox gives.
+of that name in the Beefile of app-sandbox gives. With --beefile, the
+Beefile of this package, the bit of every sandbox the rules restrict must
+be one of the eight of the slot its config fills: slot k holds bits 8k to
+8k + 7, and app-sandbox ignores the rules of a bit in another slot. An
+exec rule may name a sandbox of any slot.
 """
 
 import argparse
@@ -18,6 +22,8 @@ SANDBOX_MAX = 32
 NET_MAX = 128
 FIM_MAX = 64
 GLOB_MAX = 32
+SLOTS = 8
+SLOT_BITS = 8
 OPS = {"create": 0x1, "rename": 0x2, "write": 0x4}
 SANDBOX_KEYS = {"exec", "network", "deny"}
 MAPPED_V4 = ipaddress.ip_network("::ffff:0:0/96")
@@ -52,7 +58,19 @@ def beefile_bits(beefile):
 	return bits
 
 
-def policy_bits(path, config, base_beefile):
+def config_slot(beefile):
+	"""The slot of sandbox_slots the config upatch of the Beefile fills."""
+	with beefile.open("rb") as stream:
+		upatches = tomllib.load(stream).get("upatches", [])
+	keys = [upatch["config"].get("key") for upatch in upatches
+		if upatch.get("config", {}).get("map") == "sandbox_slots"]
+	if len(keys) != 1 or type(keys[0]) is not int or not 0 <= keys[0] < SLOTS:
+		raise ValueError(f"{beefile}: expected one config upatch with a key "
+				 f"of sandbox_slots from 0 to {SLOTS - 1}")
+	return keys[0]
+
+
+def policy_bits(path, config, base_beefile, beefile):
 	"""The bit of every policy ID of [policies], checked against the base."""
 	bits = config.get("policies", {})
 	if not isinstance(bits, dict):
@@ -68,6 +86,15 @@ def policy_bits(path, config, base_beefile):
 			if base.get(name) != bit:
 				raise ValueError(f"{path}: policies.{name}: {base_beefile} "
 						 f"has no policy {name} with bit {bit:#x}")
+	if beefile:
+		slot = config_slot(beefile)
+		first = 1 << (slot * SLOT_BITS)
+		last = first << (SLOT_BITS - 1)
+		for name, bit in bits.items():
+			if name in config.get("sandbox", {}) and not first <= bit <= last:
+				raise ValueError(f"{path}: policies.{name}: bit {bit:#x} is "
+						 f"not in slot {slot}, which holds bits "
+						 f"{first:#x} to {last:#x}")
 	return bits
 
 
@@ -107,13 +134,13 @@ def glob_rule(pattern, where):
 	return prefix, suffix, bool(star)
 
 
-def read_policy(path, base_beefile):
+def read_policy(path, base_beefile, beefile):
 	with path.open("rb") as stream:
 		config = tomllib.load(stream)
 	unknown = set(config) - {"policies", "networks", "sandbox"}
 	if unknown:
 		raise ValueError(f"{path}: unknown table {sorted(unknown)[0]}")
-	bits = policy_bits(path, config, base_beefile)
+	bits = policy_bits(path, config, base_beefile, beefile)
 	sets = config.get("networks", {})
 	policy = {"sandboxes": 0, "exec_enforced": 0, "net_enforced": 0,
 		  "exec": [], "net": {}, "fim": {}}
@@ -180,11 +207,12 @@ def main():
 	parser.add_argument("--symbol", required=True)
 	parser.add_argument("--output", required=True, type=Path)
 	parser.add_argument("--base-beefile", type=Path)
+	parser.add_argument("--beefile", type=Path)
 	args = parser.parse_args()
 	try:
 		if args.symbol != "sandbox_policy":
 			raise ValueError(f"unsupported symbol: {args.symbol}")
-		policy = read_policy(args.input, args.base_beefile)
+		policy = read_policy(args.input, args.base_beefile, args.beefile)
 		args.output.write_bytes(encode(policy))
 	except (OSError, ValueError, tomllib.TOMLDecodeError) as error:
 		parser.error(str(error))

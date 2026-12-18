@@ -19,7 +19,7 @@ paths = ["/tmp/shirudo-app-sandbox/helper*"]
 
 [[upatches.policy]]
 id = "second"
-bit = 0x4
+bit = 0x100
 paths = ["/tmp/shirudo-app-sandbox/second"]
 
 [upatches.tree]
