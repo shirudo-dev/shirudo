@@ -37,7 +37,9 @@ apt-get install -y --no-install-recommends \
 	libluajit-5.1-dev \
 	uuid-dev \
 	dpkg-dev \
+	zstd \
 	rpm \
+	rustup \
 	curl \
 	binutils \
 	file \

@@ -35,3 +35,5 @@ For a standalone Rust crate, set `source = "guard.bpf.rs"` in an
 `[[upatches]]` table. Pass `--rust-sysroot` to
 `shirudo bpm build` as for `shirudo build`. The package members are
 `upatches/guard.upatch` and `upatches/guard.unload.upatch` by default.
+
+Install `shirudo-rust-bpf-<version>` for the pinned Rust BPF sysroot.

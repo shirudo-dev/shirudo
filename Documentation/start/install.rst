@@ -102,6 +102,11 @@ Build the packages
    downloads and builds a static OpenSSL for ``shirudo-quote-check``
    and needs ``perl`` and ``glibc-static`` for it.
 
+   For Rust upatches, see :doc:`/operate/plan/system-requirements`
+   for the BPF sysroot. The operator package suggests
+   ``shirudo-rust-bpf-<version>``, so apt and dnf do not install it
+   automatically.
+
 Install the operator package
 ----------------------------
 

@@ -79,7 +79,8 @@ instructions of a loader program. The author's program instructions, the
 maps' initial values and the BTF become the loader's data. The build signs
 the loader instructions followed by that data with the operator's ML-DSA-87
 key and writes both, with the signature, into the ``.upatch`` file.
-For the pinned Rust compiler and the experimental BPF sysroot, follow
+Install ``shirudo-rust-bpf-<version>`` for the experimental BPF sysroot.
+For the pinned Rust compiler and other sysroot sources, follow
 :doc:`/reference/cli/build`.
 
 On the target, ``shirudo upatch load`` puts the data into a frozen array

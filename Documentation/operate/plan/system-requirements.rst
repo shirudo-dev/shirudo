@@ -598,10 +598,11 @@ Rust BPF sysroot
 ----------------
 
 For an experimental Rust upatch build, install the pinned toolchain
-and download the matching BPF sysroot release from GitHub. The
-sysroot release is experimental and for testing only. Use the version
+and a matching BPF sysroot. The sysroot release is experimental and
+for testing only. Use the version
 named in the helper's missing-compiler message, or query it from a
-checkout with ``make -s rust-version``.
+checkout with ``make -s rust-version``. Install the toolchain and
+download the matching BPF sysroot release from GitHub:
 
 .. code-block:: sh
 
@@ -620,6 +621,15 @@ as root, or unpack it anywhere and pass that directory with
 ``/usr/bin/rustc``, install the matching ``libstd-rust-dev-bpf`` package.
 Publish the matching sysroot release before changing
 ``SHIRUDO_RUST_VERSION``.
+
+For Rust upatches, build the separate BPF sysroot package with
+``make -C packaging rust-bpf-deb`` or ``rust-bpf-rpm``. These targets
+download the pinned release and verify its checksums. To build offline,
+pass ``RUST_BPF_ASSETS=<dir>`` with the release assets in that directory.
+Install the resulting ``shirudo-rust-bpf-<version>`` package alongside
+the operator package and install the matching rustc with rustup. The package
+name includes the Rust version, so a new pinned version installs alongside
+the old one; remove the old package once nothing builds with it.
 
 Build host for the target binary
 --------------------------------

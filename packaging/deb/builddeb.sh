@@ -7,13 +7,13 @@
 # DEBIAN/control plus, for the target role, the systemd maintainer
 # scripts, then invoke dpkg-deb. Driven by `make -C packaging bindeb-pkg`.
 #
-# usage: builddeb.sh <target|operator> <stagedir> <version> <arch> \
-#                    <maintainer> <output.deb>
+# usage: builddeb.sh <target|operator|rust-bpf> <stagedir> <version> <arch> \
+#                    <maintainer> <output.deb> [rust-version]
 
 set -eu
 
-if [ "$#" -ne 6 ]; then
-	printf 'usage: %s <target|operator> <stagedir> <version> <arch> <maintainer> <out.deb>\n' \
+if [ "$#" -lt 6 ] || [ "$#" -gt 7 ]; then
+	printf 'usage: %s <target|operator|rust-bpf> <stagedir> <version> <arch> <maintainer> <out.deb> [rust-version]\n' \
 	       "$0" >&2
 	exit 2
 fi
@@ -24,6 +24,12 @@ raw_version=$3
 arch=$4
 maint=$5
 out=$6
+rust_version=${7:-}
+if { [ "$role" = operator ] || [ "$role" = rust-bpf ]; } &&
+   [ -z "$rust_version" ]; then
+	here=$(CDPATH= cd "$(dirname "$0")/../.." && pwd)
+	rust_version=$(make -s -C "$here" rust-version)
+fi
 here=$(CDPATH= cd "$(dirname "$0")" && pwd)
 
 sanitize_deb_version()
@@ -51,13 +57,22 @@ operator)
 	bins="$stage/usr/bin/shirudo $stage/usr/libexec/shirudo/shirudo-build"
 	short="signed-BPF lockdown LSM platform (operator tools)"
 	;;
+rust-bpf)
+	pkg=shirudo-rust-bpf-$rust_version
+	other=
+	bins=
+	short="BPF sysroot for Rust $rust_version"
+	;;
 *)
 	printf 'builddeb: unknown role "%s"\n' "$role" >&2
 	exit 2
 	;;
 esac
 
-depends=$("$here/depends.sh" $bins || true)
+depends=
+if [ -n "$bins" ]; then
+	depends=$("$here/depends.sh" $bins || true)
+fi
 if [ "$role" = operator ]; then
 	# Operator-only compilers and the standard image format/verify tool.
 	depends="${depends:+$depends, }clang-23, llvm-23, cryptsetup-bin"
@@ -77,8 +92,8 @@ mkdir -p "$stage/DEBIAN"
 	printf 'Maintainer: %s\n' "$maint"
 	[ -n "${size:-}" ] && printf 'Installed-Size: %s\n' "$size"
 	[ -n "${depends:-}" ] && printf 'Depends: %s\n' "$depends"
-	printf 'Conflicts: %s\n' "$other"
-	printf 'Replaces: %s\n' "$other"
+	[ -z "$other" ] || printf 'Conflicts: %s\nReplaces: %s\n' "$other" "$other"
+	[ "$role" != operator ] || printf 'Suggests: shirudo-rust-bpf-%s\n' "$rust_version"
 	printf 'Description: %s\n' "$short"
 	if [ "$role" = target ]; then
 		printf '%s\n' \
@@ -89,7 +104,7 @@ mkdir -p "$stage/DEBIAN"
 " that re-mount the private bpffs, re-attach the LSM and re-apply the" \
 " signed upatch set early on every boot, then periodically export upatch" \
 " maps and status keepalives. It carries no private signing key."
-	else
+	elif [ "$role" = operator ]; then
 		printf '%s\n' \
 " shirudo locks down the bpf() syscall via a BPF LSM so that only signed," \
 " in-kernel BPF loader programs can install BPF code. This package installs" \
@@ -100,6 +115,8 @@ mkdir -p "$stage/DEBIAN"
 " target systemd units. It also installs shirudo-quote-check, which checks" \
 " keepalive quotes for a telemetry backend, and the ClickHouse function" \
 " declaration and schema under /usr/share/shirudo/backend."
+	else
+		printf '%s\n' " BPF libraries for building Rust upatches with rustc $rust_version."
 	fi
 } > "$stage/DEBIAN/control"
 

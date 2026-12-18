@@ -440,8 +440,8 @@ static int find_rust_sysroot(struct build_rust_toolchain *toolchain,
 		strscpy_literal(toolchain->sysroot, RUST_SYSROOT);
 		ret = check_rust_sysroot(toolchain, true);
 	} else {
-		pr_err("%s: no BPF sysroot. Unpack GitHub release rust-bpf-sysroot-%s-v4 in %s, install Debian's libstd-rust-dev-bpf, or pass --rust-sysroot",
-		       build_cmd, RUST_VERSION, RUST_SYSROOT);
+		pr_err("%s: no BPF sysroot; install shirudo-rust-bpf-%s or Debian's libstd-rust-dev-bpf, or use release rust-bpf-sysroot-%s-v4 with --rust-sysroot",
+		       build_cmd, RUST_VERSION, RUST_VERSION);
 		ret = -ENOENT;
 	}
 	xfree(native, len + 1);
