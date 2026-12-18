@@ -1482,13 +1482,16 @@ upatch format, metadata and writers
        strictly rising, everything freed
    * - ``upatch-usdt-specs``
      - ``parse_usdt_specs()``
-     - The 56 and 72 bytes of a usdt block after one usdt program whose
-       ``UPUT`` record held one offset: up to 4 specs of up to 2 args and
-       one site
+     - Arbitrary usdt blocks of 56 and 72 bytes after one usdt program
+       whose ``UPUT`` record held one offset. Every allocation may fail.
+       An accepted block can hold up to three specs and one site, with
+       room for one argument.
      - Reads only the block and changes only the usdt fields; a machine
        it knows, at most 12 args per spec, each of a size of 1, 2, 4 or 8
        bytes with registers of that machine, a scaled index on x86-64
-       alone, and a site whose spec is in the table; everything freed
+       alone, and a site whose spec is in the table. The decoded machine,
+       counts, arguments, spec ID and semaphore offset equal the wire
+       fields. Everything is freed.
    * - ``upatch-prog-kprobes``
      - The kprobe multi target records of ``prog_specs_parse()``
      - Arbitrary tables of 206 to 210 bytes, one program, 2 to 6 bytes

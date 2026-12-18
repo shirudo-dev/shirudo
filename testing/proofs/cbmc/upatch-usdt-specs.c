@@ -11,7 +11,11 @@
 
 #include "proof.h"
 #include "../../../util/malloc.c"
+/* The wire format stores signed offsets as their 64-bit representation. */
+#pragma CPROVER check push
+#pragma CPROVER check disable "conversion"
 #include "../../../util/upatch.c"
+#pragma CPROVER check pop
 
 /* The fields the entry and its UPUT record set, which the block leaves alone. */
 static void entry_kept(const struct prog_spec *s, const struct prog_spec *e)
@@ -24,8 +28,15 @@ static void entry_kept(const struct prog_spec *s, const struct prog_spec *e)
 			 "the fields of the entry and its record unchanged");
 }
 
-static void arg_valid(__u16 machine, const struct usdt_arg *arg)
+static void arg_valid(__u16 machine, const struct usdt_arg *arg, const __u8 *wire)
 {
+	__u64 val_off;
+
+	memcpy(&val_off, &arg->val_off, sizeof(val_off));
+	__CPROVER_assert(arg->type == wire[0] && arg->size == wire[1] &&
+			 arg->is_signed == wire[2] && arg->scale_shift == wire[3] &&
+			 arg->reg == wire[4] && arg->idx_reg == wire[5] &&
+			 val_off == get_le64(wire + 8), "the serialized argument");
 	__CPROVER_assert(arg->size == 1 || arg->size == 2 || arg->size == 4 || arg->size == 8,
 			 "a size of 1, 2, 4 or 8 bytes");
 	switch (arg->type) {
@@ -47,21 +58,32 @@ static void arg_valid(__u16 machine, const struct usdt_arg *arg)
 	}
 }
 
-static void usdt_valid(const struct prog_spec *s)
+static void usdt_valid(const struct prog_spec *s, const __u8 *block)
 {
+	const __u8 *wire = block + sizeof(struct upatch_usdt_specs);
 	__u32 i, j;
 
 	__CPROVER_assert(usdt_machine_supported(s->usdt_machine), "a known machine");
 	__CPROVER_assert(s->usdt_specs && s->nr_usdt_specs &&
 			 s->nr_usdt_specs <= UPATCH_USDT_SPECS_MAX, "specs within the limit");
+	__CPROVER_assert(s->usdt_machine == get_le32(block + 8) &&
+			 s->nr_usdt_specs == get_le32(block + 12), "the serialized machine and spec count");
 	for (i = 0; i < s->nr_usdt_specs; i++) {
 		__CPROVER_assert(s->usdt_specs[i].nr_args <= UPATCH_USDT_ARGS_MAX,
 				 "args within the limit");
-		for (j = 0; j < s->usdt_specs[i].nr_args; j++)
-			arg_valid(s->usdt_machine, &s->usdt_specs[i].args[j]);
+		__CPROVER_assert(s->usdt_specs[i].nr_args == get_le32(wire),
+				 "the serialized argument count");
+		wire += sizeof(struct upatch_usdt_spec);
+		for (j = 0; j < s->usdt_specs[i].nr_args; j++) {
+			arg_valid(s->usdt_machine, &s->usdt_specs[i].args[j], wire);
+			wire += sizeof(struct upatch_usdt_arg);
+		}
 	}
+	wire += sizeof(struct upatch_usdt_target);
 	__CPROVER_assert(s->usdt_spec_ids && s->usdt_ref_ctr_offsets, "a spec for the site");
 	__CPROVER_assert(s->usdt_spec_ids[0] < s->nr_usdt_specs, "a spec of the table");
+	__CPROVER_assert(s->usdt_spec_ids[0] == get_le32(wire) &&
+			 s->usdt_ref_ctr_offsets[0] == get_le64(wire + 8), "the serialized site");
 }
 
 void harness(void)
@@ -106,7 +128,7 @@ void harness(void)
 	} else {
 		__CPROVER_assert(pos >= block && pos <= block + LEN, "an end within the block");
 		entry_kept(specs, &entry);
-		usdt_valid(specs);
+		usdt_valid(specs, block);
 	}
 	prog_specs_free(specs, 1);
 }
