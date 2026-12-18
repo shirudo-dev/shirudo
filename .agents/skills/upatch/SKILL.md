@@ -229,7 +229,7 @@ shirudo bpm push <name>-<version>.bee oci://<registry>/<namespace>/<repo> --keys
 shirudo bpm tree create oci://<registry>/<repository> --tree-id <id> [<create-options>]
 shirudo bpm tree append <name>-<version>.bee oci://<registry>/<repository> [<append-options>]
 shirudo bpm tree merge oci://<registry>/<repository> --tree-id <id> [<merge-options>]
-shirudo bpm tree show oci://<registry>/<repository> --cert <keys>/cert.der [--reference <ref>] [--walk]
+shirudo bpm tree show oci://<registry>/<repository> --cert <keys>/cert.der [--reference <ref>] [--walk] [--snapshots]
 ```
 
 `push` signs the namespace's index along with the package. Pass
@@ -275,7 +275,8 @@ document verbatim; a head holds no operations. `--walk` prints one such
 object per segment, oldest first, and the head last, after checking the
 chain back to `base.seq` 0 as a joining target does. Its segments show each
 operation as signed, `fixes` included: the check that an append
-published what was meant.
+published what was meant. `--snapshots` adds to each object the
+document of the snapshot it names as `snapshot`, `null` for none.
 
 ## Load it on a target
 

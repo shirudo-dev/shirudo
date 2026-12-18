@@ -10,7 +10,9 @@
 # layer, a signed document sync would refuse and a segment append left
 # unsigned with the errno sync reports, and changes no file of the
 # registry. With --walk it prints every segment, oldest first, the open
-# one included, then the head, and refuses a lost segment. Only the
+# one included, then the head, and refuses a lost segment. With
+# --snapshots it adds the snapshot each publication names, null for none
+# and for one the registry lost, and refuses another snapshot. Only the
 # publication show starts from is held to the certificate: a segment
 # signed by another key that a head signed with it names is printed by
 # --walk and sealed by an append, and refused as the reference show
@@ -424,6 +426,86 @@ test_expect_success 'show --walk prints every segment, oldest first, then the he
 	    bases.append(shown["document"]["base"]["seq"])
 	assert bases == [0, 1, 2, 3], bases
 	PY
+'
+
+# What show --walk --snapshots prints of ns/segs, into the file $1: each
+# object of show --walk in $2 with the snapshot its document names after
+# it, the bytes of the snapshot's document in the registry, or null for
+# a publication that names none or whose digest is in $3.
+with_snapshots() {
+	python3 - "$REG/ns/segs" "$1" "$2" "${3:-}" <<-\PY
+	import json, pathlib, sys
+	repo, gone = pathlib.Path(sys.argv[1]), sys.argv[4]
+	expected = b""
+	for line in pathlib.Path(sys.argv[3]).read_bytes().splitlines():
+	    named = json.loads(line)["document"]["base"].get("snapshot")
+	    snapshot = b"null"
+	    if named and named["manifest_digest"] != gone:
+	        manifest = json.loads(
+	            (repo / "manifests" / named["manifest_digest"]).read_bytes())
+	        snapshot = (repo / "blobs" / manifest["layers"][0]["digest"]).read_bytes()
+	        document = json.loads(snapshot)
+	        assert len(document["operations"]) == named["operations"], named
+	    expected += line[:-1] + b",\"snapshot\":" + snapshot + b"}\n"
+	pathlib.Path(sys.argv[2]).write_bytes(expected)
+	PY
+}
+
+# The manifest digest of the snapshot that the object on line $1 of
+# show --walk in $WORK/walk names.
+snapshot_named() {
+	sed -n "$1p" "$WORK/walk" | python3 -c '
+import json, sys
+print(json.load(sys.stdin)["document"]["base"]["snapshot"]["manifest_digest"])'
+}
+
+test_expect_success 'show --walk --snapshots prints the snapshot each segment names, verbatim, and null for none' '
+	show "$SEGS" --cert "$CERT" --walk &&
+	cp "$WORK/out" "$WORK/walk" &&
+	with_snapshots "$WORK/expected" "$WORK/walk" &&
+	test "$(grep -c "\"snapshot\":null}\$" "$WORK/expected")" -eq 2 &&
+	registry_sum >"$WORK/before" &&
+	show "$SEGS" --cert "$CERT" --walk --snapshots &&
+	registry_sum >"$WORK/after" &&
+	cmp -s "$WORK/before" "$WORK/after" &&
+	test ! -s "$WORK/err" &&
+	cmp -s "$WORK/expected" "$WORK/out"
+'
+
+test_expect_success 'show --snapshots prints null for a head, which names no snapshot' '
+	show "$SEGS" --cert "$CERT" &&
+	sed "s/}\$/,\"snapshot\":null}/" "$WORK/out" >"$WORK/expected" &&
+	show "$SEGS" --cert "$CERT" --snapshots &&
+	test ! -s "$WORK/err" &&
+	cmp -s "$WORK/expected" "$WORK/out"
+'
+
+test_expect_success 'show --walk --snapshots prints null for a snapshot the registry no longer holds, and says so' '
+	gone=$(snapshot_named 2) &&
+	with_snapshots "$WORK/expected" "$WORK/walk" "$gone" &&
+	mv "$REG/ns/segs/manifests/$gone" "$WORK/snapshot" &&
+	{ show "$SEGS" --cert "$CERT" --walk --snapshots; ret=$?; } &&
+	mv "$WORK/snapshot" "$REG/ns/segs/manifests/$gone" &&
+	test "$ret" -eq 0 &&
+	grep -qxF "bpm tree show: the registry does not hold the snapshot $gone at seq 1, printed as null" \
+		"$WORK/err" &&
+	test "$(wc -l <"$WORK/err")" -eq 1 &&
+	cmp -s "$WORK/expected" "$WORK/out"
+'
+
+test_expect_success 'show --walk --snapshots refuses a snapshot that is not the one its segment names' '
+	first=$(snapshot_named 2) &&
+	second=$(snapshot_named 3) &&
+	cp "$REG/ns/segs/manifests/$second" "$WORK/snapshot" &&
+	cp "$REG/ns/segs/manifests/$first" "$REG/ns/segs/manifests/$second" &&
+	{ show "$SEGS" --cert "$CERT" --walk --snapshots; ret=$?; } &&
+	cp "$WORK/snapshot" "$REG/ns/segs/manifests/$second" &&
+	test "$ret" -eq 1 &&
+	grep -qxF "bpm tree show: the snapshot $second at seq 2 does not verify or is not the one its publication names" \
+		"$WORK/err" &&
+	grep -qxF "bpm tree show: Key was rejected by service" "$WORK/err" &&
+	with_snapshots "$WORK/expected" "$WORK/walk" &&
+	head -n2 "$WORK/expected" | cmp -s - "$WORK/out"
 '
 
 test_expect_success 'show refuses a segment append left unsigned as its reference' '

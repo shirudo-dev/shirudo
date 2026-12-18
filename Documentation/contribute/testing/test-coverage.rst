@@ -949,7 +949,11 @@ signed config image.
        and then the head, and every segment of a tree sealed by
        ``--segment-ops 1`` oldest first and then the head, each as
        without it, stops at ``seq`` 0 from a signed copy of a sealed
-       segment, and refuses a tree whose sealed segment is gone;
+       segment, and refuses a tree whose sealed segment is gone; with
+       ``--snapshots`` adds the snapshot each one names, verbatim,
+       ``null`` for a publication that names none and, with a message,
+       for a snapshot the registry no longer holds, and refuses a
+       snapshot that is not the one its segment names;
        a segment signed by another key that a head signed with the
        certificate names is printed by ``--walk`` and sealed by ``bpm
        tree append``, and refused as the reference ``show`` starts from;

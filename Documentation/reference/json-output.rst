@@ -102,7 +102,7 @@ A document goes to standard output unless the row names a file.
      - ``1``
    * - ``bpm tree show``
      - The verified tree publication, with ``--walk`` one for each
-       segment.
+       segment, and with ``--snapshots`` the snapshot each names.
      - :doc:`/reference/cli/bpm-tree-show`,
        :doc:`/reference/formats/upatch-tree`
      - ``1``
@@ -185,7 +185,8 @@ Values
   the challenge have ``kind`` after it, ``shirudo-attestation`` or
   ``shirudo-credential``. ``bpm tree show`` follows it with
   ``manifest_digest`` and ``document``, and the signed publication in
-  ``document`` starts with a ``schema`` too. Two outputs start without
+  ``document`` starts with a ``schema`` too, as the snapshot in
+  ``snapshot`` does with ``--snapshots``. Two outputs start without
   ``schema``: ``shirudo-quote-check`` prints ``ok`` first, and the line
   of a map with a decoder is the value that the decoder returns.
 - The keys of a document come in a fixed order, the same in every
@@ -315,7 +316,8 @@ For these commands, read the document as well as the exit status:
        module is not loaded.
    * - ``bpm tree show --walk``
      - 1 when a sealed segment cannot be fetched again or has changed,
-       after the segments before it.
+       or with ``--snapshots`` a snapshot fails its checks, after the
+       segments before it.
      - Discard the output unless the exit status is 0.
    * - ``upatch list --json``
      - 1 when an archived artifact or the pins of an archived upatch

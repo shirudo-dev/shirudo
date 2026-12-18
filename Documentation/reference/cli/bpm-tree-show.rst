@@ -20,7 +20,7 @@ Usage
 .. code-block:: none
 
    shirudo bpm tree show oci://<registry>/<repository> --cert <cert.der>
-                         [--reference <ref>] [--walk]
+                         [--reference <ref>] [--walk] [--snapshots]
 
 Description
 -----------
@@ -69,6 +69,32 @@ the whole walk back checks; a segment that the registry no longer
 serves, or serves with other bytes, when it is fetched again stops the
 output after the segments before it, with ``bpm tree show: the segment
 <digest> cannot be fetched again or changed`` and the errno.
+
+With ``--snapshots``, every object has a fourth key:
+
+.. code-block:: none
+
+   {"schema":1,"manifest_digest":"sha256:<hex>","document":<document>,"snapshot":<snapshot>}
+
+``snapshot`` holds the bytes, as published, of the snapshot document
+that the publication names in ``base.snapshot``
+(:doc:`/reference/formats/upatch-tree`): the operations of the tree
+still in effect at ``base.seq``, each with its own ``seq``. ``tree
+show`` fetches the snapshot by the digest the publication names and
+checks it as a joining target does: the manifest and the document
+against their digests, and the snapshot's ``tree_id``, ``seq``,
+``history_root`` and number of operations against the publication's
+``base``. ``snapshot`` is ``null`` in two cases:
+
+- The publication names no snapshot, as the first segment and a head do.
+- The registry no longer holds the snapshot, which a retention policy
+  can remove once the segment that names it is sealed. ``tree show``
+  then also prints ``bpm tree show: the registry does not hold the
+  snapshot <digest> at seq <n>, printed as null`` and continues.
+
+A snapshot that fails a check stops the output after the objects before
+it, with ``bpm tree show: the snapshot <digest> at seq <n> does not
+verify or is not the one its publication names`` and the errno.
 
 A refusal prints ``bpm tree show: <error>`` with the errno ``tree sync``
 reports for the same publication: ``Key was rejected by service`` for a
@@ -124,6 +150,13 @@ Print every segment of that tree, oldest first:
 .. code-block:: console
 
    operator$ shirudo bpm tree show oci://quay.io/example/tree --cert ~/shirudo-keys/cert.der --walk
+
+Print every segment with the snapshot it names, which is what
+``jobs/tree-ingest`` of the example backend reads:
+
+.. code-block:: console
+
+   operator$ shirudo bpm tree show oci://quay.io/example/tree --cert ~/shirudo-keys/cert.der --walk --snapshots
 
 A tree of one ``add``, published to a test registry on the operator
 host that serves plain HTTP, prints this, with each digest cut to its
