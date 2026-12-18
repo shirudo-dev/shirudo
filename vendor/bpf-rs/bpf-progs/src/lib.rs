@@ -26,6 +26,9 @@
 
 #![no_std]
 
+extern crate self as bpf_progs;
+pub use bpf_progs_derive::Pod;
+
 pub mod address;
 pub mod atomic;
 pub mod arena;

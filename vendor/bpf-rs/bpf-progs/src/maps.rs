@@ -126,6 +126,28 @@ pub mod flags {
 /// - has no invariants between its fields that other writers could break;
 /// - is `#[repr(C)]` (or `#[repr(transparent)]`) when it is a struct, so
 ///   that user space sees the layout the program does.
+///
+/// `#[derive(bpf_progs::Pod)]` checks field types and rejects padding on a
+/// non-generic `#[repr(C)]` struct with named fields. The struct must also
+/// implement `Copy`.
+///
+/// ```
+/// #[repr(C)]
+/// #[derive(Clone, Copy, bpf_progs::Pod)]
+/// struct Value { count: u64, cpu: u32, pad: u32 }
+/// ```
+///
+/// ```compile_fail
+/// #[repr(C)]
+/// #[derive(Clone, Copy, bpf_progs::Pod)]
+/// struct Padded { byte: u8, count: u64 }
+/// ```
+///
+/// ```compile_fail
+/// #[repr(C)]
+/// #[derive(Clone, Copy, bpf_progs::Pod)]
+/// struct Invalid { flag: bool }
+/// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be a map value: it does not implement `bpf_progs::Pod`",
     note = "a map value must be valid for every bit pattern and hold no pointers or references; \

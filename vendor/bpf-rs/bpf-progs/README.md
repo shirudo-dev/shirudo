@@ -22,6 +22,11 @@ value through `bpf_probe_read_user`, returning `None` on a fault.
 `license!` emits the license section. The prelude exports the errno
 constants alongside `Errno` and `Result`.
 
+`#[derive(bpf_progs::Pod)]` checks that every field of a non-generic
+`#[repr(C)]` struct with named fields is `Pod` and that the struct has no
+padding. The struct must also implement `Copy`. The standalone build driver
+compiles the derive for the host before compiling the BPF program.
+
 ## Kernel fields and kfuncs
 
 `kernel_types!` declares partial kernel structs and field constants.
