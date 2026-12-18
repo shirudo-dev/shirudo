@@ -12,8 +12,11 @@
 # On the node the programs alone restrict nothing; with the rules the
 # program executes, connects and writes only what its sandbox allows,
 # while a program outside it is left alone. Other rules replace them
-# without a load of the programs. The operator deletes both from the
-# tree, the node unloads them, and the program is unrestricted again.
+# without a load of the programs. The rules of a second application, a
+# config package of their own in slot 1, restrict it beside the first,
+# and the first is unrestricted once the operator deletes its rules,
+# while the second keeps its own. The operator deletes the second's rules
+# and the programs, and both applications are unrestricted again.
 #
 # end2end/host.sh runs it on the host last, as root, against a fresh edge
 # node of its own and a registry that holds no tree.
@@ -33,11 +36,13 @@ TREE=oci://$REGISTRY/$REPOSITORY
 TREE_ID=pipeline-tree
 UPATCH=app-sandbox
 RULES=app-sandbox-policy
+SECOND=app-sandbox-second
 VERSION=1.0.0
 RUNTIME=/usr/local/bin/shirudo-runtime
 STATE=/var/lib/shirudo/bpm/upatch-tree
 PINS=/run/shirudo/bpffs/upatches/$UPATCH
 RULES_PINS=/run/shirudo/bpffs/upatches/$RULES
+SECOND_PINS=/run/shirudo/bpffs/upatches/$SECOND
 # The paths probe.Beefile of fixtures/app-sandbox labels are under it.
 APP_DIR=/tmp/shirudo-app-sandbox
 PROBE=/workspace/shirudo/testing/end2end/app_sandbox_probe.py
@@ -69,6 +74,17 @@ stage() {
 		"$W/$1/policy/" &&
 	ln -s "$REPO/vendor" "$REPO/bpf" "$W/$1/" &&
 	ln -s "$REPO/vendor" "$REPO/bpf" "$W/$1/policy/"
+}
+
+# Stage the config package of fixtures/app-sandbox/second in $W/$1/second,
+# beside the programs staged in $W/$1.
+stage_second() {
+	mkdir -p "$W/$1/second" &&
+	cp "$REPO/upatches/$UPATCH/policy/gen_policy.py" \
+		"$PWD/fixtures/$UPATCH/second/Beefile" \
+		"$PWD/fixtures/$UPATCH/second/sandbox.toml" \
+		"$PWD/fixtures/$UPATCH/second/$SECOND.bpf.c" "$W/$1/second/" &&
+	ln -s "$REPO/vendor" "$REPO/bpf" "$W/$1/second/"
 }
 
 # Build the packages staged in $W/$1 at version $2, in $W.
@@ -139,6 +155,7 @@ test_expect_success 'the node trusts the CA and reaches the registry' '
 test_expect_success 'the node has the application and the programs it may and may not execute' '
 	on edge "rm -rf $APP_DIR && mkdir $APP_DIR &&
 		cp -L /usr/bin/python3 $APP_DIR/app &&
+		cp -L /usr/bin/python3 $APP_DIR/second &&
 		cp -L /usr/bin/true $APP_DIR/helper-a &&
 		cp -L /usr/bin/true $APP_DIR/helper-b &&
 		cp -L /usr/bin/true $APP_DIR/other &&
@@ -220,6 +237,7 @@ test_expect_success 'the node pulls the tree, loads the programs and labels the 
 	sync_to 1 1 &&
 	on edge "[ -d $PINS ] && [ ! -e $RULES_PINS ]" &&
 	test "$(policy_bits "$APP_DIR/app")" = 0x1 &&
+	test "$(policy_bits "$APP_DIR/second")" = 0x4 &&
 	test "$(policy_bits "$APP_DIR/helper-a")" = 0x2 &&
 	test "$(policy_bits "$APP_DIR/helper-b")" = 0x2 &&
 	test "$(policy_bits "$APP_DIR/other")" = none
@@ -297,28 +315,112 @@ test_expect_success 'other rules replace these, and the programs stay loaded' '
 	diff -u "$W/expected" "$W/denied" >&2
 '
 
-test_expect_success 'the operator deletes both packages from the tree, the rules first' '
-	tree_append_pushed delete "$W/append.1.0.1" &&
-	tree_append_pushed delete "$W/append.programs" &&
+# What the rules of slot 1 deny the second application: every program
+# but its own, and every name that ends in .txt. write-txt opens the file
+# create-txt could not make, which fails as missing, not as denied.
+cat >"$W/expected.second" <<-\EOT
+exec-helper-a
+exec-helper-b
+exec-helper-link
+exec-other
+create-txt
+rename-txt
+rename-to-php
+rename-from-php
+EOT
+
+# What the rules 1.0.1 of slot 0 deny the first application.
+cat >"$W/expected.first" <<-\EOT
+exec-helper-link
+exec-other
+connect-remote
+connect-remote-v6
+connect-remote-mapped
+send-remote
+send-remote-v6
+raw-socket
+EOT
+
+test_expect_success 'without rules of its own, the second application is denied nothing' '
+	probe "$APP_DIR/second" &&
+	test ! -s "$W/denied"
+'
+
+test_expect_success 'the operator publishes the rules of the second application, for slot 1' '
+	stage_second "pkg/$UPATCH" &&
+	SHIRUDO=$S "$REPO/tools/put-shields" --version "$VERSION" --keys-dir "$KEYS" \
+		--catalog "$W/shields-second.json" "$NAMESPACE" \
+		"$W/pkg/$UPATCH/second" >"$W/append.second" &&
+	"$BACKEND/jobs/shields-put" "$W/shields-second.json" >&2 &&
+	tree_append_pushed "" "$W/append.second" &&
 	tree_ingest &&
 	ops "add $UPATCH" "add $RULES" "delete $RULES" "add $RULES" \
-		"delete $RULES" "delete $UPATCH"
+		"add $SECOND"
 '
 
-# An unload leaves the labels, which restrict nothing without the upatch.
-test_expect_success 'the node pulls the deletes and unloads both' '
+test_expect_success 'the node puts them in slot 1, beside the rules of slot 0' '
+	sync_to 5 "1 2 3 4 5" &&
+	on edge "[ -e $RULES_PINS/config ] && [ -e $SECOND_PINS/config ]"
+'
+
+test_expect_success 'the second application is held to the rules of its slot' '
+	probe "$APP_DIR/second" &&
+	diff -u "$W/expected.second" "$W/denied" >&2
+'
+
+test_expect_success 'the first application is held to the rules of slot 0 alone' '
+	probe "$APP_DIR/app" &&
+	diff -u "$W/expected.first" "$W/denied" >&2
+'
+
+test_expect_success 'the operator deletes the rules of the first application, and the node unloads them' '
+	tree_append_pushed delete "$W/append.1.0.1" &&
+	tree_ingest &&
+	ops "add $UPATCH" "add $RULES" "delete $RULES" "add $RULES" \
+		"add $SECOND" "delete $RULES" &&
 	sync_to 6 "1 2 3 4 5 6" &&
-	on edge "[ ! -e $PINS ] && [ ! -e $RULES_PINS ]" &&
-	test "$(policy_bits "$APP_DIR/app")" = 0x1
+	on edge "[ ! -e $RULES_PINS ] && [ -e $SECOND_PINS/config ] && [ -d $PINS ]"
 '
 
-test_expect_success 'the application is denied nothing again' '
+test_expect_success 'the first application is denied nothing' '
 	probe "$APP_DIR/app" &&
 	test ! -s "$W/denied"
 '
 
+test_expect_success 'the second application is still held to the rules of its slot' '
+	probe "$APP_DIR/second" &&
+	diff -u "$W/expected.second" "$W/denied" >&2
+'
+
+test_expect_success 'the backend sees the node with the programs and the rules of slot 1 loaded' '
+	head_report 6 2
+'
+
+test_expect_success 'the operator deletes the rules of the second application and the programs' '
+	tree_append_pushed delete "$W/append.second" &&
+	tree_append_pushed delete "$W/append.programs" &&
+	tree_ingest &&
+	ops "add $UPATCH" "add $RULES" "delete $RULES" "add $RULES" \
+		"add $SECOND" "delete $RULES" "delete $SECOND" "delete $UPATCH"
+'
+
+# An unload leaves the labels, which restrict nothing without the upatch.
+test_expect_success 'the node pulls the deletes and unloads both' '
+	sync_to 8 "1 2 3 4 5 6 7 8" &&
+	on edge "[ ! -e $PINS ] && [ ! -e $RULES_PINS ] && [ ! -e $SECOND_PINS ]" &&
+	test "$(policy_bits "$APP_DIR/app")" = 0x1 &&
+	test "$(policy_bits "$APP_DIR/second")" = 0x4
+'
+
+test_expect_success 'both applications are denied nothing again' '
+	probe "$APP_DIR/app" &&
+	test ! -s "$W/denied" &&
+	probe "$APP_DIR/second" &&
+	test ! -s "$W/denied"
+'
+
 test_expect_success 'the backend sees the node at the deletes, nothing loaded' '
-	head_report 6 0
+	head_report 8 0
 '
 
 test_done

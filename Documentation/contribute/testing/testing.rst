@@ -2014,18 +2014,24 @@ it after ``t9113``, on every architecture, against a fourth fresh edge
 node, a registry that holds no tree, and the same backend. Its output
 is ``build/test-vm/end2end/t9114.log``. The packages it publishes are
 the shipped ones with ``probe.Beefile`` as the Beefile of the programs
-and the rules of :src:`testing/fixtures/app-sandbox/`, whose one
-sandbox, ``probe``, labels a file of the test: a copy of the node's
-``python3`` at ``/tmp/shirudo-app-sandbox/app``. It may execute the
+and the rules of :src:`testing/fixtures/app-sandbox/`, whose sandbox
+``probe`` labels a file of the test: a copy of the node's ``python3``
+at ``/tmp/shirudo-app-sandbox/app``, the first application. It may
+execute the
 files labeled ``probe-helpers`` beside it, which the Beefile names by
 the pattern ``helper*``, reach the loopback networks, and not create,
-rename or write ``*.php``. That copy runs
+rename or write ``*.php``. A third package, ``app-sandbox-second`` of
+:src:`testing/fixtures/app-sandbox/second/`, holds the rules of the
+sandbox ``second`` in slot 1: a second copy of ``python3``, at
+``/tmp/shirudo-app-sandbox/second``, may execute only its own files and
+not create, rename or write ``*.txt``, and is held to no network. Each
+copy runs
 :src:`testing/end2end/app_sandbox_probe.py`, which tries 28 operations
 and prints which of them the kernel denied. The test:
 
 #. checks that the node has no tree state and that the registry holds
    neither the tree nor an index, and empties the keepalive backend;
-#. copies the application, two programs it may execute, ``helper-a``
+#. copies both applications, two programs the first may execute, ``helper-a``
    and ``helper-b``, and one it may not, ``other``, to the node, with a
    symbolic link ``helper-link`` to the last, and runs the probe:
    nothing is denied;
@@ -2042,7 +2048,8 @@ and prints which of them the kernel denied. The test:
    printed, reads it back with ``bpm tree show`` and loads it with the
    ingest job;
 #. syncs the node, which reaches seq 1, pins the programs and labels
-   the application with policy bit ``0x1`` and both programs the
+   the first application with policy bit ``0x1``, the second with
+   ``0x4``, and both programs the
    pattern matches with ``0x2``, and not ``other``, though the link to
    it matches too, and runs the probe: without the rules no call of the
    probe is denied;
@@ -2063,11 +2070,24 @@ and prints which of them the kernel denied. The test:
    reaches seq 4 with the pin directory of the programs unchanged; the
    probe in the application is denied the 8 operations of the exec and
    network rules alone;
-#. appends the delete of the rules, then of the programs, loads the
-   tree and syncs the node, which reaches seq 6 and removes both pin
-   directories while the label stays, and runs the probe in the
-   application a last time: nothing is denied;
-#. sends a keepalive and checks ``seq 6 of 6`` and ``0 loaded``.
+#. runs the probe in the second application, which the rules of slot
+   0 do not name: nothing is denied;
+#. publishes ``app-sandbox-second`` with ``put-shields``, appends it,
+   and syncs the node, which reaches seq 5 with both slots filled; the
+   probe in the second application is denied the 8 operations its
+   rules name, each program but its own and each way to create or
+   rename a ``.txt`` file, and the first application still only the 8
+   of slot 0;
+#. appends the delete of the rules of slot 0 and syncs the node, which
+   reaches seq 6 and unloads them while the programs and the rules of
+   slot 1 stay: the first application is denied nothing, the second
+   still its 8 operations;
+#. sends a keepalive and checks ``seq 6 of 6`` and ``2 loaded``;
+#. appends the delete of ``app-sandbox-second``, then of the programs,
+   loads the tree and syncs the node, which reaches seq 8 and removes
+   every pin directory while the labels stay, and runs the probe in both
+   applications a last time: nothing is denied;
+#. sends a keepalive and checks ``seq 8 of 8`` and ``0 loaded``.
 
 Like ``t9113``, it does not check that the node is ``healthy``.
 

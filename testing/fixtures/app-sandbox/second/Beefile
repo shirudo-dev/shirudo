@@ -1,0 +1,28 @@
+[package]
+name = "app-sandbox-second"
+description = "The rules of the second application of the end-to-end test, in a slot of their own"
+license = "GPL-2.0 OR BSD-2-Clause"
+authors = ["Authors of shirudo"]
+
+[[files]]
+source = "sandbox.toml"
+
+[[files]]
+source = "gen_policy.py"
+
+[[upatches]]
+source = "app-sandbox-second.bpf.c"
+
+[[upatches.rodata]]
+symbol = "sandbox_policy"
+input = "sandbox.toml"
+generator = ["python3", "gen_policy.py", "--base-beefile", "../Beefile"]
+update = ["python3", "gen_policy.py"]
+
+[upatches.config]
+base = "app-sandbox"
+map = "sandbox_slots"
+key = 1
+
+[upatches.tree]
+id = "app-sandbox-second"

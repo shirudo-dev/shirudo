@@ -1551,9 +1551,13 @@ signed config image.
        creations, renames and writes its sandbox rules out once the
        rules fill the slot at seq 2, and allowed the rest, an
        unlabeled program allowed all of them, other rules replacing them
-       at seq 4 without a load of the programs, then the deletes of the
-       rules and the programs and the program unrestricted at seq 6, with
-       ``5 head`` and ``6 set`` of the node's status at each step
+       at seq 4 without a load of the programs, the rules of a second
+       application in slot 1 restricting it at seq 5 while the first
+       keeps the rules of slot 0, the delete of the rules of slot 0
+       leaving the first unrestricted and the second restricted at seq
+       6, then the deletes of the second's rules and the programs and
+       both unrestricted at seq 8, with ``5 head`` and ``6 set`` of the
+       node's status at each step
    * - ``t9123-tree-merge``
      - A merged tree whose sources hold one upatch name with two
        payloads, run by ``host.sh`` after ``t9122`` on a third fresh
