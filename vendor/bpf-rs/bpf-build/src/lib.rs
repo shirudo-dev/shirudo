@@ -168,7 +168,8 @@ impl Build<'_> {
         // the program itself defines, as the probe object shows, so that
         // globaldce drops the accessors and llc emits no code or BTF for
         // them.
-        let public = bpf_btf::defined_globals(&object)?;
+        let mut public = bpf_btf::defined_globals(&object)?;
+        public.extend(bpf_shim::map_names(&records)?);
         if public.is_empty() {
             return Err("the probe object defines no global symbol".into());
         }

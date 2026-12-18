@@ -21,6 +21,12 @@ enum Record {
         args: Vec<String>,
     },
     Atomic,
+    Arena,
+    ArenaMap {
+        name: String,
+        pages: u32,
+        extra: u64,
+    },
 }
 
 fn identifier(s: &str) -> bool {
@@ -36,6 +42,14 @@ fn field_type(s: &str) -> bool {
     ) || s == "addr"
         || s.strip_prefix("ptr_").is_some_and(identifier)
         || s.strip_prefix("embed_").is_some_and(identifier)
+}
+
+fn integer(s: &str) -> Option<u64> {
+    if let Some(hex) = s.strip_prefix("0x") {
+        u64::from_str_radix(hex, 16).ok()
+    } else {
+        s.parse().ok()
+    }
 }
 
 /// The C spelling of a kfunc record type, spaces removed. A raw pointer to
@@ -60,8 +74,19 @@ fn c_type(s: &str) -> Option<String> {
             if !path.split("::").all(identifier)
                 || matches!(
                     name,
-                    "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "usize"
-                        | "isize" | "c_void" | "c_char" | "c_int" | "c_long"
+                    "u8" | "u16"
+                        | "u32"
+                        | "u64"
+                        | "i8"
+                        | "i16"
+                        | "i32"
+                        | "i64"
+                        | "usize"
+                        | "isize"
+                        | "c_void"
+                        | "c_char"
+                        | "c_int"
+                        | "c_long"
                 )
             {
                 return None;
@@ -128,6 +153,20 @@ fn parse(mut data: &[u8]) -> Result<Vec<Record>, String> {
                 }
                 records.push(Record::Atomic);
             }
+            "BPF_CORE_ARENA_V1" => records.push(Record::Arena),
+            "BPF_CORE_ARENA_MAP_V1" => {
+                let name = item(&mut data)?;
+                let pages = integer(item(&mut data)?).and_then(|v| u32::try_from(v).ok());
+                let extra = integer(item(&mut data)?);
+                if !identifier(name) || pages == Some(0) || pages.is_none() || extra.is_none() {
+                    return Err("invalid arena map record".into());
+                }
+                records.push(Record::ArenaMap {
+                    name: name.into(),
+                    pages: pages.unwrap(),
+                    extra: extra.unwrap(),
+                });
+            }
             _ => return Err("unknown probe record".into()),
         }
     }
@@ -140,6 +179,18 @@ pub fn kfunc_names(data: &[u8]) -> Result<Vec<String>, String> {
         .into_iter()
         .filter_map(|record| match record {
             Record::Kfunc { name, .. } => Some(name),
+            Record::ArenaMap { .. } => Some("bpf_arena_alloc_pages".into()),
+            _ => None,
+        })
+        .collect())
+}
+
+/// Global map names defined by the generated shim.
+pub fn map_names(data: &[u8]) -> Result<Vec<String>, String> {
+    Ok(parse(data)?
+        .into_iter()
+        .filter_map(|record| match record {
+            Record::ArenaMap { name, .. } => Some(name),
             _ => None,
         })
         .collect())
@@ -151,6 +202,8 @@ pub fn generate(data: &[u8]) -> Result<String, String> {
     let mut kfuncs = BTreeMap::new();
     let mut symbols = HashMap::new();
     let mut atomic = false;
+    let mut arena = false;
+    let mut arena_maps = BTreeMap::new();
     for record in parse(data)? {
         match record {
             Record::Field { root, field, ty } => {
@@ -175,11 +228,41 @@ pub fn generate(data: &[u8]) -> Result<String, String> {
                 }
             }
             Record::Atomic => atomic = true,
+            Record::Arena => arena = true,
+            Record::ArenaMap { name, pages, extra } => {
+                if let Some(old) = arena_maps.insert(name, (pages, extra)) {
+                    if old != (pages, extra) {
+                        return Err("conflicting arena map records".into());
+                    }
+                }
+            }
         }
     }
-    let mut out = String::from("// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause\n// Copyright (c) 2026 Authors of shirudo\n#include <bpf/bpf_helpers.h>\n");
+    let mut out = String::from(
+        "// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause\n// Copyright (c) 2026 Authors of shirudo\n#include <bpf/bpf_helpers.h>\n",
+    );
     if atomic {
         out.push_str("__attribute__((always_inline)) unsigned long long __bpf_atomic_fetch_add_u64(unsigned long long *p, unsigned long long v) { return __sync_fetch_and_add(p, v); }\n");
+    }
+    if arena || !arena_maps.is_empty() {
+        out.push_str("#define __bpf_arena __attribute__((address_space(1))) __attribute__((btf_type_tag(\"arena\")))\n");
+    }
+    if !arena_maps.is_empty() {
+        out.push_str("extern void __bpf_arena *bpf_arena_alloc_pages(void *, void __bpf_arena *, unsigned int, int, unsigned long long) __ksym __weak;\n");
+        out.push_str("__attribute__((always_inline)) unsigned long long __bpf_arena_alloc(void *map, unsigned int pages) { return (unsigned long long)bpf_arena_alloc_pages(map, 0, pages, -1, 0); }\n");
+        for (name, (pages, extra)) in arena_maps {
+            writeln!(out, "const struct {{ __uint(type, BPF_MAP_TYPE_ARENA); __uint(map_flags, BPF_F_MMAPABLE); __uint(max_entries, {pages}); __ulong(map_extra, {extra}ULL); }} {name} SEC(\".maps\") = {{}};").unwrap();
+        }
+    }
+    if arena {
+        for (ty, cty) in [("u32", "unsigned int"), ("u64", "unsigned long long")] {
+            writeln!(out, "__attribute__((always_inline)) {cty} __bpf_arena_read_{ty}(unsigned long long p) {{ return *(volatile {cty} __bpf_arena *)p; }}").unwrap();
+            writeln!(out, "__attribute__((always_inline)) void __bpf_arena_write_{ty}(unsigned long long p, {cty} v) {{ *(volatile {cty} __bpf_arena *)p = v; }}").unwrap();
+            writeln!(out, "__attribute__((always_inline)) {cty} __bpf_arena_load_acquire_{ty}(unsigned long long p) {{ return __atomic_load_n(({cty} __bpf_arena *)p, __ATOMIC_ACQUIRE); }}").unwrap();
+            writeln!(out, "__attribute__((always_inline)) void __bpf_arena_store_release_{ty}(unsigned long long p, {cty} v) {{ __atomic_store_n(({cty} __bpf_arena *)p, v, __ATOMIC_RELEASE); }}").unwrap();
+            writeln!(out, "__attribute__((always_inline)) {cty} __bpf_arena_cmpxchg_{ty}(unsigned long long p, {cty} old, {cty} new) {{ return __sync_val_compare_and_swap(({cty} __bpf_arena *)p, old, new); }}").unwrap();
+            writeln!(out, "__attribute__((always_inline)) {cty} __bpf_arena_fetch_add_{ty}(unsigned long long p, {cty} v) {{ return __sync_fetch_and_add(({cty} __bpf_arena *)p, v); }}").unwrap();
+        }
     }
     for ((root, field), ty) in fields {
         if ty == "addr" {
@@ -319,6 +402,35 @@ mod tests {
             generate(b"BPF_CORE_ATOMIC_V1\0fetch_add_u64\0")
                 .unwrap()
                 .contains("__sync_fetch_and_add")
+        );
+    }
+
+    #[test]
+    fn arena_accessors_keep_address_space_and_atomic_order() {
+        let c = generate(b"BPF_CORE_ARENA_V1\0").unwrap();
+        assert!(c.contains("address_space(1)"));
+        assert!(c.contains("__bpf_arena_load_acquire_u64"));
+        assert!(c.contains("__ATOMIC_ACQUIRE"));
+        assert!(c.contains("__bpf_arena_store_release_u32"));
+        assert!(c.contains("__ATOMIC_RELEASE"));
+        assert!(c.contains("__sync_val_compare_and_swap"));
+        assert!(c.contains("__sync_fetch_and_add"));
+    }
+
+    #[test]
+    fn arena_map_records_generate_maps_and_kfunc() {
+        let bytes = b"BPF_CORE_ARENA_MAP_V1\0obs_arena\040\00x100000000\0";
+        let c = generate(bytes).unwrap();
+        assert!(c.contains("__uint(max_entries, 40)"));
+        assert!(c.contains("const struct { __uint(type, BPF_MAP_TYPE_ARENA)"));
+        assert!(c.contains("__ulong(map_extra, 4294967296ULL)"));
+        assert!(c.contains("obs_arena SEC(\".maps\")"));
+        assert_eq!(map_names(bytes).unwrap(), ["obs_arena"]);
+        assert_eq!(kfunc_names(bytes).unwrap(), ["bpf_arena_alloc_pages"]);
+        assert!(generate(b"BPF_CORE_ARENA_MAP_V1\0bad-name\01\00\0").is_err());
+        assert!(generate(b"BPF_CORE_ARENA_MAP_V1\0m\00\00\0").is_err());
+        assert!(
+            generate(b"BPF_CORE_ARENA_MAP_V1\0m\01\00\0BPF_CORE_ARENA_MAP_V1\0m\02\00\0").is_err()
         );
     }
 }

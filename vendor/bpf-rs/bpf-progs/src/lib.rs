@@ -28,6 +28,7 @@
 
 pub mod address;
 pub mod atomic;
+pub mod arena;
 pub mod errno;
 pub mod helpers;
 pub mod hooks;

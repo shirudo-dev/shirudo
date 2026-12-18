@@ -60,6 +60,16 @@ function with the iteration index and mutable context. The callback
 returns `LoopControl::Continue` or `LoopControl::Break`. The macro
 returns the helper's iteration count or negative error.
 
+`arena_map!(static obs_arena: 40, 0x100000000)` declares an mmapable
+arena with 40 pages and the given mapping address. Its unsafe `allocate`
+method returns a bounded `arena::Arena` handle; its byte length must fit
+the pages allocated on the target kernel. A program that reads an arena
+allocated by another program calls the map's `bind` method first. The
+handle offers aligned 32-bit and 64-bit reads, writes, acquire loads,
+release stores, compare-and-exchange and fetch-and-add. It never gives
+out references to arena memory. The allocation must remain live while a
+handle is used, and reconstructing a handle from a stored address is unsafe.
+
 `fetch_add` uses a C helper because Rust's `AtomicU64::fetch_add` is not
 available on the BPF target. The build driver selects the C shim. The
 macro emits a distinct map struct for each map to avoid generic BTF
