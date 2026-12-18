@@ -689,6 +689,10 @@ systemd/shirudo-xdp-reconcile.service: systemd/shirudo-xdp-reconcile.service.in
 	@printf '  GEN     $@\n'
 	$(Q)sed 's|@bindir@|$(bindir)|g' $< > $@
 
+systemd/shirudo-java-shield-enroll.service: systemd/shirudo-java-shield-enroll.service.in
+	@printf '  GEN     $@\n'
+	$(Q)sed 's|@libexecdir@|$(libexecdir)|g' $< > $@
+
 # The BPM repository refresh is target-only and runs from the runtime image
 # with the optional BPM OCI environment file.
 systemd/shirudo-bpm-repo-update.service: systemd/shirudo-bpm-repo-update.service.in
@@ -729,6 +733,8 @@ install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.se
 		systemd/shirudo-keepalive.timer \
 		systemd/shirudo-xdp-reconcile.service \
 		systemd/shirudo-xdp-reconcile.timer \
+		systemd/shirudo-java-shield-enroll.service \
+		systemd/shirudo-java-shield-enroll.timer \
 		systemd/shirudo-bpm-repo-update.service \
 		systemd/shirudo-bpm-repo-update.timer \
 		systemd/shirudo-bpm-tree-sync.service \
@@ -757,12 +763,19 @@ install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.se
 	    systemd/shirudo-keepalive.timer \
 	    systemd/shirudo-xdp-reconcile.service \
 	    systemd/shirudo-xdp-reconcile.timer \
+	    systemd/shirudo-java-shield-enroll.service \
+	    systemd/shirudo-java-shield-enroll.timer \
 	    systemd/shirudo-bpm-repo-update.service \
 	    systemd/shirudo-bpm-repo-update.timer \
 	    systemd/shirudo-bpm-tree-sync.service \
 	    systemd/shirudo-bpm-tree-sync.timer \
 	    systemd/shirudo-enroll.service \
 	    $(DESTDIR)$(systemdunitdir)/
+	$(Q)install -d $(DESTDIR)$(libexecdir)/shirudo/java-shield-enroll
+	$(Q)install -m 0755 tools/java-shield-enroll/reconcile.py \
+	    $(DESTDIR)$(libexecdir)/shirudo/java-shield-enroll/
+	$(Q)install -m 0644 tools/java-shield-enroll/Attach.java \
+	    $(DESTDIR)$(libexecdir)/shirudo/java-shield-enroll/
 	@printf '  INSTALL $(DESTDIR)$(udevrulesdir)/90-shirudo-xdp-reconcile.rules\n'
 	$(Q)install -d $(DESTDIR)$(udevrulesdir)
 	$(Q)install -m 0644 systemd/90-shirudo-xdp-reconcile.rules \
@@ -1573,6 +1586,7 @@ clean:
 	$(Q)rm -f $(BPF_OBJS) $(VMLINUX_H) systemd/shirudo.service \
 	    systemd/shirudo-initrd.service \
 	          systemd/shirudo-map-export.service \
+	          systemd/shirudo-java-shield-enroll.service \
 	          systemd/shirudo-keepalive.service \
 	          systemd/shirudo-bpm-repo-update.service \
 	          systemd/shirudo-bpm-tree-sync.service \

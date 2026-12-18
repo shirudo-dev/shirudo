@@ -155,6 +155,8 @@ if [ "$1" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
 		>/dev/null 2>&1 || true
 	systemctl --no-reload disable --now shirudo-xdp-reconcile.timer \
 		>/dev/null 2>&1 || true
+	systemctl --no-reload disable --now shirudo-java-shield-enroll.timer \
+		>/dev/null 2>&1 || true
 	systemctl --no-reload disable --now shirudo-bpm-repo-update.timer \
 		>/dev/null 2>&1 || true
 	systemctl --no-reload disable --now shirudo-bpm-tree-sync.timer \

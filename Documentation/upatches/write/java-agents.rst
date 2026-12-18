@@ -183,9 +183,15 @@ Java shield metrics
 
 The ``java-pqc-tls`` agent reports through the ``metrics-bridge`` upatch
 after enrollment. The target gives each eligible JVM a random nonce and
-registers it against that process. A local Attach API client can pass the
+registers it against that process. The local attach tool passes the
 nonce to ``agentmain`` through the JDK Attach API, including when
 ``premain`` already installed the shield.
+
+Enable ``shirudo-java-shield-enroll.timer`` on targets with Python and a
+JDK to reconcile the JVMs in ``java-watch``. A container must see the
+installed sealed agent JAR and permit attach. The JVM can run before
+the next enrollment pass. If a shield must apply before application
+startup, arrange for it to load with ``-javaagent``.
 
 On a path lookup of ``/.shirudo-m/v2/<kind>/<nonce>/<name>/<n>``, the
 bridge checks the process registration, then reads the caller's

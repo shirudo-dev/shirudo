@@ -39,6 +39,9 @@ Units
    * - ``shirudo-xdp-reconcile.service``
      - ``/run/shirudo/runtime/usr/bin/shirudo upatch reconcile``
      - ``shirudo-xdp-reconcile.timer`` and the udev rule below
+   * - ``shirudo-java-shield-enroll.service``
+     - The local Java shield enrollment tool
+     - ``shirudo-java-shield-enroll.timer``, when enabled by the operator
    * - ``shirudo-map-export.service``
      - ``/run/shirudo/runtime/usr/bin/shirudo upatch map --all``
      - ``shirudo-map-export.timer``
@@ -56,9 +59,19 @@ Units
 ``@bindir@`` in ``shirudo-initrd.service`` is replaced at build time.
 It is ``/usr/bin`` in the packages that ``make -C packaging`` builds
 and ``$(prefix)/bin`` otherwise, ``/usr/local/bin`` with the default
-prefix. Every other service starts the mounted runtime image's binary,
-``/run/shirudo/runtime/usr/bin/shirudo``, directly and requires
-``ConditionPathIsMountPoint=/run/shirudo/runtime``.
+prefix. The Java shield enrollment service starts its local tool, which
+calls the mounted runtime image's binary. The other target services
+start ``/run/shirudo/runtime/usr/bin/shirudo`` directly. These services
+require ``ConditionPathIsMountPoint=/run/shirudo/runtime``.
+
+shirudo-java-shield-enroll.timer
+-------------------------------
+
+Enable the timer on a Java target with Python 3.9 or newer and a JDK that
+supports the Attach API. It starts a one-shot pass 10 seconds after boot
+and 10 seconds after the last pass finished. The tool reads ``java-watch``
+and uses the mounted runtime binary to register JVMs for metrics. See
+:doc:`/upatches/write/java-agents`.
 
 shirudo-initrd.service
 ----------------------

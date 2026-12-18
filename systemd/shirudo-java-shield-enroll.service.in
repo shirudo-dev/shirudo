@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+
+[Unit]
+Description=shirudo: enroll Java shields for metrics
+After=shirudo.service
+ConditionPathIsMountPoint=/run/shirudo/runtime
+ConditionPathExists=/run/shirudo/bpffs/upatches/java-watch/maps/jvms
+ConditionPathExists=/run/shirudo/bpffs/upatches/metrics-bridge/maps/java_metrics
+ConditionPathExists=/run/shirudo-java/java-pqc-tls.jar
+ConditionPathExists=/var/lib/shirudo/upatches/java-pqc-tls.upatch
+ConditionPathIsExecutable=/usr/bin/java
+
+[Service]
+Type=oneshot
+ExecStart=@libexecdir@/shirudo/java-shield-enroll/reconcile.py
+SyslogIdentifier=shirudo

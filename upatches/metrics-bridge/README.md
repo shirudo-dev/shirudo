@@ -7,13 +7,24 @@ records the caller's cgroup and exports the metrics through OTLP.
 ## Install and enroll
 
 Install `metrics-bridge`, `java-watch`, and `java-pqc-tls` as signed packages.
-The builds take no nonce input. Use the target's `upatch java-metrics`
-registration command to issue a nonce for a JVM that `java-watch` recorded.
-Deliver the nonce through `agentmain` with the JDK Attach API. An already
-installed shield accepts it without running installation again.
+The builds take no nonce input. On a target with Python 3.9 or newer and a
+JDK that supports the Attach API, enable enrollment:
 
-`java-watch` keeps the nonce in task storage. Registering after a bridge
-reload uses the same nonce. Process exit or exec retires the registration.
+```sh
+sudo systemctl enable --now shirudo-java-shield-enroll.timer
+```
+
+Each run consults `java-watch`. It selects JVMs that can see the installed
+sealed shield JAR and runs a local attach with a target-issued nonce. A JVM
+that already loaded the shield at startup or through a manual attach accepts
+the nonce without installing the shield again. The same reconciler can be
+run with `--pid` to enroll one JVM. A container needs the installed JAR at
+`/run/shirudo-java/java-pqc-tls.jar` in its mount namespace and a JVM that
+permits attach.
+
+`java-watch` retains enrollment in task storage for the process lifetime.
+On a bridge reload, the next run restores the bridge's registration with the
+same nonce. Process exit or replacement by exec retires the registration.
 
 ## Report a metric
 
