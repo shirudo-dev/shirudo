@@ -447,17 +447,11 @@ signed config image.
        args too; a target whose build ID changed is refused with
        ``binary_mismatch`` before any BPF load.
    * - ``t3124-metrics-bridge``
-     - The ``metrics-bridge`` upatch of ``upatches/metrics-bridge``, built from
-       its shipped source and two test reporters, counts what a
-       ``stat()`` of ``/.shirudo-m/v1/<kind>/<key>/<name>/<n>``
-       reports and returns it through its decoders: a counter adds, a
-       gauge keeps the last value, and the data point names the cgroup
-       of the reporter. A key that is not listed, or a name outside the
-       prefix of its key, is counted as unauthorized and kept nowhere.
-       A path that breaks a rule is counted as rejected, ordinary
-       lookups and near misses of the prefix report nothing, a name of
-       every length from 1 to 47 characters is accepted, a read takes
-       nothing away, and after the unload a report counts nowhere.
+     - A signed bridge, watcher and Java shield load in the target VM.
+       A watched process gets a target-issued nonce. The test checks
+       reuse of that nonce across a bridge reload, rejects a report
+       from another process and from a revoked registration, and reads
+       the counter, gauge and cgroup through the bridge decoder.
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
@@ -1688,6 +1682,8 @@ output.
      - A kernel configuration and ``node.labels``
    * - ``kernel``
      - The kernel's ELF notes
+   * - ``metric-path``
+     - Nonce, name and value fields in a metrics bridge ``stat()`` path
    * - ``oci-http``
      - Registry and token server responses
    * - ``oci-manifest``

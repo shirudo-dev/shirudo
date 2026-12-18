@@ -178,18 +178,20 @@ An agent does what Java code in the JVM can do: it is a mitigation
 inside the application, not a boundary the kernel enforces. A BPF upatch
 is the tool for a policy that root must not be able to step around.
 
-A Java agent cannot open the map of a BPF upatch: the BPF LSM refuses
-``BPF_OBJ_GET`` and ``BPF_PROG_TEST_RUN`` to every task but shirudo. An
-agent reports metrics through the ``metrics-bridge`` package of
-:src:`upatches/metrics-bridge`, which counts a ``stat()`` of the path
-``/.shirudo-m/v1/<kind>/<key>/<name>/<n>``, a path that never exists, so
-that ``new File(path).exists()`` is the whole call. The key is 16
-hexadecimal characters that the operator builds into the agent and into
-the package, together with the prefix of the names the agent may report.
-``java-pqc-tls`` reports through it, and the package's ``README.md``
-gives the path rules, how to give a reporter a key and the metrics the
-map export sends. Anything else an agent has to say goes through the
-JVM's own logging.
+Java shield metrics
+-------------------
+
+The ``java-pqc-tls`` agent reports through the ``metrics-bridge`` upatch
+after enrollment. The target gives each eligible JVM a random nonce and
+registers it against that process. A local Attach API client can pass the
+nonce to ``agentmain`` through the JDK Attach API, including when
+``premain`` already installed the shield.
+
+On a path lookup of ``/.shirudo-m/v2/<kind>/<nonce>/<name>/<n>``, the
+bridge checks the process registration, then reads the caller's
+cgroup for map export. The nonce identifies the registered process.
+Its code can report events of its own, so the resulting metrics are
+application telemetry.
 
 Related
 -------

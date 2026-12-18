@@ -49,6 +49,7 @@
 #include "util/help.h"
 #include "util/io.h"
 #include "util/java_agent.h"
+#include "util/java_metrics.h"
 #include "util/json.h"
 #include "util/kernel_abi.h"
 #include "util/identity.h"
@@ -5964,6 +5965,79 @@ done:
 	return ret;
 }
 
+enum upatch_java_metrics_opt {
+	UPATCH_JAVA_METRICS_PIDFD,
+};
+
+static const struct opt_spec upatch_java_metrics_opts[] = {
+	[UPATCH_JAVA_METRICS_PIDFD] = { "--pidfd", 0, 0, "<fd>",
+		"pidfd inherited from the attach coordinator" },
+};
+
+static const struct help_section upatch_java_metrics_sections[] = {
+	HELP_OPTIONS("options:", upatch_java_metrics_opts),
+};
+
+static const struct help upatch_java_metrics_help = {
+	.usage = "shirudo upatch java-metrics <register|confirm|revoke> --pidfd <fd>",
+	.summary = "Manage a JVM metrics registration (target).",
+	.sections = upatch_java_metrics_sections,
+	.n_sections = ARRAY_SIZE(upatch_java_metrics_sections),
+};
+
+static int java_metrics_request(const char *op, int pidfd)
+{
+	struct stat st;
+
+	if (geteuid() != 0)
+		return -EPERM;
+	if (!strcmp(op, "register")) {
+		if (fstat(STDOUT_FILENO, &st))
+			return -errno;
+		if (!S_ISFIFO(st.st_mode))
+			return -EINVAL;
+		return java_metrics_register(pidfd, STDOUT_FILENO);
+	}
+	return java_metrics_finish(pidfd, STDIN_FILENO, !strcmp(op, "confirm"));
+}
+
+static int cmd_upatch_java_metrics(int argc, const char **argv)
+{
+	const char *op = NULL;
+	struct opt_parser p;
+	__u64 pidfd = 0;
+	int opt, ret;
+
+	OPT_INIT(&p, "upatch java-metrics", upatch_java_metrics_opts,
+		 &upatch_java_metrics_help, argc, argv, 1);
+	for (opt = opt_next(&p); opt != OPT_END; opt = opt_next(&p)) {
+		switch (opt) {
+		case UPATCH_JAVA_METRICS_PIDFD:
+			if (parse_u64(p.value, strlen(p.value), INT_MAX, &pidfd))
+				return EXIT_USAGE;
+			break;
+		case OPT_ARG:
+			if (op)
+				return EXIT_USAGE;
+			op = p.value;
+			break;
+		case OPT_DONE:
+			return 0;
+		default:
+			return EXIT_USAGE;
+		}
+	}
+	if (!op || pidfd <= STDERR_FILENO ||
+	    (strcmp(op, "register") && strcmp(op, "confirm") && strcmp(op, "revoke"))) {
+		opt_usage(&p, "takes register, confirm or revoke and --pidfd <fd>");
+		return EXIT_USAGE;
+	}
+	ret = java_metrics_request(op, (int)pidfd);
+	if (ret)
+		pr_err("upatch java-metrics: %s failed: %s", op, strerror(-ret));
+	return ret ? 1 : 0;
+}
+
 static const struct help_item upatch_subcmds[] = {
 	{ "load",   "load a signed .upatch and measure it (target)" },
 	{ "unload", "apply a signed unload directive and measure it (target)" },
@@ -5972,6 +6046,7 @@ static const struct help_item upatch_subcmds[] = {
 	{ "get",    "describe a loaded upatch (target)" },
 	{ "map",    "show or export the maps of loaded upatches (target)" },
 	{ "reconcile", "attach loaded XDP upatches to new devices (target)" },
+	{ "java-metrics", "register a JVM for Java shield metrics (target)" },
 };
 
 static const struct help_section upatch_help_sections[] = {
@@ -6021,5 +6096,7 @@ int cmd_upatch(int argc, const char **argv)
 		return cmd_upatch_map(argc - 1, argv + 1);
 	if (strcmp(canonical, "reconcile") == 0)
 		return cmd_upatch_reconcile(argc - 1, argv + 1);
+	if (strcmp(canonical, "java-metrics") == 0)
+		return cmd_upatch_java_metrics(argc - 1, argv + 1);
 	return EXIT_USAGE;	/* unreachable */
 }

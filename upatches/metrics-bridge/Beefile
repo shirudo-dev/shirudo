@@ -1,6 +1,6 @@
 [package]
 name = "metrics-bridge"
-description = "shirudo metrics bridge: counters and gauges that upatches without direct eBPF map access report with a stat() call and an access key"
+description = "Reports Java shield counters and gauges by cgroup"
 license = "GPL-2.0 OR BSD-2-Clause"
 authors = ["Authors of shirudo"]
 

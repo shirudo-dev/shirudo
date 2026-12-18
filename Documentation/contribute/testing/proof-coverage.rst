@@ -1388,6 +1388,11 @@ upatch format, metadata and writers
      - Code
      - Inputs
      - Properties
+   * - ``metric-path``
+     - ``metric_parse()`` of :src:`upatches/metrics-bridge/metric_path.h`
+     - A 128-byte path buffer and any reported length
+     - In-bounds accesses, with counter or gauge kind, a nonempty
+       terminated name and at most 18 digits in every accepted value
    * - ``upatch-header``
      - ``parse_header()``, ``validate_bounds()`` of the ``.upatch``
        reader
@@ -2526,6 +2531,7 @@ a proof covers.
        :src:`util/image_guards.c`, :src:`util/image_keys.c`,
        :src:`util/image_runtime.c`, :src:`util/initrd.c`,
        :src:`util/integrity.c`, :src:`util/java_agent.c`,
+       :src:`util/java_metrics.c`,
        :src:`util/kernel_prereq.c`, :src:`util/keyring.c`,
        :src:`util/preflight.c`, :src:`util/runtime_entry.c`,
        :src:`util/seal.c`,

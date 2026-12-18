@@ -104,20 +104,13 @@ groups.
 
 ## Metrics
 
-The agent reports through the `metrics-bridge` package, which counts a
-`stat()` of a path that never exists. The path carries a key that the
-operator gives the agent when it builds the jar, with the prefix `pqctls.`
-paired to it in the package's table of reporters (see its README):
+The agent reports through the `metrics-bridge` upatch after the target
+enrolls its JVM. The target passes a process-bound nonce through the Attach
+API. A subsequent attach can enroll an agent that started with
+`-javaagent`. Enrollment enables reports for later events.
 
-```sh
-PQCTLS_METRICS_KEY=<key> upatches/java-pqc-tls/build.sh 0.1.0
-```
-
-An agent built without a key reports no metrics and makes no call. With a
-key, a node without the package answers the call with `ENOENT` and
-nothing else happens, and a node whose package does not list the key
-counts each report as unauthorized. The map export sends each name as
-`shirudo.app.<name>` with the cgroup of the JVM:
+The map export sends each name as `shirudo.app.<name>` with the cgroup of
+the JVM.
 
 | Name | Type | Reported when |
 |---|---|---|

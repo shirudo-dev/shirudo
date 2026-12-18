@@ -2559,7 +2559,11 @@ R24 A Java agent reaches only the JVMs its options reach
    ``JAVA_TOOL_OPTIONS`` over shirudo's. An agent is Java code in the JVM it guards, which
    the application can undo. A Java upatch is therefore a mitigation in
    the applications that start with it, not a boundary against root,
-   which only a BPF upatch is. Detection: the ``java-watch`` upatch of
+   which only a BPF upatch is. Java shield metrics are reports from the
+   JVM. A target-issued nonce in task storage binds a report to an
+   enrolled process, and the bridge reads its cgroup from the kernel.
+   Code within that JVM can report events of its own.
+   Detection: the ``java-watch`` upatch of
    :src:`upatches/java-watch` lists the running JVMs with the sealed
    agent jars each opened. It finds a JVM by the name of its
    ``libjvm.so``, so a renamed copy runs unlisted, and lists a JVM that

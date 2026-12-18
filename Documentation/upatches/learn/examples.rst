@@ -352,36 +352,11 @@ it with real JVMs (:doc:`/contribute/testing/test-coverage`).
 metrics-bridge
 --------------
 
-.. list-table::
-   :header-rows: 1
-   :widths: 28 72
-
-   * - Item
-     - Content
-   * - Package
-     - ``metrics-bridge``, from :src:`upatches/metrics-bridge/Beefile`
-   * - upatch
-     - ``metrics-bridge``, built from ``metrics-bridge.bpf.c``
-   * - Attach kinds
-     - ``fexit/getname_flags``, which every path lookup of a system call
-       passes
-   * - Maps
-     - ``metrics``, a hash map of 512 entries keyed by cgroup and name,
-       and ``metric_stats``, a per-CPU array of four counters, each
-       with a metric decoder
-   * - Enforces
-     - nothing, the program observes
-
-A upatch without direct eBPF map access cannot write to a map, so
-``metrics-bridge`` reads what the reporter asks the kernel instead: a
-``stat()`` of a path that never exists, with an access key that the
-operator gave the reporter, is the report. The program returns after one 15-byte
-read for every other path, and a Java agent reports with
-``new File(path).exists()``. ``java-pqc-tls`` is the first reporter.
-``t3124-metrics-bridge`` loads the package through shirudo and reads it
-with ``shirudo upatch map`` (:doc:`/contribute/testing/test-coverage`),
-and ``test/run-tests.sh`` of the package drives the program and its
-decoders on any Linux host.
+``metrics-bridge`` counts path lookups that enrolled Java shields use to
+report metrics. The bridge checks the process registration and exports
+the metric with the caller's cgroup. The first enrolled shield is
+``java-pqc-tls``. ``t3124-metrics-bridge`` checks registration on a booted
+target. See :doc:`/upatches/write/java-agents`.
 
 .. include:: ../../../upatches/metrics-bridge/README.md
    :parser: myst_parser.sphinx_

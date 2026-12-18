@@ -28,6 +28,7 @@ import java.util.jar.JarFile;
  */
 public final class PqcTlsAgent {
 	private static final String LIB = "/com/shirudo/pqctls/lib/";
+	private static final String REPORTING_OPTION = "metrics-nonce=";
 	private static final String[] PRIVATE = { "impl.jar", "asm.jar" };
 	private static final String[] BOUNCYCASTLE = { "bcprov.jar", "bcutil.jar", "bctls.jar" };
 	private static boolean installed;
@@ -48,12 +49,17 @@ public final class PqcTlsAgent {
 
 	/* -javaagent entry: JAVA_TOOL_OPTIONS names it for JVMs that start. */
 	public static void premain(String options, Instrumentation inst) throws Exception {
-		install(inst, false);
+		install(inst, false, null);
 	}
 
 	/* Attach entry: a JVM that runs already. Its open connections and the contexts it made stay as they are. */
 	public static void agentmain(String options, Instrumentation inst) throws Exception {
-		install(inst, true);
+		String nonce = options != null && options.startsWith(REPORTING_OPTION)
+			? options.substring(REPORTING_OPTION.length()) : null;
+
+		if (nonce != null && !nonce.matches("[0-9a-f]{32}"))
+			throw new IllegalArgumentException("invalid metrics nonce");
+		install(inst, true, nonce);
 	}
 
 	private static File extract(Path dir, String name) throws IOException {
@@ -68,9 +74,18 @@ public final class PqcTlsAgent {
 		return out.toFile();
 	}
 
-	private static synchronized void install(Instrumentation inst, boolean attached) throws Exception {
-		if (installed)
+	private static void enableMetrics(String nonce) throws Exception {
+		if (nonce != null)
+			Class.forName("com.shirudo.pqctls.boot.Metrics", true, null)
+				.getMethod("register", String.class).invoke(null, nonce);
+	}
+
+	private static synchronized void install(Instrumentation inst, boolean attached, String nonce)
+		throws Exception {
+		if (installed) {
+			enableMetrics(nonce);
 			return;
+		}
 
 		Path dir = Files.createTempDirectory("shirudo-pqctls");
 		URL[] urls = new URL[PRIVATE.length];
@@ -100,8 +115,8 @@ public final class PqcTlsAgent {
 
 		try {
 			Class.forName("com.shirudo.pqctls.impl.Installer", true, loader)
-				.getMethod("install", Instrumentation.class, Runnable.class, boolean.class)
-				.invoke(null, inst, fetch, attached);
+				.getMethod("install", Instrumentation.class, Runnable.class, boolean.class, String.class)
+				.invoke(null, inst, fetch, attached, nonce);
 		} catch (InvocationTargetException e) {
 			/* Fail closed: a JVM that cannot get the policy does not start, nor does an attach succeed. */
 			Throwable cause = e.getCause();

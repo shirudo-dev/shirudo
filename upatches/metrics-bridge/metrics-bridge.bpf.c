@@ -2,18 +2,7 @@
 /*
  * Copyright (c) 2026 Authors of shirudo
  *
- * metrics-bridge.bpf.c -- counters and gauges that upatches without direct
- * eBPF map access report with a stat() and an access key. Nothing in this
- * upatch enforces.
- *
- * The path is /.shirudo-m/v1/<kind>/<key>/<name>/<n>, where <kind> is c
- * for a counter, which adds n, or g for a gauge, which sets n. <key> is
- * 16 lowercase hexadecimal characters that the operator gives a reporter
- * when it builds the upatch, and the reporter may use only the names that
- * begin with the prefix paired with its key. The operator lists the pairs
- * in metrics-bridge-reporters.h, which is not in the source tree. Built
- * without it, the table is empty and every report is unauthorized. The
- * path never exists, so the call fails with ENOENT and changes nothing.
+ * Counts reports sent by Java shields through path lookups.
  */
 
 #define BPF_NO_KFUNC_PROTOTYPES
@@ -22,25 +11,13 @@
 #include <bpf/bpf_tracing.h>
 #include <bpf/bpf_core_read.h>
 #include "decoder.h"
+#include "metric_path.h"
 
 char _license[] SEC("license") = "Dual BSD/GPL";
 
 #define EEXIST			17
 
-#define METRIC_PREFIX		"/.shirudo-m/v1/"
-#define METRIC_PREFIX_LEN	(sizeof(METRIC_PREFIX) - 1)
-#define METRIC_NAME_LEN		48
-#define METRIC_DIGITS		18
-#define METRIC_KEY_LEN		16
-#define METRIC_PREFIX_MAX	24	/* with the terminator */
-#define METRIC_REPORTERS	8
-#define METRIC_PATH_LEN		128
 #define METRIC_ENTRIES		512
-
-enum metric_kind {
-	METRIC_COUNTER = 'c',
-	METRIC_GAUGE = 'g',
-};
 
 enum metric_stat {
 	METRIC_STAT_ACCEPTED,
@@ -50,55 +27,9 @@ enum metric_stat {
 	METRIC_STAT_MAX,
 };
 
-struct metric_key {
-	__u64 cgroup;
-	__u8 kind;
-	__u8 _pad[7];
-	char name[METRIC_NAME_LEN];
-};
-
 struct metric_val {
 	__u64 value;
 	__u64 events;
-};
-
-struct metric_reporter {
-	char key[METRIC_KEY_LEN + 1];
-	char prefix[METRIC_PREFIX_MAX];
-};
-
-/*
- * One METRIC_REPORTER("<key>", "<prefix>") per line in the header, at most
- * METRIC_REPORTERS of them. A key may appear on several lines, one for
- * each prefix it may report, and an empty prefix lets a key report every
- * name. The first pass counts the lines and the second checks their
- * sizes, so a header that does not fit stops the build.
- */
-#if __has_include("metrics-bridge-reporters.h")
-#define METRIC_REPORTER(k, p) + (sizeof(k) != 0 && sizeof(p) != 0)
-enum {
-	METRIC_REPORTER_COUNT = 0
-#include "metrics-bridge-reporters.h"
-};
-
-#undef METRIC_REPORTER
-_Static_assert(METRIC_REPORTER_COUNT <= METRIC_REPORTERS,
-	       "metrics-bridge-reporters.h lists too many reporters");
-#define METRIC_REPORTER(k, p)						\
-	_Static_assert(sizeof(k) == METRIC_KEY_LEN + 1,			\
-		       "a reporter key is 16 characters");		\
-	_Static_assert(sizeof(p) <= METRIC_PREFIX_MAX,			\
-		       "a reporter prefix is at most 23 characters");
-#include "metrics-bridge-reporters.h"
-#undef METRIC_REPORTER
-#define METRIC_REPORTER(k, p) { k, p },
-#endif
-
-static const struct metric_reporter reporters[METRIC_REPORTERS + 1] = {
-#if __has_include("metrics-bridge-reporters.h")
-#include "metrics-bridge-reporters.h"
-#endif
-	{ "", "" },
 };
 
 const struct decoder_manifest metrics_decoder SEC(".rodata") = {
@@ -141,6 +72,13 @@ struct {
 	__type(value, __u64);
 } metric_stats SEC(".maps");
 
+struct {
+	__uint(type, BPF_MAP_TYPE_TASK_STORAGE);
+	__uint(map_flags, BPF_F_NO_PREALLOC);
+	__type(key, int);
+	__type(value, struct java_metrics_registration);
+} java_metrics SEC(".maps");
+
 /* Only the name pointer of struct filename is read, by CO-RE. */
 struct filename___name {
 	const char *name;
@@ -154,115 +92,45 @@ static __always_inline void metric_stat_add(__u32 stat)
 		__sync_fetch_and_add(count, 1);
 }
 
-static __always_inline bool metric_name_char(char c)
+static __always_inline bool java_metric_allowed(const struct metric_key *key,
+						__u64 n)
 {
-	return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-	       c == '_' || c == '.';
+	const char *name = key->name;
+
+	if (key->kind == METRIC_GAUGE)
+		return n <= 1 && !__builtin_memcmp(name, "pqctls.mode_strict",
+						   sizeof("pqctls.mode_strict"));
+	if (n != 1)
+		return false;
+	return !__builtin_memcmp(name, "pqctls.agent_loaded", sizeof("pqctls.agent_loaded")) ||
+	       !__builtin_memcmp(name, "pqctls.agent_attached", sizeof("pqctls.agent_attached")) ||
+	       !__builtin_memcmp(name, "pqctls.bc_loaded", sizeof("pqctls.bc_loaded")) ||
+	       !__builtin_memcmp(name, "pqctls.bc_load_failed", sizeof("pqctls.bc_load_failed")) ||
+	       !__builtin_memcmp(name, "pqctls.sslcontexts", sizeof("pqctls.sslcontexts")) ||
+	       !__builtin_memcmp(name, "pqctls.pin_rewrites", sizeof("pqctls.pin_rewrites"));
 }
 
-static __always_inline bool metric_hex_char(char c)
+static __always_inline struct java_metrics_registration *
+java_metric_registration(const char *token)
 {
-	return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+	struct java_metrics_registration *registration;
+	struct task_struct *task = bpf_get_current_task_btf();
+	__u8 diff = 0;
+	__u32 i;
+
+	registration = bpf_task_storage_get(&java_metrics, task->group_leader, NULL, 0);
+	if (!registration)
+		return NULL;
+#pragma clang loop unroll(disable)
+	for (i = 0; i < JAVA_METRICS_NONCE_LEN; i++)
+		diff |= registration->nonce[i] ^ token[i];
+	return diff ? NULL : registration;
 }
 
-/*
- * Parses what follows the prefix: <kind>/<key>/<name>/<n> and nothing
- * after. The key is METRIC_KEY_LEN characters of 0-9 and a-f, the name is
- * 1 to METRIC_NAME_LEN - 1 characters of a-z, 0-9, _ and ., and n is 1 to
- * METRIC_DIGITS decimal digits, which cannot overflow a __u64.
- */
-static __always_inline bool metric_parse(const char *path, __u32 len,
-					 struct metric_key *key,
-					 char *token, __u64 *n)
+SEC("lsm/bprm_committed_creds")
+void BPF_PROG(java_metrics_exec, const struct linux_binprm *bprm)
 {
-	__u32 i = METRIC_PREFIX_LEN + 2;
-	__u32 name_len = 0;
-	__u32 digits = 0;
-	__u32 t;
-	char c;
-
-	if (path[METRIC_PREFIX_LEN] != METRIC_COUNTER &&
-	    path[METRIC_PREFIX_LEN] != METRIC_GAUGE)
-		return false;
-	if (path[METRIC_PREFIX_LEN + 1] != '/')
-		return false;
-	key->kind = path[METRIC_PREFIX_LEN];
-
-#pragma clang loop unroll(disable)
-	for (t = 0; t < METRIC_KEY_LEN; t++, i++) {
-		if (i >= METRIC_PATH_LEN - 1)
-			return false;
-		c = path[i];
-		if (!metric_hex_char(c))
-			return false;
-		token[t] = c;
-	}
-	if (i >= METRIC_PATH_LEN - 1 || path[i] != '/')
-		return false;
-	i++;
-
-#pragma clang loop unroll(disable)
-	for (; name_len < METRIC_NAME_LEN - 1; name_len++, i++) {
-		if (i >= METRIC_PATH_LEN - 1)
-			return false;
-		c = path[i];
-		if (c == '/')
-			break;
-		if (!metric_name_char(c))
-			return false;
-		key->name[name_len] = c;
-	}
-	if (name_len == 0 || i >= METRIC_PATH_LEN - 1 || path[i] != '/')
-		return false;
-	i++;
-
-	*n = 0;
-#pragma clang loop unroll(disable)
-	for (; digits <= METRIC_DIGITS; digits++, i++) {
-		if (i >= METRIC_PATH_LEN - 1)
-			return false;
-		c = path[i];
-		if (c == '\0')
-			break;
-		if (c < '0' || c > '9' || digits == METRIC_DIGITS)
-			return false;
-		*n = *n * 10 + (c - '0');
-	}
-	return digits > 0 && i + 1 == len;
-}
-
-/*
- * True when a reporter has this key and the name begins with the prefix
- * paired with it. The table ends at the first empty key.
- */
-static __always_inline bool metric_authorized(const char *token,
-					      const char *name)
-{
-	__u32 r, j;
-
-#pragma clang loop unroll(disable)
-	for (r = 0; r < METRIC_REPORTERS; r++) {
-		const struct metric_reporter *rep = &reporters[r];
-		__u8 diff = 0;
-
-		if (rep->key[0] == '\0')
-			break;
-#pragma clang loop unroll(disable)
-		for (j = 0; j < METRIC_KEY_LEN; j++)
-			diff |= rep->key[j] ^ token[j];
-		if (diff)
-			continue;
-#pragma clang loop unroll(disable)
-		for (j = 0; j < METRIC_PREFIX_MAX - 1; j++) {
-			if (rep->prefix[j] == '\0')
-				return true;
-			if (rep->prefix[j] != name[j])
-				break;
-		}
-		if (j == METRIC_PREFIX_MAX - 1)
-			return true;
-	}
-	return false;
+	bpf_task_storage_delete(&java_metrics, bpf_get_current_task_btf());
 }
 
 static __always_inline struct metric_val *metric_find(struct metric_key *key)
@@ -282,7 +150,8 @@ static __always_inline struct metric_val *metric_find(struct metric_key *key)
 
 static __noinline void metric_report(const char *path, __u32 len)
 {
-	char token[METRIC_KEY_LEN];
+	struct java_metrics_registration *registration;
+	char token[JAVA_METRICS_NONCE_LEN];
 	struct metric_key key = {};
 	struct metric_val *val;
 	__u64 n;
@@ -291,7 +160,17 @@ static __noinline void metric_report(const char *path, __u32 len)
 		metric_stat_add(METRIC_STAT_REJECTED);
 		return;
 	}
-	if (!metric_authorized(token, key.name)) {
+	registration = java_metric_registration(token);
+	if (!registration) {
+		metric_stat_add(METRIC_STAT_UNAUTHORIZED);
+		return;
+	}
+	if (key.kind == METRIC_COUNTER && n == 1 &&
+	    !__builtin_memcmp(key.name, "pqctls.enroll", sizeof("pqctls.enroll"))) {
+		__atomic_store_n(&registration->received, 1, __ATOMIC_RELEASE);
+		return;
+	}
+	if (!java_metric_allowed(&key, n)) {
 		metric_stat_add(METRIC_STAT_UNAUTHORIZED);
 		return;
 	}

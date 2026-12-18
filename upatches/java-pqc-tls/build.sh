@@ -9,9 +9,7 @@
 #
 # Needs a JDK 24 or newer (javac and jar on PATH) and the libraries that
 # libs.sha256 pins, in LIBS (target/libs by default): run fetch-libs.sh
-# first. PQCTLS_METRICS_KEY, 16 lowercase hexadecimal characters, is the
-# key of this agent at the metrics-bridge upatch, and without it the agent
-# reports no metrics. The jar runs on a JVM of release 8 or newer: the
+# first. The jar runs on a JVM of release 8 or newer: the
 # rewrite with the Class-File API, under src24, is compiled for release 24
 # and loaded only on a JVM that has it.
 
@@ -41,23 +39,10 @@ bcutil=$libs/bcutil-jdk18on-1.87.jar
 bctls=$libs/bctls-jdk18on-1.87.jar
 asm=$libs/asm-9.11.1.jar
 
-rm -rf target/classes target/stage target/gen
+rm -rf target/classes target/stage
 mkdir -p target/classes/boot target/classes/impl target/classes/agent target/stage/com/shirudo/pqctls/lib
 
-# The key of this agent at the metrics-bridge upatch goes into the build,
-# not into the source: the tree is public. Without one the agent reports
-# no metrics.
-key=${PQCTLS_METRICS_KEY:-}
-if [ -n "$key" ] && ! printf '%s\n' "$key" | grep -Eq '^[0-9a-f]{16}$'; then
-	echo "build: PQCTLS_METRICS_KEY is 16 characters of 0-9 and a-f" >&2
-	exit 1
-fi
-boot=src/com/shirudo/pqctls/boot
-mkdir -p target/gen/boot
-cp "$boot"/*.java target/gen/boot/
-sed "s/KEY = \"\"/KEY = \"$key\"/" "$boot/MetricsKey.java" > target/gen/boot/MetricsKey.java
-
-javac --release 8 -Xlint:-options -d target/classes/boot target/gen/boot/*.java
+javac --release 8 -Xlint:-options -d target/classes/boot src/com/shirudo/pqctls/boot/*.java
 javac --release 8 -Xlint:-options -cp "target/classes/boot:$asm:$bcprov:$bcutil:$bctls" -d target/classes/impl \
 	src/com/shirudo/pqctls/impl/*.java
 javac --release 24 -cp target/classes/impl -d target/classes/impl src24/com/shirudo/pqctls/impl/*.java

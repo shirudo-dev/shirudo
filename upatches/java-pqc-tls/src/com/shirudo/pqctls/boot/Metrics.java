@@ -4,18 +4,32 @@ package com.shirudo.pqctls.boot;
 
 import java.io.File;
 
-/*
- * Reports to the metrics-bridge upatch, which counts a stat() of a path that
- * never exists, for the key of MetricsKey. A JVM on a node without the
- * upatch gets ENOENT and nothing else happens, so a report costs one
- * system call and never changes what the application sees. An agent built
- * without a key makes no call. Rides on the bootstrap class path with
- * Redirect and uses nothing but java.base.
- */
+/* The bootstrap loader makes these reports available to rewritten java.base code. */
 public final class Metrics {
-	private static final String PREFIX = "/.shirudo-m/v1/";
+	private static final String PREFIX = "/.shirudo-m/v2/";
+	private static volatile String nonce;
+	private static boolean attached;
+	private static boolean strict;
 
 	private Metrics() {
+	}
+
+	public static synchronized void installed(boolean liveAttach, boolean strictMode, String value) {
+		attached = liveAttach;
+		strict = strictMode;
+		if (value != null)
+			register(value);
+	}
+
+	public static synchronized void register(String value) {
+		boolean first = nonce == null;
+
+		nonce = value;
+		count("pqctls.enroll", 1);
+		if (first) {
+			count(attached ? "pqctls.agent_attached" : "pqctls.agent_loaded", 1);
+			gauge("pqctls.mode_strict", strict ? 1 : 0);
+		}
 	}
 
 	public static void count(String name, long n) {
@@ -27,10 +41,12 @@ public final class Metrics {
 	}
 
 	private static void report(char kind, String name, long n) {
-		if (MetricsKey.KEY.isEmpty())
+		String token = nonce;
+
+		if (token == null)
 			return;
 		try {
-			new File(PREFIX + kind + "/" + MetricsKey.KEY + "/" + name + "/" + n).exists();
+			new File(PREFIX + kind + "/" + token + "/" + name + "/" + n).exists();
 		} catch (RuntimeException e) {
 			/* A report is never worth failing the application for. */
 		}

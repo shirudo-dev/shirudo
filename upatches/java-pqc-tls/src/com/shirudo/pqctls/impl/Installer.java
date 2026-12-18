@@ -144,7 +144,8 @@ public final class Installer {
 	 * for a JVM that runs already, whose default SSLContext may be
 	 * SunJSSE's: BouncyCastle loads at once to replace it.
 	 */
-	public static void install(Instrumentation inst, Runnable fetch, boolean attached) throws Exception {
+	public static void install(Instrumentation inst, Runnable fetch, boolean attached, String nonce)
+		throws Exception {
 		String mode = System.getProperty(MODE, "strict");
 
 		if (!mode.equals("prefer") && !mode.equals("strict"))
@@ -187,8 +188,7 @@ public final class Installer {
 			}
 		}
 
-		Metrics.count(attached ? "pqctls.agent_attached" : "pqctls.agent_loaded", 1);
-		Metrics.gauge("pqctls.mode_strict", filter != null ? 1 : 0);
+		Metrics.installed(attached, filter != null, nonce);
 		System.err.println("java-pqc-tls: BCJSSE is the first TLS provider, "
 				   + (attached ? "loaded" : "to load at the first TLS use") + ", mode " + mode
 				   + ", SSLContext rewritten with " + rewriter.with());
