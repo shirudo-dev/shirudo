@@ -1,7 +1,7 @@
 tree-ingest: loaded fleet-segments generation 2 (operations: 2, fixes: 1)
 tree-ingest: loaded fleet-segments generation 4 (operations: 2, fixes: 1)
 2	4	2
-stub-shirudo: bpm tree show oci://registry.example.com/shirudo/fleet-segments --cert /certs/operator.pem --walk
+stub-shirudo: bpm tree show oci://registry.example.com/shirudo/fleet-segments --cert /certs/operator.pem --walk --snapshots
 tree-ingest: fleet-segments: 2 segments up to generation 4 are loaded already
 tree-ingest: loaded fleet-segments generation 5 (operations: 1, fixes: 2)
 tree-ingest: loaded fleet-segments generation 6 (operations: 0, fixes: 0)

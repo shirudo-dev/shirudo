@@ -1,0 +1,55 @@
+tree-ingest: loaded fleet-snapshots generation 3 (operations: 3, fixes: 2)
+tree-ingest: loaded fleet-snapshots generation 5 (operations: 2, fixes: 1)
+2	5	0
+stub-shirudo: bpm tree show oci://registry.example.com/shirudo/fleet-snapshots --cert /certs/operator.pem --walk --snapshots
+tree-ingest: fleet-snapshots: 2 segments up to generation 5 are loaded already
+tree-ingest: loaded the snapshot of fleet-snapshots at seq 3 (operations: 1)
+tree-ingest: loaded the snapshot of fleet-snapshots at seq 5 (operations: 3)
+tree-ingest: loaded fleet-snapshots generation 6 (operations: 1, fixes: 1)
+tree-ingest: loaded fleet-snapshots generation 7 (operations: 0, fixes: 0)
+4	6	2
+tree-ingest: fleet-snapshots: 4 segments up to generation 7 are loaded already
+4	6	2
+tree-ingest: input refused: segment 3 of the walk: snapshot of the input is not an object
+not an object: status 1
+tree-ingest: input refused: segment 3 of the walk: the input has a snapshot but base names none
+a snapshot the segment does not name: status 1
+tree-ingest: input refused: segment 3 of the walk: schema of the snapshot is not 1
+snapshot schema 2: status 1
+tree-ingest: input refused: segment 3 of the walk: tree_id of the snapshot is not that of the document
+the snapshot of another tree: status 1
+tree-ingest: input refused: segment 3 of the walk: seq of the snapshot is not base.seq
+the snapshot at another seq: status 1
+tree-ingest: input refused: segment 3 of the walk: the snapshot does not hold the number of operations base.snapshot names
+another number of operations: status 1
+tree-ingest: input refused: segment 3 of the walk: seq of operation 2 of the snapshot is not above the one before it and at most the seq of the snapshot
+operations not in rising seq: status 1
+tree-ingest: input refused: segment 3 of the walk: seq of operation 3 of the snapshot is not above the one before it and at most the seq of the snapshot
+an operation past the snapshot: status 1
+tree-ingest: input refused: segment 3 of the walk: operation 3 of the snapshot has no seq
+no seq in an operation: status 1
+tree-ingest: the snapshot of fleet-snapshots at seq 5 is loaded with manifest 2cb92c0eefeb4fcfba4d2373d032fbc4d4abd014c14b2b489a13f79d22eecac2, this one is 00002c0eefeb4fcfba4d2373d032fbc4d4abd014c14b2b489a13f79d22eecac2; nothing loaded
+another manifest for a loaded snapshot: status 1
+rows after the refusals:
+4	6	2
+tree-ingest: loaded the snapshot of fleet-snapshots of tenant acme at seq 3 (operations: 1)
+tree-ingest: loaded the snapshot of fleet-snapshots of tenant acme at seq 5 (operations: 3)
+tree-ingest: loaded fleet-snapshots of tenant acme generation 3 (operations: 3, fixes: 2)
+tree-ingest: loaded fleet-snapshots of tenant acme generation 5 (operations: 2, fixes: 1)
+tree-ingest: loaded fleet-snapshots of tenant acme generation 6 (operations: 1, fixes: 1)
+tree-ingest: loaded fleet-snapshots of tenant acme generation 7 (operations: 0, fixes: 0)
+tree_snapshots
+	fleet-snapshots	3	df48232876e60b7d701116d20c292ce0138f10f9a9905387462c80a7100c07f8	[2]
+	fleet-snapshots	5	2cb92c0eefeb4fcfba4d2373d032fbc4d4abd014c14b2b489a13f79d22eecac2	[2,4,5]
+acme	fleet-snapshots	3	df48232876e60b7d701116d20c292ce0138f10f9a9905387462c80a7100c07f8	[2]
+acme	fleet-snapshots	5	2cb92c0eefeb4fcfba4d2373d032fbc4d4abd014c14b2b489a13f79d22eecac2	[2,4,5]
+operations
+	3	[(2,'add','ext4-fix')]
+	5	[(2,'add','ext4-fix'),(4,'add','net-fix'),(5,'delete','ext4-fix')]
+acme	3	[(2,'add','ext4-fix')]
+acme	5	[(2,'add','ext4-fix'),(4,'add','net-fix'),(5,'delete','ext4-fix')]
+segments
+3	0	3	[]
+5	3	5	[2]
+6	5	6	[2,4,5]
+7	6	6	[]

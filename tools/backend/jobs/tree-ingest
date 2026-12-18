@@ -3,15 +3,19 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # jobs/tree-ingest -- load every segment of a upatch tree into
-# shirudo.tree_pubs, shirudo.tree_ops and shirudo.upatch_fixes.
+# shirudo.tree_pubs, shirudo.tree_ops and shirudo.upatch_fixes, and the
+# snapshots its segments name into shirudo.tree_snapshots.
 #
 #   jobs/tree-ingest [--tenant <tenant>] [--shirudo <path>] [--reference <ref>]
 #                    [--cert <file>] [oci://<repository>]
 #   jobs/tree-ingest [--tenant <tenant>] --input <file>|-
 #
-# The first form runs `shirudo bpm tree show --walk`, which fetches the
-# publication and every sealed segment before it back to base.seq 0 and
-# verifies each against the certificate. The second reads a stored
+# The first form runs `shirudo bpm tree show --walk --snapshots`, which
+# fetches the publication and every sealed segment before it back to
+# base.seq 0, verifies each against the certificate, and fetches the
+# snapshot each one names and holds it to its segment. A snapshot the
+# registry no longer holds is not loaded, and the status of a node that
+# joined the tree through it is not computed. The second reads a stored
 # output of that command, from standard input when the file is "-". The
 # job verifies nothing itself and trusts what it reads for that reason:
 # give it only what `bpm tree show` printed.
@@ -88,7 +92,7 @@ else
 	[ -n "$cert" ] || die 'needs --cert or TREE_CERT'
 	set -- bpm tree show "$repository"
 	[ -z "$reference" ] || set -- "$@" --reference "$reference"
-	"$shirudo" "$@" --cert "$cert" --walk >"$work/show" ||
+	"$shirudo" "$@" --cert "$cert" --walk --snapshots >"$work/show" ||
 		die 'bpm tree show failed, nothing loaded'
 fi
 
@@ -131,6 +135,28 @@ while IFS='	' read -r k generation digest ops fixes loaded; do
 	printf '%s\t%s\t%s\n' "$generation" "$ops" "$fixes" >>"$work/new"
 done <"$work/segments"
 
+# A snapshot is loaded once, whichever run first reads it: a segment
+# loaded before may get its snapshot from a later run.
+client --param_tenant="$tenant" --param_tree_id="$tree_id" \
+	--query 'SELECT seq, manifest_digest FROM shirudo.tree_snapshots FINAL
+		 WHERE tenant = {tenant:String} AND tree_id = {tree_id:String}' \
+	</dev/null >"$work/snapshots.loaded" ||
+	die 'cannot read shirudo.tree_snapshots'
+: >"$work/new.snap.jsonl"
+: >"$work/new.snap"
+awk -F '	' -v OFS='	' -v loaded="$work/snapshots.loaded" '
+	BEGIN { while ((getline line <loaded) > 0) {
+			split(line, f, "\t"); digest[f[1]] = f[2] } }
+	{ print $0, digest[$1] }' "$work/snapshots.tsv" \
+	>"$work/snapshots"
+while IFS='	' read -r seq digest ops loaded; do
+	[ "$loaded" != "$digest" ] || continue
+	[ -z "$loaded" ] ||
+		die "the snapshot of $name at seq $seq is loaded with manifest $loaded, this one is $digest; nothing loaded"
+	cat "$work/$seq.snap.jsonl" >>"$work/new.snap.jsonl"
+	printf '%s\t%s\n' "$seq" "$ops" >>"$work/new.snap"
+done <"$work/snapshots"
+
 if [ "$already" -eq 1 ]; then
 	printf 'tree-ingest: %s generation %s is loaded already\n' \
 		"$name" "$newest"
@@ -144,7 +170,12 @@ fi
 # and no reader finds a publication without its operations.
 insert tree_ops "$work/new.ops.jsonl"
 insert upatch_fixes "$work/new.fixes.jsonl"
+insert tree_snapshots "$work/new.snap.jsonl"
 insert tree_pubs "$work/new.pub.jsonl"
+while IFS='	' read -r seq ops; do
+	printf 'tree-ingest: loaded the snapshot of %s at seq %s (operations: %d)\n' \
+		"$name" "$seq" "$ops"
+done <"$work/new.snap"
 while IFS='	' read -r generation ops fixes; do
 	printf 'tree-ingest: loaded %s generation %s (operations: %d, fixes: %d)\n' \
 		"$name" "$generation" "$ops" "$fixes"

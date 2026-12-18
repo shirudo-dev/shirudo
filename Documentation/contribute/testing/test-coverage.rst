@@ -1830,7 +1830,9 @@ against a ClickHouse container (:ref:`testing-backend`):
   nodes of its tenant (``test/vulns-cases``)
 - the retention script and the views that keep boot baselines
 - the tree ingest job on a single publication, for no tenant and for two
-  tenants under one ``tree_id``, and on a walk over sealed segments
+  tenants under one ``tree_id``, on a walk over sealed segments, and on
+  a walk with the snapshots its segments name, one of them read only by
+  a later run (``test/tree-ingest-snapshots``)
 - the SBOM scan job on a store that holds an image in every state
 - the SBOM put job into a ``file://`` and an ``s3://`` store, again and
   with another SBOM, for no tenant and for two tenants each scanned

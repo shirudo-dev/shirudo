@@ -2167,7 +2167,15 @@ segments of two, two and one operation, at generations 2, 4 and 5, and
 the head at generation 6 that names the last of them. Its manifest
 digests and the artifacts of operations 4 and 5 are made up.
 Its operation digests and history roots are computed from them with
-shirudo's formulas. ``test/stub-shirudo.sh`` stands in for ``shirudo``.
+shirudo's formulas. ``test/tree-show-snapshots.json`` is a ``bpm tree
+show --walk --snapshots`` output of a tree of six operations on three
+upatches, in segments of three, two and one operation at generations 3,
+5 and 6 and the head at generation 7. Its second and third segments
+name the snapshots at ``seq`` 3 and 5, which hold operation 2 and
+operations 2, 4 and 5 by the rule of
+:doc:`/reference/formats/upatch-tree`. Its manifest and artifact digests
+are made up, and its operation digests and history roots computed from
+them. ``test/stub-shirudo.sh`` stands in for ``shirudo``.
 The tests need ``python3`` on the host.
 
 The tests of ``jobs/sbom-scan`` run the job the same way, on the store

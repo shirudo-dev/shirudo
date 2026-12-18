@@ -20,10 +20,11 @@ before the first job that names a tenant.
      - Writes
      - When it runs
    * - :doc:`tree-ingest <tree-ingest>`
-     - The segments of a upatch tree as ``shirudo bpm tree show --walk``
-       prints them, from a run of that command or a stored output
+     - The segments of a upatch tree and the snapshots they name as
+       ``shirudo bpm tree show --walk --snapshots`` prints them, from a
+       run of that command or a stored output
      - ``shirudo.tree_pubs``, ``shirudo.tree_ops``,
-       ``shirudo.upatch_fixes``
+       ``shirudo.upatch_fixes``, ``shirudo.tree_snapshots``
      - A timer, every minute or so for each tree, or the registry's push
        notification for the tree's repository
    * - :doc:`sbom-scan <sbom-scan>`

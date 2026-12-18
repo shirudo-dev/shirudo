@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# jobs/tree-rows.py -- turn the output of `shirudo bpm tree show --walk`,
-# read from standard input, into the rows jobs/tree-ingest inserts. It is
-# the part of that job shell does not reach: parsing JSON.
+# jobs/tree-rows.py -- turn the output of `shirudo bpm tree show --walk
+# --snapshots`, read from standard input, into the rows jobs/tree-ingest
+# inserts. It is the part of that job shell does not reach: parsing JSON.
 #
 #   tree-rows.py <directory> <tenant>
 #
@@ -13,7 +13,11 @@
 # format, each row with the tenant, empty for none, and segments.tsv
 # with k, generation, manifest digest and the number of operations and
 # fixes of each, and prints the tree_id. The last segment of a walk can
-# be a head, which holds no operations; no segment follows one. Input
+# be a head, which holds no operations; no segment follows one. For each
+# snapshot a segment comes with, it writes <seq>.snap.jsonl, the row of
+# the snapshot at that seq, and a line of snapshots.tsv with the seq, the
+# snapshot's manifest digest and its number of operations; two segments
+# that start at one seq name one snapshot. Input
 # that is not in the expected shape, or a tenant that is not a tenant's
 # name, is refused with exit status 1 before anything is written.
 # Nothing is verified here: `bpm tree show` has done that.
@@ -88,6 +92,41 @@ def segment_base(doc):
     if not ROOT.fullmatch(root):
         raise Refused("history_root of base is not 64 lowercase hex digits")
     return base_seq, previous, root
+
+
+def snapshot_row(show, doc, tree_id, base_seq):
+    """The row of the snapshot the input gives for its document, or None."""
+    if show.get("snapshot") is None:
+        return None
+    snapshot = typed(show["snapshot"], dict, "snapshot of the input")
+    base = doc["base"]
+    if "snapshot" not in base:
+        raise Refused("the input has a snapshot but base names none")
+    named = member(base, "snapshot", dict, "base")
+    if member(snapshot, "schema", int, "the snapshot") != 1:
+        raise Refused("schema of the snapshot is not 1")
+    if member(snapshot, "tree_id", str, "the snapshot") != tree_id:
+        raise Refused("tree_id of the snapshot is not that of the document")
+    if member(snapshot, "seq", int, "the snapshot") != base_seq:
+        raise Refused("seq of the snapshot is not base.seq")
+    operations = member(snapshot, "operations", list, "the snapshot")
+    if len(operations) != member(named, "operations", int, "base.snapshot"):
+        raise Refused("the snapshot does not hold the number of operations "
+                      "base.snapshot names")
+    seqs = []
+    for n, operation in enumerate(operations, 1):
+        where = "operation %d of the snapshot" % n
+        seq = member(typed(operation, dict, where), "seq", int, where)
+        if not (seqs[-1] if seqs else 0) < seq <= base_seq:
+            raise Refused("seq of %s is not above the one before it and at "
+                          "most the seq of the snapshot" % where)
+        seqs.append(seq)
+    return {
+        "tree_id": tree_id,
+        "seq": base_seq,
+        "manifest_digest": digest(named, "manifest_digest", "base.snapshot"),
+        "ops": seqs,
+    }
 
 
 def rows(show):
@@ -173,7 +212,7 @@ def rows(show):
     if not ops and head_seq != base_seq:
         raise Refused("the document has no operations but the seq of head "
                       "is not base.seq")
-    return pub, ops, fixes
+    return pub, ops, fixes, snapshot_row(show, doc, tree_id, base_seq)
 
 
 def follows(pub, prev, k):
@@ -217,6 +256,21 @@ def walk(shows):
     return segments
 
 
+def snapshots(segments):
+    """The snapshot rows of a walk by seq, each seq with one snapshot."""
+    found = {}
+    for k, segment in enumerate(segments, 1):
+        row = segment[3]
+        if row is None:
+            continue
+        same = found.setdefault(row["seq"], row)
+        if same != row:
+            raise Refused("segment %d of the walk comes with another "
+                          "snapshot at seq %d than a segment before it"
+                          % (k, row["seq"]))
+    return [found[seq] for seq in sorted(found)]
+
+
 def parse(data):
     text = utf8_text(data, "it")
     decoder = strict_decoder()
@@ -244,12 +298,13 @@ def main():
         return 1
     try:
         segments = walk(parse(sys.stdin.buffer.read()))
+        taken = snapshots(segments)
     except Refused as reason:
         print("%s: input refused: %s" % (PROG, reason), file=sys.stderr)
         return 1
     with open(os.path.join(sys.argv[1], "segments.tsv"), "w",
               encoding="ascii") as out:
-        for k, (pub, ops, fixes) in enumerate(segments, 1):
+        for k, (pub, ops, fixes, _) in enumerate(segments, 1):
             path = os.path.join(sys.argv[1], "%d." % k)
             write_rows(path + "pub.jsonl", [dict(pub, tenant=tenant)])
             write_rows(path + "ops.jsonl",
@@ -259,6 +314,13 @@ def main():
             out.write("%d\t%d\t%s\t%d\t%d\n" % (k, pub["generation"],
                                                  pub["manifest_digest"],
                                                  len(ops), len(fixes)))
+    with open(os.path.join(sys.argv[1], "snapshots.tsv"), "w",
+              encoding="ascii") as out:
+        for row in taken:
+            write_rows(os.path.join(sys.argv[1], "%d.snap.jsonl" % row["seq"]),
+                       [dict(row, tenant=tenant)])
+            out.write("%d\t%s\t%d\n" % (row["seq"], row["manifest_digest"],
+                                         len(row["ops"])))
     print(segments[0][0]["tree_id"])
     return 0
 

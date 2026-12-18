@@ -92,6 +92,25 @@ CREATE TABLE IF NOT EXISTS shirudo.tree_ops
 ENGINE = ReplacingMergeTree
 ORDER BY (tenant, tree_id, seq);
 
+-- One row per snapshot of a tree that the ingest job read: the
+-- operations of the tree still in effect at seq, the base of the segment
+-- that names the snapshot. A node that joins the tree there processes
+-- those operations in place of every operation up to seq, and its mask
+-- has a pair for each of them and for no other operation up to seq. ops
+-- holds their seqs in rising order, none above seq, and manifest_digest
+-- the digest of the snapshot's manifest as the segment names it. A
+-- snapshot never changes once published.
+CREATE TABLE IF NOT EXISTS shirudo.tree_snapshots
+(
+    tenant String,
+    tree_id String,
+    seq UInt64,
+    manifest_digest String,
+    ops Array(UInt64)
+)
+ENGINE = ReplacingMergeTree
+ORDER BY (tenant, tree_id, seq);
+
 -- Which advisory an operation's upatch shields against. source is fixes
 -- for a row the ingest job took from the operation's fixes key and
 -- manual for one an operator added.

@@ -7,7 +7,7 @@
 # the head. A walk read while the tree had two loads those, a later walk
 # adds only the third and the head, a walk read again adds nothing, and a
 # walk after one that stopped before its last insert completes it. The
-# stub of `bpm tree show` is given --walk.
+# stub of `bpm tree show` is given --walk --snapshots.
 
 set -eu
 

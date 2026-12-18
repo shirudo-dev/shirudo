@@ -44,6 +44,7 @@ shirudo	shield_catalog	ReplacingMergeTree	reference, id
 shirudo	tenants	ReplacingMergeTree	tenant
 shirudo	tree_ops	ReplacingMergeTree	tenant, tree_id, seq
 shirudo	tree_pubs	ReplacingMergeTree	tenant, tree_id, generation
+shirudo	tree_snapshots	ReplacingMergeTree	tenant, tree_id, seq
 shirudo	upatch_fixes	ReplacingMergeTree	tenant, tree_id, seq, advisory, source
 boot_first	AggregatingMergeTree ORDER BY (ak_name, boot_id) TTL last_used + toIntervalSecond(2592000) SETTINGS index_granularity = 8192
 keepalive	ReplacingMergeTree ORDER BY (ak_name, reset_count, clock) TTL toDateTime(received) + toIntervalSecond(3600) SETTINGS index_granularity = 8192

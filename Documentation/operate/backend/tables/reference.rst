@@ -27,9 +27,10 @@ Views, functions and jobs
 ``jobs/tree-ingest``
    external job.
 
-   Runs shirudo bpm tree show --walk and loads every verified segment not
-   yet loaded into tree_pubs, tree_ops and upatch_fixes (source fixes). All
-   or nothing on a conflict.
+   Runs shirudo bpm tree show --walk --snapshots and loads every verified
+   segment not yet loaded into tree_pubs, tree_ops and upatch_fixes (source
+   fixes), and every snapshot not yet loaded into tree_snapshots. All or
+   nothing on a conflict.
 
 ``jobs/labels-put``
    external job.
@@ -107,7 +108,7 @@ shirudo.tree_pubs
 .. clickhouse-table:: shirudo.tree_pubs
    :kind: ref
    :written-by: :src:`tools/backend/jobs/tree-ingest`, from the verified output of ``shirudo bpm
-      tree show --walk``: the head the tag names and every segment before
+      tree show --walk --snapshots``: the head the tag names and every segment before
       it, back to seq 0
    :row-size: About 450 B (estimate: six 64-hex digests and roots).
    :scale: Publications (segments and heads) per tree. Not per node.
@@ -127,10 +128,11 @@ shirudo.tree_pubs
      digest refuses the whole run, and nothing loads.
    - A tree is a tenant's: the same tree_id in two tenants is two trees,
      and a node is held only against the tree of its tenant, here, in
-     tree_ops and in upatch_fixes.
+     tree_ops, in upatch_fixes and in tree_snapshots.
 
    :tenant: The tenant the job loaded the tree for, empty for none; the
-      first key of the sort, here, in tree_ops and in upatch_fixes.
+      first key of the sort, here, in tree_ops, in upatch_fixes and in
+      tree_snapshots.
    :tree_id: Tree name.
    :generation: Publication number within the tree.
    :manifest_digest: OCI manifest of this publication.
@@ -173,6 +175,36 @@ shirudo.tree_ops
    :layer_digest: Payload layer.
    :payload_sha256: Hash of the payload. Feeds the set hash in check 6.
    :operation_digest: Hash of the operation. Folded into the chain root in check 4.
+
+shirudo.tree_snapshots
+----------------------
+
+.. clickhouse-table:: shirudo.tree_snapshots
+   :kind: ref
+   :written-by: :src:`tools/backend/jobs/tree-ingest`, from the snapshot each segment of the
+      tree names
+   :row-size: About 100 B and 8 B per operation of the snapshot, at most
+      4096 of them (estimate).
+   :scale: Segments past the first, per tree. Not per node.
+   :reference: hundreds of rows, negligible
+   :bytes: 100000
+
+   One row per snapshot of a tree: the operations of the tree that are
+   still in effect at seq, where the segment that names the snapshot
+   starts. A node that joins the tree there processes these operations in
+   place of every operation up to seq.
+
+   - A snapshot never changes once published. The job refuses another
+     manifest digest for a seq that is loaded.
+   - A snapshot that the registry no longer held when the job first read
+     its segment has no row until a run reads it.
+
+   :tenant: As in tree_pubs.
+   :tree_id: Tree name.
+   :seq: The base seq of the segment that names the snapshot.
+   :manifest_digest: OCI manifest of the snapshot, as the segment names it.
+   :ops: The seq of each operation the snapshot holds, in rising order,
+      none above seq. Empty when no operation is in effect there.
 
 shirudo.upatch_fixes
 --------------------

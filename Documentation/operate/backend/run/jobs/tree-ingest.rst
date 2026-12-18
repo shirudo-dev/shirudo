@@ -13,9 +13,12 @@ backend needs every operation of that tree. A tree is a chain of signed
 segments, each of which holds only the operations after its ``base.seq``
 and names the segment before it by manifest digest. The publication its
 tag names is the head, which holds no operations and names the open
-segment the same way. :src:`tools/backend/jobs/tree-ingest` loads them
+segment the same way. A node that joins the tree through a snapshot
+reports an outcome for each operation of the snapshot, so the backend
+also needs to know which operations each snapshot holds.
+:src:`tools/backend/jobs/tree-ingest` loads them
 all. It is POSIX shell around ``clickhouse-client`` and ``shirudo bpm
-tree show --walk``, with :src:`tools/backend/jobs/tree-rows.py` to parse
+tree show --walk --snapshots``, with :src:`tools/backend/jobs/tree-rows.py` to parse
 the JSON, so the host that runs it needs ``python3``,
 ``clickhouse-client`` and, to fetch a publication, ``shirudo`` from the
 operator package.
@@ -23,11 +26,11 @@ operator package.
 .. code-block:: console
 
    $ jobs/tree-ingest --tenant acme --cert /etc/shirudo/acme.pem oci://registry.example.com/acme/fleet-base
-   $ shirudo bpm tree show oci://registry.example.com/acme/fleet-base --cert /etc/shirudo/acme.pem --walk >show.json
+   $ shirudo bpm tree show oci://registry.example.com/acme/fleet-base --cert /etc/shirudo/acme.pem --walk --snapshots >show.json
    $ jobs/tree-ingest --tenant acme --input show.json
 
 The first form runs ``shirudo bpm tree show oci://<repository>
-[--reference <ref>] --cert <file> --walk`` itself; the second reads a
+[--reference <ref>] --cert <file> --walk --snapshots`` itself; the second reads a
 stored output of that command, from standard input with ``--input -``.
 
 A tree is loaded for one tenant, which ``--tenant`` names, and the
@@ -45,11 +48,15 @@ What it reads
 
 One JSON object per publication of the walk, oldest first, from the
 segment whose ``base.seq`` is 0 to the head the tag names, each
-``{"schema":1,"manifest_digest":"sha256:<hex>","document":<publication document>}``
-followed by a newline, as ``bpm tree show --walk`` prints them once it
+``{"schema":1,"manifest_digest":"sha256:<hex>","document":<publication document>,"snapshot":<snapshot document>}``
+followed by a newline, as ``bpm tree show --walk --snapshots`` prints
+them once it
 has verified the signature of the publication the tag names against the
 certificate and held every segment to the digest the publication after
-it names. A document may span lines, so the job reads a stream of JSON
+it names, and every snapshot to the segment that names it. ``snapshot``
+is ``null`` for a publication that names no snapshot and for a snapshot
+the registry no longer holds, and the job reads an object without the
+key the same way. A document may span lines, so the job reads a stream of JSON
 values, not lines. ``bpm tree show`` without ``--walk`` prints the head
 alone, which does not reach ``base.seq`` 0 and is refused, unless the
 tree holds only the publication ``bpm tree create`` signed.
@@ -65,7 +72,13 @@ write. It checks only that the segments join up: the first has
 higher ``generation``; a document without operations has its
 ``head.seq`` at its ``base.seq`` and ends the walk, as a head does; and
 every operation's ``seq`` is above its segment's ``base.seq`` and at
-most its ``head.seq``. Input of another shape, an object or a document
+most its ``head.seq``. Of a snapshot it checks that the document names
+one in ``base.snapshot``, that the snapshot has ``schema`` 1, the
+document's ``tree_id``, its ``base.seq`` as ``seq`` and as many
+operations as ``base.snapshot`` names, each with a ``seq`` above the
+one before it and at most the snapshot's, and that two segments of the
+walk that start at one ``seq`` come with the same snapshot. Input of
+another shape, an object or a document
 whose ``schema`` is not 1, or a walk that does not join up, is refused
 with a message and exit status 1, and nothing is inserted.
 
@@ -83,6 +96,8 @@ What it writes
      - One per operation: ``seq``, ``op``, ``id``, the ``selector``, and the artifact's ``repository``, ``manifest_digest``, ``layer_digest`` and ``payload_sha256`` with the ``operation_digest``.
    * - ``shirudo.upatch_fixes``
      - One per advisory ID in an operation's ``fixes``, with ``source`` ``fixes``.
+   * - ``shirudo.tree_snapshots``
+     - One per snapshot the input holds: ``tree_id``, ``seq`` (the ``base.seq`` of the segment that names it), ``manifest_digest`` (``base.snapshot.manifest_digest``) and ``ops``, the ``seq`` of each operation of the snapshot in rising order.
 
 Digests are stored as 64 hex digits, without ``sha256:``. A selector is
 stored as compact JSON text with its keys in the document's order, and
@@ -114,6 +129,16 @@ publications of one tree cannot share a generation; look at the registry before
 deleting the row. The job only adds: an advisory that a later
 publication no longer names stays in ``upatch_fixes``.
 
+A snapshot is loaded once as well, by the first run whose input holds
+it, whether its segment is new or was loaded before: the job looks up
+the tenant's tree in ``tree_snapshots`` and inserts the snapshots that
+are not there, before the rows of ``tree_pubs``. A run that read
+``null`` for a snapshot, because the registry did not serve it then,
+loads the segment without it, and a later run that reads the snapshot
+adds its row. A snapshot whose ``seq`` is loaded under another manifest
+digest is refused like a generation under another manifest, and none of
+the walk is loaded.
+
 Connection
 ----------
 
@@ -122,8 +147,9 @@ The job runs ``clickhouse-client``, which takes the server from
 For anything else, ``CLICKHOUSE_CLIENT`` names the command with its
 options, split at spaces, for example ``clickhouse-client --secure
 --port 9440`` or ``docker exec -i clickhouse clickhouse-client``. The
-job's user needs ``SELECT`` on ``shirudo.tree_pubs`` and
-``shirudo.tenants`` and ``INSERT`` on the three tables. ``TREE_TENANT``, ``SHIRUDO``, ``TREE_REPOSITORY``,
+job's user needs ``SELECT`` on ``shirudo.tree_pubs``,
+``shirudo.tree_snapshots`` and ``shirudo.tenants`` and ``INSERT`` on the
+four tables. ``TREE_TENANT``, ``SHIRUDO``, ``TREE_REPOSITORY``,
 ``TREE_REFERENCE`` and ``TREE_CERT`` stand in for ``--tenant``,
 ``--shirudo``, the repository, ``--reference`` and ``--cert``.
 
@@ -165,7 +191,8 @@ is never loaded. The backend loses no operation with it, because the
 segments together carry every operation of the tree, and no check looks
 a generation up. The time a node is given to catch up then counts from
 the first publication beyond it that was loaded. Each run fetches every
-segment back to ``base.seq`` 0, one registry request per segment, and
+segment back to ``base.seq`` 0 and every snapshot they name, one
+registry request per segment and two per snapshot, and
 parses all of them, also those loaded already; on a long tree, run it
 from a webhook or a slower timer.
 

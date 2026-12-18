@@ -80,7 +80,7 @@ tree-ingest: input refused: the key "generation" is given twice in one object
 key twice in a segment: status 1
 rows after the refusals:
 0	0	0
-stub-shirudo: bpm tree show oci://registry.example.com/shirudo/fleet-base --cert /certs/operator.pem --walk
+stub-shirudo: bpm tree show oci://registry.example.com/shirudo/fleet-base --cert /certs/operator.pem --walk --snapshots
 tree-ingest: bpm tree show failed, nothing loaded
 failed command: status 1
 0	0	0
@@ -89,7 +89,7 @@ no certificate: status 1
 usage: tree-ingest [--tenant <tenant>] [--shirudo <path>] [--reference <ref>] [--cert <file>] [oci://<repository>]
        tree-ingest [--tenant <tenant>] --input <file>|-
 no repository: status 2
-stub-shirudo: bpm tree show oci://registry.example.com/shirudo/fleet-base --reference tree --cert /certs/operator.pem --walk
+stub-shirudo: bpm tree show oci://registry.example.com/shirudo/fleet-base --reference tree --cert /certs/operator.pem --walk --snapshots
 tree-ingest: loaded fleet-base generation 3 (operations: 3, fixes: 2)
 tree-ingest: fleet-base generation 3 is loaded with manifest 4c1d7e6b0a9f38e2d5c4b3a2918f7e6d5c4b3a29180f7e6d5c4b3a2918f7e6d5, this one is 5c1d7e6b0a9f38e2d5c4b3a2918f7e6d5c4b3a29180f7e6d5c4b3a2918f7e6d5; nothing loaded
 another manifest: status 1
