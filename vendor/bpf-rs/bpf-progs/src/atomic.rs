@@ -31,6 +31,42 @@ mod sealed {
     impl Sealed for u64 {}
 }
 
+/// Request atomic operations on shared map memory from the build driver.
+#[macro_export]
+macro_rules! shared_atomic_support {
+    () => {
+        $crate::__c_shim_required!("shared atomics");
+        $crate::__core_record!("BPF_CORE_SHARED_ATOMIC_V1");
+    };
+}
+
+unsafe extern "C" {
+    fn __bpf_shared_cmpxchg_u32(ptr: *mut u32, old: u32, new: u32) -> u32;
+    fn __bpf_shared_load_acquire_u32(ptr: *const u32) -> u32;
+}
+
+/// Atomically compare and exchange, returning the old value.
+///
+/// # Safety
+/// `ptr` must be aligned, live shared memory for a `u32`, and all
+/// concurrent accesses to that integer must use compatible atomics.
+#[inline(always)]
+pub unsafe fn cmpxchg_u32(ptr: *mut u32, old: u32, new: u32) -> u32 {
+    // SAFETY: the caller supplies the aligned shared memory.
+    unsafe { __bpf_shared_cmpxchg_u32(ptr, old, new) }
+}
+
+/// Load a shared integer with acquire ordering.
+///
+/// # Safety
+/// `ptr` must be aligned, live shared memory for a `u32`, and all
+/// concurrent accesses to that integer must use compatible atomics.
+#[inline(always)]
+pub unsafe fn load_acquire_u32(ptr: *const u32) -> u32 {
+    // SAFETY: the caller supplies the aligned shared memory.
+    unsafe { __bpf_shared_load_acquire_u32(ptr) }
+}
+
 /// A value type with an atomic fetch-and-add on map values of type `T`.
 /// Implemented for `u64` on `u64` values.
 pub trait FetchAdd<T>: sealed::Sealed + Copy {
@@ -50,6 +86,38 @@ impl FetchAdd<u64> for u64 {
     unsafe fn fetch_add(ptr: *mut u64, value: u64) -> u64 {
         // SAFETY: the caller passes a pointer to a u64 map value.
         unsafe { crate::__private::atomic_fetch_add_u64(ptr, value) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::sync::atomic::{AtomicU32, Ordering};
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn __bpf_shared_cmpxchg_u32(ptr: *mut u32, old: u32, new: u32) -> u32 {
+        // SAFETY: the test passes a pointer to an AtomicU32.
+        unsafe { AtomicU32::from_ptr(ptr) }
+            .compare_exchange(old, new, Ordering::SeqCst, Ordering::SeqCst)
+            .unwrap_or_else(|value| value)
+    }
+
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn __bpf_shared_load_acquire_u32(ptr: *mut u32) -> u32 {
+        // SAFETY: the test passes a pointer to an AtomicU32.
+        unsafe { AtomicU32::from_ptr(ptr) }.load(Ordering::Acquire)
+    }
+
+    #[test]
+    fn shared_cmpxchg_returns_the_old_value() {
+        let value = AtomicU32::new(1);
+        let ptr = value.as_ptr();
+        // SAFETY: ptr points to the live atomic value for this test.
+        unsafe {
+            assert_eq!(cmpxchg_u32(ptr, 1, 2), 1);
+            assert_eq!(cmpxchg_u32(ptr, 1, 3), 2);
+            assert_eq!(load_acquire_u32(ptr), 2);
+        }
     }
 }
 

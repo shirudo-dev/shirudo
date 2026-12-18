@@ -57,6 +57,10 @@ keys and values; `get_ptr` returns map memory for the current CPU, and
 `set` takes the kernel update flags. `atomic_fetch_add!` adds to a `u64`
 field through a valid map-memory pointer inside an unsafe block.
 
+`shared_atomic_support!()` enables unsafe `atomic::cmpxchg_u32` and
+`atomic::load_acquire_u32` on aligned shared map memory. Concurrent
+accesses to the same integer must use compatible atomic operations.
+
 `bpf_loop!(count, &mut context, callback, ContextType)` calls a named
 function with the iteration index and mutable context. The callback
 returns `LoopControl::Continue` or `LoopControl::Break`. The macro

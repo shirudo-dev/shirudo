@@ -23,6 +23,7 @@ enum Record {
     Atomic,
     Arena,
     TaskIter,
+    SharedAtomic,
     ArenaMap {
         name: String,
         pages: u32,
@@ -156,6 +157,7 @@ fn parse(mut data: &[u8]) -> Result<Vec<Record>, String> {
             }
             "BPF_CORE_ARENA_V1" => records.push(Record::Arena),
             "BPF_CORE_TASK_ITER_V1" => records.push(Record::TaskIter),
+            "BPF_CORE_SHARED_ATOMIC_V1" => records.push(Record::SharedAtomic),
             "BPF_CORE_ARENA_MAP_V1" => {
                 let name = item(&mut data)?;
                 let pages = integer(item(&mut data)?).and_then(|v| u32::try_from(v).ok());
@@ -221,6 +223,7 @@ pub fn generate(data: &[u8]) -> Result<String, String> {
     let mut arena = false;
     let mut arena_maps = BTreeMap::new();
     let mut task_iter = false;
+    let mut shared_atomic = false;
     for record in parse(data)? {
         match record {
             Record::Field { root, field, ty } => {
@@ -247,6 +250,7 @@ pub fn generate(data: &[u8]) -> Result<String, String> {
             Record::Atomic => atomic = true,
             Record::Arena => arena = true,
             Record::TaskIter => task_iter = true,
+            Record::SharedAtomic => shared_atomic = true,
             Record::ArenaMap { name, pages, extra } => {
                 if let Some(old) = arena_maps.insert(name, (pages, extra)) {
                     if old != (pages, extra) {
@@ -265,6 +269,9 @@ pub fn generate(data: &[u8]) -> Result<String, String> {
     }
     if atomic {
         out.push_str("__attribute__((always_inline)) unsigned long long __bpf_atomic_fetch_add_u64(unsigned long long *p, unsigned long long v) { return __sync_fetch_and_add(p, v); }\n");
+    }
+    if shared_atomic {
+        out.push_str("__attribute__((always_inline)) unsigned int __bpf_shared_cmpxchg_u32(unsigned int *p, unsigned int old, unsigned int new) { return __sync_val_compare_and_swap(p, old, new); }\n__attribute__((always_inline)) unsigned int __bpf_shared_load_acquire_u32(unsigned int *p) { return __atomic_load_n(p, __ATOMIC_ACQUIRE); }\n");
     }
     if arena || !arena_maps.is_empty() {
         out.push_str("#define __bpf_arena __attribute__((address_space(1))) __attribute__((btf_type_tag(\"arena\")))\n");
@@ -466,5 +473,14 @@ mod tests {
         let names = kfunc_names(bytes).unwrap();
         assert!(names.contains(&"bpf_iter_task_destroy".into()));
         assert!(names.contains(&"bpf_iter_task_vma_destroy".into()));
+    }
+
+    #[test]
+    fn shared_atomic_records_emit_cmpxchg_and_acquire() {
+        let c = generate(b"BPF_CORE_SHARED_ATOMIC_V1\0").unwrap();
+        assert!(c.contains("__bpf_shared_cmpxchg_u32"));
+        assert!(c.contains("__sync_val_compare_and_swap"));
+        assert!(c.contains("__bpf_shared_load_acquire_u32"));
+        assert!(c.contains("__ATOMIC_ACQUIRE"));
     }
 }
