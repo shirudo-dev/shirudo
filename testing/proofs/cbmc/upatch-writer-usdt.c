@@ -4,8 +4,8 @@
  *
  * The attach metadata proof for usdt sections, with any sites, semaphores
  * and argument specs the note reader finds for a binary of each machine,
- * or none: the reader takes the spec block the writer appends, and reads
- * back each site's spec and semaphore for the program its record names.
+ * or none: the writer encodes each site's spec and semaphore for the
+ * program its record names.
  */
 
 #define USDT_OBJECTS

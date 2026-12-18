@@ -1601,17 +1601,17 @@ upatch format, metadata and writers
        with 1
      - The device classes read back are the decimal mask of the section;
        a mask the reader refuses, and a class two programs select, are
-       refused. The writer's fixed structural fields are asserted and
-       stored again as equal constants before the reader runs; target
-       block parser loops are unreachable
+       refused. The proof checks every byte the writer emits against the
+       expected XDP table and gives that table to the reader. The target
+       block parser loops are unreachable.
    * - ``upatch-writer-uprobes``
      - The uprobe target block of ``build_prog_metadata()``
      - 22 objects from a table: each uprobe section form at the path
        ``/x``, alone, before and behind another program, with any build
        ID of 1, 2, 3, 20 or 64 bytes and any one offset, or two rising
        ones for a glob; sections the writer must refuse; a resolver that
-       fails. Here and in the mixed kprobe case, CBMC tracks individual
-       bytes in the two ``PATH_MAX`` buffers of ``struct uprobe_read``
+       fails. The writer harnesses size the source stub's two buffers
+       for the path ``/x`` and the message name it supplies.
      - The reader takes the block and reads back each record's path,
        build ID and offsets for the program it names, a function's offset
        below 4 GiB; a refusal returns no metadata and leaves no memory
@@ -1626,10 +1626,15 @@ upatch format, metadata and writers
        sections the writer must refuse, a probe without a provider or a
        name, a relative path, binaries of two machines, and a reader that
        fails
-     - A table of the length the format gives, each distinct spec once;
-       the reader takes it and reads back the machine, each site's offset,
-       semaphore and spec; a refusal returns no metadata and leaves no
-       memory allocated
+     - The metadata has the expected length and program entries. Its
+       uprobe records carry the resolved paths, build IDs and offsets.
+       Its usdt block encodes the machine and each distinct spec once,
+       and gives each site the resolved semaphore and a reference to its
+       spec. The harness checks the requested metadata allocation size
+       and uses fixed backing storage. It checks record positions at
+       every copy and uses a symbolic index to check each record's bytes
+       and length. A refusal returns no metadata and leaves no memory
+       allocated.
    * - ``serializer-chunk``
      - ``serial_chunk_validate()``
      - Every chunk

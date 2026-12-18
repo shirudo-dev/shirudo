@@ -6,7 +6,8 @@
  * programs LEN picks from a table, with libbpf's object and the ELF
  * resolver modelled: it has the length the format gives, prog_specs_parse()
  * of util/upatch.c takes it and reads back what each section spells, and
- * what the reader refuses is refused with nothing written.
+ * a refusal leaves no metadata. The USDT variant checks the wire fields
+ * against the resolver.
  */
 
 /* As proof.h, before the system headers can include <ctype.h>. */
@@ -20,6 +21,28 @@
 #include "proof.h"
 #include "../../../util/malloc.c"
 #include "../../../util/string.c"
+
+#define UPROBE_PATH	"/x"
+#define USDT_NR_ARGS	2
+
+/* The source model writes only UPROBE_PATH and "" to these buffers. */
+#pragma push_macro("PATH_MAX")
+#undef PATH_MAX
+#define PATH_MAX sizeof(UPROBE_PATH)
+#include "../../../tools/shirudo-build/uprobe-source.h"
+#pragma pop_macro("PATH_MAX")
+
+#ifdef USDT_OBJECTS
+#include <shirudo/upatch.h>
+
+/* Shrink the argument arrays to the note model's bound. */
+#pragma push_macro("UPATCH_USDT_ARGS_MAX")
+#undef UPATCH_USDT_ARGS_MAX
+#define UPATCH_USDT_ARGS_MAX USDT_NR_ARGS
+#include "../../../util/usdt.h"
+#pragma pop_macro("UPATCH_USDT_ARGS_MAX")
+#endif
+
 #if defined(KPROBE_OBJECTS) && LEN == 14
 static void *metadata_malloc(size_t size);
 static void *metadata_calloc(size_t nmemb, size_t size);
@@ -30,7 +53,14 @@ static void *metadata_realloc(void *ptr, size_t old_nmemb, size_t new_nmemb,
 #define xcalloc metadata_calloc
 #define xstrndup metadata_strndup
 #endif
+#ifdef USDT_OBJECTS
+static void *usdt_metadata_realloc(void *ptr, size_t old_count, size_t new_count, size_t size);
+static void *usdt_metadata_copy(void *dst, const void *src, size_t len);
+#endif
 #include "../../../util/upatch.c"
+#ifdef USDT_OBJECTS
+#define xreallocarray usdt_metadata_realloc
+#endif
 #if defined(KPROBE_OBJECTS) && LEN == 14
 #undef xmalloc
 #undef xcalloc
@@ -38,7 +68,18 @@ static void *metadata_realloc(void *ptr, size_t old_nmemb, size_t new_nmemb,
 #define xreallocarray metadata_realloc
 #endif
 #include "../../../tools/shirudo-build/package.c"
+#ifdef USDT_OBJECTS
+#undef xreallocarray
+#define memcpy usdt_metadata_copy
+/* Signed offsets are stored by their bit representation. */
+#pragma CPROVER check push
+#pragma CPROVER check disable "conversion"
+#endif
 #include "../../../tools/shirudo-build/usdt-build.c"
+#ifdef USDT_OBJECTS
+#pragma CPROVER check pop
+#undef memcpy
+#endif
 #if defined(KPROBE_OBJECTS) && LEN == 14
 #undef xreallocarray
 #endif
@@ -47,8 +88,7 @@ static void *metadata_realloc(void *ptr, size_t old_nmemb, size_t new_nmemb,
 #define TEXT_MAX	160
 #define NR_PROGS_MAX	2
 #define NR_OFFSETS	2
-#define USDT_NR_ARGS	2
-#define UPROBE_PATH	"/x"
+#define USDT_METADATA_MAX 768
 #define A15		"aaaaaaaaaaaaaaa"
 #define A127		A15 "a" A15 "a" A15 "a" A15 "a" A15 "a" A15 "a" \
 			A15 "a" A15
@@ -234,10 +274,18 @@ static const struct {
 
 #define NR_PROGS	(objects[LEN].nr_progs)
 
+#ifdef XDP_OBJECTS
+#define SECTION_MAX	(sizeof("xdp/0") + TAIL)
+#elif defined(USDT_OBJECTS)
+#define SECTION_MAX	sizeof("usdt//x:p:n:x")
+#else
+#define SECTION_MAX	TEXT_MAX
+#endif
+
 struct bpf_program {
 	__u32	idx;
 	char	name[TEXT_MAX];
-	char	sec[TEXT_MAX];
+	char	sec[SECTION_MAX];
 };
 
 struct bpf_map {
@@ -393,10 +441,9 @@ static int resolve(struct elf_target *out, __u32 nr_offsets)
 int uprobe_source_open(struct uprobe_source *src, const char *target,
 		       struct uprobe_read *rd)
 {
-	__CPROVER_assert(!src && target[0] == '/', "the section's own path");
+	__CPROVER_assert(!src && !strcmp(target, UPROBE_PATH), "the section's own path");
 	rd->fd = -1;
-	rd->path[0] = '/';
-	rd->path[1] = '\0';
+	memcpy(rd->path, UPROBE_PATH, sizeof(UPROBE_PATH));
 	rd->shown[0] = '\0';
 	return 0;
 }
@@ -433,6 +480,7 @@ static void usdt_spec_any(__u16 machine, struct usdt_spec *spec)
 	for (i = 0; i < spec->nr_args; i++) {
 		struct upatch_usdt_arg raw;
 		struct usdt_arg *a = &spec->args[i];
+		__u64 val_off;
 
 		__CPROVER_assume(usdt_arg_valid(machine, &raw));
 		a->type = raw.type;
@@ -441,7 +489,8 @@ static void usdt_spec_any(__u16 machine, struct usdt_spec *spec)
 		a->scale_shift = raw.scale_shift;
 		a->reg = raw.reg;
 		a->idx_reg = raw.idx_reg;
-		a->val_off = (__s64)le64_to_cpu(raw.val_off);
+		val_off = le64_to_cpu(raw.val_off);
+		memcpy(&a->val_off, &val_off, sizeof(val_off));
 	}
 }
 
@@ -616,17 +665,75 @@ static void *metadata_realloc(void *ptr, size_t old_nmemb, size_t new_nmemb,
 }
 #endif
 
-#if (defined(KPROBE_OBJECTS) && LEN == 14) || defined(XDP_OBJECTS)
+#ifdef USDT_OBJECTS
+#define USDT_RECORDS_MAX (1 + NR_PROGS_MAX * NR_OFFSETS * (1 + USDT_NR_ARGS) + \
+			  NR_PROGS_MAX * (1 + NR_OFFSETS))
+
+struct usdt_wire_record {
+	size_t len;
+	__u8 bytes[sizeof(struct upatch_usdt_specs)];
+};
+
+/* A symbolic index ranges over all records without keeping a copy of each. */
+static struct usdt_wire_record usdt_wire;
+static __u8 *usdt_metadata_end;
+static __u8 *usdt_wire_start, *usdt_wire_end;
+static size_t nr_usdt_records, usdt_record_index;
+
+/* The block length varies with argument counts and duplicate specs. */
+static void *usdt_metadata_realloc(void *ptr, size_t old_count, size_t new_count, size_t size)
+{
+	const size_t base_len = sizeof(struct upatch_prog_metadata) +
+		NR_PROGS * sizeof(struct upatch_prog_entry);
+	__u8 *metadata;
+
+	__CPROVER_assert(old_count == base_len && size == 1 && new_count == table_len() &&
+			 new_count <= USDT_METADATA_MAX, "the USDT table grows to its exact extent");
+	metadata = xreallocarray(ptr, base_len, USDT_METADATA_MAX, 1);
+	if (metadata)
+		usdt_metadata_end = metadata + new_count;
+	return metadata;
+}
+
+/* Model the USDT writes as bounded copies of individual records. */
+static void *usdt_metadata_copy(void *dst, const void *src, size_t len)
+{
+	if (!usdt_metadata_end)
+		return memcpy(dst, src, len);
+
+	__CPROVER_assert(nr_usdt_records < USDT_RECORDS_MAX &&
+			 len <= sizeof(usdt_wire.bytes), "a record fits the capture");
+	if (!nr_usdt_records)
+		usdt_wire_start = dst;
+	else
+		__CPROVER_assert(dst == usdt_wire_end, "the next USDT record is contiguous");
+	usdt_wire_end = (__u8 *)dst + len;
+	__CPROVER_assert(__CPROVER_w_ok(dst, len) && usdt_wire_end <= usdt_metadata_end,
+			 "the record fits the metadata");
+	__CPROVER_assert(__CPROVER_r_ok(src, len), "the source record is readable");
+	if (nr_usdt_records++ == usdt_record_index) {
+		usdt_wire.len = len;
+		memcpy(usdt_wire.bytes, src, len);
+	}
+	return dst;
+}
+#endif
+
+#if (defined(KPROBE_OBJECTS) && LEN == 14) || defined(USDT_OBJECTS)
 /*
- * Re-store only a value proved equal, so the reader's attach branches and
- * allocation sizes depend on constants rather than reads of heap bytes.
+ * The mixed kprobe proof re-stores checked fields so the reader's attach
+ * branches and allocations can use constants. USDT checks the wire here.
  */
 static void constant_u32(void *field, __u32 value)
 {
+#ifndef USDT_OBJECTS
 	__le32 encoded = cpu_to_le32(value);
+#endif
 
 	__CPROVER_assert(get_le32(field) == value, "the writer's structural field");
+#ifndef USDT_OBJECTS
 	memcpy(field, &encoded, sizeof(encoded));
+#endif
 }
 
 static __u8 *constant_uprobe_block(__u8 *cursor, __u32 nr_targets)
@@ -639,7 +746,9 @@ static __u8 *constant_uprobe_block(__u8 *cursor, __u32 nr_targets)
 	constant_u32(&header.version, UPATCH_UPROBE_TARGET_VERSION);
 	constant_u32(&header.nr_targets, nr_targets);
 	constant_u32(&header.reserved, 0);
+#ifndef USDT_OBJECTS
 	memcpy(cursor, &header, sizeof(header));
+#endif
 	cursor += sizeof(header);
 	for (i = 0; i < NR_PROGS; i++) {
 		const struct shape *shape = &objects[LEN].progs[i];
@@ -654,7 +763,24 @@ static __u8 *constant_uprobe_block(__u8 *cursor, __u32 nr_targets)
 		constant_u32(&record.path_len, strlen(UPROBE_PATH));
 		constant_u32(&record.build_id_len, shape->build_id_len);
 		constant_u32(&record.nr_offsets, nr_offsets);
+#ifdef USDT_OBJECTS
+		const __u8 *path = cursor + sizeof(record);
+		const __u8 *id = path + strlen(UPROBE_PATH);
+		const __u8 *offsets = id + shape->build_id_len;
+		__u32 j;
+
+		__CPROVER_assert(!memcmp(path, UPROBE_PATH, strlen(UPROBE_PATH)) &&
+				 !memcmp(id, resolved[i].build_id, shape->build_id_len),
+				 "the resolved path and build ID");
+		for (j = 0; j < nr_offsets; j++)
+			__CPROVER_assert(get_le64(offsets + j * sizeof(__le64)) ==
+					 resolved_offsets[i][j], "the resolved offset");
+		__CPROVER_assert(!kind_is_uprobe_single(shape->kind) ||
+				 get_le64(offsets) <= UINT32_MAX,
+				 "a function below 4 GiB");
+#else
 		memcpy(cursor, &record, sizeof(record));
+#endif
 		cursor += sizeof(record) + strlen(UPROBE_PATH) +
 			  shape->build_id_len + nr_offsets * sizeof(__le64);
 	}
@@ -691,7 +817,7 @@ static __u8 *constant_kprobe_block(__u8 *cursor, __u32 nr_targets)
 	return cursor;
 }
 
-static void constant_metadata(void *metadata, __u32 nr_maps, __u32 len)
+static const __u8 *constant_metadata(void *metadata, __u32 nr_maps, __u32 len)
 {
 	struct upatch_prog_metadata *md = metadata;
 	__u8 *cursor = (__u8 *)metadata + sizeof(*md) +
@@ -707,6 +833,11 @@ static void constant_metadata(void *metadata, __u32 nr_maps, __u32 len)
 
 		constant_u32(&md->progs[i].role, shape->role);
 		constant_u32(&md->progs[i].kind, shape->kind);
+#ifdef USDT_OBJECTS
+		__CPROVER_assert(!md->progs[i].map[0] &&
+				 le64_to_cpu(md->progs[i].offset) == shape->offset &&
+				 !strcmp(md->progs[i].target, shape->target), "the program entry");
+#endif
 		nr_uprobes += kind_has_uprobe_target(shape->kind);
 		nr_kprobes += kind_is_kprobe_multi(shape->kind);
 	}
@@ -714,9 +845,97 @@ static void constant_metadata(void *metadata, __u32 nr_maps, __u32 len)
 		cursor = constant_uprobe_block(cursor, nr_uprobes);
 	if (nr_kprobes)
 		cursor = constant_kprobe_block(cursor, nr_kprobes);
-	__CPROVER_assert(cursor == (__u8 *)metadata + len, "the blocks fill the metadata");
+	__CPROVER_assert(cursor + usdt_block_len() == (__u8 *)metadata + len,
+			 "the blocks fill the metadata");
+	return cursor;
 }
 
+#endif
+
+#ifdef USDT_OBJECTS
+static void check_usdt_arg(const struct usdt_arg *arg)
+{
+	const __u8 *wire = usdt_wire.bytes;
+	__u64 val_off;
+
+	memcpy(&val_off, &arg->val_off, sizeof(val_off));
+	__CPROVER_assert(usdt_wire.len == sizeof(struct upatch_usdt_arg) &&
+			 wire[0] == arg->type && wire[1] == arg->size &&
+			 wire[2] == arg->is_signed && wire[3] == arg->scale_shift &&
+			 wire[4] == arg->reg && wire[5] == arg->idx_reg &&
+			 !get_le16(wire + 6) && get_le64(wire + 8) == val_off,
+			 "each argument is encoded as resolved");
+}
+
+static size_t check_usdt_spec(size_t index, const struct usdt_spec *spec)
+{
+	const __u8 *wire = usdt_wire.bytes;
+	__u32 i;
+
+	if (index++ == usdt_record_index)
+		__CPROVER_assert(usdt_wire.len == sizeof(struct upatch_usdt_spec) &&
+				 get_le32(wire) == spec->nr_args && !get_le32(wire + 4),
+				 "the argument count and reserved word");
+	for (i = 0; i < spec->nr_args; i++)
+		if (index++ == usdt_record_index)
+			check_usdt_arg(&spec->args[i]);
+	return index;
+}
+
+/* Check the argument table and every site's reference against the resolver. */
+static void check_usdt_block(const __u8 *start, const __u8 *end)
+{
+	const struct usdt_spec *records[NR_PROGS_MAX * NR_OFFSETS];
+	__u32 machine = 0, nr_targets = 0, nr_specs = 0, i, j;
+	const __u8 *wire = usdt_wire.bytes;
+	size_t index = 1;
+
+	for (i = 0; i < NR_PROGS; i++) {
+		const struct shape *shape = &objects[LEN].progs[i];
+
+		if (!kind_is_usdt(shape->kind))
+			continue;
+		machine = shape->machine;
+		nr_targets++;
+		for (j = 0; j < NR_OFFSETS; j++) {
+			if (!usdt_spec_first(i, j))
+				continue;
+			records[nr_specs++] = &resolved_sites[i][j].spec;
+			index = check_usdt_spec(index, &resolved_sites[i][j].spec);
+		}
+	}
+	if (!usdt_record_index)
+		__CPROVER_assert(usdt_wire.len == sizeof(struct upatch_usdt_specs) &&
+				 get_le32(wire) == UPATCH_USDT_MAGIC &&
+				 get_le32(wire + 4) == UPATCH_USDT_VERSION &&
+				 get_le32(wire + 8) == machine && get_le32(wire + 12) == nr_specs &&
+				 get_le32(wire + 16) == nr_targets && !get_le32(wire + 20),
+				 "the USDT block header");
+	for (i = 0; i < NR_PROGS; i++) {
+		if (!kind_is_usdt(objects[LEN].progs[i].kind))
+			continue;
+		if (index++ == usdt_record_index)
+			__CPROVER_assert(usdt_wire.len == sizeof(struct upatch_usdt_target) &&
+					 get_le32(wire) == i && get_le32(wire + 4) == NR_OFFSETS,
+					 "the program index and site count");
+		for (j = 0; j < NR_OFFSETS; j++) {
+			__u32 id;
+
+			if (index++ != usdt_record_index)
+				continue;
+			id = get_le32(wire);
+			__CPROVER_assert(usdt_wire.len == sizeof(struct upatch_usdt_site) &&
+					 id < nr_specs && !get_le32(wire + 4) &&
+					 get_le64(wire + 8) == resolved_sites[i][j].ref_ctr_offset,
+					 "the site's spec id and semaphore");
+			__CPROVER_assume(id < nr_specs);
+			__CPROVER_assert(usdt_spec_equal(records[id], &resolved_sites[i][j].spec),
+					 "the spec of each site");
+		}
+	}
+	__CPROVER_assert(usdt_wire_start == start && usdt_wire_end == end &&
+			 index == nr_usdt_records, "the USDT block occupies the whole trailer");
+}
 #endif
 
 static void uprobe_target(const struct prog_spec *s,
@@ -739,23 +958,6 @@ static void uprobe_target(const struct prog_spec *s,
 	__CPROVER_assert(!kind_is_uprobe_single(s->kind) ||
 			 s->uprobe_offsets[0] <= UINT32_MAX,
 			 "a function below 4 GiB");
-}
-
-/* Each site's spec and semaphore, as the resolver found them. */
-static void usdt_sites(const struct prog_spec *s, const struct shape *shape, __u32 nth)
-{
-	__u32 i;
-
-	__CPROVER_assert(s->usdt_machine == shape->machine, "the machine of the binary");
-	for (i = 0; i < s->nr_uprobe_offsets; i++) {
-		__CPROVER_assert(s->usdt_spec_ids[i] < s->nr_usdt_specs &&
-				 usdt_spec_equal(&s->usdt_specs[s->usdt_spec_ids[i]],
-						 &resolved_sites[nth][i].spec),
-				 "the spec of each site");
-		__CPROVER_assert(s->usdt_ref_ctr_offsets[i] ==
-				 resolved_sites[nth][i].ref_ctr_offset,
-				 "the semaphore of each site");
-	}
 }
 
 /* The names of syms, in its order, each NUL-terminated in the record. */
@@ -782,6 +984,37 @@ static __u32 decimal(const char *digits)
 	return value;
 }
 
+#ifdef XDP_OBJECTS
+#define XDP_METADATA_LEN (sizeof(struct upatch_prog_metadata) + \
+			  NR_PROGS * sizeof(struct upatch_prog_entry))
+
+/* Give the reader an equal buffer with known entry kinds. */
+static void xdp_metadata(__u8 *buf, const void *metadata, __u32 nr_maps,
+			 const struct bpf_object *obj)
+{
+	const struct upatch_prog_metadata header = {
+		.magic = cpu_to_le32(UPATCH_PROG_MAGIC),
+		.version = cpu_to_le32(UPATCH_PROG_VERSION),
+		.nr_progs = cpu_to_le32(NR_PROGS),
+		.nr_maps = cpu_to_le32(nr_maps),
+	};
+	__u32 i;
+
+	memcpy(buf, &header, sizeof(header));
+	for (i = 0; i < NR_PROGS; i++) {
+		const char *digits = obj->progs[i].sec + strlen("xdp/");
+		const struct upatch_prog_entry entry = {
+			.role = cpu_to_le32(UPATCH_PROG_ROLE_ATTACH),
+			.kind = cpu_to_le32(UPATCH_ATTACH_XDP),
+			.xdp.device_classes = cpu_to_le32(decimal(digits)),
+		};
+
+		memcpy(buf + sizeof(header) + i * sizeof(entry), &entry, sizeof(entry));
+	}
+	__CPROVER_assert(!memcmp(metadata, buf, XDP_METADATA_LEN), "the writer's XDP table");
+}
+#endif
+
 static void read_back(const struct prog_spec *s, const char *sec,
 		      const char *name, const struct shape *shape,
 		      __u32 nth_uprobe)
@@ -802,8 +1035,6 @@ static void read_back(const struct prog_spec *s, const char *sec,
 				 "the target and offset the section names");
 	if (kind_has_uprobe_target(s->kind))
 		uprobe_target(s, shape, nth_uprobe);
-	if (kind_is_usdt(s->kind))
-		usdt_sites(s, shape, nth_uprobe);
 	if (kind_is_kprobe_multi(s->kind))
 		kprobe_syms(s, shape->syms);
 }
@@ -816,8 +1047,17 @@ void harness(void)
 	__u32 verdict = TAKEN;
 	struct bpf_object obj;
 	void *md = (void *)1;
+	const void *input;
 	bool has_output;
 	int ret;
+#ifdef XDP_OBJECTS
+	__u8 xdp[XDP_METADATA_LEN];
+#elif defined(USDT_OBJECTS)
+	size_t record;
+
+	__CPROVER_assume(record < USDT_RECORDS_MAX);
+	usdt_record_index = record;
+#endif
 
 	for (i = 0; i < NR_PROGS; i++) {
 		obj.progs[i].idx = i;
@@ -854,10 +1094,19 @@ void harness(void)
 			 "a table of the length the format gives");
 	/* As just shown, so that CBMC takes both for the constants they are. */
 	__CPROVER_assume(md && len == table_len());
-#if (defined(KPROBE_OBJECTS) && LEN == 14) || defined(XDP_OBJECTS)
-	constant_metadata(md, nr_maps, len);
+#ifdef USDT_OBJECTS
+	check_usdt_block(constant_metadata(md, nr_maps, len), (const __u8 *)md + len);
+	xfree(md, len);
+	return;
 #endif
-	ret = prog_specs_parse(md, len, nr_maps, NR_PROGS, &specs);
+	input = md;
+#if defined(KPROBE_OBJECTS) && LEN == 14
+	constant_metadata(md, nr_maps, len);
+#elif defined(XDP_OBJECTS)
+	xdp_metadata(xdp, md, nr_maps, &obj);
+	input = xdp;
+#endif
+	ret = prog_specs_parse(input, len, nr_maps, NR_PROGS, &specs);
 	__CPROVER_assert(!ret, "the reader takes what the writer wrote");
 	if (ret)
 		return;
