@@ -358,6 +358,11 @@ pub fn generate(data: &[u8]) -> Result<String, String> {
     Ok(out)
 }
 
+const CLANG_FLAGS: &[&str] = &[
+    "-target", "bpfel", "-mcpu=v4", "-fno-jump-tables", "-O2", "-g", "-Werror",
+    "-Wno-missing-declarations", "-DBPF_NO_KFUNC_PROTOTYPES", "-emit-llvm", "-c", "-include",
+];
+
 /// Compile generated C to LLVM bitcode. Include paths must contain vmlinux.h
 /// and the libbpf headers, respectively.
 pub fn compile(
@@ -368,19 +373,7 @@ pub fn compile(
     includes: &[&Path],
 ) -> Result<(), String> {
     let mut cmd = Command::new(clang);
-    cmd.args([
-        "-target",
-        "bpfel",
-        "-mcpu=v4",
-        "-fno-jump-tables",
-        "-O2",
-        "-g",
-        "-Werror",
-        "-Wno-missing-declarations",
-        "-emit-llvm",
-        "-c",
-        "-include",
-    ])
+    cmd.args(CLANG_FLAGS)
     .arg(header);
     for include in includes {
         cmd.arg("-I").arg(include);
@@ -502,5 +495,10 @@ mod tests {
         assert!(c.contains("__typeof__(((struct cred *)0)->euid), kuid_t"));
         assert!(c.contains("__bpf_read_kuid_t_val(const kuid_t *p)"));
         assert!(generate(b"BPF_CORE_TYPEDEF_V1\0bad-name\0").is_err());
+    }
+
+    #[test]
+    fn compiler_uses_shim_kfunc_prototypes() {
+        assert!(CLANG_FLAGS.contains(&"-DBPF_NO_KFUNC_PROTOTYPES"));
     }
 }
