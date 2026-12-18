@@ -35,7 +35,7 @@ pub(crate) fn keys_dir(arg: Option<&CStr>) -> &CStr {
 }
 
 /// `file` under `dir`, a slash between unless `dir` ends in one:
-/// -EINVAL for an empty directory or one with a NUL, -ENAMETOOLONG when
+/// -EINVAL for an empty file name, an empty directory or one with a NUL, -ENAMETOOLONG when
 /// the path and its NUL pass PATH_MAX.
 pub(crate) fn key_file(dir: &[u8], file: &CStr) -> Result<CString, c_int> {
     let file = file.to_bytes();
@@ -46,7 +46,7 @@ pub(crate) fn key_file(dir: &[u8], file: &CStr) -> Result<CString, c_int> {
 
 /// The space needed for a key file, preserving the error order of key_file.
 fn key_file_size(dir: &[u8], file: &[u8]) -> Result<usize, c_int> {
-    if dir.is_empty() {
+    if dir.is_empty() || file.is_empty() {
         return Err(-EINVAL);
     }
     let separator = usize::from(!dir.ends_with(b"/"));

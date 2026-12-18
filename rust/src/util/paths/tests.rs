@@ -13,6 +13,7 @@ fn key_file_spells_the_path() {
         key_file(b"/k/", c"cert.der").unwrap().as_bytes(),
         b"/k/cert.der"
     );
+    assert_eq!(key_file(b"d", c""), Err(-EINVAL));
     assert_eq!(key_file(b"", c"cert.der"), Err(-EINVAL));
     assert_eq!(key_file(b"/a\0b", c"cert.der"), Err(-EINVAL));
     let long = vec![b'a'; PATH_MAX - 1 - b"/cert.der".len()];

@@ -41,7 +41,8 @@ fn paths_key_file_parts() {
     let mut out: [u8; 6] = kani::any();
     let before = out;
     let result = key_file_into(dir, file, &mut out[..capacity]);
-    if dir.is_empty() || dir.contains(&0) {
+    if dir.is_empty() || file.is_empty() || dir.contains(&0) {
+        assert_eq!(key_file_size(dir, file), Err(-EINVAL));
         assert_eq!(result, Err(-EINVAL));
         assert_eq!(out, before);
     } else {
