@@ -123,8 +123,9 @@ seconds more.
 shirudo speaks OTLP over HTTP with the JSON encoding only and refuses an
 ``OTEL_EXPORTER_OTLP_PROTOCOL`` other than ``http/json``. Every request
 carries the resource attributes ``service.name`` (``shirudo``),
-``service.version`` and ``host.name``, which is the host name
-``gethostname()`` returns.
+``service.version``, ``host.name``, which is the host name
+``gethostname()`` returns, and ``shirudo.boot_id``, the kernel's boot
+ID.
 
 The keepalive is one log record with the event name
 ``shirudo.keepalive``. Its body is a string, a compact JSON status
@@ -188,8 +189,8 @@ Map snapshots carry no proof of origin: they are not signed and not
 bound to the TPM. The keepalive's quote shows that its body is unchanged
 since the attestation key signed it, and its clock orders the keepalives
 of one key. It does not show that the key lives in a genuine TPM, and
-the body is still what the target reports. The host name in a document
-is the one the target reports, which root can set. The credentials and
+the body is still what the target reports. The host name and the boot
+ID in a document are the ones the target reports, which root can set. The credentials and
 the CA certificate for the collector come from the config image's
 ``map-export.env``, but root on the target can give the units other
 values with a drop-in, and ``map_export.otel_insecure`` turns off

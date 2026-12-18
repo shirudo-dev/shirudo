@@ -183,6 +183,14 @@ Every document has one resource and one scope.
        ``shirudo version`` prints ``shirudo (58d3fa7-rc0, ...)``.
    * - Resource attribute ``host.name``
      - The host name, or ``unknown``.
+   * - Resource attribute ``shirudo.boot_id``
+     - The kernel's ``/proc/sys/kernel/random/boot_id``, the ``boot_id``
+       of the keepalive body (:doc:`keepalive`), or empty when it
+       cannot be read. A backend finds the attestation key of a map
+       document's node through the keepalives that carry that boot ID.
+       Like the host name, it is what the target reports: root on any
+       target that sends to the collector can send another node's boot
+       ID.
    * - Scope ``name``
      - ``shirudo.keepalive`` for the keepalive,
        ``shirudo.upatch.maps`` for map documents.

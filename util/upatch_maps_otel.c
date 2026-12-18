@@ -40,6 +40,7 @@
 #include "curl.h"
 #include "hex.h"
 #include "image_config.h"
+#include "io.h"
 #include "json.h"
 #include "log.h"
 #include "malloc.h"
@@ -285,17 +286,24 @@ static void otlp_array_kvlist_end(struct json_emit *e)
 	json_obj_close(e);
 }
 
+/*
+ * The boot ID is the one the keepalive's quoted body carries: a backend
+ * finds the attestation key of a document's node through it.
+ */
 static void emit_resource_attributes(struct json_emit *e)
 {
 	char hostname[256] = "unknown";
+	char boot_id[64];
 
 	if (gethostname(hostname, sizeof(hostname)) != 0)
 		strscpy_literal(hostname, "unknown");
 	hostname[sizeof(hostname) - 1] = '\0';
+	boot_id_read(boot_id, sizeof(boot_id));
 	json_arr_open(e, "attributes");
 	otlp_kv_string(e, "service.name", "shirudo");
 	otlp_kv_string(e, "service.version", shirudo_version);
 	otlp_kv_string(e, "host.name", hostname);
+	otlp_kv_string(e, "shirudo.boot_id", boot_id);
 	json_arr_close(e);
 }
 
