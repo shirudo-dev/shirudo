@@ -88,4 +88,60 @@ if [ -f "$fixtures/rust-core-e2e.upatch" ]; then
 		PYTHON
 	'
 fi
+
+if [ -f "$fixtures/java-watch.upatch" ]; then
+	java_test() (
+		kind=$1
+		dir="$work/java-$kind"
+		mkdir -p "$dir" || exit 1
+		if [ "$kind" = c ]; then
+			watch="${SHIRUDO_TEST_FIXTURES_DIR:?}"
+		else
+			watch=$fixtures
+		fi
+		for f in java-watch.upatch java-watch.unload.upatch; do
+			ln -s "$watch/$f" "$dir/$f" || exit 1
+		done
+		for f in idle-agent.jar shirudo-test-java-watch.upatch \
+			shirudo-test-java-watch.unload.upatch; do
+			ln -s "$SHIRUDO_TEST_FIXTURES_DIR/$f" "$dir/$f" || exit 1
+		done
+		python3 helper/wait-bpf-programs.py list >"$dir/before" || exit 1
+		SHIRUDO_TEST_FIXTURES_DIR="$dir" sh functional/upatch/t3121-java-watch.sh >"$dir/tap" 2>&1 || {
+			cat "$dir/tap" >&2
+			exit 1
+		}
+		python3 helper/wait-bpf-programs.py list >"$dir/after" &&
+		python3 helper/wait-bpf-programs.py difference "$dir/after" "$dir/before" >"$dir/ids" &&
+		python3 helper/wait-bpf-programs.py wait "$dir/ids"
+	)
+
+	java_cycles() (
+		dir=$1
+		i=0
+		trap '"$SHIRUDO_BIN" upatch unload "$dir/java-watch.unload.upatch" >/dev/null 2>&1 || :' EXIT
+		while [ "$i" -lt 20 ]; do
+			! "$SHIRUDO_BIN" upatch map java-watch jvms --json >/dev/null 2>&1 || exit 1
+			python3 helper/wait-bpf-programs.py list >"$work/before" || exit 1
+			"$SHIRUDO_BIN" upatch load "$dir/java-watch.upatch" || exit 1
+			python3 helper/wait-bpf-programs.py list >"$work/after" || exit 1
+			python3 helper/wait-bpf-programs.py difference "$work/after" "$work/before" >"$work/ids" || exit 1
+			[ -s "$work/ids" ] || exit 1
+			"$SHIRUDO_BIN" upatch map java-watch jvms --json >/dev/null || exit 1
+			"$SHIRUDO_BIN" upatch unload "$dir/java-watch.unload.upatch" || exit 1
+			python3 helper/wait-bpf-programs.py wait "$work/ids" || exit 1
+			! "$SHIRUDO_BIN" upatch map java-watch jvms --json >/dev/null 2>&1 || exit 1
+			i=$((i + 1))
+		done
+		trap - EXIT
+	)
+
+	test_expect_success 'C and Rust java-watch report the same JVM and agent cases' '
+		java_test c && java_test rust
+	'
+	# shellcheck disable=SC2016 # test_expect_success evaluates the body.
+	test_expect_success 'C and Rust java-watch survive 20 signed load and unload cycles' '
+		java_cycles "$SHIRUDO_TEST_FIXTURES_DIR" && java_cycles "$fixtures"
+	'
+fi
 test_done
