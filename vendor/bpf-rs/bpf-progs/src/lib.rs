@@ -26,6 +26,7 @@
 
 #![no_std]
 
+pub mod address;
 pub mod atomic;
 pub mod errno;
 pub mod helpers;
@@ -42,4 +43,4 @@ pub mod __private;
 
 pub use errno::{Errno, Result};
 pub use kernel::Kptr;
-pub use maps::{Array, PerCpuArray, Pod};
+pub use maps::{Array, PerCpuArray, Pod, SkStorage, TaskStorage};

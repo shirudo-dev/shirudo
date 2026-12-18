@@ -17,12 +17,33 @@ pub fn ktime_get_ns() -> u64 {
     unsafe { raw::bpf_ktime_get_ns() }
 }
 
+/// Nanoseconds since boot, including suspend (`bpf_ktime_get_boot_ns`).
+#[inline(always)]
+pub fn ktime_get_boot_ns() -> u64 {
+    // SAFETY: takes no arguments.
+    unsafe { raw::bpf_ktime_get_boot_ns() }
+}
+
 /// The current task's thread group ID in the upper 32 bits and its thread
 /// ID in the lower 32 bits (`bpf_get_current_pid_tgid`).
 #[inline(always)]
 pub fn get_current_pid_tgid() -> u64 {
     // SAFETY: takes no arguments.
     unsafe { raw::bpf_get_current_pid_tgid() }
+}
+
+/// A token selecting the task running the current BPF program.
+///
+/// Operations using this token obtain the current task at the time of the
+/// operation. The token contains no pointer and cannot be used to address a
+/// different task.
+#[derive(Clone, Copy)]
+pub struct CurrentTask(());
+
+/// Selects the task running the current BPF program.
+#[inline(always)]
+pub const fn current_task() -> CurrentTask {
+    CurrentTask(())
 }
 
 /// The ID of the CPU the program runs on (`bpf_get_smp_processor_id`).

@@ -29,6 +29,7 @@
 //! | [`fexit!`](crate::fexit) | `()` | 0 |
 //! | [`tp_btf!`](crate::tp_btf) | `()` | 0 |
 //! | [`lsm!`](crate::lsm) | [`Result`](crate::Result) | 0, or `-errno` |
+//! | [`lsm_sleepable!`](crate::lsm_sleepable) | [`Result`](crate::Result) | 0, or `-errno` |
 //!
 //! The verifier accepts only 0 from `fentry` and `fexit` programs, and the
 //! kernel ignores what a `tp_btf` program returns, so their bodies return
@@ -245,4 +246,58 @@ macro_rules! lsm {
             => |call| $crate::__private::ret_lsm(call())
         );
     };
+}
+
+/// Defines a sleepable BPF LSM program (`lsm.s/<hook>`).
+///
+/// The same as [`lsm!`](crate::lsm), for hooks the kernel lets sleep, such
+/// as `bprm_check_security` and `file_open`. A sleepable program may call
+/// kfuncs and helpers that sleep (`bpf_get_file_xattr`,
+/// `bpf_copy_from_user`); the verifier refuses one attached to a hook
+/// that is not in the kernel's sleepable set.
+#[macro_export]
+macro_rules! lsm_sleepable {
+    ($target:ident, $(#[$meta:meta])* fn $name:ident ($($arg:ident : $ty:ty),* $(,)?)
+     -> $ret:ty $body:block) => {
+        $crate::__hook!(
+            ::core::concat!("lsm.s/", ::core::stringify!($target)),
+            $(#[$meta])* $name ($($arg: $ty),*) -> $ret $body
+            => |call| $crate::__private::ret_lsm(call())
+        );
+    };
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::errno::EPERM;
+
+    crate::lsm_sleepable!(test_hook, fn deny_one(arg: i32) -> crate::Result {
+        if arg == 1 { Err(EPERM) } else { Ok(()) }
+    });
+
+    #[test]
+    fn nullable_kernel_context_pointer() {
+        use super::FromCtx;
+        let value = 42u32;
+        // SAFETY: zero is a null kernel pointer; the non-null slot has the
+        // type and lifetime expected by the conversion.
+        unsafe {
+            assert!(Option::<crate::Kptr<'_, u32>>::from_ctx(0).is_none());
+            let ptr = Option::<crate::Kptr<'_, u32>>::from_ctx(
+                (&raw const value) as usize as u64,
+            ).unwrap();
+            assert_eq!(ptr.as_ptr(), &raw const value);
+        }
+    }
+
+    #[test]
+    fn sleepable_lsm_returns_zero_or_negative_errno() {
+        let deny = [1u64];
+        let allow = [2u64];
+        // SAFETY: a context of one slot, as the program declares.
+        unsafe {
+            assert_eq!(deny_one(deny.as_ptr()), -1);
+            assert_eq!(deny_one(allow.as_ptr()), 0);
+        }
+    }
 }

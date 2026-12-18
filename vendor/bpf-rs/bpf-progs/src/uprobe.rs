@@ -29,6 +29,17 @@ impl UserAddr {
     pub const fn wrapping_add(self, offset: u64) -> Self {
         Self(self.0.wrapping_add(offset))
     }
+    /// Copies a bounded NUL-terminated string, returning its length including
+    /// the terminator, or `None` on a fault. Longer strings are truncated.
+    #[inline(always)]
+    pub fn probe_read_str<const N: usize>(self, out: &mut [u8; N]) -> Option<usize> {
+        crate::address::read_str(out, self.0, true)
+    }
+    /// Copies a value from the current task, or returns `None` on a fault.
+    #[inline(always)]
+    pub fn probe_read<T: Pod>(self) -> Option<T> {
+        self.read()
+    }
     /// Copies a value from the current task, or returns `None` on a fault.
     #[inline(always)]
     pub fn read<T: Pod>(self) -> Option<T> {
