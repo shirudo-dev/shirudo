@@ -825,9 +825,11 @@ about each phase.
        when the registry does not serve its digest, or is not the one
        named (``EKEYREJECTED``, ``EBADMSG``): another manifest or
        document, or a tree, ``seq``, history root or count that differs
-       from the segment's or from the join ``state.json`` records. A
-       line before it names the digest, the tree and the ``seq``. A node
-       without a state writes no ``state.json``.
+       from the segment's or from the join ``state.json`` records. Two
+       lines before it name the digest, the tree and the ``seq``, and say
+       that the node joins through no other snapshot and that the next
+       sync fetches this one again. A node without a state writes no
+       ``state.json``.
    * - ``tree_state_commit_join``
      - The first line of ``outcomes`` or the state cannot be written at
        the end of a join through a snapshot. The next sync goes on with

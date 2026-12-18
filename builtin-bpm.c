@@ -2972,6 +2972,7 @@ static void tree_snapshot_refused(const char *manifest_digest,
 {
 	bpm_err("bpm tree sync: the snapshot %s of tree %s at seq %lld cannot be fetched or is not the one its publication names",
 		manifest_digest, tree_id, seq);
+	bpm_err("bpm tree sync: the node joins through no other snapshot; the next sync fetches this one again");
 }
 
 /* The snapshot pub names, held to all pub says of it. */
