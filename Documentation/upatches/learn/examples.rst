@@ -15,9 +15,10 @@ detectors exported from a mitigation campaign and one CVE mitigation,
 each a separate package, ``app-sandbox``, which enforces with
 policy labels and generated ``.rodata``, ``tls-pqc-kex``, which
 changes what a function of a userspace library answers in the tasks
-its policy labels select, ``java-pqc-tls``, a Java agent, and
+its policy labels select, ``java-pqc-tls``, a Java agent,
 ``java-watch``, which keeps a table of state rather than of events in
-its arena.
+its arena, and ``metrics-bridge``, which lets upatches without direct eBPF
+map access report counters and gauges with a ``stat()``.
 
 Beyond the packages in this tree, third-party projects publish
 registries of upatches, which the `community page
@@ -346,6 +347,43 @@ the serializer reads it as a seqlock reader. ``t3121-java-watch`` loads
 it with real JVMs (:doc:`/contribute/testing/test-coverage`).
 
 .. include:: ../../../upatches/java-watch/README.md
+   :parser: myst_parser.sphinx_
+
+metrics-bridge
+--------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Item
+     - Content
+   * - Package
+     - ``metrics-bridge``, from :src:`upatches/metrics-bridge/Beefile`
+   * - upatch
+     - ``metrics-bridge``, built from ``metrics-bridge.bpf.c``
+   * - Attach kinds
+     - ``fexit/getname_flags``, which every path lookup of a system call
+       passes
+   * - Maps
+     - ``metrics``, a hash map of 512 entries keyed by cgroup and name,
+       and ``metric_stats``, a per-CPU array of four counters, each
+       with a metric decoder
+   * - Enforces
+     - nothing, the program observes
+
+A upatch without direct eBPF map access cannot write to a map, so
+``metrics-bridge`` reads what the reporter asks the kernel instead: a
+``stat()`` of a path that never exists, with an access key that the
+operator gave the reporter, is the report. The program returns after one 15-byte
+read for every other path, and a Java agent reports with
+``new File(path).exists()``. ``java-pqc-tls`` is the first reporter.
+``t3124-metrics-bridge`` loads the package through shirudo and reads it
+with ``shirudo upatch map`` (:doc:`/contribute/testing/test-coverage`),
+and ``test/run-tests.sh`` of the package drives the program and its
+decoders on any Linux host.
+
+.. include:: ../../../upatches/metrics-bridge/README.md
    :parser: myst_parser.sphinx_
 
 Related

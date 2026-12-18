@@ -32,7 +32,10 @@ public final class Redirect {
 	}
 
 	public static String name(String protocol, String provider) {
-		return replacement(protocol, provider) != null ? BC : provider;
+		if (replacement(protocol, provider) == null)
+			return provider;
+		Metrics.count("pqctls.pin_rewrites", 1);
+		return BC;
 	}
 
 	public static Provider provider(String protocol, Provider provider) {
@@ -41,6 +44,9 @@ public final class Redirect {
 
 		Provider bc = replacement(protocol, provider.getName());
 
-		return bc != null ? bc : provider;
+		if (bc == null)
+			return provider;
+		Metrics.count("pqctls.pin_rewrites", 1);
+		return bc;
 	}
 }

@@ -15,6 +15,8 @@ import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLSocketFactory;
 
+import com.shirudo.pqctls.boot.Metrics;
+
 /*
  * Loaded by the agent's private class loader, which also holds ASM and,
  * from the first TLS use, BouncyCastle, so nothing here can clash with
@@ -185,6 +187,8 @@ public final class Installer {
 			}
 		}
 
+		Metrics.count(attached ? "pqctls.agent_attached" : "pqctls.agent_loaded", 1);
+		Metrics.gauge("pqctls.mode_strict", filter != null ? 1 : 0);
 		System.err.println("java-pqc-tls: BCJSSE is the first TLS provider, "
 				   + (attached ? "loaded" : "to load at the first TLS use") + ", mode " + mode
 				   + ", SSLContext rewritten with " + rewriter.with());
