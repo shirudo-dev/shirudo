@@ -1529,7 +1529,6 @@ struct tree_append {
 	/* pub, signed by tree create alone, and the head after it. */
 	struct tree_document	out;
 	struct tree_document	head_out;
-	struct tree_document	head_snapshot_out;
 };
 
 static bool package_digest_ok(const char *digest)
@@ -2483,9 +2482,10 @@ static int tree_append_write(struct tree_append *ta, bool sign)
 
 /*
  * The head after the segment: no operations, at the seq where the
- * segment ends, naming it as its segment and its parent, with the tree's
- * snapshot there. A node joins from that snapshot alone.
- * tree_append_within_live() checked that the snapshot fits.
+ * segment ends, naming it as its segment and its parent. It names no
+ * snapshot: the segment names the one at its base, written once when the
+ * segment started, and a node joins there and applies the segment's
+ * operations.
  */
 static int tree_append_sign_head(struct tree_append *ta)
 {
@@ -2493,23 +2493,13 @@ static int tree_append_sign_head(struct tree_append *ta)
 	int ret;
 
 	ret = tree_start_segment(&ta->pub, ta->out.digest, &head);
-	if (ret)
-		goto out;
-	head.generation = ta->pub.generation + 1;
-	bpm_copy_string(head.parent_manifest_digest,
-			sizeof(head.parent_manifest_digest), ta->out.digest);
-	if (ta->have_snapshot) {
-		ret = tree_snapshot_advance(&ta->snapshot, ta->snapshot_fixes,
-					    &ta->pub, ta->fixes);
-		if (!ret)
-			ret = tree_append_describe_snapshot(ta,
-							    &ta->head_snapshot_out,
-							    &head);
-		if (ret)
-			goto out;
+	if (!ret) {
+		head.generation = ta->pub.generation + 1;
+		bpm_copy_string(head.parent_manifest_digest,
+				sizeof(head.parent_manifest_digest),
+				ta->out.digest);
+		ret = tree_write_publication(ta, &head, true, &ta->head_out);
 	}
-	ret = tree_write_publication(ta, &head, true, &ta->head_out);
-out:
 	tree_publication_free(&head);
 	return ret;
 }
@@ -2602,9 +2592,6 @@ static int tree_push_document(struct tree_append *ta)
 	if (!ret && ta->head_out.manifest) {
 		head = &ta->head_out;
 		ret = tree_push_segment(ta);
-		if (!ret)
-			ret = tree_push_snapshot(ta, &ta->head_snapshot_out,
-						 ta->pub.head_seq);
 	}
 	if (!ret)
 		ret = tree_document_push(&ta->c, ta->repository, head,
@@ -2659,7 +2646,6 @@ static void tree_append_free(struct tree_append *ta)
 {
 	tree_document_free(&ta->out);
 	tree_document_free(&ta->head_out);
-	tree_document_free(&ta->head_snapshot_out);
 	if (ta->op)
 		tree_selector_free(&ta->op->selector);
 	xfree(ta->op, sizeof(*ta->op));

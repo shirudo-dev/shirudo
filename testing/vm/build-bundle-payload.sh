@@ -772,7 +772,15 @@ PY
 	# the head g<k>, each naming the one before, for a join by a walk, and
 	# legacy-g5 naming legacy-g4 as its parent, one generation on, for a
 	# node whose state names that one.
-	# miscount-g5: the head g5 saying of its snapshot that it holds one
+	# named-g5, named-g6 and named-g8: the heads g5, g6 and g8 naming the
+	# snapshot at their seq, as a publisher that gave every head one left
+	# them, for a join through the snapshot the reference names. The
+	# snapshot at an even seq k is the one s<k+1> names, whose segment
+	# starts there; the one at seq 5 is written here. named-g5 takes
+	# generation 9, one below g5: s6, of generation 11, names g5 as its
+	# parent, which a node that joined through named-g5 at generation 10
+	# would hold s6 to as its direct successor.
+	# miscount-g5: named-g5 saying of its snapshot that it holds one
 	# operation more than it does. legacy-g3 of the empty tree: its
 	# segment s3, which holds both of its operations from seq 0, with the
 	# generation of the head g3, for a node that left the tree at that
@@ -782,7 +790,7 @@ PY
 	# and the head g5 naming that copy.
 	for name in fork-pred fork-prefix head-gap fork-base \
 		legacy-g4 legacy-g5 legacy-g6 legacy-g8 legacy-g9 \
-		miscount-g5 empty-legacy-g3 old-s2 empty-old-s5 empty-old-g5; do
+		named-g5 named-g6 named-g8 miscount-g5 empty-legacy-g3 old-s2 empty-old-s5 empty-old-g5; do
 		into=$repo tag=$name
 		case $name in
 		old-*|empty-old-*)
@@ -838,18 +846,95 @@ doc["generation"] = document("g3")["generation"]
     json.dumps(doc, separators=(",", ":")).encode())
 PY
 			;;
-		miscount-g5)
-			python3 - "$repo" "$work" <<'PY'
+		named-g*)
+			python3 - "$repo" "$work" "${name#named-g}" <<'PY'
+import hashlib
 import json
 import pathlib
 import sys
 
 repo, work = map(pathlib.Path, sys.argv[1:3])
+k = int(sys.argv[3])
 DOC = "application/vnd.shirudo.upatch.tree.v1+json"
+SNAP = "application/vnd.shirudo.upatch.tree.snapshot.v1"
 
-layers = json.loads((repo / "manifests" / "g5").read_bytes())["layers"]
-blob = [layer for layer in layers if layer["mediaType"] == DOC][0]
-doc = json.loads((repo / "blobs" / blob["digest"]).read_bytes())
+
+def digest(body):
+    return "sha256:" + hashlib.sha256(body).hexdigest()
+
+
+def document(ref, media=DOC):
+    layers = json.loads((repo / "manifests" / ref).read_bytes())["layers"]
+    blob = [layer for layer in layers if layer["mediaType"] == media][0]
+    return json.loads((repo / "blobs" / blob["digest"]).read_bytes())
+
+
+def snapshot(ref):
+    return document(document(ref)["base"]["snapshot"]["manifest_digest"],
+                    SNAP + "+json")
+
+
+def advance(snap, ops, root):
+    """What is in effect after ops: a delete drops the adds of its id."""
+    kept = list(snap["operations"])
+    for op in ops:
+        if op["op"] == "add":
+            kept.append(op)
+        else:
+            kept = [o for o in kept if o["id"] != op["id"]]
+    return dict(snap, seq=ops[-1]["seq"], history_root=root,
+                operations=kept)
+
+
+def put(body, media):
+    config = b"{}"
+    for blob in (body, config):
+        (repo / "blobs" / digest(blob)).write_bytes(blob)
+    manifest = json.dumps({
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "artifactType": SNAP,
+        "config": {"mediaType": "application/vnd.oci.empty.v1+json",
+                   "digest": digest(config), "size": len(config)},
+        "layers": [{"mediaType": media, "digest": digest(body),
+                    "size": len(body)}],
+    }, sort_keys=True, separators=(",", ":")).encode()
+    name = digest(manifest)
+    (repo / "manifests" / name).write_bytes(manifest)
+    (repo / "manifests" / ("snapshot-" + name[7:])).write_bytes(manifest)
+    return name, len(manifest)
+
+
+head = document("g%d" % k)
+if k % 2 == 0:
+    named = document("s%d" % (k + 1))["base"]["snapshot"]
+else:
+    # Segments of 2 start at even seqs: seq 4 to 6 is one segment, whose
+    # snapshot at seq 4 s5 names and at seq 6 s7 names. The rule that
+    # makes seq 5 from seq 4 has to make seq 6 as the publisher did.
+    at4, at6, ops = snapshot("s5"), snapshot("s7"), document("s6")["operations"]
+    made = advance(at4, ops, at6["history_root"])
+    assert made == at6, ("snapshot rule", made, at6)
+    at5 = advance(at4, ops[:1], head["base"]["history_root"])
+    name, _ = put(json.dumps(at5, separators=(",", ":")).encode(),
+                  SNAP + "+json")
+    named = {"manifest_digest": name, "operations": len(at5["operations"])}
+assert head["base"]["seq"] == head["head"]["seq"] == k, head
+head["base"]["snapshot"] = named
+if k == 5:
+    head["generation"] -= 1
+(work / ("named-g%d.json" % k)).write_bytes(
+    json.dumps(head, separators=(",", ":")).encode())
+PY
+			;;
+		miscount-g5)
+			python3 - "$work" <<'PY'
+import json
+import pathlib
+import sys
+
+work = pathlib.Path(sys.argv[1])
+doc = json.loads((work / "named-g5.json").read_bytes())
 doc["base"]["snapshot"]["operations"] += 1
 (work / "miscount-g5.json").write_bytes(
     json.dumps(doc, separators=(",", ":")).encode())

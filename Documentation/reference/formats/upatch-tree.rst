@@ -37,8 +37,8 @@ packages and the index of :doc:`bpm-formats`, as Figure 1 shows. The
 operations are in segments, each a document behind a manifest that
 names the sealed segment before it by digest. The tag
 ``<reference>`` names the head, a signed publication without operations
-that names the open segment, the one that holds the newest operations,
-and the tree's snapshot where it ends (`Head`_). Each operation pins the
+that names the open segment, the one that holds the newest operations
+and names the tree's snapshot at its base (`Head`_). Each operation pins the
 artifact manifest of its ``.upatch`` by digest. The sections below
 define the objects and keys: `Registry objects`_, `Publication
 document`_, `Operation`_ and `Selector`_.
@@ -51,8 +51,8 @@ document`_, `Operation`_ and `Selector`_.
          tree, the sealed segments tagged segment-1 with seq 1 to 64 and
          segment-2 with seq 65 to 128, the open segment tagged
          segment-hex with seq 129 to 150, each hold a document, and the
-         head tagged stable, which holds no operations and names the
-         snapshot at 150, holds a signed document and its signature.
+         head tagged stable, which holds no operations and names no
+         snapshot, holds a signed document and its signature.
          Each names the segment before it by
          base.segment_manifest_digest. The
          operations pin artifact manifests tagged upatch-id-payload16.
@@ -333,13 +333,16 @@ the publication ``<reference>`` names, without operations, at the
 ``seq`` where the open segment ends. It names that segment in both
 ``base.segment_manifest_digest`` and ``parent_manifest_digest``, carries
 the history root there and the segment's ``accepts`` and ``merge``, and
-names in ``base.snapshot`` the tree's snapshot at its ``seq``, every
-operation still in effect. A tree whose segments name no snapshot gets
-a head without one.
+names no snapshot. The snapshot is the open segment's: a seal writes the
+tree's snapshot where the sealed segment ends, every operation still in
+effect there, and the segment it starts names it in ``base.snapshot``,
+as each later generation of that segment does. An append that seals no
+segment writes no snapshot.
 
 A node at the head's ``seq`` has nothing to apply. One behind it walks
-back to the open segment first (`Walk`_), and one that joins reads the
-head's snapshot alone (`Join through a snapshot`_). No segment names a
+back to the open segment first (`Walk`_), and one that joins walks back
+to the open segment and joins through the snapshot it names
+(`Join through a snapshot`_). No segment names a
 head in ``base.segment_manifest_digest``, so a walk never passes
 through one.
 
@@ -408,8 +411,7 @@ Every other operation is left out.
 the segment names or is not in the form above, or whose ``tree_id``,
 ``seq``, ``history_root`` or number of operations differs from the
 segment's ``base``. A tree whose open segment starts past ``seq`` 0
-and names no snapshot gets none from later seals or in its heads
-either.
+and names no snapshot gets none from later seals either.
 
 Operation
 ---------
@@ -749,12 +751,21 @@ resumes with a shorter one. A reboot never walks: ``init`` reads
 Join through a snapshot
 -----------------------
 
-A node without a state that is served a publication with
-``base.snapshot``, a head or a segment, does not walk. It joins at
-``base.seq`` through the snapshot and fetches no segment, whatever the
-length of the tree:
+A node without a state finds the publication it joins at by walking
+back from the one ``<reference>`` names: each segment is fetched by the
+digest its successor names, held to it and checked as the one before
+its successor, until a publication names ``base.snapshot``. A
+publication at ``<reference>`` that names one, as a segment there may,
+is joined at once; a head without operations names none, so the walk
+fetches the open segment and usually stops there. The walk is refused
+(``E2BIG``, phase ``segment_walk``) once it would go more than
+``TREE_MAX_JOIN_OPS`` operations back from the ``base.seq`` of the
+publication at ``<reference>``. The node joins at the ``base.seq`` of
+the publication found, through its snapshot, whatever the length of the
+tree:
 
-#. After checks 1 to 3 of the publication, the node fetches
+#. After checks 1 to 3 of the publication at ``<reference>``, the node
+   fetches
    ``manifests/<base.snapshot.manifest_digest>`` and the document it
    names. The manifest must hash to that digest and be in the form
    `Registry objects`_ gives, the document must match its descriptor and
@@ -762,8 +773,10 @@ length of the tree:
    ``seq``, ``history_root`` and number of operations must be those of
    the publication's ``base`` (``EKEYREJECTED``). A snapshot the registry
    does not serve refuses the sync (``ENOENT``). Nothing is recorded
-   before this.
-#. The node records the publication and the snapshot in ``state.json``,
+   before this, and the node takes no other snapshot in its place: the
+   next sync fetches the same one again.
+#. The node records the publication found and the snapshot in
+   ``state.json``,
    with ``last_seq`` 0.
 #. In rising ``seq``, the node applies each operation of the snapshot
    whose selector matches, as it applies an operation of a segment: the
@@ -775,9 +788,10 @@ length of the tree:
 #. The node writes the first line of ``outcomes``, at ``join_seq`` with
    the projection root it has and the snapshot's ``history_root``, and
    sets ``last_seq`` to ``join_seq``.
-#. The sync goes on from there as on any node: checks 4 to 9 and the
-   operations of the publication, none in a head, after a walk when
-   ``<reference>`` has moved on since.
+#. The sync goes on from there as on any node: a walk from
+   ``<reference>`` back to the publication found, checks 4 to 9, and the
+   operations of each publication after ``join_seq``, the segment's own
+   among them; a head holds none.
 
 A join that stops before step 4 goes on at the next sync with the
 snapshot ``state.json`` names, fetched by its digest and held to the
@@ -787,17 +801,18 @@ completed against the snapshot. A node that left another tree for this
 one goes on the same way: its leave checked the snapshot and wrote the
 state of step 2, see `Leaving a tree`_.
 
-The operator's signature on the publication at ``<reference>``, which
-names the snapshot or the segment that names it, is what vouches for
-it.
+The operator's signature on the publication at ``<reference>``, and
+the digests from it through the segments to the one that names the
+snapshot, are what vouch for it.
 A node that joins through one never sees the operations the snapshot
 leaves out, so its projection root and its ``tree_op`` events differ
 from those of a node that processed every operation, with the same
 upatches loaded. No node compares a snapshot with the segments before
 it.
 
-A publication past ``seq`` 0 without ``base.snapshot`` is joined by the
-walk above, within ``TREE_MAX_JOIN_OPS``.
+A walk back that reaches ``seq`` 0 without a publication that names
+``base.snapshot`` leaves the node to join by the walk above, from the
+tree's first segment, within ``TREE_MAX_JOIN_OPS``.
 
 Outcomes
 --------
@@ -1038,7 +1053,8 @@ these steps, in this order:
    the tree it leaves it for, and the generation, manifest digest and
    ``head.seq`` of the publication its join of that tree starts at, as
    the check read it. That is the tree's first segment, which the check
-   walked back to, or the publication that names a snapshot. The record's
+   walked back to, or the publication that names a snapshot, found by
+   the walk back of `Join through a snapshot`_. The record's
    ``join_seq``, ``join_history_root`` and ``join_snapshot_digest`` are
    the snapshot's ``seq``, ``history_root`` and manifest digest, and 0
    and two empty strings for a join from the first segment. An
@@ -1193,9 +1209,10 @@ of it yet and is
 joining, so it gets the higher limit; a running node walks holding the
 bpm lock, which stops its keepalive, and gets the lower one. A higher
 limit only allows more checked fetches and never makes a node accept
-what it would otherwise refuse. A join through a snapshot walks no
-segment, and its cost follows the operations in effect, at most 4,096, not
-the tree's length. The join of a tree without snapshots grows linearly
+what it would otherwise refuse. A join through a snapshot walks back to
+the newest segment that names one, usually the open segment, and its
+cost follows the operations in effect, at most 4,096, and that
+segment's operations, not the tree's length. The join of a tree without snapshots grows linearly
 with the tree: each segment of a walk costs two fetches of its manifest
 and its document and no signature check, so a node that joins at the
 limit with the default 64 operations per segment walks 16,384 segments,

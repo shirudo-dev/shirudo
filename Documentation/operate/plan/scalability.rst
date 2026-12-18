@@ -41,9 +41,9 @@ Registry requests
        is behind the head also fetches the open segment and each sealed
        segment back to the one its last applied operation lies in,
        twice: once on the walk back, once to apply it. A target that
-       joins fetches the snapshot the head names in place of the
-       segments, a manifest and one blob of at most 4096 operations and
-       8 MiB. A upatch the tree adds is fetched once, manifest and blob,
+       joins fetches the open segment and the snapshot it names in
+       place of the earlier segments, a manifest and one blob of at
+       most 4096 operations and 8 MiB. A upatch the tree adds is fetched once, manifest and blob,
        and cached by its layer digest.
    * - ``bpm upgrade``
      - Nothing until the cached index lists a newer version of an
@@ -101,13 +101,14 @@ Staged rollouts
 - A segment of a tree holds at most 512 operations.
   ``bpm tree append`` seals the open segment when it holds
   ``--segment-ops`` operations, 64 by default, or when the new ones
-  would not fit, and starts one that names it by digest. Every append
-  also publishes a head, which the reference names, and a snapshot of
-  the operations still in effect, which the head names. A target that
-  is behind fetches the open segment and the sealed segments back to
-  its position, up to the walk limit of :ref:`upatch-tree-limits`; one
-  that joins loads the head's snapshot, so the cost of a join follows
-  the upatches in effect and not the tree's age.
+  would not fit, and starts one that names it by digest and names the
+  snapshot of the operations still in effect at its base. Every append
+  also publishes a head, which the reference names. A target that is
+  behind fetches the open segment and the sealed segments back to its
+  position, up to the walk limit of :ref:`upatch-tree-limits`; one that
+  joins loads the open segment's snapshot and that segment's
+  operations, so the cost of a join follows the upatches in effect and
+  the segment size, not the tree's age.
 - A tree holds at most 4096 operations in effect. ``bpm tree append``
   refuses an ``add`` past that and always takes a ``delete``. Their
   snapshot is one document of at most 8 MiB, about 2 KiB an operation

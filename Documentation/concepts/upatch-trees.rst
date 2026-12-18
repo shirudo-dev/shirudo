@@ -146,17 +146,19 @@ without end.
 A target that has applied no operation of a tree would walk back to
 ``seq`` 1, fetching every segment twice, and its join would grow with
 the length of the tree, up to the 1,048,576 operations a joining target
-is allowed to walk. A snapshot shortens that join. Every append writes
-the tree's snapshot where the open segment ends: the operations still
-in effect there. Those are each ``add`` that no later ``delete``
-withdrew from every target it reaches, and each ``delete`` of a upatch
-whose ``add`` the snapshot still holds. The head names the snapshot's
-manifest by digest in its signed base, and a segment that a seal starts
-names the snapshot where the sealed segment ends. A target without a
-state for the tree applies the head's snapshot and fetches no segment,
-so its join costs what the operations in effect cost, at most
-4,096 of them. Once a target has joined, it walks when it is behind and
-reads no snapshot. Figure 2 compares the three cases.
+is allowed to walk. A snapshot shortens that join. An append that seals
+a segment writes the tree's snapshot where the sealed segment ends: the
+operations still in effect there. Those are each ``add`` that no later
+``delete`` withdrew from every target it reaches, and each ``delete`` of
+a upatch whose ``add`` the snapshot still holds. The segment the seal
+starts names the snapshot's manifest by digest at its base, and so does
+each later generation of it; the head names none. A target without a
+state for the tree walks back from the head to the newest segment that
+names a snapshot, applies that snapshot and then that segment's
+operations, so its join costs what the operations in effect cost, at
+most 4,096 of them, and at most one segment's operations. Once a target
+has joined, it walks when it is behind and reads no snapshot. Figure 2
+compares the three cases.
 
 .. figure:: /images/concepts-tree-join.svg
    :alt: A tree of three segments, segment-1 with seq 1 to 64,
@@ -164,10 +166,10 @@ reads no snapshot. Figure 2 compares the three cases.
          to 150, each naming the one before it as its base, and the
          signed head tagged stable at seq 150, which names the open
          segment.
-         segment-2 names the snapshot at seq 64, the open segment the
-         snapshot at seq 128 and the head the snapshot at seq 150. A
-         target without a state fetches stable and the snapshot at 150
-         by digest, applies the snapshot and fetches no segment. A
+         segment-2 names the snapshot at seq 64 and the open segment the
+         snapshot at seq 128; the head names none. A target without a
+         state fetches stable, the open segment and the snapshot at 128
+         by digest, applies the snapshot, then 129 to 150. A
          target without a state in a tree without snapshots fetches
          stable, walks back through the open segment to segment-1 by
          digest, fetches each segment again and applies 1 to 128, then
@@ -178,8 +180,9 @@ reads no snapshot. Figure 2 compares the three cases.
    Figure 2. What a target fetches and applies to reach seq 150 through
    a snapshot, by a walk from seq 0 and by a walk from seq 70.
 
-The operator's signature on the publication the tag names, which names
-the snapshot by digest, is what vouches for it. A target that joins
+The operator's signature on the publication the tag names, and the
+digests from it through the open segment to the snapshot, are what
+vouch for it. A target that joins
 through a snapshot never sees the operations it leaves out, so its
 projection root and its ``tree_op`` events differ from those of a target
 that processed every operation, with the same upatches loaded. No
@@ -334,7 +337,8 @@ Joining and leaving a tree
 
 A target follows one tree at a time, the tree its ``state.json`` names.
 It joins a tree with nothing of it applied, and takes the tree from
-``seq`` 1 or through the snapshot the head names. It leaves
+``seq`` 1 or through the snapshot of the newest segment that names one.
+It leaves
 that tree only when it is told to follow a different tree, in one of two
 ways:
 

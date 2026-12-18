@@ -34,7 +34,10 @@
  * A join through a snapshot is left out: a node without a state gets
  * publications that name none, and no state records a join, so sync
  * joins by its walk and the stubs of the snapshot's fetch and of the
- * outcomes' first line are never reached.
+ * outcomes' first line are never reached. The walk back to a snapshot
+ * that sync makes for such a node before anything is written,
+ * tree_join_find(), is in run(): it finds none and refuses where that
+ * walk refuses, and its walk is the one sync applies.
  */
 
 /* As proof.h, before the system headers can include <ctype.h>. */
@@ -1305,6 +1308,34 @@ static struct bpm_tree_config subscription = {
 	.reference = "r",
 };
 
+/*
+ * tree_join_find() for a node without a state: back from the tag to seq
+ * 0, as no publication names a snapshot, counted from the tag's base,
+ * and then the limit of a walk from seq 0. Its walk is the one sync
+ * applies, so run() walks the same segments again without a fetch.
+ */
+static bool join_find(void)
+{
+	const struct tree_publication *succ = &fetched;
+	int n = 0;
+
+	while (succ->base_seq > 0) {
+		int s;
+
+		if (!within(fetched.base_seq - succ->base_seq, 0))
+			return false;
+		s = served(succ->segment_manifest_digest[0]);
+		if (s < 0)
+			return false;
+		if (!checked_pub(served_pub(s)) ||
+		    !precedes(served_pub(s), served_name(s), succ))
+			return false;
+		__CPROVER_assert(++n <= NSEG, "a join's walk passes each segment once");
+		succ = served_pub(s);
+	}
+	return within(fetched.base_seq, 0);
+}
+
 static bool run(void)
 {
 	const struct tree_publication *walk[NSEG + 1];
@@ -1334,7 +1365,7 @@ static bool run(void)
 	    (subscription.tree_id[0] &&
 	     subscription.tree_id[0] != fetched.tree_id[0]) ||
 	    follows_pub(&fetched, fetched_manifest, have ? &st : NULL) < 0 ||
-	    left_refuses)
+	    left_refuses || (!have_state && !join_find()))
 		return false;
 	want_write(W_TRUNCATE, 0, st.last_seq, NULL, NULL);
 	/* Back to the segment the cursor lies in. */

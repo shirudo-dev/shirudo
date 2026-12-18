@@ -9,13 +9,14 @@
 # at that segment's generation and head, with nothing applied and the
 # leave measured, and the next sync walks back to that segment again and
 # applies every segment in order. For a tree whose head names a snapshot,
-# the leave fetches the snapshot to check it and records the head and the
-# snapshot: the killed sync leaves the state of a join through the
-# snapshot that has processed nothing, and the next sync fetches the
-# snapshot again and no segment, and takes the snapshot's operations,
-# which select none here. legacy-g<k> is the tree as a publisher without
-# snapshots and heads left it, g<k> the head the k-th append left and s<k>
-# the segment it names. After t7120, on the tree it left the node on.
+# named-g6 as a publisher that gave every head one left it, the leave
+# fetches the snapshot to check it and records the head and the snapshot:
+# the killed sync leaves the state of a join through the snapshot that has
+# processed nothing, and the next sync fetches the snapshot again and no
+# segment, and takes the snapshot's operations, which select none here.
+# legacy-g<k> is the tree as a publisher without snapshots and heads left
+# it, g<k> the head the k-th append left and s<k> the segment it names.
+# After t7120, on the tree it left the node on.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -140,8 +141,8 @@ for _ in 1 2 3 4 5; do
 	sleep 1
 done
 [ -e "$WORK/ready" ] || test_skip_all "the segment registry did not start"
-G2=$(digest_of s2) && G4=$(digest_of s4) && G6=$(digest_of g6) &&
-	S6=$(snapshot_of g6) && [ -s "$REPO/manifests/$S6" ] ||
+G2=$(digest_of s2) && G4=$(digest_of s4) && G6=$(digest_of named-g6) &&
+	S6=$(snapshot_of named-g6) && [ -s "$REPO/manifests/$S6" ] ||
 	test_skip_all "cannot read the segment fixtures"
 tree_configure segments-named >/dev/null ||
 	test_skip_all "cannot activate config-tree-segments-named"
@@ -201,9 +202,9 @@ test_expect_success 'the node goes back to the tree it came from' '
 	tree_configure segments-named >/dev/null
 '
 
-# The tree as bpm tree append published it: its head names the snapshot
-# at seq 6, which the leave fetches once and the join once more.
-cp "$REPO/manifests/g6" "$REPO/manifests/segments"
+# The tree with its head naming the snapshot at seq 6, which the leave
+# fetches once and the join once more.
+cp "$REPO/manifests/named-g6" "$REPO/manifests/segments"
 BEFORE=$(wc -l <"$EVENTLOG")
 leave_stopped "$S6"
 

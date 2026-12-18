@@ -73,9 +73,10 @@ Steps of a sync
 #. It fetches the publication at the reference and runs the checks of
    :ref:`upatch-tree-format`: signature, form, tree ID, generation,
    parent and head, and the mark of an earlier leave of the tree.
-#. A target with no state for the tree joins through the snapshot the
-   publication names, and one whose state records a join it did not
-   finish goes on with it, see `Joining through a snapshot`_.
+#. A target with no state for the tree walks back from the publication
+   to the first one that names a snapshot and joins through it, and one
+   whose state records a join it did not finish goes on with it, see
+   `Joining through a snapshot`_.
 #. It cuts the ``outcomes`` record back to ``last_seq``.
 #. It walks back from the publication to the segment ``last_seq`` lies
    in, then forward through the segments, oldest first, each fetched by
@@ -199,8 +200,20 @@ from its archive counts as done.
 Joining through a snapshot
 --------------------------
 
-A target with no state for a tree whose publication names a snapshot
-joins through it, as :ref:`upatch-tree-format` describes. The join
+A target with no state for a tree finds the snapshot it joins through
+by walking back from the publication at the reference: each segment is
+fetched by the digest its successor names, until one names a snapshot
+at its base. A head without operations names none, so the walk usually
+takes one fetch, of the open segment. A publication that names a
+snapshot itself is joined at once. The walk is refused past 1,048,576
+operations back from the publication's base, and one that reaches
+``seq`` 0 without a snapshot leaves the target to walk the tree from
+its first segment. A snapshot that cannot be fetched, or is not the one
+named, stops the sync under ``snapshot_fetch``: the target joins
+through no other snapshot, and the next sync fetches the same one
+again. The join is at the base of the segment that names the snapshot,
+and the sync then applies that segment's operations and the ones after
+it, as :ref:`upatch-tree-format` describes. The join
 records ``join_seq``, ``join_history_root`` and
 ``join_manifest_digest`` in ``state.json`` before it applies the first
 operation of the snapshot, and moves ``join_cursor`` in place of
@@ -250,8 +263,9 @@ Figure 1 shows a tree service moving a target from tree A to tree B.
    Figure 1. A tree service moves a target from tree A to tree B.
 
 Three rules set the order. A target never unloads for a tree it cannot
-join, so the check reads B and its snapshot, or walks B back to its
-first segment, before anything is written. A recorded leave is finished
+join, so the check walks B back to the newest segment that names a
+snapshot and reads that snapshot, or walks B back to its first segment,
+before anything is written. A recorded leave is finished
 first by every sync, whatever the subscription names by then, so the
 leave is recorded only once the checks that could stop it have passed.
 The scan of what A loaded runs before the record for that reason, and
@@ -360,16 +374,18 @@ leave's steps and where it leaves the tree.
 :doc:`/contribute/testing/proof-coverage` gives the bounds and
 assumptions.
 
-``t7106`` kills a sync after the register extend, ``t7108`` stops a join
-in its snapshot and a walk between and inside segments, and ``t7113``
+``t7106`` kills a sync after the register extend, ``t7108`` walks back
+from a head to the segment that names a snapshot, stops a join in its
+snapshot and a walk between and inside segments, and ``t7113``
 passes a pending operation the target no longer matches. ``t7118``,
 ``t7121`` and ``t7122`` leave a tree for a tree joined from its first
 segment or through a snapshot, the last from a tree the target cannot go
 on in. ``t7119`` stops a move after the leave, and ``t7124`` refuses a
 publication from before a leave when the target comes back. ``t7126``
 joins through the snapshot of a segment the reference names in place of
-a head. ``t9122`` joins a tree and moves to another through the snapshot
-of each.
+a head. ``t9111``, ``t9122`` and ``t9125`` join through the snapshot of
+the open segment, and ``t9122`` moves to another tree through the
+snapshot of each.
 
 Related
 -------

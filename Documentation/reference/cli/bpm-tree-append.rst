@@ -98,18 +98,19 @@ zeros for the first segment, folded over the sealed operations.
 Every tag is written after every check has passed and just before
 ``<reference>`` moves, so a refused append leaves no tag.
 
-Each head names the tree's snapshot at its ``seq``, the operations
-still in effect there; :doc:`/reference/formats/upatch-tree` has the
-document and the rule. The append reads the snapshot the open segment
-names, one manifest and one blob by digest, adds the segment's
+A seal writes the tree's snapshot where the sealed segment ends, the
+operations still in effect there, and names it in the new segment's
+``base.snapshot``; each later generation of that segment names it
+again, and a head names none. :doc:`/reference/formats/upatch-tree` has
+the document and the rule. The seal reads the snapshot the sealed
+segment names, one manifest and one blob by digest, adds the segment's
 operations and uploads the result under the tag ``snapshot-<hex>``, the
 64 hex digits of the snapshot manifest's digest, before ``<reference>``
-moves. A seal names the snapshot of the previous head, the same bytes,
-in the new segment's ``base.snapshot``. A snapshot that cannot be
+moves. An append that seals no segment writes no snapshot. A snapshot that cannot be
 fetched, or that is not the one named, stops the append with ``bpm tree append: the
 snapshot <digest> of tree <id> at seq <n> cannot be read or is not the
 one its segment names``. A tree whose open segment starts past ``seq``
-0 and names no snapshot gets none, from a seal or in its heads.
+0 and names no snapshot gets none from a seal.
 
 A tree holds at most 4096 operations in effect. An append that would
 leave more is refused with ``bpm tree append: tree <id> would have <n>

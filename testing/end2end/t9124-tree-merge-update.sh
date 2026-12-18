@@ -134,8 +134,9 @@ measured() {
 # Sync node $1 of role $2 and check it at seq $3 of the merged tree with
 # the operations $4 measured and the upatches ${5...} loaded, each
 # <upatch>-<version>: its outcomes are those of a node of that role.
-# Both nodes take the tree after its first merge, through the snapshot
-# the head names at seq 2.
+# Both nodes take the tree after its first merge by a walk from seq 0:
+# its one segment starts there and names no snapshot, so neither joins
+# through one.
 synced() {
 	node=$1 role=$2 seq=$3 events=$4 &&
 	shift 4 &&
@@ -145,7 +146,7 @@ synced() {
 	unit_ok "$node" "$UNIT.service" &&
 	node_view "$node" &&
 	test "$(view "$node" last_seq) $(view "$node" head_seq)" = "$seq $seq" &&
-	test "$(view "$node" join_seq)" = 2 &&
+	test "$(view "$node" join_seq)" = 0 &&
 	python3 "$CHECKS" expect "$W/view-$node" "$W/walk" "role=$role" \
 		>/dev/null &&
 	loaded "$node" >"$W/loaded-$node" &&

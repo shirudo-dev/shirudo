@@ -10,17 +10,18 @@
 # xfs-fix, xfs-fix 1.1.0, dns-guard and tcp-guard, the delete of
 # net-guard, net-guard 1.1.0, the delete of dns-guard and dns-guard again.
 # Each append writes the next generation of the open segment without a
-# signature, then the signed head the tag names. segment-1 is generation
-# 6, segment-2 generation 12, the open segment generation 16 and the head
-# generation 17, whose snapshot holds seq 4, 6, 8 and 10, the operations
-# still in effect. Node B records generation 1 at seq 0 and syncs at seq
+# signature, then the signed head the tag names, which names no snapshot.
+# segment-1 is generation 6, segment-2 generation 12, the open segment
+# generation 16 and the head generation 17. A snapshot is written only
+# when a segment starts: the open segment names the one at seq 8, which
+# holds seq 4, 5, 6 and 8, the operations in effect there. Node B records generation 1 at seq 0 and syncs at seq
 # 2, 4 and 6, each time walking back to the open segment alone. After seq
 # 10 it walks back through the open segment and segment-2 by digest and
 # applies seq 7 to 10, the 4 operations a running node of the test VM
 # walks at most, with the artifact of seq 10 from its cache. The edge
-# node, which has followed no tree, joins at seq 10 through the snapshot
-# and fetches no segment. A sync of either after that fetches the tag
-# alone.
+# node, which has followed no tree, walks back from the head to the open
+# segment, joins at seq 8 through the snapshot it names and applies seq 9
+# and 10. A sync of either after that fetches the tag alone.
 #
 # end2end/host.sh runs it on the host after t9124, against a fifth fresh
 # pair of an edge node and node B and a registry that holds no tree.
@@ -221,7 +222,7 @@ test_expect_success 'tree create publishes generation 1 without operations; node
 test_expect_success 'append 1 writes segment generation 2 and head generation 3; node B walks back to it' '
 	append fixes 1.0.0 &&
 	layout "0 2 2" "2 2 3" &&
-	test "$(held)" = "1 2" &&
+	! grep -q "\"snapshot\"" "$W/walk" &&
 	sync_node b append-1 >"$W/fetched" &&
 	fetches ,2, 1 2 | diff -u - "$W/fetched" >&2 &&
 	node_check b 2 3 0 "1 2" xfs-fix-1.0.0 net-guard-1.0.0
@@ -231,7 +232,7 @@ test_expect_success 'appends 2 and 3 fill segment generation 6; node B walks bac
 	append fixes 1.0.0 --entry xfs-fix --op delete &&
 	append fixes 1.1.0 --entry xfs-fix &&
 	layout "0 4 6" "4 4 7" &&
-	test "$(held)" = "2 4" &&
+	! grep -q "\"snapshot\"" "$W/walk" &&
 	sync_node b append-3 >"$W/fetched" &&
 	fetches ,6, 3 4 | diff -u - "$W/fetched" >&2 &&
 	node_check b 4 7 0 "1 2 3 4" net-guard-1.0.0 xfs-fix-1.1.0
@@ -240,7 +241,7 @@ test_expect_success 'appends 2 and 3 fill segment generation 6; node B walks bac
 test_expect_success 'append 4 seals generation 6 as segment-1; node B fetches the open segment alone' '
 	append extras 1.0.0 &&
 	layout "0 4 6" "4 6 8" "6 6 9" &&
-	test "$(held)" = "2 4 5 6" &&
+	test "$(held)" = "2 4" &&
 	sync_node b append-4 >"$W/fetched" &&
 	fetches ,8, 5 6 | diff -u - "$W/fetched" >&2 &&
 	! grep -q "segment-" "$W/requests-b" &&
@@ -254,18 +255,23 @@ test_expect_success 'appends 5 to 8 seal generation 12 as segment-2 and leave he
 	append extras 1.0.0 --entry dns-guard --op delete &&
 	append extras 1.0.0 --entry dns-guard &&
 	layout "0 4 6" "4 8 12" "8 10 16" "10 10 17" &&
-	test "$(held)" = "4 6 8 10"
+	test "$(held)" = "4 5 6 8"
 '
 
-test_expect_success 'the edge node joins through the snapshot at seq 10 and fetches no segment' '
+# The head names no snapshot, so the edge node fetches the open segment
+# by the digest the head names and joins through the snapshot at its
+# base, seq 8. It loads seq 4, 5, 6 and 8 from there and applies seq 9
+# and 10, the add of dns-guard from the artifact of seq 5, which its
+# cache holds since the join.
+test_expect_success 'the edge node joins through the snapshot of the open segment at seq 8 and applies seq 9 and 10' '
 	sync_node edge append-8 >"$W/fetched" &&
 	{
 		python3 "$CHECKS" snapshot "$W/walk" | sed "s/^/sha256:/" &&
-		fetches , 4 6 8 10
+		fetches ,16, 4 5 6 8 9
 	} | LC_ALL=C sort -u | diff -u - "$W/fetched" >&2 &&
 	! grep -q "segment-" "$W/requests-edge" &&
-	node_check edge 10 17 10 "4 6 8 10" dns-guard-1.0.0 net-guard-1.1.0 \
-		tcp-guard-1.0.0 xfs-fix-1.1.0
+	node_check edge 10 17 8 "4 5 6 8 9 10" dns-guard-1.0.0 \
+		net-guard-1.1.0 tcp-guard-1.0.0 xfs-fix-1.1.0
 '
 
 # From seq 6 the head is 4 operations ahead, the limit of a running node
@@ -288,8 +294,8 @@ test_expect_success 'node B walks back through two segments from seq 6 and appli
 test_expect_success 'a sync at seq 10 fetches the tag alone' '
 	test "$(sync_node edge again)" = stable &&
 	test "$(sync_node b again)" = stable &&
-	node_check edge 10 17 10 "4 6 8 10" dns-guard-1.0.0 net-guard-1.1.0 \
-		tcp-guard-1.0.0 xfs-fix-1.1.0 &&
+	node_check edge 10 17 8 "4 5 6 8 9 10" dns-guard-1.0.0 \
+		net-guard-1.1.0 tcp-guard-1.0.0 xfs-fix-1.1.0 &&
 	node_check b 10 17 0 "1 2 3 4 5 6 7 8 9 10" dns-guard-1.0.0 \
 		net-guard-1.1.0 tcp-guard-1.0.0 xfs-fix-1.1.0
 '

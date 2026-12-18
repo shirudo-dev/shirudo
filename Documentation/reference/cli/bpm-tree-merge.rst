@@ -35,9 +35,8 @@ writes.
 The run reads the sources from the ``merge`` key of the tree's own
 publication, and each source with the certificate of the merged tree. Of
 each source it takes the operations in effect at its head, as a snapshot
-holds them: the snapshot the source's head names, or for a source
-whose reference holds a segment, the snapshot that segment names and
-its operations. For a publication that names no snapshot it walks
+holds them: the snapshot the source's open segment names and that
+segment's operations. For a segment that names no snapshot it walks
 back through the sealed segments to the last one that names one,
 or to ``seq`` 0, and applies every segment after it; a source with more
 than 4096 operations in effect is refused. The order the tree names its

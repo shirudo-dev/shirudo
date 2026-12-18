@@ -235,10 +235,21 @@ def expect(view_path, walk_path, *labels):
                 view["head_seq"], view["base_seq"])
 
 
+def joins_at(publications):
+    """The publication of a walk a node without a state joins at: the
+    newest that names a snapshot, at its base. A head without operations
+    names none, and the segment it names holds the one at its base."""
+    for publication in reversed(publications):
+        if "snapshot" in publication["document"]["base"]:
+            return publication
+    raise SystemExit("pipeline_checks.py: no publication of the walk names a snapshot")
+
+
 def snapshot(path):
-    """The manifest digest of the snapshot the publication the tag names,
-    the last of a walk, names."""
-    base = walk(path)[-1]["document"]["base"]
+    """The manifest digest of the snapshot a node without a state joins
+    through, the one the newest publication of a walk that names one
+    names."""
+    base = joins_at(walk(path))["document"]["base"]
     return hexdigest(base["snapshot"]["manifest_digest"])
 
 
@@ -345,12 +356,13 @@ def signed(registry, ca, repository, walk_path):
 
 
 def held(registry, ca, repository, walk_path):
-    """The seq of each operation in the snapshot that the last publication
-    of a walk names, fetched by its digest. The snapshot is the one of
-    that publication's base, with its history_root and as many
-    operations as it says, and holds what is in effect there."""
+    """The seq of each operation in the snapshot a node without a state
+    joins through, fetched by its digest. The snapshot is the one of the
+    base of the publication that names it, with its history_root and as
+    many operations as it says, and holds what is in effect there."""
     publications = walk(walk_path)
-    base = publications[-1]["document"]["base"]
+    at = joins_at(publications)
+    base = at["document"]["base"]
     named = base["snapshot"]
     manifest = json.loads(by_digest(registry, ca, repository, "manifests",
                                     named["manifest_digest"]))
@@ -362,6 +374,7 @@ def held(registry, ca, repository, walk_path):
     assert len(snapshot["operations"]) == named["operations"], named
     ops = [op for publication in publications
            for op in publication["document"]["operations"]]
+    ops = ops[:base["seq"]]
     assert snapshot["operations"] == in_effect(ops), snapshot["operations"]
     return [op["seq"] for op in snapshot["operations"]]
 

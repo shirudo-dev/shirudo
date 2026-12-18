@@ -1440,11 +1440,12 @@ after it, which a segment without operations cannot, so the walk
 fetches at most one segment per operation of that distance. A registry
 can neither splice another history in nor keep a node walking without
 end. A node that has
-processed no operation joins through the snapshot the head names
-and fetches no segment. The signed publication names the
+processed no operation walks back to the newest segment that names a
+snapshot, joins through it and fetches no segment before it. The
+publications from the signed one to that segment name the
 snapshot's manifest by digest and its number of operations, and the
 node takes it only under the one canonical manifest, for the tree and
-``seq`` of the publication's base, with the base's ``history_root``
+``seq`` of that segment's base, with the base's ``history_root``
 and with every operation carrying the digest of its canonical form, so a
 registry can serve no other snapshot than the one the operator signed
 for. Nothing the node holds says that those operations are the ones in

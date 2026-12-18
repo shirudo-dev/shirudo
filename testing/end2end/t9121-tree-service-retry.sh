@@ -200,11 +200,11 @@ POST /v1/tree: 200" 120 &&
 	test "$apart" -le 90
 '
 
-# The node joined the tree in t9111 through the snapshot at seq 4, which
-# holds the operations 2 and 4 that were still in effect there.
+# The node joined the tree in t9111 through the snapshot at seq 2, which
+# holds the operations 1 and 2, and applied 3 to 5 after it.
 test_expect_success 'the node measured the operation, and its state names the tree and where it synced it' '
 	on edge "$RUNTIME attest --nonce=$(openssl rand -hex 16)" >"$W/evidence" &&
-	test "$(python3 "$CHECKS" tree-events "$W/evidence")" = "2 4 5 6" &&
+	test "$(python3 "$CHECKS" tree-events "$W/evidence")" = "1 2 3 4 5 6" &&
 	test "$(state endpoint)" = "$TREE" &&
 	test "$(state reference)" = stable
 '

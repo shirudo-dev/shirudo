@@ -6,11 +6,12 @@
 # newest snapshot of the tree it joins. The operator appends five
 # operations in segments of 2 to each of two trees, which leaves each
 # with two sealed segments, the open segment and the head the tag names,
-# which names the snapshot at seq 5; the head of the fourth append named
-# the one at seq 4. An edge node that has followed no tree joins the
-# first tree: it fetches the head, the snapshot at seq 5 and the package
-# of the operation in effect there, never the snapshot at seq 4 or a
-# segment, and measures and records that operation alone. A tree
+# which names no snapshot. The open segment starts at seq 4 and names
+# the snapshot there; the fourth append left the one at seq 2 named. An
+# edge node that has followed no tree joins the first tree: it fetches
+# the head, the open segment, the snapshot at seq 4 and the packages of
+# the operations in effect there and after it, never the snapshot at seq
+# 2 or a sealed segment, and measures the operations it applies. A tree
 # service then names the second tree, and the node leaves the first for
 # it the same way, with what the first tree loaded unloaded and the
 # leave measured in between.
@@ -21,11 +22,10 @@
 # the tree at the head of its fifth, the node stays on the second tree.
 # With the tag back at the fifth it leaves the second tree and joins the
 # first through the same snapshot, and applies the operation the
-# operator appends after that, from the open segment, which starts
-# below the join.
+# operator appends after that, from the open segment it joined at.
 #
 # A registry that no longer serves the newest snapshot, or that serves
-# the snapshot at seq 4 for its digest, stops the join with nothing
+# the snapshot at seq 2 for its digest, stops the join with nothing
 # recorded and nothing loaded, and stops the leave with the node on the
 # first tree and what that tree loaded still loaded. So does a second
 # tree that does not accept nodes of the first.
@@ -244,13 +244,13 @@ stays() {
 		diff -u "$W/records-first" - >&2
 }
 
-# Check the edge node at seq $2 of the walk $1, which it joined at seq
-# $3: its records against the published operations and the snapshot's
-# rule, its mask $4 and its loaded upatches, file $5.
+# Check the edge node at the head of seq $2 of the walk $1, which it
+# joined at seq $3: its records against the published operations and the
+# snapshot's rule, its mask $4 and its loaded upatches, file $5.
 node_check() {
 	node_view edge &&
 	test "$(view edge last_seq) $(view edge head_seq)" = "$2 $2" &&
-	test "$(view edge join_seq) $(view edge segment_base_seq)" = "$3 $3" &&
+	test "$(view edge join_seq) $(view edge segment_base_seq)" = "$3 $2" &&
 	on edge "[ ! -e $STATE/pending.json ]" &&
 	test "$(python3 "$CHECKS" expect "$W/view-edge" "$1" role=edge)" = "$4" &&
 	test "$(view edge mask)" = "$4" &&
@@ -258,24 +258,26 @@ node_check() {
 }
 
 # The manifests a node that joins at the snapshot of digest $2 fetches
-# from the tree of walk $1: the tag, the snapshot and the packages of
-# the operations ${3...}, those in effect at the snapshot that select
-# the node and those after it.
+# from the tree of walk $1: the tag, the open segment, the snapshot and
+# the packages of the operations ${3...}, those in effect at the
+# snapshot that select the node and those after it.
 join_fetches() {
 	walk=$1 snapshot=$2 &&
 	shift 2 &&
 	{
 		echo stable &&
+		python3 "$CHECKS" segments "$walk" | tail -n 2 | head -n 1 |
+			cut -f 4 | sed "s/^/sha256:/" &&
 		echo "sha256:$snapshot" &&
 		python3 "$CHECKS" artifacts "$walk" "$@" | sed "s/^/sha256:/"
 	} | sort -u
 }
 
-# Neither the snapshot of digest $1 nor a segment of the walk $2 is
-# among what the node asked the registry for, by digest or by tag.
+# Neither the snapshot of digest $1 nor a sealed segment of the walk $2
+# is among what the node asked the registry for, by digest or by tag.
 no_older() {
-	python3 "$CHECKS" segments "$2" | cut -f 4 | sed "\$d" >"$W/sealed" &&
-	test "$(wc -l <"$W/sealed")" = 3 &&
+	python3 "$CHECKS" segments "$2" | cut -f 4 | sed "\$d" | sed "\$d" >"$W/sealed" &&
+	test "$(wc -l <"$W/sealed")" = 2 &&
 	! grep -qF "$1" "$W/requests" &&
 	! grep -qFf "$W/sealed" "$W/requests" &&
 	! grep -q "segment-\|snapshot-" "$W/requests" || {
@@ -301,9 +303,9 @@ test_expect_success 'the operator builds xfs-fix 1.0.0 and 1.1.0, and net-guard 
 '
 
 # xfs-fix selects role=edge and net-guard every node. The snapshot at
-# seq 4 holds net-guard and xfs-fix 1.1.0, as the delete at seq 3 took
-# xfs-fix 1.0.0 from every node it reached; the one at seq 5 holds
-# xfs-fix 1.1.0 alone.
+# seq 2 holds xfs-fix 1.0.0 and net-guard; the one at seq 4 holds
+# net-guard and xfs-fix 1.1.0, as the delete at seq 3 took xfs-fix 1.0.0
+# from every node it reached.
 test_expect_success 'five appends leave the first tree with two sealed segments and a head at seq 5' '
 	append "$FIRST" "$FIRST_ID" 1.0.0/xfs-fix-1.0.0 &&
 	append "$FIRST" "$FIRST_ID" 1.0.0/net-guard-1.0.0 &&
@@ -311,53 +313,53 @@ test_expect_success 'five appends leave the first tree with two sealed segments 
 	append "$FIRST" "$FIRST_ID" 1.1.0/xfs-fix-1.1.0 \
 		--accept-from "$SECOND_ID" &&
 	walk "$FIRST" "$W/walk-first-4" &&
-	python3 "$CHECKS" snapshot "$W/walk-first-4" >"$W/first-4" &&
+	python3 "$CHECKS" snapshot "$W/walk-first-4" >"$W/first-snap2" &&
 	append "$FIRST" "$FIRST_ID" 1.0.0/net-guard-1.0.0 --op delete &&
 	walk "$FIRST" "$W/walk-first" &&
-	python3 "$CHECKS" snapshot "$W/walk-first" >"$W/first-5" &&
+	python3 "$CHECKS" snapshot "$W/walk-first" >"$W/first-snap4" &&
 	printf "%s\t%s\t%s\n" 0 2 3 2 4 7 4 5 9 5 5 10 >"$W/bounds" &&
 	python3 "$CHECKS" segments "$W/walk-first" | cut -f 1-3 |
 		diff -u "$W/bounds" - >&2 &&
-	! cmp -s "$W/first-4" "$W/first-5" &&
-	for at in 4 5; do
-		test "$(manifest_served "$FIRST" "$(cat "$W/first-$at")")" = \
-			"$(cat "$W/first-$at")" || exit 1
+	! cmp -s "$W/first-snap2" "$W/first-snap4" &&
+	for at in 2 4; do
+		test "$(manifest_served "$FIRST" "$(cat "$W/first-snap$at")")" = \
+			"$(cat "$W/first-snap$at")" || exit 1
 	done
 '
 
 test_expect_success 'a join is refused while the registry does not serve the newest snapshot' '
-	registry_loses "$(cat "$W/first-5")" &&
-	test "$(manifest_status "$FIRST/manifests/sha256:$(cat "$W/first-5")")" = 404 &&
+	registry_loses "$(cat "$W/first-snap4")" &&
+	test "$(manifest_status "$FIRST/manifests/sha256:$(cat "$W/first-snap4")")" = 404 &&
 	sync_refused &&
 	grep -q "bpm tree sync: snapshot_fetch failed: No such file or directory\$" "$W/refused" &&
-	grep -q "bpm tree sync: the snapshot sha256:$(cat "$W/first-5") of tree $FIRST_ID at seq 5 cannot be fetched or is not the one its publication names\$" \
+	grep -q "bpm tree sync: the snapshot sha256:$(cat "$W/first-snap4") of tree $FIRST_ID at seq 4 cannot be fetched or is not the one its publication names\$" \
 		"$W/refused" &&
 	no_tree
 '
 
-test_expect_success 'a join is refused when the registry serves the snapshot at seq 4 for the newest' '
-	registry_serves "$(cat "$W/first-5")" "$(cat "$W/first-4")" &&
-	test "$(manifest_served "$FIRST" "$(cat "$W/first-5")")" = "$(cat "$W/first-4")" &&
+test_expect_success 'a join is refused when the registry serves the snapshot at seq 2 for the newest' '
+	registry_serves "$(cat "$W/first-snap4")" "$(cat "$W/first-snap2")" &&
+	test "$(manifest_served "$FIRST" "$(cat "$W/first-snap4")")" = "$(cat "$W/first-snap2")" &&
 	sync_refused &&
 	grep -q "bpm tree sync: snapshot_fetch failed: Key was rejected by service\$" "$W/refused" &&
 	no_tree
 '
 
-# The node applies xfs-fix 1.1.0 from the snapshot, and nothing after
-# it. It never had xfs-fix 1.0.0 or net-guard, which a join at seq 2
-# would have loaded and unloaded.
-test_expect_success 'the node joins through the snapshot at seq 5 and fetches neither the one at seq 4 nor a segment' '
-	registry_restores "$(cat "$W/first-5")" &&
-	test "$(manifest_served "$FIRST" "$(cat "$W/first-5")")" = "$(cat "$W/first-5")" &&
+# The node applies net-guard and xfs-fix 1.1.0 from the snapshot, then
+# the delete of net-guard at seq 5. It never had xfs-fix 1.0.0, which a
+# join at seq 2 would have loaded and unloaded.
+test_expect_success 'the node joins through the snapshot at seq 4 and fetches neither the one at seq 2 nor a sealed segment' '
+	registry_restores "$(cat "$W/first-snap4")" &&
+	test "$(manifest_served "$FIRST" "$(cat "$W/first-snap4")")" = "$(cat "$W/first-snap4")" &&
 	sync_marked join "$FIRST" &&
-	join_fetches "$W/walk-first" "$(cat "$W/first-5")" 4 |
+	join_fetches "$W/walk-first" "$(cat "$W/first-snap4")" 2 4 5 |
 		diff -u - "$W/fetched" >&2 &&
-	no_older "$(cat "$W/first-4")" "$W/walk-first" &&
+	no_older "$(cat "$W/first-snap2")" "$W/walk-first" &&
 	printf "xfs-fix %s\n" "$(cat "$W/payload-xfs-fix-1.1.0")" >"$W/loaded-first" &&
-	node_check "$W/walk-first" 5 5 "" "$W/loaded-first" &&
+	node_check "$W/walk-first" 5 4 QA== "$W/loaded-first" &&
 	attest &&
 	python3 "$CHECKS" tree-records "$W/evidence" >"$W/records-first" &&
-	echo "op 4" | diff -u - "$W/records-first" >&2
+	printf "op %s\n" 2 4 5 | diff -u - "$W/records-first" >&2
 '
 
 test_expect_success 'the keepalive of the node names the join, and its window starts there' '
@@ -367,21 +369,21 @@ test_expect_success 'the keepalive of the node names the join, and its window st
 	body, view = (json.load(open(p)) for p in sys.argv[1:3])
 	for key in "base_seq", "base_root", "mask", "last_seq", "projection_root":
 	    assert body[key] == view[key], (key, body[key], view[key])
-	assert body["join_seq"] == 5 and body["base_seq"] == 5, body
-	assert body["mask"] == "", body
+	assert body["join_seq"] == 4 and body["base_seq"] == 4, body
+	assert body["mask"] == "QA==", body
 	PY
 '
 
 # The second tree has the same packages in another order: net-guard,
-# xfs-fix 1.1.0, its delete and xfs-fix 1.0.0. Its head names a
-# snapshot of net-guard and xfs-fix 1.0.0.
+# xfs-fix 1.1.0, its delete and xfs-fix 1.0.0. Its open segment names
+# the snapshot at seq 2, of net-guard and xfs-fix 1.1.0.
 test_expect_success 'four appends leave the second tree with one sealed segment and a head at seq 4' '
 	append "$SECOND" "$SECOND_ID" 1.0.0/net-guard-1.0.0 &&
 	append "$SECOND" "$SECOND_ID" 1.1.0/xfs-fix-1.1.0 &&
 	append "$SECOND" "$SECOND_ID" 1.1.0/xfs-fix-1.1.0 --op delete &&
 	append "$SECOND" "$SECOND_ID" 1.0.0/xfs-fix-1.0.0 &&
 	walk "$SECOND" "$W/walk-second-4" &&
-	python3 "$CHECKS" snapshot "$W/walk-second-4" >"$W/second-4" &&
+	python3 "$CHECKS" snapshot "$W/walk-second-4" >"$W/second-snap2" &&
 	printf "%s\t%s\t%s\n" 0 2 3 2 4 7 4 4 8 >"$W/bounds" &&
 	python3 "$CHECKS" segments "$W/walk-second-4" | cut -f 1-3 |
 		diff -u "$W/bounds" - >&2
@@ -404,22 +406,22 @@ test_expect_success 'the service names the second tree, which does not accept th
 	stays
 '
 
-# The delete of net-guard seals the second segment: the snapshot at seq
-# 5 holds xfs-fix 1.0.0 alone.
+# The delete of net-guard seals the second segment, and the open segment
+# it starts names the snapshot at seq 4, of net-guard and xfs-fix 1.0.0.
 test_expect_success 'the fifth append accepts the nodes of the first tree and seals a second segment' '
 	append "$SECOND" "$SECOND_ID" 1.0.0/net-guard-1.0.0 --op delete \
 		--accept-from "$FIRST_ID" &&
 	walk "$SECOND" "$W/walk-second" &&
-	python3 "$CHECKS" snapshot "$W/walk-second" >"$W/second-5" &&
+	python3 "$CHECKS" snapshot "$W/walk-second" >"$W/second-snap4" &&
 	printf "%s\t%s\t%s\n" 0 2 3 2 4 7 4 5 9 5 5 10 >"$W/bounds" &&
 	python3 "$CHECKS" segments "$W/walk-second" | cut -f 1-3 |
 		diff -u "$W/bounds" - >&2 &&
-	! cmp -s "$W/second-4" "$W/second-5"
+	! cmp -s "$W/second-snap2" "$W/second-snap4"
 '
 
 test_expect_success 'the leave is refused while the registry does not serve the newest snapshot of the second tree' '
-	registry_loses "$(cat "$W/second-5")" &&
-	test "$(manifest_status "$SECOND/manifests/sha256:$(cat "$W/second-5")")" = 404 &&
+	registry_loses "$(cat "$W/second-snap4")" &&
+	test "$(manifest_status "$SECOND/manifests/sha256:$(cat "$W/second-snap4")")" = 404 &&
 	sync_refused &&
 	grep -q "bpm tree sync: leave_check failed: No such file or directory\$" "$W/refused" &&
 	grep -q "bpm tree sync: the node follows tree $FIRST_ID and cannot join tree $SECOND_ID; it stays\$" \
@@ -427,25 +429,26 @@ test_expect_success 'the leave is refused while the registry does not serve the 
 	stays
 '
 
-test_expect_success 'the leave is refused when the registry serves the snapshot at seq 4 for the newest' '
-	registry_serves "$(cat "$W/second-5")" "$(cat "$W/second-4")" &&
-	test "$(manifest_served "$SECOND" "$(cat "$W/second-5")")" = "$(cat "$W/second-4")" &&
+test_expect_success 'the leave is refused when the registry serves the snapshot at seq 2 for the newest' '
+	registry_serves "$(cat "$W/second-snap4")" "$(cat "$W/second-snap2")" &&
+	test "$(manifest_served "$SECOND" "$(cat "$W/second-snap4")")" = "$(cat "$W/second-snap2")" &&
 	sync_refused &&
 	grep -q "bpm tree sync: leave_check failed: Key was rejected by service\$" "$W/refused" &&
-	grep -q "bpm tree sync: the snapshot sha256:$(cat "$W/second-5") of tree $SECOND_ID at seq 5 cannot be fetched or is not the one its publication names\$" \
+	grep -q "bpm tree sync: the snapshot sha256:$(cat "$W/second-snap4") of tree $SECOND_ID at seq 4 cannot be fetched or is not the one its publication names\$" \
 		"$W/refused" &&
 	stays
 '
 
-# The join applies xfs-fix 1.0.0 from the snapshot, and nothing after it.
-test_expect_success 'the node leaves the first tree and joins the second through its snapshot at seq 5' '
-	registry_restores "$(cat "$W/second-5")" &&
+# The join applies net-guard and xfs-fix 1.0.0 from the snapshot, then
+# the delete of net-guard at seq 5.
+test_expect_success 'the node leaves the first tree and joins the second through its snapshot at seq 4' '
+	registry_restores "$(cat "$W/second-snap4")" &&
 	sync_marked change "$SECOND" &&
-	join_fetches "$W/walk-second" "$(cat "$W/second-5")" 4 |
+	join_fetches "$W/walk-second" "$(cat "$W/second-snap4")" 1 4 5 |
 		diff -u - "$W/fetched" >&2 &&
-	no_older "$(cat "$W/second-4")" "$W/walk-second" &&
+	no_older "$(cat "$W/second-snap2")" "$W/walk-second" &&
 	printf "xfs-fix %s\n" "$(cat "$W/payload-xfs-fix-1.0.0")" >"$W/loaded-second" &&
-	node_check "$W/walk-second" 5 5 "" "$W/loaded-second" &&
+	node_check "$W/walk-second" 5 4 QA== "$W/loaded-second" &&
 	test "$(python3 -c "import json, sys
 print(json.load(open(sys.argv[1]))[\"tree_id\"])" "$W/state.json-edge")" = "$SECOND_ID"
 '
@@ -457,7 +460,7 @@ test_expect_success 'the node measured the join, the unload, the leave and the s
 		printf "unload xfs-fix %s\n" "$(cat "$W/payload-xfs-fix-1.1.0")" &&
 		printf "leave %s 5 %s\n" "$FIRST_ID" "$(python3 -c "import json, sys
 print(json.load(open(sys.argv[1]))[\"projection_root\"])" "$W/kept/state.json")" &&
-		echo "op 4"
+		printf "op %s\n" 1 4 5
 	} >"$W/records" &&
 	python3 "$CHECKS" tree-records "$W/evidence" | diff -u "$W/records" - >&2 &&
 	on edge "[ ! -e $BPM/tree-leaving.json ]" &&
@@ -488,7 +491,7 @@ test_expect_success 'the service names the first tree at a publication from befo
 test_expect_success 'at the publication it left the first tree at, the node leaves the second and joins the first through its snapshot' '
 	tag_serves "$FIRST" "$(head_of "$W/walk-first")" &&
 	unit_ok edge "$UNIT.service" &&
-	node_check "$W/walk-first" 5 5 "" "$W/loaded-first" &&
+	node_check "$W/walk-first" 5 4 QA== "$W/loaded-first" &&
 	test "$(python3 -c "import json, sys
 print(json.load(open(sys.argv[1]))[\"tree_id\"])" "$W/state.json-edge")" = "$FIRST_ID" &&
 	attest &&
@@ -497,7 +500,7 @@ print(json.load(open(sys.argv[1]))[\"tree_id\"])" "$W/state.json-edge")" = "$FIR
 		printf "unload xfs-fix %s\n" "$(cat "$W/payload-xfs-fix-1.0.0")" &&
 		printf "leave %s 5 %s\n" "$SECOND_ID" "$(python3 -c "import json, sys
 print(json.load(open(sys.argv[1]))[\"projection_root\"])" "$W/kept-second/state.json")" &&
-		echo "op 4"
+		printf "op %s\n" 2 4 5
 	} >"$W/records-back" &&
 	python3 "$CHECKS" tree-records "$W/evidence" |
 		diff -u "$W/records-back" - >&2 &&
@@ -512,17 +515,15 @@ print(json.load(open(sys.argv[1]))[\"projection_root\"])" "$W/kept-second/state.
 	PY
 '
 
-# The delete of xfs-fix 1.1.0 goes into the open segment, which starts
-# at seq 4, below the join: the node holds it to its history by the fold
-# of its operation at seq 5 to the root it joined with, and applies seq
-# 6 alone.
+# The delete of xfs-fix 1.1.0 goes into the open segment the node joined
+# at, which starts at seq 4, and the node applies seq 6 alone.
 test_expect_success 'the node applies the operation the operator appends to the first tree after that' '
 	append "$FIRST" "$FIRST_ID" 1.1.0/xfs-fix-1.1.0 --op delete &&
 	walk "$FIRST" "$W/walk-first-6" &&
 	unit_ok edge "$UNIT.service" &&
 	node_view edge &&
 	test "$(view edge last_seq) $(view edge head_seq)" = "6 6" &&
-	test "$(view edge join_seq) $(view edge segment_base_seq)" = "5 6" &&
+	test "$(view edge join_seq) $(view edge segment_base_seq)" = "4 6" &&
 	test "$(view edge mask)" = \
 		"$(python3 "$CHECKS" expect "$W/view-edge" "$W/walk-first-6" role=edge)" &&
 	test -z "$(loaded)" &&
@@ -535,7 +536,7 @@ test_expect_success 'the node applies the operation the operator appends to the 
 	import json, sys
 	body = json.load(open(sys.argv[1]))
 	assert body["tree_id"] == sys.argv[2], body
-	assert (body["join_seq"], body["last_seq"]) == (5, 6), body
+	assert (body["join_seq"], body["last_seq"]) == (4, 6), body
 	PY
 '
 

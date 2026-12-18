@@ -445,12 +445,12 @@ it.
 
    snapshot
       The operations of a upatch tree still in effect at one ``seq``.
-      ``shirudo bpm tree append`` writes one where the open segment ends
-      and names it by digest in the head; a segment it starts after a
-      seal names the one where the sealed segment ends. A target that
-      joins the tree applies the head's snapshot in place of every
-      segment. Only the signature of the publication at the tag, which
-      names the snapshot by digest, vouches for it. See
+      ``shirudo bpm tree append`` writes one when a seal starts a
+      segment, where the sealed segment ends, and that segment names it
+      by digest at its base. A target that joins the tree applies the
+      snapshot of the newest segment that names one in place of every
+      segment before it. Only the signature of the publication at the
+      tag, and the digests from it to the snapshot, vouch for it. See
       :doc:`/concepts/upatch-trees`.
 
    integrity counter

@@ -1,9 +1,10 @@
 % SPDX-License-Identifier: BSD-2-Clause
 % Copyright (c) 2026 Authors of shirudo
 %
-% A tree of three segments and its head with their snapshots, and what a
-% target fetches and applies to reach seq 150: through the head's
-% snapshot, by a walk from seq 0 and by a walk from seq 70
+% A tree of three segments and its head, the segments with their
+% snapshots, and what a target fetches and applies to reach seq 150:
+% through the open segment's snapshot, by a walk from seq 0 and by a walk
+% from seq 70
 % (concepts/upatch-trees.rst).
 \documentclass[tikz,dvisvgm]{standalone}
 \usepackage{shirudo-figure}
@@ -27,7 +28,7 @@
   \draw[signed] (650,46) rectangle ++(170,66);
   \foreach \x in {229, 439, 649}
     \draw[flow] (\x,72) -- (\x-38,72);
-  \foreach \x in {240, 450, 660} {
+  \foreach \x in {240, 450} {
     \draw[pinned] (\x,134) rectangle ++(150,48);
     \draw[flow] (\x+75,112) -- (\x+75,133);
   }
@@ -41,12 +42,14 @@
       \node at (\x+10,86) {\s};
       \node[note, small] at (\x+10,102) {base.seq \b};
     }
-    \foreach \x/\q in {240/64, 450/128, 660/150} {
+    \foreach \x/\q in {240/64, 450/128} {
       \node at (\x+10,154) {snapshot at seq \q};
       \node[note, small] at (\x+10,172) {the operations in effect};
     }
     \node[note, small] at (32,154) {The first segment names};
     \node[note, small] at (32,170) {no snapshot.};
+    \node[note, small] at (662,154) {The head names};
+    \node[note, small] at (662,170) {no snapshot.};
   \end{scope}
 
   % What three targets fetch and apply.
@@ -75,22 +78,25 @@
   \draw[fetch] (196,222) rectangle ++(143,44);
   \draw[fetch] (359,222) rectangle ++(143,44);
   \draw[apply] (522,222) rectangle ++(143,44);
-  \foreach \x in {339, 502}
+  \draw[apply] (685,222) rectangle ++(143,44);
+  \foreach \x in {339, 502, 665}
     \draw[flow] (\x,244) -- (\x+19,244);
   \begin{scope}[every node/.append style={anchor=base west, small}]
     \node at (204,241) {fetch stable};
     \node[note] at (204,257) {head at 150};
-    \node at (367,241) {fetch the snapshot};
-    \node[note] at (367,257) {at 150 by digest};
+    \node at (367,241) {open segment and};
+    \node[note] at (367,257) {snapshot at 128};
     \node at (530,241) {apply the snapshot};
-    \node[note] at (530,257) {joined at seq 150};
+    \node[note] at (530,257) {joined at seq 128};
+    \node at (693,241) {apply};
+    \node[note] at (693,257) {seq 129 to 150};
   \end{scope}
 
   \begin{scope}[every node/.append style={anchor=base west}]
     \node[font=\figbody\bfseries] at (14,238) {Join through a snapshot};
     \node[note, small] at (14,256) {no state for the tree};
     \node[note, small] at (196,284)
-      {Fetches no segment. A snapshot holds at most 4,096 operations.};
+      {Fetches the open segment. A snapshot holds at most 4,096 operations.};
     \node[font=\figbody\bfseries] at (14,320) {Join by a walk};
     \node[note, small] at (14,338) {no state, and the tree};
     \node[note, small] at (14,354) {names no snapshot};

@@ -392,10 +392,11 @@ holds the newest operations. Each ``tree append`` writes the open
 segment's next generation, which it tags ``segment-<hex>`` by its
 digest, and then signs a head that names it: the head's signature
 covers the segments through the digests it names, so no segment carries
-one. It also writes the tree's
-snapshot, the operations still in effect where the open segment ends,
-tagged ``snapshot-<hex>``. The head names the snapshot by digest, and a
-target that joins the tree fetches it in place of the segments. Once
+one. When it seals a segment it also writes the tree's snapshot, the
+operations still in effect where the sealed segment ends, tagged
+``snapshot-<hex>``. The segment it starts names the snapshot by digest,
+and a target that joins the tree walks back to that segment and fetches
+the snapshot in place of the segments before it. Once
 the open segment holds 64
 operations, or the number ``--segment-ops`` gives, ``tree append`` seals
 it, tags it ``segment-<k>`` and publishes the new operations as the next
@@ -410,8 +411,8 @@ manifests, and :doc:`/reference/cli/bpm-tree-append` the exact rule.
          tree, the sealed segments tagged segment-1 with seq 1 to 64 and
          segment-2 with seq 65 to 128, the open segment tagged
          segment-hex with seq 129 to 150, each hold a document, and the
-         head tagged stable, which holds no operations and names the
-         snapshot at 150, holds a signed document and its signature.
+         head tagged stable, which holds no operations and names no
+         snapshot, holds a signed document and its signature.
          Each names the segment before it by
          base.segment_manifest_digest. The
          operations pin artifact manifests tagged upatch-id-payload16.

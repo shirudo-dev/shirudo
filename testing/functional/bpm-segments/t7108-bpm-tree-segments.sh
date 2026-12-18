@@ -3,8 +3,13 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # t7108 -- a node joins a tree that bpm tree append published with
-# --segment-ops 2 through the snapshot its head names: it fetches the head
-# and the snapshot, no segment, applies the snapshot's operations that
+# --segment-ops 2. Its heads name no snapshot: a node without a state
+# walks back to the segment that names one, fetches that snapshot and
+# records nothing on a dry run, and a snapshot the registry lost stops the
+# sync with nothing recorded. The join itself goes through the head
+# named-g5, which names the snapshot at its seq 5, as a publisher that gave
+# every head one left the tree: the node fetches the head and the
+# snapshot, no segment, applies the snapshot's operations that
 # select it and records the join, so that its tree eventlog, register
 # events, projection root and outcomes are those of the snapshot and the
 # operations after it. A snapshot that is missing, not the one named or of
@@ -52,6 +57,7 @@ for fixture in "$SOURCE/port" "$SOURCE/shirudo/segments/manifests/g28" \
 	"$SOURCE/shirudo/segments/manifests/fork-prefix" \
 	"$SOURCE/shirudo/segments/manifests/head-gap" \
 	"$SOURCE/shirudo/segments/manifests/miscount-g5" \
+	"$SOURCE/shirudo/segments/manifests/named-g5" \
 	"$SHIRUDO_TEST_KEY_FIXTURES/config-tree-segments.img" \
 	"$SHIRUDO_TEST_KEY_FIXTURES/config-tree-segments-otel.img" \
 	./helper/otel-mock.py \
@@ -96,8 +102,9 @@ import sys
 
 DOC = "application/vnd.shirudo.upatch.tree.v1+json"
 TREE = pathlib.Path("/var/lib/shirudo/bpm/upatch-tree")
-# The node joins through the head the fifth append left, at seq 5.
-JOIN_REF, JOIN = "g5", 5
+# The node joins through the head the fifth append left, named-g5 with
+# the snapshot at seq 5.
+JOIN_REF, JOIN = "named-g5", 5
 repo = pathlib.Path(sys.argv[1])
 
 
@@ -331,7 +338,8 @@ G2=$(digest_of s2) && G4=$(digest_of s4) && G6=$(digest_of s6) &&
 G8=$(digest_of s8) && G10=$(digest_of s10) && G12=$(digest_of s12) &&
 G14=$(digest_of s14) && G18=$(digest_of s18) && G22=$(digest_of s22) &&
 L4=$(digest_of legacy-g4) && L6=$(digest_of legacy-g6) &&
-S5=$(segments snapshot g5) && S8=$(segments snapshot g8) &&
+S4=$(segments snapshot s5) && G5=$(digest_of s5) &&
+S5=$(segments snapshot named-g5) && S8=$(segments snapshot named-g8) &&
 A4=$(segments artifact 4) ||
 	test_skip_all "cannot read the segment fixtures"
 
@@ -341,12 +349,16 @@ no_tree_records()
 	[ ! -e "$TREE_DIR/outcomes" ]
 }
 
-test_expect_success 'a node joining a tree without snapshots refuses a walk past its limit before it fetches a sealed segment' '
+# No segment of legacy-g9 names a snapshot: the node fetches each back to
+# seq 0 looking for one, then refuses the walk from there.
+test_expect_success 'a node joining a tree without snapshots looks back for one, then refuses a walk past its limit' '
 	serve legacy-g9 &&
 	n=$(wc -l <"$LOG") &&
 	! sync_tree join-limit &&
 	grep -q "bpm tree sync: segment_walk failed: Argument list too long" "$WORK/join-limit.err" &&
-	! requests_since "$n" | grep -q "/manifests/sha256:" &&
+	for g in "$G2" "$L4" "$L6" "$(digest_of legacy-g8)"; do
+		[ "$(manifest_gets "$n" "$g")" = 1 ] || exit 1
+	done &&
 	no_tree_records
 '
 
@@ -365,8 +377,36 @@ test_expect_success 'a dry run of a join without snapshots walks back past the r
 	no_tree_records
 '
 
-test_expect_success 'a join refuses a snapshot the registry lost with nothing recorded' '
+# The head g5 names no snapshot. Its segment s5 starts at seq 4 and names
+# the snapshot there, so a node without a state joins at seq 4: it
+# fetches s5 to find that snapshot and again to apply seq 5.
+test_expect_success 'a dry run of a join from a head without a snapshot fetches its segment and the snapshot at seq 4' '
 	serve g5 &&
+	n=$(wc -l <"$LOG") &&
+	BPM_OCI_SCHEME=http "$SHIRUDO_BIN" bpm tree sync --dry-run \
+		--report "$WORK/dry-segment.json" >/dev/null &&
+	[ "$(report_field last_seq <"$WORK/dry-segment.json")" = 0 ] &&
+	[ "$(manifest_gets "$n" segments)" = 1 ] &&
+	[ "$(manifest_gets "$n" "$G5")" = 2 ] &&
+	[ "$(manifest_gets "$n" "$S4")" = 1 ] &&
+	[ "$(manifest_gets "$n" "$S5")" = 0 ] &&
+	no_tree_records
+'
+
+test_expect_success 'a join refuses the snapshot of a segment the registry lost and takes no other' '
+	mv "$REPO/manifests/$S4" "$WORK/snapshot-4" &&
+	! sync_tree segment-lost &&
+	mv "$WORK/snapshot-4" "$REPO/manifests/$S4" &&
+	grep -q "bpm tree sync: snapshot_fetch failed: No such file or directory\$" "$WORK/segment-lost.err" &&
+	grep -q "^bpm tree sync: the snapshot $S4 of tree shirudo-test-segments at seq 4 cannot be fetched or is not the one its publication names\$" \
+		"$WORK/segment-lost.err" &&
+	grep -q "^bpm tree sync: the node joins through no other snapshot; the next sync fetches this one again\$" \
+		"$WORK/segment-lost.err" &&
+	no_tree_records
+'
+
+test_expect_success 'a join refuses a snapshot the registry lost with nothing recorded' '
+	serve named-g5 &&
 	mv "$REPO/manifests/$S5" "$WORK/snapshot" &&
 	! sync_tree snapshot-lost &&
 	grep -q "bpm tree sync: snapshot_fetch failed: No such file or directory\$" "$WORK/snapshot-lost.err" &&
@@ -386,7 +426,7 @@ test_expect_success 'a join refuses a snapshot that is not the one its head name
 test_expect_success 'a join refuses a snapshot that holds another number of operations than its head says' '
 	serve miscount-g5 &&
 	! sync_tree snapshot-count &&
-	serve g5 &&
+	serve named-g5 &&
 	grep -q "bpm tree sync: snapshot_fetch failed: Key was rejected by service\$" "$WORK/snapshot-count.err" &&
 	grep -q "^bpm tree sync: the snapshot $S5 of tree shirudo-test-segments at seq 5 cannot be fetched or is not the one its publication names\$" \
 		"$WORK/snapshot-count.err" &&
@@ -423,7 +463,7 @@ test_expect_success 'a join killed in its snapshot leaves the snapshot named and
 	[ "$JOINING" = yes ] &&
 	[ ! -e "$WORK/joining.json" ] &&
 	[ -e "$PENDING" ] &&
-	state_is 0 10 5 5 &&
+	state_is 0 9 5 5 &&
 	[ "$(tree_state_field join_seq)" = 5 ] &&
 	[ "$(tree_state_field join_manifest_digest)" = "$S5" ] &&
 	[ ! -e "$TREE_EVENTLOG" ] &&

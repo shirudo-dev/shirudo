@@ -260,8 +260,9 @@ holds `--segment-ops` operations (64 by default, 1 to 512) is sealed
 and tagged `segment-<k>`, and the append starts the next one; an `add`
 that would leave more than 4096 in effect, or a snapshot longer than
 8 MiB, is refused. Keep the `segment-*` and `snapshot-*` tags in the
-registry: a target that joins loads the head's snapshot, and one that
-is behind walks back from the head through the open segment and the
+registry: a target that joins walks back from the head to the newest
+segment that names a snapshot and loads that snapshot, and one that is
+behind walks back from the head through the open segment and the
 sealed segments by digest, up to 65,536 operations from where it is, past
 which `bpm tree sync` refuses with the `segment_walk` phase. A target
 refuses a segment that does not start from its own `history_root`, or

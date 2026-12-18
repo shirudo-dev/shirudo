@@ -2653,7 +2653,9 @@ covers the limit on its operations; what ``tree_snapshot_verify()``
 checks of them has the ``bpm_tree`` unit cases and the ``tree`` fuzz
 target. The join through a snapshot, ``tree_join()``, has no proof and
 no model, nor has a sync after one that holds a segment starting below
-the join by its prefix check alone; ``t7108`` and ``t9111`` test both.
+the join by its prefix check alone; ``t7108`` tests both, and
+``t9111``, ``t9122`` and ``t9125`` the join through the snapshot of a
+segment found by a walk back from the head.
 So it is with the package state:
 ``bpm_state_parse()`` hands ``on_state_entry()`` to ``json_parse()``,
 and neither that nor reading back what ``bpm_state_emit()`` writes has a

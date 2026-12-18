@@ -204,9 +204,9 @@ print(state[\"last_seq\"], state[\"head_seq\"])" "$W/state.json")" = "$1 $1" &&
 # Send a keepalive from the edge node, refresh the backend's status and
 # check the node's lines 5 and 6 of it: seq $1 of $1 at generation 2 * $1,
 # the head of the $1-th append of one operation each, which writes its
-# segment and then signs the head, $2 upatches loaded. The node joined
-# the tree through the snapshot of its first head, below which the
-# backend holds no history of it, so its set is unverified. Not its
+# segment and then signs the head, $2 upatches loaded. The tree seals
+# no segment, so the node walks it from seq 0 and the backend verifies
+# its set from the node's whole history. Not its
 # health: a user manager tries bpf() as it starts, which shirudo refuses
 # and counts, and check 3 fails a node whose tamper counters rose.
 head_report() {
@@ -216,7 +216,7 @@ head_report() {
 	refresh node_status_mv &&
 	ch "SELECT line FROM shirudo.node_status ARRAY JOIN log AS line" >"$W/log" &&
 	grep -qx "5 head: pass, seq $1 of $1, generation $(($1 * 2))" "$W/log" &&
-	grep -qx "6 set: set unverified (gap), $2 loaded" "$W/log"
+	grep -qx "6 set: pass, $2 loaded" "$W/log"
 }
 
 # The payload_sha256 of the upatch $2 in the package of release $1.

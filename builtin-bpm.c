@@ -2880,6 +2880,78 @@ static bool tree_names_snapshot(const struct tree_publication *pub)
 }
 
 /*
+ * Where a node that has applied nothing of a tree joins it: back from
+ * the publication at the tag, each segment fetched by the digest its
+ * successor names, to the first that names a snapshot, or to the one
+ * that starts the tree. A head without operations names no snapshot of
+ * its own, and the segment it names holds the snapshot at its base.
+ * Every publication it passes goes into w, newest first, so that the
+ * walk from the join fetches none of them again. Without a snapshot the
+ * node walks the tree from seq 0, refused here past its limit.
+ * Returns 1 with the tag itself, 0 with the segment in *found and its
+ * manifest digest in digest, which the caller frees.
+ */
+static int tree_join_find(struct tree_source *src,
+			  const struct tree_publication *tag,
+			  const char *tag_digest, struct tree_walk *w,
+			  struct tree_publication *found, char *digest,
+			  size_t digest_sz)
+{
+	const struct tree_publication *succ = tag;
+	struct tree_publication fetched[2] = {};
+	int next = 0, ret;
+
+	*found = (struct tree_publication){};
+	ret = tree_walk_add(w, tag, tag_digest);
+	while (!ret && !tree_names_snapshot(succ) && succ->base_seq > 0) {
+		ret = tree_walk_within(tag->base_seq - succ->base_seq, 0);
+		if (ret) {
+			bpm_err("bpm tree sync: no segment within %d operations before seq %lld names a snapshot to join at",
+				TREE_MAX_JOIN_OPS, tag->base_seq);
+			tree_sync_report_error("segment_walk", NULL, ret);
+			break;
+		}
+		tree_publication_free(&fetched[next]);
+		ret = tree_fetch_named(src, succ->segment_manifest_digest,
+				       &fetched[next], digest, digest_sz);
+		if (ret) {
+			bpm_err("bpm tree sync: the segment %s, which ends at seq %lld, cannot be fetched or does not verify",
+				succ->segment_manifest_digest, succ->base_seq);
+			tree_sync_report_error("segment_fetch", NULL, ret);
+			break;
+		}
+		ret = tree_segment_precedes(&fetched[next], digest, succ);
+		if (ret) {
+			bpm_err("bpm tree sync: the segment %s is not the one before the publication that starts after seq %lld",
+				succ->segment_manifest_digest, succ->base_seq);
+			tree_sync_report_error("segment_chain", NULL, ret);
+			break;
+		}
+		ret = tree_walk_add(w, &fetched[next], digest);
+		succ = &fetched[next];
+		next ^= 1;
+	}
+	if (!ret && !tree_names_snapshot(succ)) {
+		ret = tree_walk_within(tag->base_seq, 0);
+		if (ret) {
+			bpm_err("bpm tree sync: the publication that starts after seq %lld is more than %d operations past seq 0, where this node is",
+				tag->base_seq, TREE_MAX_JOIN_OPS);
+			tree_sync_report_error("segment_walk", NULL, ret);
+		}
+	}
+	if (!ret && succ != tag) {
+		/* succ is fetched[next ^ 1], the last one fetched. */
+		*found = fetched[next ^ 1];
+		fetched[next ^ 1] = (struct tree_publication){};
+	}
+	tree_publication_free(&fetched[0]);
+	tree_publication_free(&fetched[1]);
+	if (ret)
+		return ret;
+	return succ == tag ? 1 : 0;
+}
+
+/*
  * A node without a state joins through the snapshot the publication
  * names, and one whose state records a join it did not finish goes on
  * with that snapshot, whatever the tree has published since. A leave
@@ -3187,10 +3259,11 @@ static int cmd_bpm_tree_sync(const struct bpm_tree_config *cfg, bool dry_run,
 {
 	struct tree_source src = {};
 	struct tree_walk walk = {};
+	struct tree_publication pub = {}, join_pub = {};
 	struct tree_sync sync = { .dry_run = dry_run };
-	struct tree_publication pub = {};
 	char manifest_digest[BPM_MAX_DIGEST];
-	bool joined = false;
+	char join_digest[BPM_MAX_DIGEST];
+	bool joined = false, have_join_pub = false, walked = false;
 	int ret;
 
 	ret = tree_state_read(&sync.state);
@@ -3235,8 +3308,20 @@ static int cmd_bpm_tree_sync(const struct bpm_tree_config *cfg, bool dry_run,
 		tree_sync_report_error("tree_rejoin", NULL, ret);
 		goto out;
 	}
-	if (tree_join_due(&sync, &pub)) {
-		ret = tree_join(&src, &sync, &pub, manifest_digest);
+	if (!sync.have_state) {
+		ret = tree_join_find(&src, &pub, manifest_digest, &walk,
+				     &join_pub, join_digest,
+				     sizeof(join_digest));
+		if (ret < 0)
+			goto out;
+		have_join_pub = !ret;
+		walked = true;
+		ret = 0;
+	}
+	if (tree_join_due(&sync, have_join_pub ? &join_pub : &pub)) {
+		ret = tree_join(&src, &sync,
+				have_join_pub ? &join_pub : &pub,
+				have_join_pub ? join_digest : manifest_digest);
 		if (ret)
 			goto out;
 		joined = true;
@@ -3249,8 +3334,10 @@ static int cmd_bpm_tree_sync(const struct bpm_tree_config *cfg, bool dry_run,
 		tree_sync_report_error("outcomes_check", NULL, ret);
 		goto out;
 	}
-	ret = tree_walk_back(&src, &pub, manifest_digest, sync.state.last_seq,
-			     0, &walk);
+	/* A node without a state has its walk from tree_join_find(). */
+	if (!walked)
+		ret = tree_walk_back(&src, &pub, manifest_digest,
+				     sync.state.last_seq, 0, &walk);
 	if (ret) {
 		if (!tree_failure.phase)
 			tree_sync_report_error("segment_walk", NULL, ret);
@@ -3276,6 +3363,7 @@ static int cmd_bpm_tree_sync(const struct bpm_tree_config *cfg, bool dry_run,
 out:
 	ret = tree_sync_end(report_path, &sync, ret, cfg->answer, NULL);
 	tree_walk_free(&walk);
+	tree_publication_free(&join_pub);
 	tree_publication_free(&pub);
 	tree_source_clear(&src);
 	return ret;
@@ -4684,37 +4772,46 @@ struct tree_join_point {
 
 /*
  * What a node that has applied nothing of a tree fetches before it joins
- * at pub: the snapshot pub names, or without one every sealed segment
- * back to seq 1. *at is where that join starts, the segment of pub with
- * its snapshot or the tree's first segment.
+ * at tag: the snapshot of the publication tree_join_find() gives, or
+ * without one every sealed segment back to seq 1. *at is where that join
+ * starts, the publication with its snapshot or the tree's first segment.
  */
 static int tree_join_check(struct tree_source *src,
-			   const struct tree_publication *pub,
-			   const char *manifest_digest,
+			   const struct tree_publication *tag,
+			   const char *tag_digest,
 			   struct tree_join_point *at)
 {
-	struct tree_publication snap = {};
+	const struct tree_publication *pub = tag;
+	struct tree_publication snap = {}, found = {};
+	char found_digest[BPM_MAX_DIGEST];
 	struct tree_walk walk = {};
 	int ret;
 
 	*at = (struct tree_join_point){};
+	ret = tree_join_find(src, tag, tag_digest, &walk, &found,
+			     found_digest, sizeof(found_digest));
+	if (ret < 0)
+		goto out;
+	if (!ret)
+		pub = &found;
+	ret = 0;
 	if (tree_names_snapshot(pub)) {
 		ret = tree_snapshot_fetch(src, pub, &snap);
 		tree_publication_free(&snap);
-		if (ret)
-			return ret;
-		bpm_copy_string(at->history_root, sizeof(at->history_root),
-				pub->history_root);
-		bpm_copy_string(at->snapshot_digest,
-				sizeof(at->snapshot_digest),
-				pub->snapshot_manifest_digest);
-		ret = tree_walk_add(&walk, pub, manifest_digest);
-	} else {
-		ret = tree_walk_back(src, pub, manifest_digest, 0, 0, &walk);
+		if (!ret) {
+			bpm_copy_string(at->history_root,
+					sizeof(at->history_root),
+					pub->history_root);
+			bpm_copy_string(at->snapshot_digest,
+					sizeof(at->snapshot_digest),
+					pub->snapshot_manifest_digest);
+		}
 	}
 	if (!ret)
 		at->segment = walk.segments[walk.n - 1];
+out:
 	tree_walk_free(&walk);
+	tree_publication_free(&found);
 	return ret;
 }
 

@@ -243,8 +243,8 @@ def walk(repo, ref="stable", snapshots=True):
             assert tag.read_bytes() == seg["manifest"], k
     assert not (repo / "manifests" / f"segment-{len(chain)}").exists()
     head = chain[-1]["head"]
-    if head and snapshots:
-        head["snapshot"] = snapshot(repo, head["doc"], ops)
+    if head:
+        assert "snapshot" not in head["doc"]["base"], head["doc"]
     return chain
 PY
 
@@ -409,19 +409,13 @@ test_expect_success 'a delete leaves the snapshot once every add left of its upa
 	test "$(snapshot_ops apart)" = "2:add:t7009m1"
 '
 
-test_expect_success 'a generation that seals nothing names the snapshot of its segment again' '
+test_expect_success 'a generation that seals nothing names the snapshot of its segment again and writes none' '
 	before=$(snapshot_ops part) &&
 	ls "$REG/ns/part/manifests" | grep "^snapshot-" >"$WORK/tags" &&
 	append t7009a part --segment-ops 8 &&
 	test "$(snapshot_ops part)" = "$before" &&
 	ls "$REG/ns/part/manifests" | grep "^snapshot-" >"$WORK/tags-after" &&
-	segments >"$WORK/head-tag" <<-\PY &&
-	import sys; sys.path.insert(0, sys.argv[1])
-	import pathlib, segments as s
-	head = s.walk(pathlib.Path(sys.argv[2]) / "part")[-1]["head"]
-	print("snapshot-" + head["doc"]["base"]["snapshot"]["manifest_digest"][7:])
-	PY
-	comm -13 "$WORK/tags" "$WORK/tags-after" | cmp -s - "$WORK/head-tag"
+	cmp -s "$WORK/tags" "$WORK/tags-after"
 '
 
 test_expect_success 'an append stops at a snapshot that is not the one its segment names' '
@@ -459,7 +453,7 @@ test_expect_success 'two trees of one repository each keep the snapshot their se
 				exit 1
 		done
 	done &&
-	test "$(ls "$REG/ns/both/manifests" | grep -c "^snapshot-")" = 4 &&
+	test "$(ls "$REG/ns/both/manifests" | grep -c "^snapshot-")" = 2 &&
 	segments <<-\PY
 	import sys; sys.path.insert(0, sys.argv[1])
 	import pathlib, segments as s
@@ -476,10 +470,9 @@ test_expect_success 'two trees of one repository each keep the snapshot their se
 '
 
 # Put the open segment of ns/$1 at stable, signed with the operator key,
-# without the head that named it, the head's snapshot and the segment's
-# segment-<hex> tag, as bpm tree append left a tree before it signed a
-# head after each append and no segment. Print the digest of that
-# segment.
+# without the head that named it and the segment's segment-<hex> tag, as
+# bpm tree append left a tree before it signed a head after each append
+# and no segment. Print the digest of that segment.
 previous_layout() {
 	segments "$1" <<-\PY &&
 	import sys; sys.path.insert(0, sys.argv[1])
@@ -488,9 +481,7 @@ previous_layout() {
 	repo = pathlib.Path(sys.argv[2]) / sys.argv[3]
 	seg = s.walk(repo)[-1]
 	head = seg["head"]
-	snap = head["doc"]["base"]["snapshot"]["manifest_digest"]
-	for name in (head["digest"], snap, "snapshot-" + snap[7:],
-	             "segment-" + seg["digest"][7:]):
+	for name in (head["digest"], "segment-" + seg["digest"][7:]):
 	    (repo / "manifests" / name).unlink()
 	(work / "previous.json").write_bytes(seg["document"])
 	(work / "previous.manifest").write_bytes(seg["manifest"])
