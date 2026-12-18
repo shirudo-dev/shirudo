@@ -240,6 +240,16 @@ macro_rules! __map_def {
                 (self as *const Self).cast()
             }
 
+            /// A raw pointer to the map value, or null when `index` is out
+            /// of range. Other program runs or user space can change the
+            /// value at any time. The pointer is valid only for this run.
+            /// Do not turn it into a Rust reference to shared map memory.
+            #[inline(always)]
+            pub fn get_ptr(&self, index: u32) -> *mut $value {
+                // SAFETY: the map's value type is `$value`.
+                unsafe { $crate::maps::array_lookup::<$value>(self.as_map(), index) }
+            }
+
             /// A copy of the value at `index`, or `None` when `index` is out
             /// of range. In a per-CPU map this reads the current CPU's copy.
             /// Others may change the value right after the read.
@@ -591,6 +601,7 @@ mod tests {
     use crate::maps::map_flags;
 
     crate::maps! {
+        static TEST_ARRAY: Array<u64, 1>;
         static TEST_HASH: PerCpuHash<u32, u64, 128>;
         static TEST_TASK: TaskStorage<u64>;
         static TEST_SOCK: SkStorage<u64, { map_flags::CLONE }>;
@@ -606,5 +617,6 @@ mod tests {
         let _ = (&TEST_TASK, &TEST_SOCK);
         let _: fn(&TEST_TASK, crate::helpers::CurrentTask, u64) -> Option<u64> = TEST_TASK::get_current;
         let _: fn(&TEST_TASK, crate::helpers::CurrentTask) -> crate::Result = TEST_TASK::delete_current;
+        let _: fn(&TEST_ARRAY, u32) -> *mut u64 = TEST_ARRAY::get_ptr;
     }
 }

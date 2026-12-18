@@ -43,7 +43,9 @@ to retain their BTF references.
 
 `maps!` declares `Array<T, N>` and `PerCpuArray<T, N>` maps with `u32`
 keys. Values implement `Pod`; `get` and `set` copy values and array maps
-also support `fetch_add` for `u64`. `Pod` is an unsafe trait: its values
+also support `fetch_add` for `u64`. `get_ptr` returns a raw pointer to an
+array value for helpers and in-place operations; other runs can change it.
+`Pod` is an unsafe trait: its values
 must be valid as bytes copied through a map. `TaskStorage<T>` and
 `SkStorage<T, F>` declare local storage maps with an `int` key and
 `BPF_F_NO_PREALLOC` plus the flags `F`; `get` copies an owner's value
