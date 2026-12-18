@@ -1408,7 +1408,9 @@ signed config image.
        ``X25519``, ``P-384`` and TLS 1.2 peers they take without it,
        and a JVM that ran at the load taking every peer; on SunJSSE
        taking every peer after, with ``5 head`` and ``6 set`` of the
-       node's status at each step
+       node's status at each step. A JVM enrolled after startup rewrites
+       seven SunJSSE provider pins and ClickHouse records exactly seven
+       hits for its cgroup
    * - ``t9114-app-sandbox``
      - The ``app-sandbox`` upatch from its sources to a node and back,
        run by ``host.sh`` last, on a fourth fresh edge node and an empty

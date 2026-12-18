@@ -318,6 +318,31 @@ test_expect_success 'the backend sees the node at the head of the tree, java-pqc
 	head_report 3 1
 '
 
+test_expect_success 'the target enrolls a running shield and exports its exact hit count' '
+	on edge ". /etc/shirudo-test-vm.env &&
+		$RUNTIME upatch load \"\$SHIRUDO_TEST_FIXTURES_DIR/java-watch.upatch\" &&
+		$RUNTIME upatch load \"\$SHIRUDO_TEST_FIXTURES_DIR/metrics-bridge.upatch\" &&
+		systemd-run --unit=shield-hit-probe -p Type=exec \
+			--setenv=JAVA_TOOL_OPTIONS=-javaagent:$PQC_AGENT \
+			java -jar $NODE_PROBE hits 14441" &&
+	hit_pid=$(on edge "systemctl show -p MainPID --value shield-hit-probe.service") &&
+	test "$hit_pid" -gt 1 &&
+	hit_cgroup=$(on edge "stat -c %i \"/sys/fs/cgroup\$(systemctl show -p ControlGroup --value shield-hit-probe.service)\"") &&
+	test "$hit_cgroup" -gt 0 &&
+	on edge "i=0; until ss -ltn | grep -q \":14441 \"; do
+		i=\$((i + 1)); test \$i -lt 100 || exit 1; sleep 0.1
+	done &&
+	python3 /workspace/shirudo/tools/java-shield-enroll/reconcile.py --shirudo $RUNTIME --pid $hit_pid" &&
+	on edge "sh /workspace/shirudo/testing/end2end/pqc_tls_jvm.sh hits 7" &&
+	on edge "set -a && . /etc/shirudo/map-export.env &&
+		$RUNTIME upatch map metrics-bridge metrics --otel" &&
+	quote=$(printf "\047") &&
+	ch_wait "SELECT toUInt32(max(Value)) FROM otel.otel_metrics_sum
+		WHERE MetricName = ${quote}shirudo.app.pqctls.pin_rewrites${quote}
+		AND Attributes[${quote}cgroup_id${quote}] = ${quote}$hit_cgroup${quote}" 7 &&
+	on edge "systemctl stop shield-hit-probe.service"
+'
+
 test_expect_success 'the operator deletes java-pqc-tls from the tree' '
 	tree_append_pushed delete &&
 	tree_ingest &&

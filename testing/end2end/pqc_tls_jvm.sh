@@ -12,6 +12,7 @@
 #   pqc_tls_jvm.sh resident-start <pqcTlsProbe.jar>
 #   pqc_tls_jvm.sh resident
 #   pqc_tls_jvm.sh resident-stop
+#   pqc_tls_jvm.sh hits <count>
 #
 # client runs the probe in a JVM a user manager starts now, as
 # guarded-jvm.sh does, against four OpenSSL servers, and server runs
@@ -238,7 +239,18 @@ resident_stop() {
 	loginctl disable-linger "$RESIDENT_USER" || true
 }
 
+hits() {
+	python3 - "$1" <<-'PY'
+	import socket, sys
+	with socket.create_connection(("127.0.0.1", 14441), timeout=10) as peer:
+	    peer.sendall((sys.argv[1] + "\n").encode("ascii"))
+	    if peer.makefile().readline().strip() != sys.argv[1]:
+	        sys.exit("shield hit probe failed")
+	PY
+}
+
 case ${1:-} in
+hits) hits "$2" ;;
 client|server|resident-start)
 	[ $# -eq 2 ] || die "usage: $0 $1 <jar>"
 	case $1 in
