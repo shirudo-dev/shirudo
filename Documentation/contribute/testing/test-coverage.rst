@@ -137,6 +137,10 @@ signed config image.
        publishing a pre-release for the build commit, matching archive
        compiler metadata and excluding release tags from version discovery
 
+   * - ``t0014-check-rust-bpf-assets``
+     - Valid release assets pass; a corrupt archive and a missing or duplicate
+       checksum are rejected
+
 ``build`` (1)
 ~~~~~~~~~~~~~
 

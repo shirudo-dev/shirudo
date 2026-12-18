@@ -24,33 +24,11 @@ export LC_ALL=C
 export sharedir="${sharedir:-/usr/local/share}"
 installed="$sharedir/shirudo/rust-bpf/$version-v4"
 
-verify_assets() (
-	cd "$1"
-	awk -v archive="$archive" '$2 == archive { found = 1 } END { exit !found }' \
-		SHA256SUMS &&
-		sha256sum --strict --check SHA256SUMS
-)
-
-check_bad_checksum() {
-	bad="$work/bad-release"
-	mkdir "$bad"
-	cp "$release/SHA256SUMS" "$release/rustc-vV.txt" "$release/build-info.txt" \
-		"$release/llc-version.txt" "$bad/"
-	printf 'invalid archive\n' >"$bad/$archive"
-	if verify_assets "$bad" >"$work/bad-checksum.log" 2>&1; then
-		printf 'Rust BPF sysroot: accepted an archive with a bad checksum\n' >&2
-		return 1
-	fi
-	grep -Fxq "$archive: FAILED" "$work/bad-checksum.log" || return 1
-	printf 'Rust BPF sysroot: rejected an archive with a bad checksum\n'
-}
-
 printf 'Rust BPF sysroot: downloading %s\n' "$tag"
 rustup toolchain install "$version" --profile minimal
 mkdir "$release" "$sysroot"
 gh release download "$tag" --repo shirudo-dev/shirudo --dir "$release"
-verify_assets "$release"
-check_bad_checksum
+.github/scripts/check-rust-bpf-assets.sh "$release" "$archive" rustc-vV.txt build-info.txt llc-version.txt
 tar --zstd -xf "$release/$archive" -C "$sysroot"
 cmp "$release/rustc-vV.txt" "$sysroot/rustc-vV.txt"
 sudo install -d "$installed"
