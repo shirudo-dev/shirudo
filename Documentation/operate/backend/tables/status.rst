@@ -24,6 +24,17 @@ Views, functions and jobs
    not reached. Bad base64 or a short mask reads as 0, so one forged record
    can't break the refresh.
 
+``window_has(seq, dense, upto, snap)``, ``window_index(seq, dense, snap)``, ``window_seq(i, dense, snap)``, ``window_size(dense, upto, snap)``
+   SQL functions (global).
+
+   The operations a mask has pairs for: those of snap, the seqs of the
+   snapshot operations a window starts with, empty unless base_seq is
+   below join_seq, then every seq above dense, the higher of base_seq and
+   such a join_seq. window_has says whether the window holds seq up to
+   upto, window_index gives the place of its pair for mask_code,
+   window_seq the seq of the i-th operation from 1, and window_size the
+   number of operations up to upto.
+
 ``shirudo.latest``
    view.
 
@@ -67,14 +78,17 @@ Views, functions and jobs
    Nodes whose newest record contradicts their stored history: base_root
    against the root at base_seq, and every code and folded root of the
    window against the stored rows it overlaps. Gives the first differing seq
-   and reason base or window.
+   and reason base or window. Reads tree_snapshots for a window that
+   starts within a snapshot and leaves out a record whose snapshot is not
+   there.
 
 ``shirudo.node_ops_mv``
    refreshable MV, every minute, APPEND.
 
    Appends to node_ops what each node's newest record adds past its stored
    history, folding roots once per distinct path. Skips nodes in
-   history_conflicts or history_contradictions.
+   history_conflicts or history_contradictions, and a record whose window
+   starts within a snapshot tree_snapshots does not hold.
 
 ``shirudo.history_contradictions_mv``
    refreshable MV, every minute, APPEND.
@@ -214,8 +228,9 @@ shirudo.node_status
      because a sender can make any number of untrusted keys. It compares
      a node with the nodes of its tenant only.
    - Checks 4 to 7 pass with a reason when the node cannot be held
-     against a tree: no tree, no mask, or publication unknown (ingest is
-     behind).
+     against a tree: no tree, no mask, publication unknown (ingest is
+     behind) or snapshot unknown (the window starts within a snapshot
+     tree_snapshots does not hold).
    - A node behind the head is healthy until stuck_seconds after the
      earliest publication it has not finished was loaded; line 5 reads
      behind.

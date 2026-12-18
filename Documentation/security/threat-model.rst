@@ -2756,13 +2756,13 @@ R30 No node checks a snapshot against the segments it stands for
    a base follow by the rule of :doc:`/reference/formats/upatch-tree`; a
    joined node's evidence holds a ``tree_op`` event for every snapshot
    operation it applied; its keepalive names ``join_seq``. The example
-   backend does not read that key: check 7 of
-   :doc:`/operate/backend/read/status` holds a joined node against every
-   node at the same place of its tree, and its root differs from theirs
-   once the snapshot leaves out an operation they applied, whether or
-   not the snapshot is right. Mitigation, not built: a node already on
-   the tree compares the snapshot with what it has loaded when it
-   reaches the head that names it.
+   backend holds a joined node's record against the snapshot as it was
+   published and its root against the nodes of the same ``join_seq``
+   (checks 4, 6 and 7 of :doc:`/operate/backend/read/status`), and
+   compares no snapshot with the segments before it: a joined node
+   passes whether or not the snapshot is right. Mitigation, not built:
+   a node already on the tree compares the snapshot with what it has
+   loaded when it reaches the head that names it.
 
 Threats to resolve
 ------------------

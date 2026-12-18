@@ -16,6 +16,34 @@ CREATE OR REPLACE FUNCTION mask_code AS (mask, i) ->
     bitAnd(bitShiftRight(reinterpretAsUInt8(substring(tryBase64Decode(mask), intDiv(i, 4) + 1, 1)),
                          6 - 2 * (i % 4)), 3);
 
+-- A window is the operations a mask has pairs for, in the order the node
+-- processed them. It is not always a run of seqs: a node that joined its
+-- tree through a snapshot processed the snapshot's operations in place
+-- of every operation up to join_seq. A window whose base_seq is below
+-- join_seq holds the snapshot's operations above base_seq, in rising
+-- seq, and then every operation after join_seq. The views carry three
+-- values for it: p_via, the join_seq of such a window and 0 for any
+-- other; p_dense, the higher of p_via and base_seq, after which the
+-- window holds every operation; and p_snap, the seqs of the snapshot's
+-- operations in the window, from tree_snapshots, empty where p_via is 0:
+-- no snapshot stands at seq 0, and a row there is not read.
+--
+-- window_has says whether the window holds an operation up to upto,
+-- window_index gives the place of its pair in the mask, from 0,
+-- window_seq the seq of the i-th operation, i from 1, and window_size
+-- the number of operations up to upto, which is not below dense.
+CREATE OR REPLACE FUNCTION window_has AS (seq, dense, upto, snap) ->
+    (seq > dense AND seq <= upto) OR has(snap, seq);
+
+CREATE OR REPLACE FUNCTION window_index AS (seq, dense, snap) ->
+    if(seq > dense, length(snap) + seq - dense - 1, indexOf(snap, seq) - 1);
+
+CREATE OR REPLACE FUNCTION window_seq AS (i, dense, snap) ->
+    if(i <= length(snap), toUInt64(snap[i]), toUInt64(dense + i - length(snap)));
+
+CREATE OR REPLACE FUNCTION window_size AS (dense, upto, snap) ->
+    length(snap) + upto - dense;
+
 -- The newest record of every node with the node's label and trust, and
 -- the tenant the record was filed under.
 CREATE VIEW IF NOT EXISTS shirudo.latest AS
@@ -237,6 +265,9 @@ ORDER BY (tenant, ak_name, tree_id);
 -- no code, so only its root is compared. The roots are folded from
 -- base_root once per distinct path, as far as tree_ops has every
 -- operation, and only the rows of node_ops the windows overlap are read.
+-- A record whose window starts within a snapshot is compared only when
+-- tree_snapshots holds that snapshot and base_seq is 0 or one of its
+-- operations: the mask of another cannot be read.
 CREATE VIEW IF NOT EXISTS shirudo.history_conflicts AS
 WITH
     reach AS
@@ -251,37 +282,52 @@ WITH
                k.tenant AS tenant,
                ifNull(k.tree_id, '') AS p_tree,
                ifNull(k.base_seq, 0) AS p_base,
+               if(ifNull(k.join_seq, 0) > p_base, ifNull(k.join_seq, 0), 0) AS p_via,
+               greatest(p_via, p_base) AS p_dense,
                ifNull(k.mask, '') AS p_mask,
                ifNull(k.base_root, '') AS p_root,
-               least(ifNull(k.last_seq, 0), r.stored_max) AS p_upto
+               least(ifNull(k.last_seq, 0), r.stored_max) AS p_upto,
+               -- The snapshot's operations up to p_upto: every one of
+               -- them wherever p_upto is past the join.
+               arrayFilter(x -> x > p_base AND x <= p_upto, sn.ops) AS p_snap
         FROM shirudo.keepalive_latest AS k FINAL
         INNER JOIN reach AS r ON r.tenant = k.tenant AND r.ak_name = k.ak_name
                                  AND r.tree_id = ifNull(k.tree_id, '')
+        LEFT JOIN (SELECT tenant, tree_id, seq, ops FROM shirudo.tree_snapshots FINAL WHERE seq > 0) AS sn
+            ON sn.tenant = k.tenant AND sn.tree_id = ifNull(k.tree_id, '')
+               AND sn.seq = if(ifNull(k.join_seq, 0) > ifNull(k.base_seq, 0), ifNull(k.join_seq, 0), 0)
         WHERE k.tree_id IS NOT NULL AND k.mask IS NOT NULL AND k.base_seq IS NOT NULL
               AND k.last_seq IS NOT NULL AND k.last_seq >= k.base_seq
               AND match(p_root, '^[0-9a-f]{64}$') AND r.stored_max >= p_base
+              AND (p_via = 0 OR (sn.seq = p_via AND k.last_seq >= p_via
+                                 AND (p_base = 0 OR has(sn.ops, p_base))))
     ),
     stored AS
     (
         SELECT tenant, ak_name, tree_id, seq, any(code) AS code, any(root) AS root
         FROM shirudo.node_ops
         WHERE (tenant, ak_name, tree_id, seq) IN
-              (SELECT tenant, ak_name, p_tree, arrayJoin(range(p_base, p_upto + 1)) FROM node)
+              (SELECT tenant, ak_name, p_tree,
+                      arrayJoin(arrayConcat([p_base], p_snap, range(p_dense + 1, p_upto + 1)))
+               FROM node)
         GROUP BY tenant, ak_name, tree_id, seq
     ),
     folded AS
     (
-        SELECT p.tenant AS tenant, p.p_tree AS p_tree, p.p_base AS p_base, p.p_upto AS p_upto,
-               p.p_root AS p_root, p.p_mask AS p_mask,
-               arraySort(groupArray((o.seq, mask_code(p.p_mask, o.seq - p.p_base - 1),
+        SELECT p.tenant AS tenant, p.p_tree AS p_tree, p.p_base AS p_base, p.p_via AS p_via,
+               p.p_upto AS p_upto, p.p_root AS p_root, p.p_mask AS p_mask,
+               any(p.p_dense) AS p_dense, any(p.p_snap) AS p_snap,
+               arraySort(groupArray((o.seq,
+                                     mask_code(p.p_mask, window_index(o.seq, p.p_dense, p.p_snap)),
                                      unhex(o.operation_digest)))) AS steps,
                arrayFold((acc, x) -> arrayPushBack(acc, if(has([1, 3], x.2),
                                                            SHA256(concat(acc[-1], x.3)), acc[-1])),
                          steps, [toFixedString(unhex(any(p.p_root)), 32)]) AS roots
-        FROM (SELECT DISTINCT tenant, p_tree, p_base, p_upto, p_root, p_mask FROM node) AS p
+        FROM (SELECT DISTINCT tenant, p_tree, p_base, p_via, p_dense, p_snap, p_upto, p_root, p_mask
+              FROM node) AS p
         INNER JOIN shirudo.tree_ops AS o FINAL ON o.tenant = p.tenant AND o.tree_id = p.p_tree
-        WHERE o.seq > p.p_base AND o.seq <= p.p_upto
-        GROUP BY p.tenant, p.p_tree, p.p_base, p.p_upto, p.p_root, p.p_mask
+        WHERE window_has(o.seq, p.p_dense, p.p_upto, p.p_snap)
+        GROUP BY p.tenant, p.p_tree, p.p_base, p.p_via, p.p_upto, p.p_root, p.p_mask
     ),
     -- What each record says: its base_root at base_seq, and the code and
     -- root after every operation of its window up to the first one
@@ -296,9 +342,9 @@ WITH
         SELECT n.tenant, n.ak_name, n.p_tree, step.1, 'window', step.2, step.3
         FROM node AS n
         INNER JOIN folded AS f ON f.tenant = n.tenant AND f.p_tree = n.p_tree AND f.p_base = n.p_base
-                                  AND f.p_upto = n.p_upto
+                                  AND f.p_via = n.p_via AND f.p_upto = n.p_upto
                                   AND f.p_root = n.p_root AND f.p_mask = n.p_mask
-        ARRAY JOIN arrayFilter((x, i) -> x.1 = f.p_base + i,
+        ARRAY JOIN arrayFilter((x, i) -> x.1 = window_seq(i, f.p_dense, f.p_snap),
                                arrayMap((x, r) -> (x.1, x.2, r), f.steps, arrayPopFront(f.roots)),
                                arrayEnumerate(f.steps)) AS step
     )
@@ -322,6 +368,12 @@ GROUP BY c.tenant, c.ak_name, c.tree_id;
 -- consistently adds nothing. Nor does a record that contradicts the
 -- history, or any record of a marked node: what such a node says is not
 -- kept. The fold runs once per distinct path and start, not per node.
+--
+-- The history of a node that joined through a snapshot has the rows of
+-- the snapshot's operations where another has every seq up to the join.
+-- A record whose window starts within a snapshot adds rows only when
+-- tree_snapshots holds that snapshot and base_seq is 0 or one of its
+-- operations.
 CREATE MATERIALIZED VIEW IF NOT EXISTS shirudo.node_ops_mv
 REFRESH EVERY 1 MINUTE APPEND TO shirudo.node_ops AS
 WITH
@@ -337,6 +389,10 @@ WITH
                k.tenant AS tenant,
                ifNull(k.tree_id, '') AS p_tree,
                ifNull(k.base_seq, 0) AS p_base,
+               if(ifNull(k.join_seq, 0) > p_base, ifNull(k.join_seq, 0), 0) AS p_via,
+               greatest(p_via, p_base) AS p_dense,
+               sn.ops AS snapshot,
+               arrayFilter(x -> x > p_base, snapshot) AS p_snap,
                ifNull(k.last_seq, 0) AS p_last,
                ifNull(k.mask, '') AS p_mask,
                ifNull(k.base_root, '') AS p_root,
@@ -350,33 +406,48 @@ WITH
         FROM shirudo.keepalive_latest AS k FINAL
         LEFT JOIN reach AS r ON r.tenant = k.tenant AND r.ak_name = k.ak_name
                                 AND r.tree_id = ifNull(k.tree_id, '')
+        LEFT JOIN (SELECT tenant, tree_id, seq, ops FROM shirudo.tree_snapshots FINAL WHERE seq > 0) AS sn
+            ON sn.tenant = k.tenant AND sn.tree_id = ifNull(k.tree_id, '')
+               AND sn.seq = if(ifNull(k.join_seq, 0) > ifNull(k.base_seq, 0), ifNull(k.join_seq, 0), 0)
         WHERE k.tree_id IS NOT NULL AND k.mask IS NOT NULL AND k.base_seq IS NOT NULL
               AND k.last_seq IS NOT NULL AND match(p_root, '^[0-9a-f]{64}$')
               AND match(p_end, '^[0-9a-f]{64}$') AND p_last > p_start
+              AND (p_via = 0 OR (sn.seq = p_via AND p_last >= p_via
+                                 AND (p_base = 0 OR has(snapshot, p_base))))
     ),
+    -- The rows a record adds are the operations of its window past
+    -- p_start: those of the snapshot above it, and every seq past the
+    -- higher of p_start and p_dense.
     folded AS
     (
-        SELECT p.tenant AS tenant, p.p_tree AS p_tree, p.p_base AS p_base, p.p_last AS p_last,
+        SELECT p.tenant AS tenant, p.p_tree AS p_tree, p.p_base AS p_base, p.p_via AS p_via,
+               p.p_last AS p_last,
                p.p_mask AS p_mask, p.p_end AS p_end, p.gap AS gap, p.p_start AS p_start,
                p.start_root AS start_root,
-               arraySort(groupArray((o.seq, mask_code(p.p_mask, o.seq - p.p_base - 1),
+               arraySort(groupArray((o.seq,
+                                     mask_code(p.p_mask, window_index(o.seq, p.p_dense, p.p_snap)),
                                      unhex(o.operation_digest)))) AS steps,
                arrayFold((acc, x) -> arrayPushBack(acc, if(has([1, 3], x.2),
                                                            SHA256(concat(acc[-1], x.3)), acc[-1])),
                          steps, [any(p.start_root)]) AS roots
-        FROM (SELECT DISTINCT tenant, p_tree, p_base, p_last, p_mask, p_end, gap, p_start, start_root
+        FROM (SELECT DISTINCT tenant, p_tree, p_base, p_via, p_dense, p_snap, p_last, p_mask, p_end, gap,
+                              p_start, start_root
               FROM node) AS p
         INNER JOIN shirudo.tree_ops AS o FINAL ON o.tenant = p.tenant AND o.tree_id = p.p_tree
-        WHERE o.seq > p.p_start AND o.seq <= p.p_last
-        GROUP BY p.tenant, p.p_tree, p.p_base, p.p_last, p.p_mask, p.p_end, p.gap, p.p_start, p.start_root
-        HAVING length(steps) = p_last - p_start AND arrayAll(x -> x.2 != 0, steps)
+        WHERE o.seq > p.p_start AND window_has(o.seq, p.p_dense, p.p_last, p.p_snap)
+        GROUP BY p.tenant, p.p_tree, p.p_base, p.p_via, p.p_last, p.p_mask, p.p_end, p.gap, p.p_start,
+                 p.start_root
+        HAVING length(steps) = length(arrayFilter(x -> x > p_start, any(p.p_snap)))
+                               + p_last - greatest(any(p.p_dense), p_start)
+               AND arrayAll(x -> x.2 != 0, steps)
                AND lower(hex(roots[-1])) = p_end
     )
 SELECT n.tenant AS tenant, n.ak_name AS ak_name, n.p_tree AS tree_id, row.1 AS seq, row.2 AS code,
        row.3 AS root
 FROM node AS n
 INNER JOIN folded AS f
-    ON f.tenant = n.tenant AND f.p_tree = n.p_tree AND f.p_base = n.p_base AND f.p_last = n.p_last AND f.p_mask = n.p_mask
+    ON f.tenant = n.tenant AND f.p_tree = n.p_tree AND f.p_base = n.p_base AND f.p_via = n.p_via
+       AND f.p_last = n.p_last AND f.p_mask = n.p_mask
        AND f.p_end = n.p_end AND f.gap = n.gap AND f.p_start = n.p_start AND f.start_root = n.start_root
 ARRAY JOIN arrayConcat(if(f.gap, [(f.p_base, toUInt8(0), f.start_root)], []),
                        arrayMap((x, r) -> (x.1, x.2, r), f.steps, arrayPopFront(f.roots))) AS row
@@ -427,9 +498,11 @@ ORDER BY (tenant, node_id, ak_name);
 -- Checks 4 to 7 are only evaluated for a node whose record can be held
 -- against the tree; skip names why another is not, and such a node
 -- passes them: it follows no tree, its record has no mask (its outcomes
--- file is damaged, which flags bit 2 says and check 3 fails), or it
+-- file is damaged, which flags bit 2 says and check 3 fails), it
 -- names a generation the ingest job has not loaded yet, so that
--- tree_ops may end before the record does.
+-- tree_ops may end before the record does, or its window starts within
+-- a snapshot that tree_snapshots does not hold, so that its mask cannot
+-- be read.
 --
 -- The root and the set a mask leads to depend on the tree and the mask,
 -- not on the node, so both are folded once per distinct path and joined
@@ -458,35 +531,52 @@ WITH
         FROM shirudo.tree_pubs FINAL
         GROUP BY tenant, tree_id
     ),
-    node AS
+    seen AS
     (
         SELECT l.*,
                h.newest AS newest,
                h.head_seq AS head,
-               multiIf(l.tree_id IS NULL, 'no tree',
-                       l.mask IS NULL, 'no mask',
-                       h.newest = 0 OR ifNull(l.generation, 0) > h.newest, 'publication unknown',
-                       '') AS skip,
                ifNull(l.tree_id, '') AS p_tree,
                ifNull(l.base_seq, 0) AS p_base,
+               ifNull(l.join_seq, 0) AS p_join,
+               if(p_join > p_base, p_join, 0) AS p_via,
+               greatest(p_via, p_base) AS p_dense,
                ifNull(l.last_seq, 0) AS p_last,
                ifNull(l.base_root, '') AS p_root,
                ifNull(l.mask, '') AS p_mask,
-               ifNull(l.config_root, '') AS p_config,
-               ifNull(l.join_seq, 0) AS p_join,
+               ifNull(l.config_root, '') AS p_config
+        FROM shirudo.latest AS l
+        LEFT JOIN head AS h ON h.tenant = l.tenant AND h.tree_id = l.tree_id
+    ),
+    node AS
+    (
+        SELECT s.*,
+               sn.ops AS snapshot,
+               arrayFilter(x -> x > s.p_base, snapshot) AS p_snap,
+               multiIf(s.tree_id IS NULL, 'no tree',
+                       s.mask IS NULL, 'no mask',
+                       s.newest = 0 OR ifNull(s.generation, 0) > s.newest, 'publication unknown',
+                       s.p_via > 0 AND sn.seq != s.p_via, 'snapshot unknown',
+                       '') AS skip,
                -- A tree starts from the zero root: node_ops_mv folds a
                -- window at seq 0 from it, whatever base_root the record
                -- names, so another one there has no history to agree with.
-               l.base_seq IS NOT NULL AND l.last_seq IS NOT NULL AND p_last >= p_base
-                   AND match(p_root, '^[0-9a-f]{64}$')
-                   AND (p_base > 0 OR p_root = repeat('0', 64))
-                   AND match(ifNull(l.projection_root, ''), '^[0-9a-f]{64}$') AS well_formed,
+               -- A window that starts within a snapshot starts after one
+               -- of its operations, or holds them all, and comes from a
+               -- node that is done with the snapshot.
+               s.base_seq IS NOT NULL AND s.last_seq IS NOT NULL AND s.p_last >= s.p_dense
+                   AND match(s.p_root, '^[0-9a-f]{64}$')
+                   AND (s.p_base > 0 OR s.p_root = repeat('0', 64))
+                   AND (s.p_via = 0 OR s.p_base = 0 OR has(snapshot, s.p_base))
+                   AND match(ifNull(s.projection_root, ''), '^[0-9a-f]{64}$') AS well_formed,
+               -- The operations of the window up to last_seq.
+               if(s.p_last >= s.p_dense, window_size(s.p_dense, s.p_last, p_snap), 0) AS p_ops,
                -- The pairs up to last_seq: what peers at the same point
                -- of a tree have in common, whatever head each has seen.
-               if(p_last > p_base,
-                  substring(tryBase64Decode(p_mask), 1, intDiv(p_last - p_base + 3, 4)), '') AS walked
-        FROM shirudo.latest AS l
-        LEFT JOIN head AS h ON h.tenant = l.tenant AND h.tree_id = l.tree_id
+               if(p_ops > 0, substring(tryBase64Decode(s.p_mask), 1, intDiv(p_ops + 3, 4)), '') AS walked
+        FROM seen AS s
+        LEFT JOIN (SELECT tenant, tree_id, seq, ops FROM shirudo.tree_snapshots FINAL WHERE seq > 0) AS sn
+            ON sn.tenant = s.tenant AND sn.tree_id = s.p_tree AND sn.seq = s.p_via
     ),
     -- When the publication a node has not finished was loaded: the
     -- earliest one whose head is beyond the node's last_seq. The stuck
@@ -503,7 +593,7 @@ WITH
     ),
     paths AS
     (
-        SELECT DISTINCT tenant, p_tree, p_base, p_last, p_root, p_mask
+        SELECT DISTINCT tenant, p_tree, p_base, p_via, p_dense, p_snap, p_last, p_root, p_mask
         FROM node
         WHERE skip = '' AND well_formed
     ),
@@ -529,43 +619,44 @@ WITH
     ),
     ops AS
     (
-        SELECT p.tenant AS tenant, p.p_tree AS p_tree, p.p_base AS p_base, p.p_last AS p_last,
+        SELECT p.tenant AS tenant, p.p_tree AS p_tree, p.p_base AS p_base, p.p_via AS p_via,
+               p.p_last AS p_last,
                p.p_root AS p_root, p.p_mask AS p_mask,
                o.seq AS seq, o.id AS id, o.op AS op,
                o.payload_sha256 AS payload_sha256, o.operation_digest AS operation_digest,
-               mask_code(p.p_mask, o.seq - p.p_base - 1) AS code
+               mask_code(p.p_mask, window_index(o.seq, p.p_dense, p.p_snap)) AS code
         FROM paths AS p
         INNER JOIN shirudo.tree_ops AS o FINAL ON o.tenant = p.tenant AND o.tree_id = p.p_tree
-        WHERE o.seq > p.p_base AND o.seq <= p.p_last
+        WHERE window_has(o.seq, p.p_dense, p.p_last, p.p_snap)
     ),
     chain AS
     (
-        SELECT tenant, p_tree, p_base, p_last, p_root, p_mask,
+        SELECT tenant, p_tree, p_base, p_via, p_last, p_root, p_mask,
                count() AS ops,
                countIf(code = 0) AS unreached,
                lower(hex(arrayFold((acc, digest) -> SHA256(concat(acc, unhex(digest))),
                                    arrayMap(x -> x.2, arraySort(groupArrayIf((seq, operation_digest), code IN (1, 3)))),
                                    toFixedString(unhex(any(p_root)), 32)))) AS root
         FROM ops
-        GROUP BY tenant, p_tree, p_base, p_last, p_root, p_mask
+        GROUP BY tenant, p_tree, p_base, p_via, p_last, p_root, p_mask
     ),
     applied AS
     (
-        SELECT tenant, p_tree, p_base, p_last, p_root, p_mask, id,
+        SELECT tenant, p_tree, p_base, p_via, p_last, p_root, p_mask, id,
                max(seq) AS last_seq,
                argMax(op, seq) AS last_op,
                argMax(payload_sha256, seq) AS last_payload
         FROM ops
         WHERE code = 1
-        GROUP BY tenant, p_tree, p_base, p_last, p_root, p_mask, id
+        GROUP BY tenant, p_tree, p_base, p_via, p_last, p_root, p_mask, id
     ),
     sets AS
     (
-        SELECT tenant, p_tree, p_base, p_last, p_root, p_mask,
+        SELECT tenant, p_tree, p_base, p_via, p_last, p_root, p_mask,
                lower(hex(SHA256(arrayStringConcat(arrayMap(x -> x.2, arraySort(
                    groupArrayIf((id, concat(last_payload, ' ', id, '\n')), last_op = 'add'))))))) AS expected_set
         FROM applied
-        GROUP BY tenant, p_tree, p_base, p_last, p_root, p_mask
+        GROUP BY tenant, p_tree, p_base, p_via, p_last, p_root, p_mask
     ),
     -- The set of a node whose window starts past seq 0: per upatch the
     -- newest operation it applied, from the window where the window has
@@ -586,7 +677,7 @@ WITH
                        toString(a.last_op) AS last_op, a.last_payload AS last_payload
                 FROM node AS k
                 INNER JOIN applied AS a ON a.tenant = k.tenant AND a.p_tree = k.p_tree AND a.p_base = k.p_base
-                                           AND a.p_last = k.p_last
+                                           AND a.p_via = k.p_via AND a.p_last = k.p_last
                                            AND a.p_root = k.p_root AND a.p_mask = k.p_mask
                 WHERE k.skip = '' AND k.p_base > 0
                 UNION ALL
@@ -617,8 +708,11 @@ WITH
     -- root folds every operation from the join on, and two snapshots of
     -- one tree can differ by an add and its delete that the later one
     -- left out: nodes that joined through each hold different roots for
-    -- good, with the same set loaded. Before the window has passed both
-    -- joins, base_seq is the join and the two are in different groups.
+    -- good, with the same set loaded. A window that starts within a
+    -- snapshot has pairs for the operations of that snapshot, so its
+    -- node is held only against the nodes that joined there: p_via puts
+    -- the two in different groups until the window of both is past
+    -- their joins.
     peers AS
     (
         SELECT ak_name,
@@ -629,7 +723,7 @@ WITH
                if(enrolled, max(root_enrolled) OVER joined, max(root_all) OVER joined) AS most_root
         FROM
         (
-            SELECT ak_name, tenant, p_tree, p_base, p_last, p_config, kernel_release, p_join,
+            SELECT ak_name, tenant, p_tree, p_base, p_via, p_last, p_config, kernel_release, p_join,
                    trust = 'enrolled' AS enrolled,
                    count() OVER grp AS n_all,
                    countIf(enrolled) OVER grp AS n_enrolled,
@@ -639,14 +733,15 @@ WITH
                    countIf(enrolled) OVER root_path AS root_enrolled
             FROM node
             WHERE skip = ''
-            WINDOW grp AS (PARTITION BY tenant, p_tree, p_base, p_last, p_config, kernel_release),
-                   mask_path AS (PARTITION BY tenant, p_tree, p_base, p_last, p_config, kernel_release,
-                                 walked),
-                   root_path AS (PARTITION BY tenant, p_tree, p_base, p_last, p_config, kernel_release,
-                                 p_join, p_root)
+            WINDOW grp AS (PARTITION BY tenant, p_tree, p_base, p_via, p_last, p_config, kernel_release),
+                   mask_path AS (PARTITION BY tenant, p_tree, p_base, p_via, p_last, p_config,
+                                 kernel_release, walked),
+                   root_path AS (PARTITION BY tenant, p_tree, p_base, p_via, p_last, p_config,
+                                 kernel_release, p_join, p_root)
         )
-        WINDOW grp AS (PARTITION BY tenant, p_tree, p_base, p_last, p_config, kernel_release),
-               joined AS (PARTITION BY tenant, p_tree, p_base, p_last, p_config, kernel_release, p_join)
+        WINDOW grp AS (PARTITION BY tenant, p_tree, p_base, p_via, p_last, p_config, kernel_release),
+               joined AS (PARTITION BY tenant, p_tree, p_base, p_via, p_last, p_config, kernel_release,
+                          p_join)
     ),
     boot AS
     (
@@ -710,7 +805,7 @@ WITH
                        mk.ak_name != '', concat('marked: contradicted history at seq ', toString(mk.seq)),
                        base_state = 'gap', 'base unverified (gap)',
                        '') AS history_state,
-               (k.skip != '' OR (k.well_formed AND c.ops = k.p_last - k.p_base AND c.unreached = 0
+               (k.skip != '' OR (k.well_formed AND c.ops = k.p_ops AND c.unreached = 0
                    AND if(c.ops = 0, k.p_root, c.root) = k.projection_root AND base_state != 'differs'))
                    AND cf.ak_name = '' AND mk.ak_name = '' AS ok4,
                k.p_base > 0 AND NOT (h.stored_max >= k.p_base AND (h.first_gap = 0 OR h.first_gap > k.p_base))
@@ -737,8 +832,10 @@ WITH
         LEFT JOIN peers AS p ON p.ak_name = k.ak_name
         LEFT JOIN unfinished AS u ON u.tenant = k.tenant AND u.p_tree = k.p_tree AND u.p_last = k.p_last
         LEFT JOIN chain AS c ON c.tenant = k.tenant AND c.p_tree = k.p_tree AND c.p_base = k.p_base
+                                AND c.p_via = k.p_via
                                 AND c.p_last = k.p_last AND c.p_root = k.p_root AND c.p_mask = k.p_mask
         LEFT JOIN sets AS s ON s.tenant = k.tenant AND s.p_tree = k.p_tree AND s.p_base = k.p_base
+                               AND s.p_via = k.p_via
                                AND s.p_last = k.p_last AND s.p_root = k.p_root AND s.p_mask = k.p_mask
         LEFT JOIN reach AS h ON h.tenant = k.tenant AND h.ak_name = k.ak_name AND h.tree_id = k.p_tree
         LEFT JOIN based AS bs ON bs.ak_name = k.ak_name AND bs.tree_id = k.p_tree AND bs.seq = k.p_base

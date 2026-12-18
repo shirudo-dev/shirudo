@@ -1,0 +1,73 @@
+at the join
+snap-flip	healthy	0	4 chain: pass, root 4901c816	6 set: pass, 2 loaded	7 peers: pass, 4 in group
+snap-held	healthy	0	4 chain: pass, root 4901c816	6 set: pass, 2 loaded	7 peers: pass, 4 in group
+snap-liar	healthy	0	4 chain: pass, root 4901c816	6 set: pass, 2 loaded	7 peers: pass, 4 in group
+snap-past	healthy	0	4 chain: pass, root 4901c816	6 set: pass, 2 loaded	7 peers: pass, 4 in group
+two operations later
+edge-walk	healthy	0	4 chain: pass, root 86b68d63	5 head: pass, seq 8 of 8, generation 4	6 set: pass, 1 loaded	7 peers: no peers, 1 in group
+snap-flip	unhealthy	4	4 chain: FAIL, root 9aed14af, window differs from history at seq 5	5 head: pass, seq 8 of 8, generation 4	6 set: pass, 2 loaded	7 peers: pass, 2 in group
+snap-held	healthy	0	4 chain: pass, root b861dd9e	5 head: pass, seq 8 of 8, generation 4	6 set: pass, 1 loaded	7 peers: pass, 3 in group
+snap-liar	unhealthy	4	4 chain: FAIL, root eb9fe0ef, base differs from history	5 head: pass, seq 8 of 8, generation 4	6 set: pass, 1 loaded	7 peers: FAIL outlier, 3 in group
+snap-past	healthy	0	4 chain: pass, root b861dd9e	5 head: pass, seq 8 of 8, generation 4	6 set: pass, 1 loaded	7 peers: no peers, 1 in group
+snap-slid	healthy	0	4 chain: pass, root b861dd9e, base unverified (gap)	5 head: pass, seq 8 of 8, generation 4	6 set: set unverified (gap), 1 loaded	7 peers: pass, 3 in group
+snap-stray	unhealthy	4	4 chain: FAIL, root b861dd9e, base unverified (gap)	5 head: pass, seq 8 of 8, generation 4	6 set: set unverified (gap), 1 loaded	7 peers: no peers, 1 in group
+snap-unknown	healthy	0	4 chain: snapshot unknown	5 head: snapshot unknown	6 set: snapshot unknown	7 peers: snapshot unknown
+snap-whole	healthy	0	4 chain: pass, root b861dd9e	5 head: pass, seq 8 of 8, generation 4	6 set: pass, 1 loaded	7 peers: pass, 2 in group
+contradictions
+snap-flip	window	5
+snap-liar	base	3
+with the history taken in
+edge-walk	healthy	0	4 chain: pass, root 86b68d63	6 set: pass, 1 loaded
+snap-flip	unhealthy	4	4 chain: FAIL, root 9aed14af, window differs from history at seq 5	6 set: pass, 2 loaded
+snap-held	healthy	0	4 chain: pass, root b861dd9e	6 set: pass, 1 loaded
+snap-liar	unhealthy	4	4 chain: FAIL, root eb9fe0ef, base differs from history	6 set: pass, 1 loaded
+snap-past	healthy	0	4 chain: pass, root b861dd9e	6 set: pass, 1 loaded
+snap-slid	healthy	0	4 chain: pass, root b861dd9e, base unverified (gap)	6 set: set unverified (gap), 1 loaded
+snap-stray	unhealthy	4	4 chain: FAIL, root b861dd9e, base unverified (gap)	6 set: set unverified (gap), 1 loaded
+snap-unknown	healthy	0	4 chain: snapshot unknown	6 set: snapshot unknown
+snap-whole	healthy	0	4 chain: pass, root b861dd9e	6 set: pass, 1 loaded
+history
+edge-walk	1	1	c45f4e1a
+edge-walk	2	1	f5bb09a5
+edge-walk	3	1	b90f96d0
+edge-walk	4	1	fdd29bbf
+edge-walk	5	2	fdd29bbf
+edge-walk	6	1	abcd0176
+edge-walk	7	2	abcd0176
+edge-walk	8	1	86b68d63
+snap-flip	3	1	c603b833
+snap-flip	5	2	c603b833
+snap-flip	6	1	4901c816
+snap-held	3	1	c603b833
+snap-held	5	2	c603b833
+snap-held	6	1	4901c816
+snap-held	7	2	4901c816
+snap-held	8	1	b861dd9e
+snap-liar	3	1	c603b833
+snap-liar	5	2	c603b833
+snap-liar	6	1	4901c816
+snap-past	3	1	c603b833
+snap-past	5	2	c603b833
+snap-past	6	1	4901c816
+snap-past	7	2	4901c816
+snap-past	8	1	b861dd9e
+snap-slid	3	0	c603b833
+snap-slid	5	2	c603b833
+snap-slid	6	1	4901c816
+snap-slid	7	2	4901c816
+snap-slid	8	1	b861dd9e
+snap-whole	3	1	c603b833
+snap-whole	5	2	c603b833
+snap-whole	6	1	4901c816
+snap-whole	7	2	4901c816
+snap-whole	8	1	b861dd9e
+shield
+edge-walk	EXAMPLE-0101	shielded	xfs-fix	3	add
+snap-flip	EXAMPLE-0101	shielded	xfs-fix	3	add
+snap-held	EXAMPLE-0101	shielded	xfs-fix	3	add
+snap-liar	EXAMPLE-0101	shielded	xfs-fix	3	add
+snap-past	EXAMPLE-0101	shielded	xfs-fix	3	add
+snap-slid	EXAMPLE-0101	unknown	xfs-fix	3	add
+snap-stray	EXAMPLE-0101	unknown	xfs-fix	3	add
+snap-unknown	EXAMPLE-0101	unknown	xfs-fix	3	add
+snap-whole	EXAMPLE-0101	shielded	xfs-fix	3	add

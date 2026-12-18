@@ -29,7 +29,8 @@ Views, functions and jobs
    refreshable MV, every 5 minutes.
 
    Joins node_status, latest, sbom_images, sbom_vulns, kernel_vulns,
-   tree_ops, upatch_fixes and node_ops into node_vulns. Work is done per
+   tree_ops, tree_snapshots, upatch_fixes and node_ops into node_vulns.
+   Work is done per
    image, per kernel release and per tree path, then joined to nodes.
 
 ``jobs/sbom-scan``

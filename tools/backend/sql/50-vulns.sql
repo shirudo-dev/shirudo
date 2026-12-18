@@ -135,7 +135,10 @@ ORDER BY (tenant, node_id, ak_name, vuln_id, package);
 -- for each distinct tenant, tree_id, base_seq, last_seq and mask, then
 -- joined to the nodes. Only what an operation below the window did is per
 -- node: the mask does not cover it, so it is read from the node's history
--- in node_ops, one row per node and linked upatch.
+-- in node_ops, one row per node and linked upatch. A window that starts
+-- within the snapshot a node joined through is read as 40-status.sql
+-- says, and the mask of one whose snapshot tree_snapshots does not hold
+-- is left unread, as for a record without a mask.
 --
 -- A stale scan keeps its findings, which are still the newest known, and
 -- marks them sbom_stale. It never makes a node read clean: the row of a
@@ -170,15 +173,21 @@ WITH
     (SELECT sbom_stale_seconds FROM shirudo.settings FINAL) AS sbom_stale_after,
     node AS
     (
-        SELECT ak_name, tenant, kernel_release,
-               ifNull(image_id, '') AS image_id,
-               ifNull(image_version, '') AS image_version,
-               ifNull(image_root, '') AS image_root,
-               ifNull(tree_id, '') AS p_tree,
-               ifNull(base_seq, 0) AS p_base,
-               ifNull(last_seq, 0) AS p_last,
-               ifNull(mask, '') AS p_mask
-        FROM shirudo.latest
+        SELECT l.ak_name AS ak_name, l.tenant AS tenant, l.kernel_release AS kernel_release,
+               ifNull(l.image_id, '') AS image_id,
+               ifNull(l.image_version, '') AS image_version,
+               ifNull(l.image_root, '') AS image_root,
+               ifNull(l.tree_id, '') AS p_tree,
+               ifNull(l.base_seq, 0) AS p_base,
+               if(ifNull(l.join_seq, 0) > p_base, ifNull(l.join_seq, 0), 0) AS p_via,
+               greatest(p_via, p_base) AS p_dense,
+               arrayFilter(x -> x > p_base, sn.ops) AS p_snap,
+               ifNull(l.last_seq, 0) AS p_last,
+               if(p_via > 0 AND sn.seq != p_via, '', ifNull(l.mask, '')) AS p_mask
+        FROM shirudo.latest AS l
+        LEFT JOIN (SELECT tenant, tree_id, seq, ops FROM shirudo.tree_snapshots FINAL WHERE seq > 0) AS sn
+            ON sn.tenant = l.tenant AND sn.tree_id = l.tree_id
+               AND sn.seq = if(ifNull(l.join_seq, 0) > ifNull(l.base_seq, 0), ifNull(l.join_seq, 0), 0)
     ),
     -- The SBOM of each node's image: the one with the node's own root
     -- when there is one, else the newest build of that id and version
@@ -231,7 +240,7 @@ WITH
     ),
     paths AS
     (
-        SELECT DISTINCT tenant, p_tree, p_base, p_last, p_mask
+        SELECT DISTINCT tenant, p_tree, p_base, p_via, p_dense, p_snap, p_last, p_mask
         FROM node
         WHERE p_tree != ''
     ),
@@ -240,7 +249,8 @@ WITH
     -- history has to say.
     upatch AS
     (
-        SELECT p.tenant AS tenant, p.p_tree AS p_tree, p.p_base AS p_base, p.p_last AS p_last,
+        SELECT p.tenant AS tenant, p.p_tree AS p_tree, p.p_base AS p_base, p.p_via AS p_via,
+               p.p_last AS p_last,
                p.p_mask AS p_mask,
                o.id AS upatch_id,
                max(o.seq) AS next_seq,
@@ -249,17 +259,19 @@ WITH
                maxIf(o.seq, o.seq <= p.p_last) AS applied_seq,
                argMaxIf(toString(o.op), o.seq, o.seq <= p.p_last) AS applied_op,
                maxIf(o.seq, o.op = 'add' AND o.seq <= p.p_last) AS applied_add,
-               if(applied_seq > p.p_base OR applied_seq = 0,
-                  argMaxIf(mask_code(p.p_mask, o.seq - p.p_base - 1), o.seq,
-                           o.seq > p.p_base AND o.seq <= p.p_last),
+               if(applied_seq = 0
+                      OR window_has(applied_seq, any(p.p_dense), p.p_last, any(p.p_snap)),
+                  argMaxIf(mask_code(p.p_mask, window_index(o.seq, p.p_dense, p.p_snap)), o.seq,
+                           window_has(o.seq, p.p_dense, p.p_last, p.p_snap)),
                   255) AS code
         FROM paths AS p
         INNER JOIN shirudo.tree_ops AS o FINAL ON o.tenant = p.tenant AND o.tree_id = p.p_tree
-        GROUP BY p.tenant, p.p_tree, p.p_base, p.p_last, p.p_mask, o.id
+        GROUP BY p.tenant, p.p_tree, p.p_base, p.p_via, p.p_last, p.p_mask, o.id
     ),
     linked AS
     (
-        SELECT u.tenant AS tenant, u.p_tree AS p_tree, u.p_base AS p_base, u.p_last AS p_last,
+        SELECT u.tenant AS tenant, u.p_tree AS p_tree, u.p_base AS p_base, u.p_via AS p_via,
+               u.p_last AS p_last,
                u.p_mask AS p_mask, u.upatch_id AS upatch_id, f.advisory AS vuln_id,
                any(u.next_seq) AS next_seq, any(u.next_op) AS next_op,
                any(u.applied_seq) AS applied_seq, any(u.applied_op) AS applied_op,
@@ -271,7 +283,7 @@ WITH
         FROM upatch AS u
         INNER JOIN shirudo.upatch_fixes AS f FINAL ON f.tenant = u.tenant AND f.tree_id = u.p_tree
         WHERE f.seq = u.applied_add OR f.seq = u.next_add
-        GROUP BY u.tenant, u.p_tree, u.p_base, u.p_last, u.p_mask, u.upatch_id, f.advisory
+        GROUP BY u.tenant, u.p_tree, u.p_base, u.p_via, u.p_last, u.p_mask, u.upatch_id, f.advisory
     ),
     -- Per node, the links of its path, with the code of an operation
     -- below the window taken from the node's history: 0, and so unknown,
@@ -290,6 +302,7 @@ WITH
                        'shield_withdrawn') AS exposure
         FROM node AS n
         INNER JOIN linked AS l ON l.tenant = n.tenant AND l.p_tree = n.p_tree AND l.p_base = n.p_base
+                                  AND l.p_via = n.p_via
                                   AND l.p_last = n.p_last AND l.p_mask = n.p_mask
         LEFT JOIN
         (
@@ -299,8 +312,8 @@ WITH
                   (SELECT n.tenant, n.ak_name, n.p_tree, l.applied_seq
                    FROM node AS n
                    INNER JOIN linked AS l ON l.tenant = n.tenant AND l.p_tree = n.p_tree
-                                             AND l.p_base = n.p_base AND l.p_last = n.p_last
-                                             AND l.p_mask = n.p_mask
+                                             AND l.p_base = n.p_base AND l.p_via = n.p_via
+                                             AND l.p_last = n.p_last AND l.p_mask = n.p_mask
                    WHERE l.code = 255)
             GROUP BY ak_name, tree_id, seq
         ) AS h ON h.ak_name = n.ak_name AND h.tree_id = n.p_tree AND h.seq = l.applied_seq

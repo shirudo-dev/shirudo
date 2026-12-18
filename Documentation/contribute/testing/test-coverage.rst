@@ -1824,8 +1824,9 @@ against a ClickHouse container (:ref:`testing-backend`):
 - a key's trust from ``untrusted`` to ``enrolled``
 - each status check and the history it reads, peers kept within a tenant
   and roots compared only among nodes that joined at the same seq
-  (``test/status-peers``) and a node held only against its own tenant's
-  tree (``test/status-head``)
+  (``test/status-peers``), a node held only against its own tenant's
+  tree (``test/status-head``) and records whose windows start within
+  the snapshot of a join (``test/history-snapshot``)
 - ``node_vulns`` and its inputs, and an image's SBOM read only by the
   nodes of its tenant (``test/vulns-cases``)
 - the retention script and the views that keep boot baselines

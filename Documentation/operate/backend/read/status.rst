@@ -183,7 +183,7 @@ passed. Checks 3 to 6 have a section each below.
      - ``FAIL drift``
    * - 7
      - ``7 peers:``
-     - The node's mask up to ``last_seq`` is the most common among the nodes with the same ``tree_id``, ``base_seq``, ``last_seq``, ``config_root`` and ``kernel_release`` in its tenant, and its ``base_root`` the most common among those of them with the same ``join_seq``, or one of several equally common ones. An enrolled node is compared with the enrolled nodes of that group only, an untrusted one with all of them. Alone in its group it has ``no peers``.
+     - The node's mask up to ``last_seq`` is the most common among the nodes with the same ``tree_id``, ``base_seq``, ``last_seq``, ``config_root`` and ``kernel_release`` in its tenant, and with the same ``join_seq`` where the window starts within a snapshot, and its ``base_root`` the most common among those of them with the same ``join_seq``, or one of several equally common ones. An enrolled node is compared with the enrolled nodes of that group only, an untrusted one with all of them. Alone in its group it has ``no peers``.
      - ``FAIL outlier``
 
 An outlier is a reason to attest a node, not an alarm by itself: a node
@@ -196,10 +196,12 @@ good with the same upatches loaded: a later snapshot leaves out an add
 and its delete that the nodes of an earlier one applied, and the root
 folds every operation from the join on. So check 7 holds ``base_root``
 only against the nodes that joined at the same ``join_seq``, and the
-mask against the whole group. Until the window has passed both joins,
-``base_seq`` is the join, and the two sets of nodes are in different
-groups. A node alone in its join class has no peer for its root; check
-4 holds that root to the node's own history.
+mask against the whole group. A window that starts within a snapshot,
+see `Check 4`_, has pairs for operations of that snapshot, so the group
+of such a node is the nodes that joined at its ``join_seq``. Once the
+windows of two nodes start at or past their joins, they are in one
+group whatever their joins. A node alone in its join class has no peer
+for its root; check 4 holds that root to the node's own history.
 
 Whoever can post to the collector can make keys, as many as it takes to
 be the most common mask or root of a group. Untrusted keys therefore have no
@@ -209,7 +211,7 @@ the nodes whose check 7 you rely on
 (:doc:`/operate/backend/run/maintain`). The line's count is that of the
 nodes the node was compared with, itself included.
 
-Three kinds of node are not held against the tree. Checks 4 to 7 pass
+Four kinds of node are not held against the tree. Checks 4 to 7 pass
 for them and their lines say why:
 
 .. list-table::
@@ -223,6 +225,8 @@ for them and their lines say why:
      - The node follows a tree but its record has no ``mask``. Either its record of outcomes is damaged, which the node says in ``flags`` bit 2, so check 3 fails. Or its join through a snapshot is not finished: the record then has a ``join_seq`` and a ``last_seq`` of 0, bit 2 is clear, and no check holds the node to the tree until the join is done.
    * - ``publication unknown``
      - The record names a generation newer than the newest in ``tree_pubs`` for its tree, or a tree with no publication there: the ingest job is behind, and ``tree_ops`` may end before the record does. A record naming an older generation that was never loaded is checked as usual, since operations never change and no check looks a generation up.
+   * - ``snapshot unknown``
+     - The record's window starts within the snapshot at its ``join_seq``, and ``tree_snapshots`` has no row for that tree and seq: the backend cannot tell which operations the pairs of the mask are for. The ingest job has not loaded the snapshot, see :doc:`/operate/backend/run/jobs/tree-ingest`, or no segment of the tree starts there. The node is held against the tree again once its window starts at or past its join.
 
 The two nodes of the example in :src:`testing/fixtures/keepalive/`, after release 1.1.0 of the upatch
 their tree carries, with :src:`tools/backend/test/status-fixtures.sql` showing the same:
@@ -284,17 +288,26 @@ Check 4
 
 Check 4 folds the published operation digests that the mask marks 1 or
 3, from ``base_root``, each step SHA-256 of the previous root and the
-digest. It passes when all of these hold:
+digest. The pairs of the mask are for the operations of the record's
+window, in the order the node processed them
+(:doc:`/reference/formats/keepalive`): every operation from ``base_seq +
+1`` on, except in a record whose ``base_seq`` is below its ``join_seq``.
+The window of such a record starts within the snapshot the node joined
+through. Its pairs are for the operations of that snapshot above
+``base_seq``, in rising ``seq``, which the check reads from
+``tree_snapshots``, and then for every operation after ``join_seq``.
+Check 4 passes when all of these hold:
 
 - the fold gives ``projection_root``;
 - no operation up to ``last_seq`` is marked 0;
-- every operation from ``base_seq + 1`` to ``last_seq`` is in
-  ``tree_ops``;
+- every operation of the window up to ``last_seq`` is in ``tree_ops``;
 - ``base_seq``, ``last_seq``, ``base_root`` and ``projection_root`` are
   present and well formed;
 - when ``base_seq`` is 0, ``base_root`` is the zero root every tree
   starts from: the history is folded from it, so a window that starts
   anywhere else at seq 0 would pass with nothing stored for it;
+- when ``base_seq`` is above 0 and below ``join_seq``, it is an
+  operation of the snapshot, and ``last_seq`` is not below ``join_seq``;
 - when ``base_seq`` is above 0, ``base_root`` is the root the node's
   history has at ``base_seq``, see `Gaps`_;
 - at every operation of the window the history reaches, the code and the
@@ -376,8 +389,10 @@ What the checks cost
 Checks 4 and 6 depend on the tree and the mask, not on the node, so the
 refresh folds each distinct path, the combination of ``tree_id``,
 ``base_seq``, ``last_seq``, ``base_root`` and
-``mask``, once and joins the result to the nodes on it. It reads
+``mask``, and of ``join_seq`` where the window starts within a snapshot,
+once and joins the result to the nodes on it. It reads
 ``keepalive_latest`` and ``boot_first``, one row per node and per boot,
+the rows of ``tree_snapshots`` those windows name,
 and never ``shirudo.keepalive``. Of the history it reads, per node, the
 projection that says how far it reaches, the rows of ``node_ops`` from
 ``base_seq`` to where the window or the history ends, whichever comes
@@ -391,15 +406,19 @@ refresh reads.
 History
 -------
 
-A keepalive's ``mask`` covers a window of the last 512 operations of the
-node's tree, from ``base_seq + 1``, and ``base_root`` is the node's root
-before it. A record does not cover the operations below its window, so
+A keepalive's ``mask`` covers a window of the last 512 operations the
+node processed of its tree, the ones after ``base_seq``, and
+``base_root`` is the node's root before it. A record does not cover the
+operations below its window, so
 the backend keeps what each node's records said while it could:
 ``shirudo.node_ops`` has a row for every node, tree and operation the
 backend has seen the node reach, and ``shirudo.node_sets`` what that
 leaves loaded. Check 4 holds every record against them, check 6 a record
 whose ``base_seq`` is above 0, and ``node_vulns`` a upatch whose newest
-operation is below the window.
+operation is below the window. The history of a node that joined its
+tree through a snapshot has rows for the operations of the snapshot and
+for those after ``join_seq``, and none for the other operations up to
+``join_seq``, which the node never processed.
 
 ``shirudo.node_ops``:
 
@@ -476,7 +495,9 @@ reaches that ``seq`` and has no gap at or below it. For a record whose
 
 :src:`tools/backend/test/history-base.sql` shows nodes followed from seq 0 through four
 windows, :src:`tools/backend/test/history-gap.sql` nodes first seen, or seen again, past
-their history, and :src:`tools/backend/test/vulns-history.sql` a shield older than the
+their history, :src:`tools/backend/test/history-snapshot.sql` nodes whose
+windows start within the snapshot they joined through, and
+:src:`tools/backend/test/vulns-history.sql` a shield older than the
 window.
 
 The order of the refreshes does not matter: check 6 reads the history
@@ -533,7 +554,8 @@ The mark is stricter than the record that set it in three ways: it
 holds for the node whatever tree of its tenant its newest record follows
 and whatever boot it comes from, and it fails check 4 even for a node
 whose record check 4 otherwise skips (``no tree``, ``no mask``,
-``publication unknown``). It holds only under the tenant it was set
+``publication unknown``, ``snapshot unknown``). It holds only under the
+tenant it was set
 under: the node's records under another tenant are held against that
 tenant's history, whose trees are separate trees.
 A new boot does not clear it, since a node that lies once can reboot,

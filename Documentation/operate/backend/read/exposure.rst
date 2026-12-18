@@ -230,8 +230,9 @@ says, and the newest operation of the upatch in the tree.
        version cannot show, or the selector is too narrow.
    * - The add the node applied
      - That ``add``
-     - Not known: no mask, one that does not cover the add, or an add
-       below the window the history has no row for
+     - Not known: no mask, one that does not cover the add, one whose
+       window starts within a snapshot ``tree_snapshots`` does not
+       hold, or an add below the window the history has no row for
      - Any
      - ``unknown``
      - Repair the node; such a record fails the status checks, see
@@ -322,7 +323,8 @@ out.
 
 What the refresh costs: it matches the kernel advisories once for each
 distinct ``kernel_release`` and reads the operations once for each
-distinct ``tree_id``, ``base_seq``, ``last_seq`` and ``mask``, then
+distinct ``tree_id``, ``base_seq``, ``last_seq`` and ``mask``, and
+``join_seq`` where the window starts within a snapshot, then
 joins both to the nodes. For a linked upatch whose newest applied
 operation is below the window it reads one row of ``node_ops`` per node.
 Like the status refresh it never reads ``shirudo.keepalive``. It takes

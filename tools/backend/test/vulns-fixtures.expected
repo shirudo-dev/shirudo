@@ -35,4 +35,5 @@ shirudo.sbom_images
 shirudo.sbom_vulns
 shirudo.settings
 shirudo.tree_ops
+shirudo.tree_snapshots
 shirudo.upatch_fixes
