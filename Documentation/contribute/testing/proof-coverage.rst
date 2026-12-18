@@ -868,7 +868,8 @@ Package tree
      - ``tree_selectors_disjoint()``, ``selector_covers()`` and the list,
        prefix and pair checks under them
      - Every two selectors of up to 2 entries a list and a map and 2
-       values a pair, strings up to 2 bytes.
+       values a pair, strings up to 2 bytes. The harness uses three-byte
+       string storage, including the terminator.
      - The decisions of the Lean model ``Shirudo.TreeOverlap``, which
        proves them sound for what a node matches.
    * - ``bpm-tree-overlap-live``
