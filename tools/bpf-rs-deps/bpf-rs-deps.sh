@@ -21,7 +21,7 @@ for crate in bpf-progs bpf-build bpf-btf bpf-shim; do
 	mkdir -p "$tmp/$crate"
 	cp "$source/$crate/Cargo.toml" "$tmp/$crate/"
 	cp -R "$source/$crate/src" "$tmp/$crate/"
-	for file in build.rs README.md; do
+	for file in build.rs README.md API.md; do
 		if [ -f "$source/$crate/$file" ]; then cp "$source/$crate/$file" "$tmp/$crate/"; fi
 	done
 done

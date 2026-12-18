@@ -2,7 +2,8 @@
 
 `bpf-progs` supplies `no_std` APIs for Rust BPF programs. Import it as
 `bpf_progs`; `prelude` exports the common types and macros. The source
-modules document each API and its safety requirements.
+modules document each API and its safety requirements. [API.md](API.md)
+sets the rules for adding and naming interfaces.
 
 ## Hooks and license
 
