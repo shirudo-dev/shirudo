@@ -321,9 +321,32 @@ static int u64_decimal(__u64 value, char out[32])
 	return strsprintf(out, 32, "%llu", value);
 }
 
-/* An OTLP document down to its scope; otlp_close() ends it. */
+/*
+ * The upatch build and the map a map's metrics come from. A decoder
+ * writes the metrics, so they go on the scope, where a decoder's own
+ * attributes cannot replace them.
+ */
+static void emit_scope_attributes(struct json_emit *e,
+				  const struct map_view *v)
+{
+	char payload[2 * UPATCH_PAYLOAD_HASH_LEN + 1] = "";
+
+	if (v->has_payload)
+		hex_encode(v->payload, sizeof(v->payload), payload);
+	json_arr_open(e, "attributes");
+	otlp_kv_string(e, "shirudo.upatch.name", v->upatch);
+	otlp_kv_string(e, "shirudo.upatch.payload_sha256", payload);
+	otlp_kv_string(e, "shirudo.map.name", v->name);
+	json_arr_close(e);
+}
+
+/*
+ * An OTLP document down to its scope, with the attributes of the map v
+ * unless it is NULL; otlp_close() ends it.
+ */
 static void otlp_open(struct json_emit *e, const char *resource_key,
-		      const char *scope_key, const char *scope_name)
+		      const char *scope_key, const char *scope_name,
+		      const struct map_view *v)
 {
 	json_obj_open(e);
 	json_arr_open(e, resource_key);
@@ -336,6 +359,8 @@ static void otlp_open(struct json_emit *e, const char *resource_key,
 	json_obj_open_key(e, "scope");
 	json_kv_string(e, "name", scope_name);
 	json_kv_string(e, "version", shirudo_version);
+	if (v)
+		emit_scope_attributes(e, v);
 	json_obj_close(e);
 }
 
@@ -356,7 +381,7 @@ static void log_open(struct json_emit *e, const char *scope_name,
 	char now[32];
 
 	u64_decimal(realtime_ns(), now);
-	otlp_open(e, "resourceLogs", "scopeLogs", scope_name);
+	otlp_open(e, "resourceLogs", "scopeLogs", scope_name, NULL);
 	json_arr_open(e, "logRecords");
 	json_obj_open(e);
 	json_kv_string(e, "timeUnixNano", now);
@@ -588,7 +613,8 @@ static int build_metric_decoded_payload(const char *path,
 	}
 	e.buf = buf;
 	e.cap = JSON_MAX_BYTES;
-	otlp_open(&e, "resourceMetrics", "scopeMetrics", "shirudo.upatch.maps");
+	otlp_open(&e, "resourceMetrics", "scopeMetrics", "shirudo.upatch.maps",
+		  v);
 	json_kv_raw(&e, "metrics", decoded, decoded_len);
 	otlp_close(&e);
 	if (e.err) {

@@ -99,7 +99,27 @@ Map metrics
 A decoder that declares the metric signal returns a list of OTLP
 ``Metric`` objects. shirudo sends them as
 ``resourceMetrics[0].scopeMetrics[0].metrics`` under the resource and
-scope of :ref:`otlp-resource-scope` and adds no attributes.
+scope of :ref:`otlp-resource-scope`. It adds no attribute to a metric or
+a data point, and gives the scope the attributes of the map the metrics
+come from:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Scope attribute
+     - Value
+   * - ``shirudo.upatch.name``
+     - The upatch name.
+   * - ``shirudo.upatch.payload_sha256``
+     - The ``payload_sha256`` of the loaded upatch, as ``upatch list
+       --json`` gives it, or empty when its pin directory records none.
+   * - ``shirudo.map.name``
+     - The map name.
+
+The payload digest names the build of the upatch, so that a backend
+counts the metrics of the build that a tree operation loaded apart from
+another build of the same name.
 
 Signal selection
 ~~~~~~~~~~~~~~~~
