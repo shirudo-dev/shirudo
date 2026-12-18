@@ -501,8 +501,9 @@ ORDER BY (tenant, node_id, ak_name);
 -- file is damaged, which flags bit 2 says and check 3 fails), it
 -- names a generation the ingest job has not loaded yet, so that
 -- tree_ops may end before the record does, or its window starts within
--- a snapshot that tree_snapshots does not hold, so that its mask cannot
--- be read.
+-- a snapshot that a publication names but tree_snapshots does not hold,
+-- so that its mask cannot be read. A window that starts within a
+-- snapshot no publication names is not read either, and fails check 4.
 --
 -- The root and the set a mask leads to depend on the tree and the mask,
 -- not on the node, so both are folded once per distinct path and joined
@@ -556,8 +557,18 @@ WITH
                multiIf(s.tree_id IS NULL, 'no tree',
                        s.mask IS NULL, 'no mask',
                        s.newest = 0 OR ifNull(s.generation, 0) > s.newest, 'publication unknown',
+                       s.p_via > 0 AND (s.tenant, s.p_tree, s.p_via) NOT IN
+                           (SELECT tenant, tree_id, segment_base_seq FROM shirudo.tree_pubs FINAL
+                            WHERE segment_base_seq > 0 AND snapshot_manifest_digest != ''),
+                           'no snapshot at join_seq',
                        s.p_via > 0 AND sn.seq != s.p_via, 'snapshot unknown',
                        '') AS skip,
+               -- The ingest job loads every segment back to seq 0 with
+               -- each generation, so once a generation at or past the
+               -- record's is loaded, a join_seq at which no loaded
+               -- publication names a snapshot is no join the tree offers,
+               -- and the record fails check 4.
+               skip = 'no snapshot at join_seq' AS bad_join,
                -- A tree starts from the zero root: node_ops_mv folds a
                -- window at seq 0 from it, whatever base_root the record
                -- names, so another one there has no history to agree with.
@@ -778,7 +789,8 @@ WITH
                k.generation AS generation, k.last_seq AS last_seq,
                k.count AS count, k.set_sha256 AS set_sha256, k.verdict AS verdict, k.cond AS cond,
                k.flags AS flags, k.version_id AS version_id, k.projection_root AS projection_root,
-               k.skip AS skip, k.newest AS newest, k.head AS head, k.p_last AS p_last,
+               k.skip AS skip, k.bad_join AS bad_join, k.p_via AS p_via,
+               k.newest AS newest, k.head AS head, k.p_last AS p_last,
                p.n AS n,
                r.rejected AS rejected,
                dateDiff('second', received, now64(3)) AS age_s,
@@ -805,7 +817,8 @@ WITH
                        mk.ak_name != '', concat('marked: contradicted history at seq ', toString(mk.seq)),
                        base_state = 'gap', 'base unverified (gap)',
                        '') AS history_state,
-               (k.skip != '' OR (k.well_formed AND c.ops = k.p_ops AND c.unreached = 0
+               NOT k.bad_join
+                   AND (k.skip != '' OR (k.well_formed AND c.ops = k.p_ops AND c.unreached = 0
                    AND if(c.ops = 0, k.p_root, c.root) = k.projection_root AND base_state != 'differs'))
                    AND cf.ak_name = '' AND mk.ak_name = '' AS ok4,
                k.p_base > 0 AND NOT (h.stored_max >= k.p_base AND (h.first_gap = 0 OR h.first_gap > k.p_base))
@@ -858,9 +871,9 @@ SELECT
         concat('3 reported: ', if(ok3, 'pass', 'FAIL'), ', verdict ', verdict, ', cond 0x', hex(cond),
                ', flags ', toString(flags), ', tamper ', if(tamper_rise < 0, '', '+'), toString(tamper_rise),
                ', build ', substring(version_id, 1, 8), if(build_ok, '', ' (not expected)')),
-        concat('4 chain: ', if(skip != '' AND history_state = '', skip,
+        concat('4 chain: ', if(skip != '' AND history_state = '' AND NOT bad_join, skip,
                concat(if(ok4, 'pass', 'FAIL'),
-                      if(skip != '', concat(', ', skip),
+                      if(skip != '', concat(', ', skip, if(bad_join, concat(' ', toString(p_via)), '')),
                          concat(', root ', substring(ifNull(projection_root, ''), 1, 8))),
                       if(history_state = '', '', concat(', ', history_state))))),
         concat('5 head: ', if(skip != '', skip,

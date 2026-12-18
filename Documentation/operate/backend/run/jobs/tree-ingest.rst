@@ -91,7 +91,7 @@ What it writes
    * - Table
      - Rows, each with the ``tenant``, empty for none
    * - ``shirudo.tree_pubs``
-     - One per segment and one for the head: ``tree_id``, ``generation``, ``manifest_digest``, ``parent_manifest_digest`` (empty for a first publication), ``head_seq``, ``segment_base_seq`` (its ``base.seq``), ``segment_manifest_digest`` (empty for the first segment) and ``history_root``, the tree's history root at ``segment_base_seq`` as the document carries it, 64 zeros for the first segment.
+     - One per segment and one for the head: ``tree_id``, ``generation``, ``manifest_digest``, ``parent_manifest_digest`` (empty for a first publication), ``head_seq``, ``segment_base_seq`` (its ``base.seq``), ``segment_manifest_digest`` (empty for the first segment) ``history_root``, the tree's history root at ``segment_base_seq`` as the document carries it, 64 zeros for the first segment, and ``snapshot_manifest_digest``, the ``base.snapshot.manifest_digest`` of a publication that names a snapshot, set even when the input holds no snapshot for it, and empty for one that names none.
    * - ``shirudo.tree_ops``
      - One per operation: ``seq``, ``op``, ``id``, the ``selector``, and the artifact's ``repository``, ``manifest_digest``, ``layer_digest`` and ``payload_sha256`` with the ``operation_digest``.
    * - ``shirudo.upatch_fixes``

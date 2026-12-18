@@ -145,6 +145,9 @@ shirudo.tree_pubs
       open segment it names; empty for the first.
    :history_root: The tree's history root at segment_base_seq; 64 zeros for the first
       segment.
+   :snapshot_manifest_digest: The manifest of the snapshot the publication
+      names at segment_base_seq, whether or not tree_snapshots holds it;
+      empty when it names none.
    :published_at: Load time, default now64(3).
 
 shirudo.tree_ops

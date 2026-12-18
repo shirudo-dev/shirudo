@@ -230,7 +230,9 @@ shirudo.node_status
    - Checks 4 to 7 pass with a reason when the node cannot be held
      against a tree: no tree, no mask, publication unknown (ingest is
      behind) or snapshot unknown (the window starts within a snapshot
-     tree_snapshots does not hold).
+     a publication names and tree_snapshots does not hold). A window
+     that starts within a snapshot no publication names fails check 4 as
+     'no snapshot at join_seq N'.
    - A node behind the head is healthy until stuck_seconds after the
      earliest publication it has not finished was loaded; line 5 reads
      behind.

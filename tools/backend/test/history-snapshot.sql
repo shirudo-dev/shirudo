@@ -17,16 +17,20 @@
 -- passed over. The window of snap-past starts after operation 6, the
 -- last of the snapshot, and is read like the window of a node that took
 -- every operation of the tree. snap-unknown joined through the snapshot
--- at seq 4, which tree_snapshots does not hold, and the base of
--- snap-stray is no operation of its snapshot. edge-walk took the tree
--- from seq 1 and is at the same base_seq and last_seq as snap-whole,
--- with another window: the two are no peers.
+-- at seq 4, which generation 3 names and tree_snapshots does not hold,
+-- as when the registry no longer held it for the ingest job. snap-forged
+-- names seq 5 as its join, where no publication names a snapshot, and
+-- the base of snap-stray is no operation of its snapshot. edge-walk
+-- took the tree from seq 1 and is at the same base_seq and last_seq as
+-- snap-whole, with another window: the two are no peers.
 
-INSERT INTO shirudo.tree_pubs (tree_id, generation, manifest_digest, parent_manifest_digest, head_seq, published_at) VALUES
-('fleet-long', 1, '1111111111111111111111111111111111111111111111111111111111111111', '', 2, now64(3) - INTERVAL 40 MINUTE),
-('fleet-long', 2, '2222222222222222222222222222222222222222222222222222222222222222', '1111111111111111111111111111111111111111111111111111111111111111', 4, now64(3) - INTERVAL 30 MINUTE),
-('fleet-long', 3, '3333333333333333333333333333333333333333333333333333333333333333', '2222222222222222222222222222222222222222222222222222222222222222', 6, now64(3) - INTERVAL 20 MINUTE),
-('fleet-long', 4, '4444444444444444444444444444444444444444444444444444444444444444', '3333333333333333333333333333333333333333333333333333333333333333', 8, now64(3) - INTERVAL 10 MINUTE);
+-- Generation 2 ends the first segment at seq 4. The segments after it
+-- start at seq 4 and 6 and name the snapshots there.
+INSERT INTO shirudo.tree_pubs (tree_id, generation, manifest_digest, parent_manifest_digest, head_seq, segment_base_seq, segment_manifest_digest, snapshot_manifest_digest, published_at) VALUES
+('fleet-long', 1, '1111111111111111111111111111111111111111111111111111111111111111', '', 2, 0, '', '', now64(3) - INTERVAL 40 MINUTE),
+('fleet-long', 2, '2222222222222222222222222222222222222222222222222222222222222222', '1111111111111111111111111111111111111111111111111111111111111111', 4, 0, '', '', now64(3) - INTERVAL 30 MINUTE),
+('fleet-long', 3, '3333333333333333333333333333333333333333333333333333333333333333', '2222222222222222222222222222222222222222222222222222222222222222', 6, 4, '2222222222222222222222222222222222222222222222222222222222222222', '4444444444444444444444444444444444444444444444444444444444444400', now64(3) - INTERVAL 20 MINUTE),
+('fleet-long', 4, '4444444444444444444444444444444444444444444444444444444444444444', '3333333333333333333333333333333333333333333333333333333333333333', 8, 6, '3333333333333333333333333333333333333333333333333333333333333333', '6666666666666666666666666666666666666666666666666666666666666600', now64(3) - INTERVAL 10 MINUTE);
 -- Operations 1 to 3 are those of
 -- testing/fixtures/keepalive/tree-1.1.0.json; the digests of the others
 -- are made up.
@@ -64,6 +68,7 @@ INSERT INTO tree_keys VALUES
 -- over at its join.
 ('flip', 4, 0, 8, 6, '0000000000000000000000000000000000000000000000000000000000000000', '9aed14af9b531e9de145a30515dd97525170df0aee158f986572cc389aac0edc', 'VkA=', '403261483b351e163aa3d2e0857f2fc1f0beeeaca93eeb5de99d0b36100f8e46', 2),
 ('unknown', 4, 0, 8, 4, '0000000000000000000000000000000000000000000000000000000000000000', 'b861dd9e2d1d5526019519b7313111bb008f92b508483c8ccd413fb4a6593eba', 'ZkA=', '74e5bd2c665109f6d8f926af5476c266ad70ab07293ff13b1a13d0b89aa5c1bf', 1),
+('forged', 4, 0, 8, 5, '0000000000000000000000000000000000000000000000000000000000000000', 'b861dd9e2d1d5526019519b7313111bb008f92b508483c8ccd413fb4a6593eba', 'ZkA=', '74e5bd2c665109f6d8f926af5476c266ad70ab07293ff13b1a13d0b89aa5c1bf', 1),
 ('stray', 4, 4, 8, 6, 'c603b833c206ef0094021bd7597302bb6c20793cde78030f641e9ccf3eba0689', 'b861dd9e2d1d5526019519b7313111bb008f92b508483c8ccd413fb4a6593eba', 'mQ==', '74e5bd2c665109f6d8f926af5476c266ad70ab07293ff13b1a13d0b89aa5c1bf', 1),
 ('walked', 4, 0, 8, 0, '0000000000000000000000000000000000000000000000000000000000000000', '86b68d63db2d31ad5ff4d7712927e8acf20e15511dab225348fdb072ff3e1834', 'VZk=', '74e5bd2c665109f6d8f926af5476c266ad70ab07293ff13b1a13d0b89aa5c1bf', 1);
 
@@ -90,7 +95,7 @@ FROM (SELECT arrayJoin([
           (1, 'snap-flip', 'joined'), (2, 'snap-flip', 'flip'),
           (2, 'snap-whole', 'whole'), (2, 'snap-held', 'slid'), (2, 'snap-slid', 'slid'),
           (2, 'snap-liar', 'liar'), (2, 'snap-past', 'past'), (2, 'snap-unknown', 'unknown'),
-          (2, 'snap-stray', 'stray'), (2, 'edge-walk', 'walked')]) AS r) AS x
+          (2, 'snap-forged', 'forged'), (2, 'snap-stray', 'stray'), (2, 'edge-walk', 'walked')]) AS r) AS x
 INNER JOIN fixture AS f ON f.name = 'a'
 INNER JOIN tree_keys AS t ON t.path = r.3;
 

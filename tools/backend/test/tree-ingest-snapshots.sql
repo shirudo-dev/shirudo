@@ -22,9 +22,11 @@ INNER JOIN shirudo.tree_ops AS o FINAL
 WHERE o.seq <= s.seq
 GROUP BY s.tenant, s.seq ORDER BY s.tenant, s.seq;
 
--- Each segment past the first finds its snapshot at its base.
+-- Each segment past the first names its snapshot, whether or not the
+-- walk that loaded it had the snapshot, and finds it at its base.
 SELECT 'segments';
-SELECT p.generation, p.segment_base_seq, p.head_seq, s.ops
+SELECT p.generation, p.segment_base_seq, p.head_seq,
+       substring(p.snapshot_manifest_digest, 1, 8), s.ops
 FROM shirudo.tree_pubs AS p FINAL
 LEFT JOIN shirudo.tree_snapshots AS s FINAL
     ON s.tenant = p.tenant AND s.tree_id = p.tree_id AND s.seq = p.segment_base_seq

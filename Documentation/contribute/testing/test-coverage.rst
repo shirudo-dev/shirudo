@@ -1870,7 +1870,8 @@ against a ClickHouse container (:ref:`testing-backend`):
   and roots compared only among nodes that joined at the same seq
   (``test/status-peers``), a node held only against its own tenant's
   tree (``test/status-head``) and records whose windows start within
-  the snapshot of a join (``test/history-snapshot``)
+  the snapshot of a join, or at a ``join_seq`` where no publication names
+  one (``test/history-snapshot``)
 - ``node_vulns`` and its inputs, and an image's SBOM read only by the
   nodes of its tenant (``test/vulns-cases``)
 - the retention script and the views that keep boot baselines

@@ -51,7 +51,10 @@ ORDER BY version_id;
 -- segment of its tree, holding the operations past segment_base_seq;
 -- segment_manifest_digest names the sealed segment before it, empty for
 -- the first, and history_root is the tree's history root at
--- segment_base_seq, 64 zeros for the first. tenant is the tenant the
+-- segment_base_seq, 64 zeros for the first. snapshot_manifest_digest is
+-- the manifest digest of the snapshot the publication names at
+-- segment_base_seq, empty when it names none; it is set whether or not
+-- the ingest job could fetch the snapshot. tenant is the tenant the
 -- ingest job loaded the tree for: two tenants can each have a tree of the
 -- same tree_id, and a node's record is held only against the tree of its
 -- own tenant. The same holds for tree_ops and upatch_fixes.
@@ -66,6 +69,7 @@ CREATE TABLE IF NOT EXISTS shirudo.tree_pubs
     segment_base_seq UInt64 DEFAULT 0,
     segment_manifest_digest String DEFAULT '',
     history_root String DEFAULT repeat('0', 64),
+    snapshot_manifest_digest String DEFAULT '',
     published_at DateTime64(3) DEFAULT now64(3)
 )
 ENGINE = ReplacingMergeTree

@@ -49,7 +49,7 @@ operations
 acme	3	[(2,'add','ext4-fix')]
 acme	5	[(2,'add','ext4-fix'),(4,'add','net-fix'),(5,'delete','ext4-fix')]
 segments
-3	0	3	[]
-5	3	5	[2]
-6	5	6	[2,4,5]
-7	6	6	[]
+3	0	3		[]
+5	3	5	df482328	[2]
+6	5	6	2cb92c0e	[2,4,5]
+7	6	6		[]

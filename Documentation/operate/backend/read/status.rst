@@ -226,7 +226,7 @@ for them and their lines say why:
    * - ``publication unknown``
      - The record names a generation newer than the newest in ``tree_pubs`` for its tree, or a tree with no publication there: the ingest job is behind, and ``tree_ops`` may end before the record does. A record naming an older generation that was never loaded is checked as usual, since operations never change and no check looks a generation up.
    * - ``snapshot unknown``
-     - The record's window starts within the snapshot at its ``join_seq``, and ``tree_snapshots`` has no row for that tree and seq: the backend cannot tell which operations the pairs of the mask are for. The ingest job has not loaded the snapshot, see :doc:`/operate/backend/run/jobs/tree-ingest`, or no segment of the tree starts there. The node is held against the tree again once its window starts at or past its join.
+     - The record's window starts within the snapshot at its ``join_seq``, a publication in ``tree_pubs`` names a snapshot there, and ``tree_snapshots`` has no row for that tree and seq: the backend cannot tell which operations the pairs of the mask are for. The registry no longer held the snapshot when the ingest job read the tree, see :doc:`/operate/backend/run/jobs/tree-ingest`. The node is held against the tree again once its window starts at or past its join.
 
 The two nodes of the example in :src:`testing/fixtures/keepalive/`, after release 1.1.0 of the upatch
 their tree carries, with :src:`tools/backend/test/status-fixtures.sql` showing the same:
@@ -321,6 +321,14 @@ does not fail on that account. When the history is why it fails, the
 line adds ``base differs from history``, ``window differs from history
 at seq <seq>`` or ``marked: contradicted history at seq <seq>``. A
 marked node fails even when its record cannot be held against the tree.
+
+A record whose window starts within a snapshot, at a ``join_seq`` at
+which no publication of the tree in ``tree_pubs`` names a snapshot,
+fails check 4 as ``FAIL, no snapshot at join_seq <seq>``, and lines 5
+to 7 read ``no snapshot at join_seq``. The ingest job loads every
+segment back to ``base.seq`` 0 with each generation, so once one at or
+past the record's is loaded, the tree offers no join at that ``seq``,
+and the backend cannot read the mask.
 
 Check 5
 ~~~~~~~

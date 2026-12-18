@@ -94,6 +94,15 @@ def segment_base(doc):
     return base_seq, previous, root
 
 
+def snapshot_named(doc):
+    """The manifest digest of the snapshot base names, "" when none."""
+    base = doc["base"]
+    if "snapshot" not in base:
+        return ""
+    named = member(base, "snapshot", dict, "base")
+    return digest(named, "manifest_digest", "base.snapshot")
+
+
 def snapshot_row(show, doc, tree_id, base_seq):
     """The row of the snapshot the input gives for its document, or None."""
     if show.get("snapshot") is None:
@@ -163,6 +172,7 @@ def rows(show):
         "segment_base_seq": base_seq,
         "segment_manifest_digest": previous,
         "history_root": history_root,
+        "snapshot_manifest_digest": snapshot_named(doc),
     }
     ops = []
     fixes = []
