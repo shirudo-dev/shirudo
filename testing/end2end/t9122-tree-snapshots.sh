@@ -60,7 +60,8 @@ UNIT=shirudo-bpm-tree-sync
 BLOBS=/var/lib/registry/docker/registry/v2/blobs/sha256
 # KEEPALIVE_WINDOW_OPS of the test VM bundle's target. The five
 # operations of a tree fit in it, so the window of the node's keepalive
-# starts at the snapshot it joined through.
+# holds the operations of the snapshot it joined through and every one
+# past its join.
 WINDOW=7
 
 [ -n "${END2END_KEYS-}" ] ||
@@ -356,21 +357,21 @@ test_expect_success 'the node joins through the snapshot at seq 4 and fetches ne
 		diff -u - "$W/fetched" >&2 &&
 	no_older "$(cat "$W/first-snap2")" "$W/walk-first" &&
 	printf "xfs-fix %s\n" "$(cat "$W/payload-xfs-fix-1.1.0")" >"$W/loaded-first" &&
-	node_check "$W/walk-first" 5 4 QA== "$W/loaded-first" &&
+	node_check "$W/walk-first" 5 4 VA== "$W/loaded-first" &&
 	attest &&
 	python3 "$CHECKS" tree-records "$W/evidence" >"$W/records-first" &&
 	printf "op %s\n" 2 4 5 | diff -u - "$W/records-first" >&2
 '
 
-test_expect_success 'the keepalive of the node names the join, and its window starts there' '
+test_expect_success 'the keepalive of the node names the join, and its window holds the operations of the snapshot' '
 	on edge "$RUNTIME status --keepalive" >"$W/keepalive" &&
 	python3 - "$W/keepalive" "$W/view-edge" <<-\PY
 	import json, sys
 	body, view = (json.load(open(p)) for p in sys.argv[1:3])
 	for key in "base_seq", "base_root", "mask", "last_seq", "projection_root":
 	    assert body[key] == view[key], (key, body[key], view[key])
-	assert body["join_seq"] == 4 and body["base_seq"] == 4, body
-	assert body["mask"] == "QA==", body
+	assert body["join_seq"] == 4 and body["base_seq"] == 0, body
+	assert body["mask"] == "VA==", body
 	PY
 '
 
@@ -448,7 +449,7 @@ test_expect_success 'the node leaves the first tree and joins the second through
 		diff -u - "$W/fetched" >&2 &&
 	no_older "$(cat "$W/second-snap2")" "$W/walk-second" &&
 	printf "xfs-fix %s\n" "$(cat "$W/payload-xfs-fix-1.0.0")" >"$W/loaded-second" &&
-	node_check "$W/walk-second" 5 4 QA== "$W/loaded-second" &&
+	node_check "$W/walk-second" 5 4 VA== "$W/loaded-second" &&
 	test "$(python3 -c "import json, sys
 print(json.load(open(sys.argv[1]))[\"tree_id\"])" "$W/state.json-edge")" = "$SECOND_ID"
 '
@@ -491,7 +492,7 @@ test_expect_success 'the service names the first tree at a publication from befo
 test_expect_success 'at the publication it left the first tree at, the node leaves the second and joins the first through its snapshot' '
 	tag_serves "$FIRST" "$(head_of "$W/walk-first")" &&
 	unit_ok edge "$UNIT.service" &&
-	node_check "$W/walk-first" 5 4 QA== "$W/loaded-first" &&
+	node_check "$W/walk-first" 5 4 VA== "$W/loaded-first" &&
 	test "$(python3 -c "import json, sys
 print(json.load(open(sys.argv[1]))[\"tree_id\"])" "$W/state.json-edge")" = "$FIRST_ID" &&
 	attest &&

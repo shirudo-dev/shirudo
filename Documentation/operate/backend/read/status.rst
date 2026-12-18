@@ -507,19 +507,22 @@ from. Check 4 and ``node_ops_mv`` find a contradiction from
 ``history_conflicts`` themselves and do not wait for the mark.
 
 A keepalive reports a node's outcomes for the last 512
-operations of its tree only (:ref:`U20 <tm-u20>` of
-:doc:`/security/threat-model`). A node first heard from after its tree
-has grown past that window never tells the backend which earlier
+operations it processed only (:ref:`U20 <tm-u20>` of
+:doc:`/security/threat-model`). A node first heard from after it has
+processed more than that never tells the backend which earlier
 operations it applied. Check 4 anchors its history at that first
 record's ``base_root`` and verifies the records after it; comparing it
 with its peers (check 7) works from the start, with what `Checks`_ says
 of a node that joined through a snapshot; but check 6 stays ``set
 unverified (gap)`` for as long as the node follows that tree, and
 ``node_vulns`` is ``unknown`` for shields added before the window. Every
-node that joins a tree of more than 512 operations is in that case, and
-so is one that the backend did not hear from while its tree moved on by
-more than 512 operations. Attest such a node with ``shirudo attest``
-when its loaded set matters.
+node that takes a tree of more than 512 operations from its first
+operation is in that case. So is a node that joins through a snapshot,
+once the operations of the snapshot and those past its join are more
+than 512 together when the backend first hears from it, and a node that
+the backend did not hear from while its tree moved on by more than 512
+operations. Attest such a node with ``shirudo attest`` when its loaded
+set matters.
 
 Contradictions
 ~~~~~~~~~~~~~~

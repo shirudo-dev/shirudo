@@ -2942,9 +2942,11 @@ U20 The keepalive reports only the last 512 tree operations
       and compare the node with nodes of the same labels, but not which
       upatches added before the window the node should run, so it
       cannot check ``set_sha256`` against them. Every node that joins a
-      tree of more than 512 operations is in that case, and so is one
-      that joined through a snapshot, whose window never starts before
-      its join. The node keeps
+      tree of more than 512 operations from its first operation is in
+      that case. A node that joined through a snapshot reports the
+      operations of the snapshot before the ones past its join, and is
+      in that case once both together are more than 512 when the
+      backend first hears from it. The node keeps
       every outcome in ``upatch-tree/outcomes``; only the body leaves
       them out.
    :Status: Confirmed in code.

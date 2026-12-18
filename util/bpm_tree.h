@@ -454,6 +454,31 @@ int tree_outcome_append_snapshot(__s64 seq, enum tree_outcome outcome,
 int tree_outcomes_join(__s64 seq, const __u8 projection_root[32],
 		       const __u8 history_root[32]) __must_check;
 int tree_outcomes_join_resume(__s64 join_cursor) __must_check;
+/*
+ * The window of a keepalive, and the operation the node processed right
+ * before it: its seq and the projection root after it, or 0 and zero
+ * bytes when the window holds every operation the node has processed.
+ */
+struct tree_window {
+	__s64	base_seq;
+	__u8	base_root[32];
+	/* The operations of the window, those past last_seq included. */
+	size_t	n;
+};
+
+/*
+ * The last window operations of the ones a node processes up to
+ * head_seq, in the order it does: the operations of the snapshot it
+ * joined through at join_seq, then every seq past join_seq, or every
+ * seq from 1 for a join_seq of 0. codes holds window bytes and gets the
+ * outcome of each operation of the window up to last_seq, and 0 for the
+ * ones after it. -EBADMSG for a record that is not the one of such a
+ * node or does not reach last_seq, or when last_seq lies before the
+ * window; -ENOENT without a record unless last_seq is 0.
+ */
+int tree_outcomes_window(__s64 join_seq, __s64 last_seq, __s64 head_seq,
+			 size_t window, __u8 *codes,
+			 struct tree_window *w) __must_check;
 int tree_outcomes_read(__s64 from, __s64 to, __u8 *codes,
 		       __u8 projection_root[32],
 		       __u8 history_root[32]) __must_check;

@@ -629,18 +629,19 @@ static bool keepalive_leaving(void *ctx)
 
 /*
  * The window reaches past the recorded segment's base into the segments
- * before it, whose outcomes the record keeps from seq 1, or from the
- * snapshot's seq on a node that joined through one. A join that is not
- * finished has no window yet: last_seq stays 0 until it is, as
- * tree_state_joining() of builtin-bpm.c has it, and the record of
- * outcomes starts only then.
+ * before it, whose outcomes the record keeps from seq 1, and on a node
+ * that joined through a snapshot into the operations of the snapshot,
+ * which the record keeps before the ones past the join. A join that is
+ * not finished has no window yet: last_seq stays 0 until it is, as
+ * tree_state_joining() of builtin-bpm.c has it. base_seq is then, and
+ * with a record that cannot be read, where the window would start in
+ * the operations past the join.
  */
 static void keepalive_window(struct keepalive_view *v,
 			     const struct tree_state *s)
 {
-	__u8 projection[CHAIN_DIGEST_LEN], history[CHAIN_DIGEST_LEN];
+	struct tree_window w;
 
-	memset(v->codes, 0, sizeof(v->codes));
 	v->joining = false;
 	v->outcomes_rc = 0;
 	if (s->last_seq < 0 || s->last_seq > s->head_seq) {
@@ -653,18 +654,17 @@ static void keepalive_window(struct keepalive_view *v,
 		v->joining = true;
 		return;
 	}
-	if (s->last_seq < v->base_seq) {
-		v->outcomes_rc = -EBADMSG;
+	v->outcomes_rc = tree_outcomes_window(s->join_seq, s->last_seq,
+					      s->head_seq,
+					      KEEPALIVE_WINDOW_OPS, v->codes,
+					      &w);
+	if (!v->outcomes_rc)
+		v->outcomes_rc = keepalive_mask(v->codes, w.n, v->mask,
+						sizeof(v->mask));
+	if (v->outcomes_rc)
 		return;
-	}
-	v->outcomes_rc = tree_outcomes_read(v->base_seq, s->last_seq, v->codes,
-					    projection, history);
-	if (!v->outcomes_rc)
-		v->outcomes_rc = keepalive_mask(v->codes,
-						s->head_seq - v->base_seq,
-						v->mask, sizeof(v->mask));
-	if (!v->outcomes_rc)
-		hex_encode(projection, sizeof(projection), v->base_root);
+	v->base_seq = w.base_seq;
+	hex_encode(w.base_root, sizeof(w.base_root), v->base_root);
 }
 
 /* eventlog_matches_state of the status document, false only. */

@@ -43,12 +43,27 @@ def roots(digests):
     return projection.hex(), history.hex()
 
 
-def mask(outcomes, head_seq, base_seq=0):
-    """The keepalive mask of a node over the window past base_seq."""
-    codes = {line["seq"]: line["outcome"] for line in outcomes}
-    pairs = [codes.get(seq, 0) for seq in range(base_seq + 1, head_seq + 1)]
-    raw = bytearray((len(pairs) + 3) // 4)
-    for i, code in enumerate(pairs):
+# KEEPALIVE_MASK_OPS of util/keepalive.h.
+WINDOW = 512
+
+
+def window(snapshot, later, join, width):
+    """The window of a keepalive: the last width of the operations a node
+    has to process, those of the snapshot it joined through at seq join
+    first, (seq, code) each in snapshot, then every seq past join, whose
+    codes later holds up to the head. Returns the seq of the operation
+    before the window, 0 when it holds them all, whether that operation
+    is one of the snapshot, and the window's codes."""
+    entries = list(snapshot) + list(enumerate(later, join + 1))
+    first = max(0, len(entries) - width)
+    base = entries[first - 1][0] if first else 0
+    return base, 0 < first <= len(snapshot), [code for _, code in entries[first:]]
+
+
+def mask(codes):
+    """The keepalive mask of the codes of a window."""
+    raw = bytearray((len(codes) + 3) // 4)
+    for i, code in enumerate(codes):
         raw[i // 4] |= code << (6 - 2 * (i % 4))
     return base64.b64encode(bytes(raw)).decode()
 
@@ -74,27 +89,33 @@ def quote_extra(quote):
     return attest[offset + 2:offset + 2 + size].hex()
 
 
-def history_lines(outcomes_path):
-    """The lines of a node's history: every line of its outcomes but those
-    of the operations of a snapshot it joined through, which come first,
-    in rising seq."""
+def snapshot_lines(outcomes_path):
+    """The lines of the operations of the snapshot a node joined through,
+    which have no history root and come first, in rising seq."""
     outcomes = lines(outcomes_path)
     snapshot = [line for line in outcomes if "history_root" not in line]
     seqs = [line["seq"] for line in snapshot]
     assert outcomes[:len(snapshot)] == snapshot, outcomes_path
     assert seqs == sorted(set(seqs)), seqs
-    return outcomes[len(snapshot):]
+    return snapshot
 
 
-def node(state_path, outcomes_path, eventlog_path, window=None):
-    """A node's view: its roots, the window of its keepalive, which starts
-    at seq 1 without a window size and never before the snapshot the node
-    joined through, and the digests it chained. The outcomes of such a
-    node start with a line for each operation of the snapshot, which has
-    no history root, and one line at the join, and the view leaves out
-    both."""
+def history_lines(outcomes_path):
+    """The lines of a node's history: every line of its outcomes but those
+    of the operations of a snapshot it joined through."""
+    return lines(outcomes_path)[len(snapshot_lines(outcomes_path)):]
+
+
+def node(state_path, outcomes_path, eventlog_path, width=WINDOW):
+    """A node's view: its roots, the window of its keepalive, of width
+    operations, and the digests it chained. The outcomes of a node that
+    joined through a snapshot start with a line for each operation of
+    the snapshot and one line at the join: the view leaves both out of
+    its outcomes, and its window holds the operations of the snapshot
+    before the ones past the join."""
     with open(state_path, encoding="utf-8") as f:
         state = json.load(f)
+    snapshot = snapshot_lines(outcomes_path)
     outcomes = history_lines(outcomes_path)
     by_seq = {line["seq"]: line for line in outcomes}
     join = state.get("join_seq", 0)
@@ -102,14 +123,20 @@ def node(state_path, outcomes_path, eventlog_path, window=None):
         assert (outcomes[0]["seq"], outcomes[0]["outcome"]) == (join, 4), outcomes[0]
         newest, outcomes = outcomes[-1], outcomes[1:]
     else:
-        assert outcomes == lines(outcomes_path), outcomes_path
+        assert not snapshot, outcomes_path
         newest = outcomes[-1]
     seqs = [line["seq"] for line in outcomes]
     assert seqs == list(range(join + 1, state["last_seq"] + 1)), seqs
-    base = max(0, state["head_seq"] - int(window)) if window else 0
-    base = max(base, join)
+    later = [line["outcome"] for line in outcomes]
+    later += [0] * (state["head_seq"] - state["last_seq"])
+    base, in_snapshot, codes = window(
+        [(line["seq"], line["outcome"]) for line in snapshot],
+        later, join, int(width))
     base_root = ZERO.hex()
-    if base:
+    if in_snapshot:
+        base_root = [hexdigest(line["projection_root"]) for line in snapshot
+                     if line["seq"] == base][0]
+    elif base:
         base_root = hexdigest(by_seq[base]["projection_root"])
     return {
         "join_seq": join,
@@ -122,17 +149,22 @@ def node(state_path, outcomes_path, eventlog_path, window=None):
         "history_root": hexdigest(newest["history_root"]),
         "history_roots": [hexdigest(line["history_root"]) for line in outcomes],
         "outcome_root": hexdigest(newest["projection_root"]),
+        "window": int(width),
         "base_seq": base,
         "base_root": base_root,
-        "mask": mask(outcomes, state["head_seq"], base),
+        "mask": mask(codes),
         "chained": [hexdigest(line["digest"]) for line in lines(eventlog_path)],
     }
 
 
 def history(outcomes_path, gap):
-    """The rows of node_ops for a node's outcomes: from seq 1 with gap 0,
-    else from a gap row at seq gap that holds the root there."""
-    outcomes = history_lines(outcomes_path)
+    """The rows of node_ops for a node's outcomes: every operation the
+    node processed with gap 0, those of a snapshot it joined through
+    before the ones past its join, else from a gap row at seq gap that
+    holds the root there. The line at a join is no operation."""
+    snapshot = snapshot_lines(outcomes_path)
+    outcomes = snapshot + [line for line in history_lines(outcomes_path)
+                           if line["outcome"] != 4]
     by_seq = {line["seq"]: line for line in outcomes}
     rows = []
     if gap:
@@ -224,8 +256,8 @@ def expect(view_path, walk_path, *labels):
     digests it applies into its projection_root and every digest into
     the history_root of each line of its outcomes. A node that joined
     through a snapshot first applied and chained the operations in
-    effect there that it selects, and has outcomes past the join alone.
-    Prints its mask."""
+    effect there that it selects, and its window holds those operations
+    before the ones past the join. Prints its mask."""
     with open(view_path, encoding="utf-8") as f:
         view = json.load(f)
     labels = dict(label.split("=", 1) for label in labels)
@@ -245,9 +277,12 @@ def expect(view_path, walk_path, *labels):
     assert view["outcome_root"] == view["projection_root"], view
     assert view["history_roots"] == [roots(digests[:seq])[1]
                                      for seq in range(join + 1, len(digests) + 1)], view
-    return mask([{"seq": seq, "outcome": code}
-                 for seq, code in enumerate(codes, join + 1)],
-                view["head_seq"], view["base_seq"])
+    snapshot = [(op["seq"], 1 if selected(op.get("selector", {}), labels) else 2)
+                for op in in_effect(ops[:join])]
+    later = codes + [0] * (view["head_seq"] - view["last_seq"])
+    base, _, codes = window(snapshot, later, join, view["window"])
+    assert view["base_seq"] == base, (view["base_seq"], base)
+    return mask(codes)
 
 
 def joins_at(publications):

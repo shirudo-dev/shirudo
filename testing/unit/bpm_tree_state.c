@@ -1015,6 +1015,293 @@ static void outcomes_join_resume_keeps_the_committed_lines(void)
 	drop_tree();
 }
 
+/* The window over the record: its return, and what it gave in w and codes. */
+static int window_of(__s64 join_seq, __s64 last_seq, __s64 head_seq,
+		     size_t window, struct tree_window *w, __u8 codes[8])
+{
+	memset(codes, 0xa5, 8);
+	return tree_outcomes_window(join_seq, last_seq, head_seq, window,
+				    codes, w);
+}
+
+static void expect_window(const struct tree_window *w, const __u8 *codes,
+			  __s64 base_seq, __u8 base_root, const char *want)
+{
+	__u8 root[32];
+
+	memset(root, base_root, sizeof(root));
+	EXPECT_EQ(w->base_seq, base_seq);
+	EXPECT_MEMEQ(w->base_root, root, sizeof(root));
+	EXPECT_UEQ(w->n, strlen(want));
+	for (size_t i = 0; want[i]; i++)
+		EXPECT_EQ(codes[i], want[i] - '0');
+}
+
+/*
+ * The window of a node that took its tree from the first operation is
+ * the last operations up to the head, the ones it has not reached among
+ * them, and its base the seq before them.
+ */
+static void window_ends_at_the_head(void)
+{
+	struct tree_window w;
+	__u8 codes[8];
+
+	use_tree();
+	ASSERT_EQ(window_of(0, 0, 3, 8, &w, codes), 0);
+	expect_window(&w, codes, 0, 0, "000");
+	EXPECT_EQ(window_of(0, 0, 9, 8, &w, codes), -EBADMSG);
+	EXPECT_EQ(window_of(0, 1, 3, 8, &w, codes), -ENOENT);
+	EXPECT_EQ(window_of(-1, 0, 3, 8, &w, codes), -EINVAL);
+	EXPECT_EQ(window_of(2, 1, 3, 8, &w, codes), -EINVAL);
+	EXPECT_EQ(window_of(0, 4, 3, 8, &w, codes), -EINVAL);
+	EXPECT_EQ(window_of(0, 0, 3, 0, &w, codes), -EINVAL);
+
+	append_outcome(1, TREE_OUTCOME_APPLIED);
+	append_outcome(2, TREE_OUTCOME_UNMATCHED);
+	append_outcome(3, TREE_OUTCOME_MODULE_ABSENT);
+	append_outcome(4, TREE_OUTCOME_UNMATCHED);
+	append_outcome(5, TREE_OUTCOME_APPLIED);
+	ASSERT_EQ(window_of(0, 5, 5, 8, &w, codes), 0);
+	expect_window(&w, codes, 0, 0, "12321");
+	EXPECT_EQ(codes[5], 0);
+	EXPECT_EQ(codes[7], 0);
+	ASSERT_EQ(window_of(0, 5, 7, 8, &w, codes), 0);
+	expect_window(&w, codes, 0, 0, "1232100");
+	ASSERT_EQ(window_of(0, 5, 5, 5, &w, codes), 0);
+	expect_window(&w, codes, 0, 0, "12321");
+	ASSERT_EQ(window_of(0, 5, 5, 3, &w, codes), 0);
+	expect_window(&w, codes, 2, 2, "321");
+	EXPECT_EQ(codes[3], 0xa5);
+	/* The lines past last_seq are those of a sync that stopped. */
+	ASSERT_EQ(window_of(0, 3, 5, 3, &w, codes), 0);
+	expect_window(&w, codes, 2, 2, "300");
+	ASSERT_EQ(window_of(0, 2, 5, 3, &w, codes), 0);
+	expect_window(&w, codes, 2, 2, "000");
+	EXPECT_EQ(window_of(0, 1, 5, 3, &w, codes), -EBADMSG);
+	EXPECT_EQ(window_of(0, 6, 6, 8, &w, codes), -EBADMSG);
+	drop_tree();
+}
+
+/* The root a window test gives the line of a snapshot's operation: seq + 50. */
+static void append_snapshot_at(__s64 seq, enum tree_outcome outcome)
+{
+	__u8 projection[32];
+
+	memset(projection, (int)seq + 50, sizeof(projection));
+	ASSERT_EQ(tree_outcome_append_snapshot(seq, outcome, projection), 0);
+}
+
+/*
+ * The operations of the snapshot a node joined through come before the
+ * ones past the join, and the window is the last of them all: its base
+ * is 0 when it holds every one, else the operation before it, of the
+ * snapshot or past the join.
+ */
+static void window_reaches_into_the_snapshot(void)
+{
+	struct tree_window w;
+	__u8 codes[8];
+
+	use_tree();
+	append_snapshot_at(2, TREE_OUTCOME_APPLIED);
+	append_snapshot_at(5, TREE_OUTCOME_UNMATCHED);
+	append_snapshot_at(7, TREE_OUTCOME_MODULE_ABSENT);
+	/* A join that is not done has no window. */
+	EXPECT_EQ(window_of(7, 7, 7, 8, &w, codes), -EBADMSG);
+	append_join(7);
+	ASSERT_EQ(window_of(7, 7, 7, 8, &w, codes), 0);
+	expect_window(&w, codes, 0, 0, "123");
+	ASSERT_EQ(window_of(7, 7, 9, 8, &w, codes), 0);
+	expect_window(&w, codes, 0, 0, "12300");
+	append_outcome(8, TREE_OUTCOME_UNMATCHED);
+	append_outcome(9, TREE_OUTCOME_APPLIED);
+	ASSERT_EQ(window_of(7, 9, 9, 8, &w, codes), 0);
+	expect_window(&w, codes, 0, 0, "12321");
+	ASSERT_EQ(window_of(7, 9, 9, 5, &w, codes), 0);
+	expect_window(&w, codes, 0, 0, "12321");
+	ASSERT_EQ(window_of(7, 9, 9, 4, &w, codes), 0);
+	expect_window(&w, codes, 2, 52, "2321");
+	ASSERT_EQ(window_of(7, 9, 10, 4, &w, codes), 0);
+	expect_window(&w, codes, 5, 55, "3210");
+	/* Right past the snapshot, the base is its last operation. */
+	ASSERT_EQ(window_of(7, 9, 9, 2, &w, codes), 0);
+	expect_window(&w, codes, 7, 57, "21");
+	ASSERT_EQ(window_of(7, 9, 11, 4, &w, codes), 0);
+	expect_window(&w, codes, 7, 57, "2100");
+	ASSERT_EQ(window_of(7, 9, 9, 1, &w, codes), 0);
+	expect_window(&w, codes, 8, 8, "1");
+	ASSERT_EQ(window_of(7, 8, 9, 3, &w, codes), 0);
+	expect_window(&w, codes, 5, 55, "320");
+	EXPECT_EQ(window_of(7, 7, 9, 1, &w, codes), -EBADMSG);
+
+	/* The state names the join the record starts at. */
+	EXPECT_EQ(window_of(5, 9, 9, 8, &w, codes), -EBADMSG);
+	EXPECT_EQ(window_of(0, 9, 9, 8, &w, codes), -ERANGE);
+	EXPECT_EQ(window_of(0, 9, 9, 3, &w, codes), -ERANGE);
+	EXPECT_EQ(window_of(7, 10, 10, 8, &w, codes), -EBADMSG);
+	drop_tree();
+}
+
+/*
+ * A snapshot without operations leaves the window to the operations
+ * past the join, and a window that holds them all has the base 0.
+ */
+static void window_past_an_empty_snapshot(void)
+{
+	struct tree_window w;
+	__u8 codes[8];
+
+	use_tree();
+	append_join(7);
+	append_outcome(8, TREE_OUTCOME_APPLIED);
+	append_outcome(9, TREE_OUTCOME_UNMATCHED);
+	ASSERT_EQ(window_of(7, 9, 9, 8, &w, codes), 0);
+	expect_window(&w, codes, 0, 0, "12");
+	ASSERT_EQ(window_of(7, 9, 9, 2, &w, codes), 0);
+	expect_window(&w, codes, 0, 0, "12");
+	ASSERT_EQ(window_of(7, 9, 9, 1, &w, codes), 0);
+	expect_window(&w, codes, 8, 8, "2");
+	ASSERT_EQ(window_of(7, 7, 7, 8, &w, codes), 0);
+	expect_window(&w, codes, 0, 0, "");
+	/* A record without a join is not that node's. */
+	write_text(outcomes_path, OUTCOME_LINE(1, 1), O_TRUNC);
+	EXPECT_EQ(window_of(1, 1, 1, 8, &w, codes), -EBADMSG);
+	drop_tree();
+}
+
+struct window_entry {
+	__s64	seq;
+	__u8	code;
+	__u8	root;
+};
+
+#define WINDOW_SNAPSHOT_MAX	3
+#define WINDOW_PAST_JOIN	9
+#define WINDOW_LIST_MAX		(WINDOW_SNAPSHOT_MAX + WINDOW_PAST_JOIN)
+
+/*
+ * The operations a node processes up to head_seq, in the order it does,
+ * after a join at join_seq through a snapshot of lines operations: the
+ * root of a snapshot's operation is its seq + 50 and that of a later
+ * one its seq, as append_snapshot_at() and append_outcome() write them,
+ * and an operation past last_seq has no outcome.
+ */
+static size_t window_list(struct window_entry *e, __s64 join_seq,
+			  size_t lines, __s64 last_seq, __s64 head_seq)
+{
+	static const __s64 snapshot[WINDOW_SNAPSHOT_MAX] = { 1, 3, 4 };
+	size_t n = 0;
+
+	for (size_t i = 0; i < lines; i++)
+		e[n++] = (struct window_entry){
+			.seq = snapshot[i],
+			.code = (__u8)(i % 3 + 1),
+			.root = (__u8)(snapshot[i] + 50),
+		};
+	for (__s64 seq = join_seq + 1; seq <= head_seq; seq++)
+		e[n++] = (struct window_entry){
+			.seq = seq,
+			.code = seq <= last_seq ? (__u8)(seq % 3 + 1) : 0,
+			.root = (__u8)seq,
+		};
+	return n;
+}
+
+static void window_record(__s64 join_seq, size_t lines, __s64 last_seq)
+{
+	struct window_entry e[WINDOW_LIST_MAX];
+	size_t n = window_list(e, join_seq, lines, last_seq, last_seq);
+
+	for (size_t i = 0; i < lines; i++)
+		append_snapshot_at(e[i].seq, e[i].code);
+	if (join_seq)
+		append_join(join_seq);
+	for (size_t i = lines; i < n; i++)
+		append_outcome(e[i].seq, e[i].code);
+}
+
+/*
+ * Whether the window is the last window entries of the list, and its
+ * base the entry before them.
+ */
+static bool window_ends_the_list(__s64 join_seq, size_t lines,
+				 __s64 last_seq, __s64 head_seq,
+				 size_t window)
+{
+	struct window_entry e[WINDOW_LIST_MAX];
+	size_t n = window_list(e, join_seq, lines, last_seq, head_seq);
+	size_t first = n > window ? n - window : 0;
+	__u8 codes[8], root[32] = {};
+	struct tree_window w;
+	__s64 base = 0;
+	int ret;
+
+	ret = window_of(join_seq, last_seq, head_seq, window, &w, codes);
+	/* The node has not reached the operation before the window. */
+	if (first > lines && last_seq < e[first - 1].seq)
+		return ret == -EBADMSG;
+	if (first) {
+		base = e[first - 1].seq;
+		memset(root, e[first - 1].root, sizeof(root));
+	}
+	if (ret || w.n != n - first || w.base_seq != base ||
+	    memcmp(w.base_root, root, sizeof(root)))
+		return false;
+	for (size_t i = 0; i < sizeof(codes); i++) {
+		__u8 want = i < window ? 0 : 0xa5;
+
+		if (i < n - first)
+			want = e[first + i].code;
+		if (codes[i] != want)
+			return false;
+	}
+	return true;
+}
+
+static int windows_that_differ(__s64 join_seq, size_t lines)
+{
+	__s64 end = join_seq + WINDOW_PAST_JOIN;
+	int differ = 0;
+
+	for (__s64 last = join_seq; last <= end - 3; last++)
+		for (__s64 head = last; head <= end; head++)
+			for (size_t window = 1; window <= 8; window++) {
+				if (window_ends_the_list(join_seq, lines, last,
+							 head, window))
+					continue;
+				fprintf(stderr, "join %lld, %zu of a snapshot, last %lld, head %lld, window %zu\n",
+					(long long)join_seq, lines,
+					(long long)last, (long long)head,
+					window);
+				differ++;
+			}
+	return differ;
+}
+
+/*
+ * Every window of 1 to 8 operations over every small record: a node
+ * that took its tree from seq 1, and one that joined at seq 4 through a
+ * snapshot of 0 to 3 operations, at each seq up to 6 past where it
+ * started and each head up to 9 past it.
+ */
+static void window_is_the_end_of_what_the_node_processes(void)
+{
+	int differ = 0;
+
+	for (size_t lines = 0; lines <= WINDOW_SNAPSHOT_MAX; lines++) {
+		use_tree();
+		window_record(4, lines, 4 + WINDOW_PAST_JOIN - 3);
+		differ += windows_that_differ(4, lines);
+		drop_tree();
+	}
+	use_tree();
+	window_record(0, 0, WINDOW_PAST_JOIN - 3);
+	differ += windows_that_differ(0, 0);
+	drop_tree();
+	EXPECT_EQ(differ, 0);
+}
+
 static void outcomes_longer_line_is_malformed(void)
 {
 	char text[2 * OUTCOME_LINE_MAX];
@@ -1241,6 +1528,10 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(outcomes_start_at_a_join),
 	UNIT_CASE(outcomes_of_a_snapshot_come_before_the_join),
 	UNIT_CASE(outcomes_join_resume_keeps_the_committed_lines),
+	UNIT_CASE(window_ends_at_the_head),
+	UNIT_CASE(window_reaches_into_the_snapshot),
+	UNIT_CASE(window_past_an_empty_snapshot),
+	UNIT_CASE(window_is_the_end_of_what_the_node_processes),
 	UNIT_CASE(outcomes_longer_line_is_malformed),
 	UNIT_CASE(outcomes_cover_the_state),
 	UNIT_CASE(state_names_its_publication_head_and_base),

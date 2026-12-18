@@ -291,7 +291,10 @@ present are ``null`` when the node follows no tree or its tree state
 cannot be read. The window
 and the outcomes come from the outcomes record of
 :doc:`/reference/formats/upatch-tree`, which keeps every operation the
-node processed, those of sealed segments included.
+node processed, those of sealed segments included. A node that joined
+its tree through a snapshot processed the operations of the snapshot
+first, in rising ``seq``, and every operation past ``join_seq`` after
+them: its window is the last 512 of them in that order.
 
 .. list-table::
    :header-rows: 1
@@ -309,21 +312,23 @@ node processed, those of sealed segments included.
      - The ``generation`` of the publication the node recorded.
    * - ``base_seq``
      - integer or ``null``
-     - The sequence number the window starts after: the head of the
-       recorded publication less 512, or 0 for a tree of 512 operations
-       or fewer. On a node that joined its tree through a snapshot, no
-       lower than the ``seq`` of the snapshot.
+     - The operation the node processed right before the window, 0
+       when the window holds every operation the node has to process up
+       to the head of the recorded publication. On a node that took its
+       tree from its first operation it is the head less 512 past that.
+       On a node that joined its tree through a snapshot it is an
+       operation of the snapshot while the window starts with
+       operations of the snapshot or right after the last of them, and
+       a ``seq`` above ``join_seq`` after that.
    * - ``last_seq``
      - integer or ``null``
      - The last operation the node processed, 0 until a join through a
        snapshot is done.
    * - ``base_root``
      - hash or ``null``
-     - The node's projection root after ``base_seq``, 64 zeros at 0, or
-       the root the snapshot's operations left at the ``seq`` of a
-       snapshot the node joined through.
-       ``null`` with ``tree_log_mismatch`` and during a join through a
-       snapshot.
+     - The node's projection root after the operation at ``base_seq``,
+       64 zeros at 0. ``null`` with ``tree_log_mismatch`` and during a
+       join through a snapshot.
    * - ``projection_root``
      - hash or ``null``
      - The node's projection root after ``last_seq``, as ``state.json``
@@ -343,14 +348,22 @@ node processed, those of sealed segments included.
 A node works through its snapshot before it has an outcome of the
 window to report, and a join that one sync did not finish goes on at
 the next. Until the join is done the record has ``join_seq``, a
-``last_seq`` of 0, and ``null`` for ``base_root`` and ``mask``.
-``tree_log_mismatch`` is not set for that, because the outcomes record
-starts once the join is done and no line of it is missing.
+``last_seq`` of 0, and ``null`` for ``base_root`` and ``mask``, and its
+``base_seq`` is where a window past the join would start.
+``tree_log_mismatch`` is not set for that, because a join that is not
+done has no window and no line of one is missing.
 ``projection_root`` is then the root after the operations of the
 snapshot the node has applied.
 
-``mask`` is standard base64 with padding of two bits per operation, from
-``base_seq + 1`` to the head of the recorded publication: ``01``
+``mask`` is standard base64 with padding of two bits per operation of
+the window, in the order the node processes them. With a ``base_seq``
+of ``join_seq`` or more, or without a ``join_seq``, they are every
+``seq`` from ``base_seq + 1`` to the head of the recorded publication.
+With a ``base_seq`` below ``join_seq`` they are the operations of the
+snapshot above ``base_seq``, in rising ``seq``, of which there may be
+none, then every ``seq`` from ``join_seq + 1`` to the head: a reader
+needs the snapshot the node joined through to tell which operation a
+pair is of. Each pair is ``01``
 applied, ``10`` passed over, ``11`` module absent, ``00`` not reached,
 which every operation past ``last_seq`` is. The first operation takes
 the two highest bits of the first byte, the next the two below them,

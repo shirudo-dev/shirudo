@@ -18,6 +18,8 @@ static char fuzz_path[64];
 #define BPM_TREE_STATE_PATH fuzz_path
 #undef BPM_TREE_EVENTLOG_PATH
 #define BPM_TREE_EVENTLOG_PATH fuzz_path
+#undef BPM_TREE_OUTCOMES_PATH
+#define BPM_TREE_OUTCOMES_PATH fuzz_path
 
 #include "bpm_tree_state.c"
 
@@ -66,6 +68,63 @@ static void outcomes_read_back_as_written(int fd, size_t size)
 		    memcmp(back.projection_root, o.line.projection_root, 32) ||
 		    memcmp(back.history_root, o.line.history_root, 32))
 			abort();
+	}
+}
+
+#define FUZZ_WINDOW_MAX	6
+
+/*
+ * A window over the record holds no more operations than it is wide,
+ * each with the outcome of a line or none, none past the ones it
+ * counts, and starts past an operation the node processed or at 0.
+ */
+static void window_stays_within_its_width(__s64 join_seq, __s64 last_seq,
+					  __s64 head_seq, size_t window)
+{
+	__u8 codes[FUZZ_WINDOW_MAX + 1], zero[32] = {};
+	struct tree_window w;
+
+	memset(codes, 0xa5, sizeof(codes));
+	if (tree_outcomes_window(join_seq, last_seq, head_seq, window, codes,
+				 &w)) {
+		if (codes[window] != 0xa5)
+			abort();
+		return;
+	}
+	if (w.n > window || w.base_seq < 0 || w.base_seq > last_seq ||
+	    codes[window] != 0xa5 ||
+	    (!w.base_seq && memcmp(w.base_root, zero, sizeof(zero))))
+		abort();
+	for (size_t i = 0; i < window; i++) {
+		if (i < w.n ? codes[i] > TREE_OUTCOME_MODULE_ABSENT : codes[i])
+			abort();
+	}
+}
+
+/*
+ * The windows of a node whose state names the join and the cursor the
+ * record gives, at the cursor and behind the head.
+ */
+static void outcomes_windows_are_bounded(int fd)
+{
+	struct outcomes o = { .fd = fd };
+	__s64 join_seq = 0, last_seq = 0;
+
+	while (!outcomes_next(&o)) {
+		if (o.line.snapshot)
+			continue;
+		if (o.line.outcome == TREE_OUTCOME_JOINED)
+			join_seq = o.line.seq;
+		last_seq = o.line.seq;
+	}
+	if (last_seq > INT64_MAX - 2)
+		return;
+	for (size_t window = 1; window <= FUZZ_WINDOW_MAX; window++) {
+		window_stays_within_its_width(join_seq, last_seq, last_seq,
+					      window);
+		window_stays_within_its_width(join_seq, last_seq,
+					      last_seq + 2, window);
+		window_stays_within_its_width(0, last_seq, last_seq, window);
 	}
 }
 
@@ -148,6 +207,7 @@ int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 	rc = tree_state_read(&state);
 	eventlog_matches_a_state_read(&state, rc);
 	outcomes_read_back_as_written(fd, size);
+	outcomes_windows_are_bounded(fd);
 	close(fd);
 	return 0;
 }

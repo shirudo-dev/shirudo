@@ -1601,19 +1601,18 @@ segment, and that the ``history_root`` at seq 2, 4 and 5 is the one the
 test folds from the published digests; that each node's ``outcomes``,
 ``tree-eventlog`` and ``projection_root`` follow from the published
 operations and its role, from the operations in effect at its join and
-those after it, with ``UA==`` on the edge node and ``mg==`` on node B
-at seq 4 and ``VA==`` and ``mkA=`` at seq 5, the same ``history_root``
+those after it, with ``VQ==`` on the edge node and ``mg==`` on node B
+at seq 4 and ``VUA=`` and ``mkA=`` at seq 5, the same ``history_root``
 at the head of both, ``join_seq`` 2 on the edge node and none on node
 B, the ``tree_op`` events of its attested eventlog and its
-loaded upatches; that each node's keepalive covers the operations past
-the join its body names; and that ``tree_pubs`` holds the three
+loaded upatches; that each node's keepalive covers the operations of
+the snapshot the node joined through and the ones past the join its
+body names; and that ``tree_pubs`` holds the three
 segments and the heads at seq 4 and 5, ``tree_ops`` the five operations
-and ``node_ops`` the edge node from a gap at seq 2 and node B from seq
-1, with no contradiction marked, and both nodes are ``healthy``
-with ``5 head: pass, seq 5 of 5, generation 10`` and ``7 peers: no
-peers``. The edge node's base and set are unverified, as for any node
-whose history the backend does not hold from seq 1, and node B's,
-which it walked from seq 0, pass.
+and ``node_ops`` the edge node from the two operations of its snapshot
+and node B from seq 1, with no contradiction marked, and both nodes are
+``healthy`` with ``5 head: pass, seq 5 of 5, generation 10``, ``6 set:
+pass`` and ``7 peers: no peers``.
 :src:`testing/end2end/pipeline-lib.sh` holds what ``t9109`` to ``t9115``
 and ``t9121`` to ``t9126`` do to the nodes, the registry and ClickHouse,
 how they build the packages of the pipeline fixtures, and how they start
@@ -1695,10 +1694,10 @@ host as ``t9121`` does, without the backend, and its output is
    other manifest of the repository by digest or by tag, neither the
    snapshot at seq 2 nor a sealed segment. Its records are those of a
    join at seq 4 and the delete of ``net-guard`` at seq 5, with
-   ``join_seq`` 4 and the mask ``QA==``, its attested eventlog holds
+   ``join_seq`` 4 and the mask ``VA==``, its attested eventlog holds
    the ``tree_op`` events 2, 4 and 5, it has ``xfs-fix`` 1.1.0 loaded,
-   and its keepalive body names ``join_seq`` 4 and starts its window
-   there;
+   and its keepalive body names ``join_seq`` 4 and ``base_seq`` 0, its
+   window holding the two operations of the snapshot before seq 5;
 #. appends four operations to ``shirudo/second-tree`` as the tree
    ``second-tree``: add ``net-guard``, add ``xfs-fix`` 1.1.0, delete it
    and add ``xfs-fix`` 1.0.0. It activates ``config-assign`` on the node
@@ -1909,8 +1908,8 @@ its output is ``build/test-vm/end2end/t9126.log``. It:
    delete of ``xfs-fix`` 1.0.0, and both nodes load ``xfs-fix`` 1.1.0
    alone, with different projection roots;
 #. reports from both nodes. The backend ingests each ``join_seq``, and
-   with each window starting at its join, each node has ``no peers, 1
-   in group``;
+   with each window starting with the operations of its snapshot, each
+   node has ``no peers, 1 in group``;
 #. appends seven adds and deletes of ``net-guard``, syncing both nodes
    at seq 9 and 12. At seq 12 both windows start at seq 5, the nodes
    hold different ``base_root`` values and the same mask and upatches,

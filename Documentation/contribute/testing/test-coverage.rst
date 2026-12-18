@@ -1097,8 +1097,11 @@ signed config image.
        the tree sealed again, then walks back before the join through a
        segment whose base it has no root for, with the tree eventlog,
        ``tree_op`` records, projection root and outcomes of the snapshot
-       and the operations after it; its keepalive window starts at the
-       join, which the body names in ``join_seq``, and a collector that
+       and the operations after it; its keepalive window holds the
+       operations of the snapshot before the ones past the join, which
+       the body names in ``join_seq``, and slides out of the snapshot
+       with an operation of the snapshot as its base, the last of them
+       once it is past them; a collector that
        ``status --otel`` sends it to receives the same tree record with
        ``join_seq`` between ``mask`` and ``set_sha256``. On a copy of
        the tree signed without snapshots, a new node refuses a walk past
@@ -1425,10 +1428,11 @@ signed config image.
        walking back to it by its digest, as the registry's access log
        shows, then applying forward with the masks ``mkA=`` and
        ``VA==``, no walk past the open segment after
-       that, keepalives that start at each node's join, which the body
-       names, from seq 2 and seq 0, and both nodes ``healthy`` without
-       being peers, the edge node with its base and set unverified and
-       node B, which walked from seq 0, with both verified
+       that, keepalives that hold every operation each node processed,
+       the edge node's the two of its snapshot before the ones past the
+       join its body names, and both nodes ``healthy`` without being
+       peers, the edge node with a row of history for each operation of
+       its snapshot and its set verified
    * - ``t9112-activation``
      - Enrollment through credential activation on a real vTPM, run by
        ``host.sh`` after ``t9110`` on the same nodes: the endorsement
@@ -1522,7 +1526,8 @@ signed config image.
        ``config-edge``: the edge node joining at seq 2 through a snapshot
        that holds an add a later delete takes away, node B at seq 4
        through one without either; ``join_seq`` ingested for both, a
-       group of its own for each while its window starts at its join,
+       group of its own for each while its window starts with the
+       operations of its snapshot,
        and, with the window of 7 past both joins at seq 12, different
        ``base_root`` values with one mask and both nodes passing as
        peers

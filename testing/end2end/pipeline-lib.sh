@@ -112,8 +112,8 @@ latest_cmp() {
 		WHERE ak_name = '$(ak "$1")'" "$W/latest-$1"
 }
 
-# node_ops of node $1 in tree TREE_ID against its outcomes, from seq 1 or
-# from a gap row at seq $2.
+# node_ops of node $1 in tree TREE_ID against its outcomes, from the
+# first operation the node processed or from a gap row at seq $2.
 history_cmp() {
 	python3 "$CHECKS" history "$W/outcomes-$1" "$2" >"$W/history-$1" &&
 	ch_cmp "SELECT seq, code, lower(hex(root)) FROM shirudo.node_ops FINAL

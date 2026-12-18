@@ -17,9 +17,10 @@
 # recorded. A join killed in its snapshot sends a keepalive that has no
 # window and reports no damaged record, goes on with the same snapshot
 # after the tree has sealed again, walking back to a segment that starts
-# before the join, and its keepalive window then starts at the join, in
-# the body a collector receives from status --otel too. A tree whose
-# segments name no snapshot is joined by a walk, refused past its limit.
+# before the join, and its keepalive window then holds the operations of
+# the snapshot before the ones past the join, in the body a collector
+# receives from status --otel too. A tree whose segments name no
+# snapshot is joined by a walk, refused past its limit.
 # From its join on the node walks back from each head through the open
 # segment and the sealed ones and applies them oldest first. A node inside
 # the open segment fetches the head and that segment only; a walk stopped
@@ -447,6 +448,48 @@ test_expect_success 'a dry run of a join fetches the head and its snapshot and r
 	no_tree_records
 '
 
+# The body in $1 has the window of the outcomes record over the last 7
+# operations the node has to process up to the head, those of its
+# snapshot first and then every seq past its join, and starts after $2.
+window_from()
+{
+	python3 - "$1" "$2" "$TREE_STATE_FILE" "$TREE_DIR/outcomes" <<'PY'
+import base64
+import json
+import pathlib
+import sys
+
+WINDOW = 7
+body = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
+state = json.loads(pathlib.Path(sys.argv[3]).read_bytes())
+lines = [json.loads(text) for text in
+         pathlib.Path(sys.argv[4]).read_text(encoding="utf-8").splitlines()]
+snapshot = [line for line in lines if "history_root" not in line]
+history = {line["seq"]: line for line in lines if "history_root" in line}
+join, head, last = state["join_seq"], state["head_seq"], state["last_seq"]
+entries = [(line["seq"], line["outcome"], line["projection_root"])
+           for line in snapshot]
+entries += [(seq, history[seq]["outcome"] if seq <= last else 0,
+             history[seq]["projection_root"] if seq <= last else None)
+            for seq in range(join + 1, head + 1)]
+first = max(0, len(entries) - WINDOW)
+base, root = 0, "00" * 32
+if first:
+    base, _, root = entries[first - 1]
+if base != int(sys.argv[2]):
+    sys.exit(f"the records give a window from {base}, not {sys.argv[2]}")
+if (body["base_seq"], body["base_root"]) != (base, root):
+    sys.exit(f"the window starts at {body['base_seq']} {body['base_root']}, "
+             f"not {base} {root}")
+codes = [code for _, code, _ in entries[first:]]
+raw = bytearray((len(codes) + 3) // 4)
+for i, code in enumerate(codes):
+    raw[i // 4] |= code << (6 - 2 * (i % 4))
+if body["mask"] != base64.b64encode(bytes(raw)).decode():
+    sys.exit(f"the mask is {body['mask']}, not that of {codes}")
+PY
+}
+
 # Stop the join where it pulls the artifact of the one operation of the
 # snapshot that selects this node, as the bodies run in a subshell.
 printf '1\n' >"$REPO/manifests/$A4.hold"
@@ -518,20 +561,18 @@ assert json.load(sys.stdin)[\"tpm\"][\"chain_matches_eventlog\"] is True
 "
 '
 
-test_expect_success 'the keepalive window of the joined node starts at its join, which the body names' '
+# The window of 7 operations, as the bundle has it, holds the three
+# operations of the snapshot and the three past the join.
+test_expect_success 'the keepalive window of the joined node holds the operations of its snapshot, and the body names the join' '
 	"$SHIRUDO_BIN" status --keepalive >"$WORK/joined-body.json" &&
-	python3 - "$WORK/joined-body.json" "$TREE_DIR/outcomes" <<-\PY
+	window_from "$WORK/joined-body.json" 0 &&
+	python3 - "$WORK/joined-body.json" <<-\PY
 	import json, pathlib, sys
 	body = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
-	# The line of the join follows those of the three operations of the
-	# snapshot.
-	first = json.loads(pathlib.Path(sys.argv[2]).read_text().splitlines()[3])
-	assert (first["seq"], first["outcome"]) == (5, 4), first
-	# A window of 7 operations, as the bundle has it, would start at 1.
-	assert body["join_seq"] == 5 and body["base_seq"] == 5, body
-	assert body["base_root"] == first["projection_root"], body
-	# Outcomes 1, 1 and 2 of seq 6 to 8, two bits each from the highest.
-	assert body["last_seq"] == 8 and body["mask"] == "WA==", body
+	assert body["join_seq"] == 5 and body["base_root"] == "0" * 64, body
+	# Outcomes 2, 1 and 2 of seq 2, 4 and 5 of the snapshot, then 1, 1
+	# and 2 of seq 6 to 8, two bits each from the highest.
+	assert body["last_seq"] == 8 and body["mask"] == "mWA=", body
 	PY
 '
 
@@ -577,6 +618,15 @@ test_expect_success 'a node inside the open segment fetches the head and that se
 	segments agree 10
 '
 
+# With 8 operations to hold, the window leaves out the first of the
+# snapshot, at seq 2, which did not select this node.
+test_expect_success 'the window slides out of the snapshot one operation at a time, its base an operation of the snapshot' '
+	"$SHIRUDO_BIN" status --keepalive >"$WORK/at-10-body.json" &&
+	window_from "$WORK/at-10-body.json" 2 &&
+	[ "$(report_field base_root <"$WORK/at-10-body.json")" = \
+		0000000000000000000000000000000000000000000000000000000000000000 ]
+'
+
 # A test body runs in a subshell, which could not hand a holder process to
 # the cleanup: stop each sync here and let the bodies look at what is left.
 # A walk counts from the head, so each head served is at most 4 operations,
@@ -598,6 +648,11 @@ test_expect_success 'a walk stopped between two segments leaves the first applie
 	[ ! -e "$PENDING" ] &&
 	state_is 12 23 10 12 &&
 	segments agree 12
+'
+
+test_expect_success 'the base of a window that starts right past the snapshot is the last operation of the snapshot' '
+	"$SHIRUDO_BIN" status --keepalive >"$WORK/at-12-body.json" &&
+	window_from "$WORK/at-12-body.json" 5
 '
 
 test_expect_success 'the next sync walks back only to the segment not applied' '

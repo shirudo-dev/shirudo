@@ -12,9 +12,10 @@
 # and applies the delete. xfs-fix 1.1.0 and the delete of net-guard
 # follow, and node B joins through the snapshot at seq 4, which holds
 # net-guard and xfs-fix 1.1.0 and leaves out the add and the delete of
-# xfs-fix 1.0.0. Each node's window starts at its join, so the backend
-# puts them in groups of their own. Seven adds and deletes of net-guard
-# more take the window of both past their joins: base_seq is 5 for both,
+# xfs-fix 1.0.0. Each node's window starts with the operations of its
+# snapshot, so the backend puts them in groups of their own. Seven adds
+# and deletes of net-guard more take the window of both past their
+# joins: base_seq is 5 for both,
 # their base_root differs, their mask and set do not, and check 7 passes
 # both, two in a group, as it holds the root only against the nodes that
 # joined at the same seq.
@@ -159,7 +160,7 @@ test_expect_success 'the edge node joins through the snapshot at seq 2 and appli
 	append 1.0.0/net-guard-1.0.0 &&
 	append 1.0.0/xfs-fix-1.0.0 delete &&
 	walk &&
-	synced edge 3 2 2 &&
+	synced edge 3 2 0 &&
 	printf "net-guard %s\n" "$(cat "$W/payload-net-guard-1.0.0")" >"$W/loaded" &&
 	loaded edge | diff -u "$W/loaded" - >&2
 '
@@ -171,15 +172,15 @@ test_expect_success 'node B joins through the snapshot at seq 4, and both load t
 	append 1.1.0/xfs-fix-1.1.0 &&
 	append 1.0.0/net-guard-1.0.0 delete &&
 	walk &&
-	synced b 5 4 4 &&
-	synced edge 5 2 2 &&
+	synced b 5 4 0 &&
+	synced edge 5 2 0 &&
 	printf "xfs-fix %s\n" "$(cat "$W/payload-xfs-fix-1.1.0")" >"$W/loaded" &&
 	loaded edge | diff -u "$W/loaded" - >&2 &&
 	loaded b | diff -u "$W/loaded" - >&2 &&
 	test "$(view edge projection_root)" != "$(view b projection_root)"
 '
 
-test_expect_success 'with their windows at their joins, each node is in a group of its own' '
+test_expect_success 'with their windows in their snapshots, each node is in a group of its own' '
 	ingest &&
 	report 2 &&
 	ak_record edge &&
@@ -201,7 +202,7 @@ test_expect_success 'past both joins, the nodes are peers with different roots a
 	append 1.0.0/net-guard-1.0.0 delete &&
 	walk &&
 	synced edge 9 2 2 &&
-	synced b 9 4 4 &&
+	synced b 9 4 0 &&
 	append 1.0.0/net-guard-1.0.0 &&
 	append 1.0.0/net-guard-1.0.0 delete &&
 	append 1.0.0/net-guard-1.0.0 &&

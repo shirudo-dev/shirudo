@@ -39,8 +39,9 @@ STATE=/var/lib/shirudo/bpm/upatch-tree
 CLICKHOUSE_CLIENT="docker exec -i $STACK_NAME-backend-clickhouse clickhouse-client"
 export CLICKHOUSE_CLIENT
 # KEEPALIVE_WINDOW_OPS of the test VM bundle's target. The tree's five
-# operations fit in it, so a keepalive's window starts at the snapshot
-# its node joined through, or at seq 0.
+# operations fit in it, so a keepalive's window holds every operation
+# its node processed, the ones of the snapshot it joined through too,
+# and its base_seq is 0.
 WINDOW=7
 
 [ -n "${END2END_BACKEND-}" ] && [ -n "${END2END_KEYS-}" ] ||
@@ -196,7 +197,7 @@ test_expect_success 'the edge node joins through the snapshot of the open segmen
 	! grep -qF "$(cat "$W/segment-1")" "$W/requests-edge" &&
 	printf "net-guard %s\nxfs-fix %s\n" "$(cat "$W/payload-net-guard-1.0.0")" \
 		"$(cat "$W/payload-xfs-fix-1.1.0")" >"$W/loaded" &&
-	node_check edge role=edge 4 UA== "1 2 3 4" "$W/loaded" &&
+	node_check edge role=edge 4 VQ== "1 2 3 4" "$W/loaded" &&
 	test "$(view edge segment_base_seq) $(view edge join_seq)" = "4 2"
 '
 
@@ -264,7 +265,7 @@ test_expect_success 'append 5 seals segment 2; neither node walks back to it' '
 		}
 	} &&
 	printf "xfs-fix %s\n" "$(cat "$W/payload-xfs-fix-1.1.0")" >"$W/loaded" &&
-	node_check edge role=edge 5 VA== "1 2 3 4 5" "$W/loaded" &&
+	node_check edge role=edge 5 VUA= "1 2 3 4 5" "$W/loaded" &&
 	: >"$W/loaded" &&
 	node_check b role=core 5 mkA= "2 5" "$W/loaded" &&
 	for n in edge b; do
@@ -289,9 +290,9 @@ test_expect_success 'the publisher chains three segments and the head by digest 
 	done
 '
 
-test_expect_success 'a keepalive covers the operations from the join it names' '
+test_expect_success 'a keepalive covers the operations of the snapshot its node joined through and the ones past the join it names' '
 	report 4 &&
-	test "$(view edge base_seq) $(view b base_seq)" = "2 0" &&
+	test "$(view edge base_seq) $(view b base_seq)" = "0 0" &&
 	for n in edge b; do
 		latest_cmp "$n" &&
 		on "$n" "$RUNTIME status --keepalive" >"$W/keepalive-$n" &&
@@ -320,7 +321,7 @@ test_expect_success 'the backend holds one tree of three segments and its heads;
 	ch_cmp "SELECT seq, op, id, operation_digest FROM shirudo.tree_ops FINAL
 		WHERE tree_id = '\''$TREE_ID'\'' ORDER BY seq" "$W/ops" &&
 	refresh node_ops_mv history_contradictions_mv node_status_mv &&
-	history_cmp edge 2 &&
+	history_cmp edge 0 &&
 	history_cmp b 0 &&
 	test "$(ch "SELECT count() FROM shirudo.history_contradictions")" = 0 &&
 	printf "%s\thealthy\t0\n" "$(ak b)" "$(ak edge)" | sort >"$W/status" &&
@@ -329,9 +330,9 @@ test_expect_success 'the backend holds one tree of three segments and its heads;
 	status_log b >"$W/log-b" &&
 	root_edge=$(view edge projection_root | cut -c 1-8) &&
 	root_b=$(view b projection_root | cut -c 1-8) &&
-	grep -qx "4 chain: pass, root $root_edge, base unverified (gap)" "$W/log-edge" &&
+	grep -qx "4 chain: pass, root $root_edge" "$W/log-edge" &&
 	grep -qx "5 head: pass, seq 5 of 5, generation 10" "$W/log-edge" &&
-	grep -qx "6 set: set unverified (gap), 1 loaded" "$W/log-edge" &&
+	grep -qx "6 set: pass, 1 loaded" "$W/log-edge" &&
 	grep -qx "7 peers: no peers, 1 in group" "$W/log-edge" &&
 	grep -qx "7 peers: no peers, 1 in group" "$W/log-b" &&
 	grep -qx "4 chain: pass, root $root_b" "$W/log-b" &&

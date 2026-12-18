@@ -1255,6 +1255,112 @@ int tree_outcomes_read(__s64 from, __s64 to, __u8 *codes,
 	return ret;
 }
 
+/*
+ * How many lines of a snapshot's operations the record of a node that
+ * joined at join_seq starts with, the line of the join after them.
+ */
+static int outcomes_snapshot_lines(int fd, __s64 join_seq, __s64 *lines)
+{
+	struct outcomes o = { .fd = fd };
+	int ret;
+
+	*lines = 0;
+	ret = outcomes_next(&o);
+	while (!ret && o.line.snapshot) {
+		(*lines)++;
+		ret = outcomes_next(&o);
+	}
+	if (!ret && (o.line.outcome != TREE_OUTCOME_JOINED ||
+		     o.line.seq != join_seq))
+		ret = -EBADMSG;
+	return ret;
+}
+
+/*
+ * The lines of a snapshot's operations and the line of the join after
+ * them, as outcomes_snapshot_lines() counted them. The window starts
+ * past the first skip of them: the last of those is the base in w, and
+ * the outcomes of the lines after them go to *codes.
+ */
+static int outcomes_window_snapshot(struct outcomes *o, __s64 lines,
+				    __s64 skip, __u8 **codes,
+				    struct tree_window *w)
+{
+	int ret;
+
+	for (__s64 i = 0; i < lines; i++) {
+		ret = outcomes_next(o);
+		if (!ret && !o->line.snapshot)
+			ret = -EBADMSG;
+		if (ret)
+			return ret;
+		if (i + 1 == skip) {
+			w->base_seq = o->line.seq;
+			memcpy(w->base_root, o->line.projection_root, 32);
+		}
+		if (i >= skip)
+			*(*codes)++ = (__u8)o->line.outcome;
+	}
+	ret = outcomes_next(o);
+	if (!ret && o->line.outcome != TREE_OUTCOME_JOINED)
+		ret = -EBADMSG;
+	return ret;
+}
+
+int tree_outcomes_window(__s64 join_seq, __s64 last_seq, __s64 head_seq,
+			 size_t window, __u8 *codes, struct tree_window *w)
+{
+	__s64 from = join_seq, lines = 0, kept = 0, ahead;
+	struct outcomes o = {};
+	int ret = 0;
+
+	*w = (struct tree_window){};
+	if (join_seq < 0 || last_seq < join_seq || head_seq < last_seq ||
+	    !window || window > INT_MAX)
+		return -EINVAL;
+	memset(codes, 0, window);
+	ahead = head_seq - join_seq;
+	if (ahead > (__s64)window)
+		from = head_seq - (__s64)window;
+	/* The node is further behind the head than the window reaches. */
+	if (last_seq < from)
+		return -EBADMSG;
+	o.fd = seal_open_read(BPM_TREE_OUTCOMES_PATH);
+	if (o.fd == -ENOENT && !last_seq) {
+		w->n = (size_t)head_seq;
+		return 0;
+	}
+	if (o.fd < 0)
+		return o.fd;
+	if (join_seq) {
+		ret = outcomes_snapshot_lines(o.fd, join_seq, &lines);
+		if (!ret && ahead < (__s64)window)
+			kept = min(lines, (__s64)window - ahead);
+		if (!ret)
+			ret = outcomes_window_snapshot(&o, lines, lines - kept,
+						       &codes, w);
+	}
+	if (!ret)
+		ret = outcomes_seek(&o, from);
+	/* The window starts past the join, after an operation of the history. */
+	if (!ret && from > join_seq) {
+		w->base_seq = from;
+		memcpy(w->base_root, o.line.projection_root, 32);
+	}
+	while (!ret && o.line.seq < last_seq) {
+		ret = outcomes_next_history(&o);
+		/* A join the state does not name. */
+		if (!ret && o.line.outcome == TREE_OUTCOME_JOINED)
+			ret = -ERANGE;
+		if (!ret)
+			*codes++ = (__u8)o.line.outcome;
+	}
+	if (!ret)
+		w->n = (size_t)(kept + head_seq - from);
+	close(o.fd);
+	return ret;
+}
+
 static int outcomes_cut(struct outcomes *o)
 {
 	struct stat st;
