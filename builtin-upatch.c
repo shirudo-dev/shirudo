@@ -51,6 +51,7 @@
 #include "util/jar.h"
 #include "util/java_agent.h"
 #include "util/java_attach.h"
+#include "util/upatch_so.h"
 #include "util/json.h"
 #include "util/kernel_abi.h"
 #include "util/identity.h"
@@ -473,6 +474,16 @@ static void print_decoders(const struct upatch *u)
 	}
 }
 
+static void info_required_build_print(const struct binary_id *id)
+{
+	char path[UPATCH_UPROBE_PATH_MAX];
+
+	if (span_to_str(path, sizeof(path), id->path, id->path_len))
+		printf("  %-22s ?\n", "Required build:");
+	else
+		printf("  %-22s %s\n", "Required build:", printable(path));
+}
+
 static int cmd_upatch_info(int argc, const char **argv)
 {
 	char name[UPATCH_NAME_MAX + 1];	/* not NUL-term on disk */
@@ -483,7 +494,8 @@ static int cmd_upatch_info(int argc, const char **argv)
 	struct opt_parser p;
 	int opt, err, ret = 1;
 	bool json = false;
-	__u32 attach_len, jar_len;
+	__u32 attach_len, jar_len, library_len;
+	const struct binary_id *required;
 
 	OPT_INIT(&p, "upatch info", upatch_info_opts, &upatch_info_help, argc,
 		 argv, 1);
@@ -525,6 +537,8 @@ static int cmd_upatch_info(int argc, const char **argv)
 	upatch_header_name(&u, name);
 	upatch_signed_attach(&u, &attach_len);
 	upatch_signed_jar(&u, &jar_len);
+	upatch_signed_so(&u, &library_len);
+	required = upatch_signed_binary_id(&u);
 	unload_payload = upatch_signed_unload_payload(&u);
 
 	if (json) {
@@ -559,6 +573,13 @@ static int cmd_upatch_info(int argc, const char **argv)
 		}
 		json_kv_int(&e, "attach_metadata_len", attach_len);
 		json_kv_int(&e, "jar_len", jar_len);
+		json_kv_int(&e, "library_len", library_len);
+		if (required) {
+			json_key(&e, "required_build");
+			json_str_lossy(&e, required->path, required->path_len);
+		} else {
+			json_kv_null(&e, "required_build");
+		}
 		if (unload_payload) {
 			hex_encode(unload_payload, 32, payload_hex);
 			json_kv_string(&e, "unload_payload_sha256", payload_hex);
@@ -645,6 +666,14 @@ static int cmd_upatch_info(int argc, const char **argv)
 		printf("  %-22s %u bytes\n", "Java agent jar:", jar_len);
 	else
 		printf("  %-22s none\n", "Java agent jar:");
+	if (library_len)
+		printf("  %-22s %u bytes\n", "Library:", library_len);
+	else
+		printf("  %-22s none\n", "Library:");
+	if (required)
+		info_required_build_print(required);
+	else
+		printf("  %-22s none\n", "Required build:");
 	if (unload_payload) {
 		printf("  %-22s ", "Unload payload:");
 		print_sha256_hex(unload_payload);
@@ -1334,10 +1363,13 @@ static int uprobe_target_unread(const char *path, int err)
 	return -err;
 }
 
-static int uprobe_target_reopen(const struct prog_spec *spec, int root_fd,
-				struct stat *st)
+/*
+ * The regular file at path under root_fd, opened read-only, and its stat
+ * in *st. O_PATH comes first, so that a FIFO or a device node there is
+ * never opened for reading.
+ */
+static int open_binary(const char *path, int root_fd, struct stat *st)
 {
-	const char *path = spec->uprobe_path;
 	char proc_path[64];
 	int path_fd, fd;
 
@@ -1364,15 +1396,36 @@ static int uprobe_target_reopen(const struct prog_spec *spec, int root_fd,
 	return fd;
 }
 
+/* Whether the ELF file at fd, which path names, has the GNU build ID given. */
+static int binary_build_check(const char *path, int fd, const __u8 *build_id,
+			      __u32 build_id_len)
+{
+	char have_hex[2 * UPATCH_BUILD_ID_MAX + 1];
+	char want_hex[2 * UPATCH_BUILD_ID_MAX + 1];
+	__u8 have[UPATCH_BUILD_ID_MAX];
+	__u32 have_len = 0;
+	int ret;
+
+	ret = elf_build_id_fd(fd, have, &have_len);
+	if (ret) {
+		pr_err("upatch: uprobe target %s has no build ID shirudo can read",
+		       path);
+		return ret == -EACCES || ret == -EPERM ? ret : -ESTALE;
+	}
+	if (have_len == build_id_len && !memcmp(have, build_id, have_len))
+		return 0;
+	hex_encode(have, have_len, have_hex);
+	hex_encode(build_id, build_id_len, want_hex);
+	pr_err("upatch: uprobe target %s has build ID %s, the upatch was built for %s",
+	       path, have_hex, want_hex);
+	return -ESTALE;
+}
+
 static int uprobe_target_check(const struct prog_spec *spec, int fd)
 {
-	char have[2 * UPATCH_BUILD_ID_MAX + 1];
-	char want[2 * UPATCH_BUILD_ID_MAX + 1];
 	const char *path = spec->uprobe_path;
-	__u8 build_id[UPATCH_BUILD_ID_MAX];
-	__u32 build_id_len = 0, i;
 	struct stat st;
-	int ret;
+	__u32 i;
 
 	if (fstat(fd, &st) != 0)
 		return uprobe_target_unread(path, errno);
@@ -1396,20 +1449,7 @@ static int uprobe_target_check(const struct prog_spec *spec, int fd)
 		       path, (__s64)st.st_size, spec->usdt_ref_ctr_offsets[i]);
 		return -ERANGE;
 	}
-	ret = elf_build_id_fd(fd, build_id, &build_id_len);
-	if (ret) {
-		pr_err("upatch: uprobe target %s has no build ID shirudo can read",
-		       path);
-		return ret == -EACCES || ret == -EPERM ? ret : -ESTALE;
-	}
-	if (build_id_len == spec->build_id_len &&
-	    !memcmp(build_id, spec->build_id, build_id_len))
-		return 0;
-	hex_encode(build_id, build_id_len, have);
-	hex_encode(spec->build_id, spec->build_id_len, want);
-	pr_err("upatch: uprobe target %s has build ID %s, the upatch was built for %s",
-	       path, have, want);
-	return -ESTALE;
+	return binary_build_check(path, fd, spec->build_id, spec->build_id_len);
 }
 
 /* 0, or the -errno of the first target that fails, which *failed names. */
@@ -1432,7 +1472,7 @@ static int prepare_uprobe_targets(struct prog_spec *specs, __u32 nr_progs,
 			       spec->uprobe_path);
 			return -ESTALE;
 		}
-		fd = uprobe_target_reopen(spec, root_fd, &spec->target_stat);
+		fd = open_binary(spec->uprobe_path, root_fd, &spec->target_stat);
 		if (fd < 0)
 			return fd;
 		ret = uprobe_target_check(spec, fd);
@@ -2680,6 +2720,31 @@ static void target_err_note(struct upatch_target_err *target, const char *path,
  * open target fds stay live through link creation to prevent
  * pathname replacement races.
  */
+/*
+ * An offset a program holds in its .rodata, such as that of the dlopen()
+ * a uprobe enters, is that of one build: in another, the process would
+ * run whatever lies there.
+ */
+static int required_build_check(const struct upatch *u, int root_fd)
+{
+	const struct binary_id *id = upatch_signed_binary_id(u);
+	char path[UPATCH_UPROBE_PATH_MAX];
+	struct stat st;
+	int fd, ret;
+
+	if (!id)
+		return 0;
+	ret = span_to_str(path, sizeof(path), id->path, id->path_len);
+	if (ret)
+		return ret;
+	fd = open_binary(path, root_fd, &st);
+	if (fd < 0)
+		return fd;
+	ret = binary_build_check(path, fd, id->build_id, id->build_id_len);
+	close(fd);
+	return ret;
+}
+
 static int upatch_attach_prepare(struct signed_load *sl)
 {
 	struct op_report *rep = sl->rep;
@@ -2718,6 +2783,14 @@ static int upatch_attach_prepare(struct signed_load *sl)
 		rep_fail(rep, "target_verify", cat, -ret,
 			 "uprobe target verification failed");
 		target_err_note(sl->target_err, failed, -ret);
+		return 1;
+	}
+	ret = required_build_check(u, sl->root_fd);
+	if (ret) {
+		const char *cat = cat_from_target_errno(-ret);
+
+		pr_err("upatch: required build verification failed (%s): %s", cat, strerror(-ret));
+		rep_fail(rep, "target_verify", cat, -ret, "required build verification failed");
 		return 1;
 	}
 	return 0;
@@ -3075,6 +3148,40 @@ static int upatch_attach(const struct signed_load *sl)
 	return 1;
 }
 
+static void upatch_so_undo(const struct signed_load *sl)
+{
+	__u32 len;
+	int ret;
+
+	if (!upatch_signed_so(sl->u, &len))
+		return;
+	ret = upatch_so_remove(sl->upatch_name);
+	if (ret)
+		pr_warn("upatch load: cannot remove the library of %s: %s",
+			sl->upatch_name, strerror(-ret));
+}
+
+/*
+ * The library a uprobe makes a process load, in place before the uprobe
+ * attaches, so that the first hit finds it.
+ */
+static int upatch_so_prepare(const struct signed_load *sl)
+{
+	const void *so;
+	__u32 len;
+	int ret;
+
+	so = upatch_signed_so(sl->u, &len);
+	if (!so)
+		return 0;
+	ret = upatch_so_install(sl->upatch_name, so, len);
+	if (!ret)
+		return 0;
+	upatch_so_undo(sl);
+	rep_fail(sl->rep, "pin", "unknown", -ret, "cannot install the library");
+	return 1;
+}
+
 static int signed_load_run(struct signed_load *sl)
 {
 	const struct upatch *u = sl->u;
@@ -3088,9 +3195,13 @@ static int signed_load_run(struct signed_load *sl)
 		return 1;
 	if (sl->verify_only)
 		return 0;
-	if (loader_ctx_alloc(sl) || loader_ctx_bind_policy_maps(sl) ||
-	    loader_run(sl) || usdt_prepare(sl) || upatch_attach(sl))
+	if (upatch_so_prepare(sl))
 		return 1;
+	if (loader_ctx_alloc(sl) || loader_ctx_bind_policy_maps(sl) ||
+	    loader_run(sl) || usdt_prepare(sl) || upatch_attach(sl)) {
+		upatch_so_undo(sl);
+		return 1;
+	}
 
 	pin_upatch_maps(sl->cx->maps, u->hdr.nr_maps, sl->shared_policy_map_idx,
 			sl->shared_socket_policy_map_idx, sl->upatch_name);
@@ -3707,7 +3818,10 @@ static int remove_pin_dir(const char *name)
 		if (ret)
 			return ret;
 	}
-	return wipe_dir_flat(dir);
+	ret = wipe_dir_flat(dir);
+	if (!ret)
+		ret = upatch_so_remove(name);
+	return ret;
 }
 
 /*

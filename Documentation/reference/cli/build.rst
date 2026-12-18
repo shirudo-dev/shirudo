@@ -25,6 +25,8 @@ Usage
                  [--vmlinux <vmlinux.h>] [--extra-cflags '<flags>']
                  [--sysroot <dir>] [--uprobe-file <path>=<file>]...
                  [--emit-artifacts] [--bpf]
+                 [--replace-func <library.so>:<function>:<libc.so.6>... |
+                  --replace-lib <library.so>]
    shirudo build --unload <upatch-name> [-o <path>]
                  [--payload-sha256 <hex> [--java]]
                  [--keys-dir <dir>] [--key <signing_key.pem>] [--cert <cert.der>]
@@ -129,6 +131,18 @@ another build ID refuses the load with ``binary_mismatch``, so a build
 for a library the build host does not run needs one of the two options
 and a copy of that library. The helper refuses a ``--uprobe-file`` that
 no section of the upatch reads, before it writes the artifact.
+
+A stripped binary, as a distribution ships the dynamic linker, has no
+symbols for its internal functions. When the binary has no function a
+section names, the helper reads the binary's separate debug file,
+``/usr/lib/debug/.build-id/<xx>/<rest>.debug`` for its build ID as a
+distribution's debug package installs it, inside the ``--sysroot`` or
+on the host; a ``--uprobe-file`` does not give it. It prints ``uprobe target: symbols from <file>``, takes the addresses
+from the debug file and turns them into offsets with the binary's
+program headers, since a debug file keeps the binary's addresses but
+not its file offsets. It refuses a debug file of another build ID, a
+debug file with more than one function of the name a section gives, and
+a debug file given as the binary itself.
 
 Building a Java upatch
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -254,8 +268,46 @@ Options
      - Embed the compiled ``.bpf.c`` or the supplied ``.bpf.o`` as an
        unsigned ELF object in a ``.upatch``. This mode writes no
        signature and takes none of ``--keys-dir``, ``--key``,
-       ``--cert``, ``--sysroot`` and ``--uprobe-file``. See
+       ``--cert``, ``--sysroot``, ``--uprobe-file``,
+       ``--replace-func`` and ``--replace-lib``. See
        :doc:`/reference/formats/upatch-format`.
+   * - ``--replace-func``
+     - ``<library.so>:<function>:<libc.so.6>``
+     - none
+     - Ship ``<library.so>`` in the ``SLIB`` section, for a uprobe that
+       redirects calls to ``<function>`` in it. The target installs the
+       library as ``/run/shirudo-so/<name of the upatch>.so``. That
+       path goes into the ``replace_so_path`` rodata variable, which
+       holds 127 bytes, so the name of the upatch has at most 108, and
+       the address of ``<function>`` into
+       ``replace_sym_off__<function>``, which the program declares with
+       ``REPLACE_FUNC(<function>)``. Repeatable, once for each function
+       of the library that a program of the upatch enters, up to 32,
+       each time with the same ``<library.so>`` and ``<libc.so.6>``.
+       The build fails for a ``<function>`` the program does not
+       declare, and for a declared one that no option names.
+       ``<libc.so.6>`` is the target's libc,
+       by its path on the target. The builder reads it as it reads the
+       binary of a uprobe, from a ``--uprobe-file`` or the
+       ``--sysroot``, writes the address of ``dlopen()`` in it to
+       ``replace_dlopen_off`` and records its path and build ID in the
+       ``UPBI`` section, which the target checks on load. The value is
+       split at its first two colons. Only with a ``.bpf.c`` or
+       ``.bpf.o`` input, and not with ``--replace-lib`` or ``--bpf``.
+   * - ``--replace-lib``
+     - ``<library.so>``
+     - none
+     - Ship ``<library.so>`` in the ``SLIB`` section, for a uprobe on
+       the dynamic linker that makes a process load it wherever it asks
+       for the library's ``DT_SONAME``. The builder refuses a library
+       without one or with one of 64 bytes or more, and writes the
+       ``DT_SONAME`` to the ``replace_lib_soname`` rodata variable and
+       the path the target installs the library at,
+       ``/run/shirudo-so/<name of the upatch>.so``, to
+       ``replace_lib_path``. The name of the upatch has at most 108
+       bytes, as with ``--replace-func``. The upatch requires no build
+       of libc. Only with a ``.bpf.c`` or ``.bpf.o`` input, and not
+       with ``--replace-func`` or ``--bpf``.
    * - ``--unload``
      - ``<name>``
      - none
@@ -290,7 +342,9 @@ Exit status
        missing, compilation failed, a ``.jar`` input is no zip archive,
        the ``--sysroot`` is no directory, a ``--uprobe-file`` names no
        regular file or a path no uprobe section probes, the binary of a
-       uprobe cannot be read, the ``--bpf`` input does not produce a
+       uprobe cannot be read or is a debug file, its debug file is of
+       another build or has more than one function of the name a
+       section gives, the ``--bpf`` input does not produce a
        relocatable BPF ELF object, or packaging or signing failed.
    * - 2
      - A usage error: an unknown option or one given twice, a value
@@ -301,11 +355,16 @@ Exit status
        hexadecimal characters, a ``--uprobe-file`` that is not
        ``<path>=<file>`` with an absolute ``<path>``, or names a
        ``<path>`` twice or a 65th one, or ``--sysroot`` or
-       ``--uprobe-file`` with ``--unload`` or a ``.jar`` input. The
+       ``--uprobe-file`` with ``--unload`` or a ``.jar`` input, a
+       ``--replace-func`` without its three parts, with a
+       ``<library.so>`` or ``<libc.so.6>`` other than the first one's,
+       with a ``<function>`` given before or a 33rd one,
+       ``--replace-func`` with ``--replace-lib``, or either with
+       ``--unload`` or a ``.jar`` input. The
        ``--bpf`` option refuses ``.jar`` input, ``--unload``,
-       ``--keys-dir``, ``--key``, ``--cert``, ``--sysroot`` and
-       ``--uprobe-file``. Also a usage error of
-       ``image sign-root``.
+       ``--keys-dir``, ``--key``, ``--cert``, ``--sysroot``,
+       ``--uprobe-file``, ``--replace-func`` and ``--replace-lib``.
+       Also a usage error of ``image sign-root``.
    * - 127
      - ``shirudo`` cannot execute the helper.
 

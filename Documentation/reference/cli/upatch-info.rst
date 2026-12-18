@@ -69,11 +69,14 @@ Options
        ``loader_insns_len``, ``log_buffer_size``, ``data_off``,
        ``data_len``, ``signature_off``, ``signature_len``,
        ``signed_name``, ``attach_metadata_len``, ``jar_len`` (0 but for
-       a Java load), ``unload_payload_sha256`` and ``decoders``, each
-       with ``language``, ``api_version``, ``input_format``,
-       ``export_signal``, ``upatch`` (``null`` when the manifest names
-       none), ``map``, ``source_file``, ``entrypoint`` and
-       ``source_len``.
+       a Java load), ``library_len`` (the length of the ``SLIB``
+       section's library, 0 without one), ``required_build`` (the path
+       of the binary the ``UPBI`` section requires at one build,
+       ``null`` without one), ``unload_payload_sha256`` and
+       ``decoders``, each with ``language``, ``api_version``,
+       ``input_format``, ``export_signal``, ``upatch`` (``null`` when
+       the manifest names none), ``map``, ``source_file``,
+       ``entrypoint`` and ``source_len``.
 
 Exit status
 -----------
@@ -124,6 +127,8 @@ Describe an artifact:
      Name:                  basic
      Attach metadata:       176 bytes
      Java agent jar:        none
+     Library:               none
+     Required build:        none
      Unload payload:        none
 
    Decoders (0):
@@ -141,7 +146,7 @@ The JSON form of another artifact:
 .. code-block:: console
 
    operator$ shirudo upatch info --json basic.upatch
-   {"schema":1,"path":"basic.upatch","name":"basic","type":"load","payload_type":"bpf","format_version":1,"payload_sha256":"15a249de073f439e0eb07211fd3f45217a8d19e9c35ed9af3d6d9a1259c236bf","file_size":8597,"loader_insns_off":360,"loader_insns_len":992,"log_buffer_size":1048576,"data_off":6205,"data_len":2392,"signature_off":1352,"signature_len":4853,"signed_name":"basic","attach_metadata_len":176,"jar_len":0,"unload_payload_sha256":null,"decoders":[]}
+   {"schema":1,"path":"basic.upatch","name":"basic","type":"load","payload_type":"bpf","format_version":1,"payload_sha256":"15a249de073f439e0eb07211fd3f45217a8d19e9c35ed9af3d6d9a1259c236bf","file_size":8597,"loader_insns_off":360,"loader_insns_len":992,"log_buffer_size":1048576,"data_off":6205,"data_len":2392,"signature_off":1352,"signature_len":4853,"signed_name":"basic","attach_metadata_len":176,"jar_len":0,"library_len":0,"required_build":null,"unload_payload_sha256":null,"decoders":[]}
 
 Related
 -------
