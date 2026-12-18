@@ -44,6 +44,21 @@ impl Drop for TemporaryFile {
 }
 
 impl Build<'_> {
+    fn lsm_hooks(&self) -> Option<PathBuf> {
+        let sibling = self.header.with_file_name("vmlinux-lsm-hooks.txt");
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+        if self.header.ends_with("vendor/linux/vmlinux.h") {
+            let root = self.header.parent()?.parent()?.parent()?;
+            let generated = root.join("build/vmlinux-lsm-hooks.txt");
+            if generated.is_file() {
+                return Some(generated);
+            }
+        }
+        None
+    }
+
     fn rust(
         &self,
         source: &Path,
@@ -92,6 +107,11 @@ impl Build<'_> {
             cmd.arg("--extern").arg(format!("bpf_progs={}", rlib.display()));
         } else {
             cmd.args(["-Cembed-bitcode=yes", "--cfg", "feature=\"panic-handler\""]);
+        }
+        if let Some(hooks) = self.lsm_hooks() {
+            cmd.env("BPF_LSM_HOOKS", hooks);
+        } else {
+            cmd.env_remove("BPF_LSM_HOOKS");
         }
         cmd.arg("--extern").arg(format!("bpf_progs_derive={}", derive.display()));
         cmd.arg("-L").arg(format!("dependency={}", self.work_dir.display()));

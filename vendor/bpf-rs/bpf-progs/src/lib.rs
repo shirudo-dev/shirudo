@@ -27,7 +27,7 @@
 #![no_std]
 
 extern crate self as bpf_progs;
-pub use bpf_progs_derive::{Pod, ReadOnly};
+pub use bpf_progs_derive::{Pod, ReadOnly, lsm, lsm_sleepable, lsm_void};
 
 /// A read-only configuration type with generated field getters.
 ///

@@ -13,6 +13,20 @@ allows the operation and `Err(errno)` returns a negative errno. The
 macro supports hooks whose return is 0 or a negative errno, not void or
 boolean hooks. `lsm_sleepable!` is the same for a sleepable `lsm.s/`
 hook, which may call sleeping kfuncs such as `bpf_get_file_xattr`.
+`lsm!` and `lsm_sleepable!` take only the named hook arguments the body
+uses and exactly one previous result of type `Result`. Propagate it with
+`prev?` before the policy checks. `lsm_void!` defines a void-returning
+hook, with no previous result and no body return value. Argument names and
+positions come from the hook table generated with `vmlinux.h`; an unknown
+hook or argument fails compilation.
+
+The header-only build uses the checked-in fallback table generated from the
+staged `7.4-shirudo-ci-20261123` kernel BTF. Run
+`tools/gen-vmlinux-h/refresh-lsm-hooks.sh <btf>` to refresh that table and
+`vendor/linux/vmlinux.h` from the same BTF. Header-only builds using a
+different kernel must refresh the fallback first. A normal BTF-based build
+writes its table to `build/vmlinux-lsm-hooks.txt`, not the source tree.
+
 `uprobe_x86!` defines an x86-64 uprobe at a file offset or symbol. Its
 `X86Context` reads the first six System V arguments and can write the
 return register and advance the instruction pointer. Those writes require
