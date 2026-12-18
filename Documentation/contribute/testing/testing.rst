@@ -2080,16 +2080,27 @@ and prints which of them the kernel denied. The test:
    rules name, each program but its own and each way to create or
    rename a ``.txt`` file, and the first application still only the 8
    of slot 0;
+#. runs the probe in a child the first application starts as the
+   second, whose rules let it execute the second, and then in the first
+   application itself: the child carries the bits of both and is denied
+   the 14 operations of both slots, the first application only the 8 of
+   slot 0;
+#. appends the delete of ``app-sandbox-second`` and syncs the node,
+   which reaches seq 6 and unloads it: such a child is denied the 8
+   operations of slot 0, and the second application on its own nothing;
+#. appends the add of ``app-sandbox-second`` again and syncs the node,
+   which reaches seq 7 with both slots filled;
 #. appends the delete of the rules of slot 0 and syncs the node, which
-   reaches seq 6 and unloads them while the programs and the rules of
+   reaches seq 8 and unloads them while the programs and the rules of
    slot 1 stay: the first application is denied nothing, the second
-   still its 8 operations;
-#. sends a keepalive and checks ``seq 6 of 6`` and ``2 loaded``;
+   still its 8 operations, and a child the first starts as the second
+   the 8 of slot 1 while the first is denied nothing;
+#. sends a keepalive and checks ``seq 8 of 8`` and ``2 loaded``;
 #. appends the delete of ``app-sandbox-second``, then of the programs,
-   loads the tree and syncs the node, which reaches seq 8 and removes
+   loads the tree and syncs the node, which reaches seq 10 and removes
    every pin directory while the labels stay, and runs the probe in both
    applications a last time: nothing is denied;
-#. sends a keepalive and checks ``seq 8 of 8`` and ``0 loaded``.
+#. sends a keepalive and checks ``seq 10 of 10`` and ``0 loaded``.
 
 Like ``t9113``, it does not check that the node is ``healthy``.
 

@@ -1553,11 +1553,14 @@ signed config image.
        unlabeled program allowed all of them, other rules replacing them
        at seq 4 without a load of the programs, the rules of a second
        application in slot 1 restricting it at seq 5 while the first
-       keeps the rules of slot 0, the delete of the rules of slot 0
-       leaving the first unrestricted and the second restricted at seq
-       6, then the deletes of the second's rules and the programs and
-       both unrestricted at seq 8, with ``5 head`` and ``6 set`` of the
-       node's status at each step
+       keeps the rules of slot 0, a child the first starts as the second
+       held to the rules of both slots while the first keeps its own,
+       the child held to the first's rules alone once the second's are
+       deleted at seq 6 and to its own alone once they are added again
+       and the first's deleted at seq 8, which leaves the first
+       unrestricted, then the deletes of the second's rules and the
+       programs and both unrestricted at seq 10, with ``5 head`` and
+       ``6 set`` of the node's status at each step
    * - ``t9123-tree-merge``
      - A merged tree whose sources hold one upatch name with two
        payloads, run by ``host.sh`` after ``t9122`` on a third fresh

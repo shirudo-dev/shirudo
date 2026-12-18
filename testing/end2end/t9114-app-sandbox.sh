@@ -13,10 +13,13 @@
 # program executes, connects and writes only what its sandbox allows,
 # while a program outside it is left alone. Other rules replace them
 # without a load of the programs. The rules of a second application, a
-# config package of their own in slot 1, restrict it beside the first,
-# and the first is unrestricted once the operator deletes its rules,
-# while the second keeps its own. The operator deletes the second's rules
-# and the programs, and both applications are unrestricted again.
+# config package of their own in slot 1, restrict it beside the first.
+# A child the first application starts as the second is held to the rules
+# of both slots and the first to its own alone; the child keeps the
+# first's rules when the operator deletes the second's, and its own when
+# the operator adds them again and deletes the first's, which leaves the
+# first unrestricted. The operator deletes the second's rules and the
+# programs, and both applications are unrestricted again.
 #
 # end2end/host.sh runs it on the host last, as root, against a fresh edge
 # node of its own and a registry that holds no tree.
@@ -110,6 +113,19 @@ probe() {
 		>"$W/probe" &&
 	test "$(wc -l <"$W/probe")" = 28 &&
 	sed -n "s/ denied\$//p" "$W/probe" >"$W/denied"
+}
+
+# Run the probe in a child the application starts as the second
+# application, then in the application, and write the checks the kernel
+# denied the child to $W/denied.child and the application to
+# $W/denied.parent, one name per line.
+probe_stack() {
+	on edge "python3 $PROBE setup $APP_DIR &&
+		$APP_DIR/app $PROBE stack $APP_DIR $APP_DIR/second" >"$W/probe" &&
+	test "$(grep -c "^child " "$W/probe")" = 28 &&
+	test "$(grep -c "^parent " "$W/probe")" = 28 &&
+	sed -n "s/^child \(.*\) denied\$/\1/p" "$W/probe" >"$W/denied.child" &&
+	sed -n "s/^parent \(.*\) denied\$/\1/p" "$W/probe" >"$W/denied.parent"
 }
 
 # The policy bits the node's file $1 is labeled with, in hexadecimal, or
@@ -384,12 +400,46 @@ test_expect_success 'the first application is held to the rules of slot 0 alone'
 	diff -u "$W/expected.first" "$W/denied" >&2
 '
 
+# The child carries the bits of both applications, the first its own.
+test_expect_success 'a child the first application starts as the second is held to the rules of both slots' '
+	probe_stack &&
+	sort -u "$W/expected.first" "$W/expected.second" >"$W/expected.both" &&
+	sort "$W/denied.child" | diff -u "$W/expected.both" - >&2 &&
+	diff -u "$W/expected.first" "$W/denied.parent" >&2
+'
+
+test_expect_success 'the operator deletes the rules of the second application, and the node unloads them' '
+	tree_append_pushed delete "$W/append.second" &&
+	tree_ingest &&
+	ops "add $UPATCH" "add $RULES" "delete $RULES" "add $RULES" \
+		"add $SECOND" "delete $SECOND" &&
+	sync_to 6 "1 2 3 4 5 6" &&
+	on edge "[ ! -e $SECOND_PINS ] && [ -e $RULES_PINS/config ]"
+'
+
+test_expect_success 'the child is held to the rules of the first application alone' '
+	probe_stack &&
+	diff -u "$W/expected.first" "$W/denied.child" >&2 &&
+	diff -u "$W/expected.first" "$W/denied.parent" >&2 &&
+	probe "$APP_DIR/second" &&
+	test ! -s "$W/denied"
+'
+
+test_expect_success 'the operator adds the rules of the second application again, and the node puts them in slot 1' '
+	tree_append_pushed "" "$W/append.second" &&
+	tree_ingest &&
+	ops "add $UPATCH" "add $RULES" "delete $RULES" "add $RULES" \
+		"add $SECOND" "delete $SECOND" "add $SECOND" &&
+	sync_to 7 "1 2 3 4 5 6 7" &&
+	on edge "[ -e $RULES_PINS/config ] && [ -e $SECOND_PINS/config ]"
+'
+
 test_expect_success 'the operator deletes the rules of the first application, and the node unloads them' '
 	tree_append_pushed delete "$W/append.1.0.1" &&
 	tree_ingest &&
 	ops "add $UPATCH" "add $RULES" "delete $RULES" "add $RULES" \
-		"add $SECOND" "delete $RULES" &&
-	sync_to 6 "1 2 3 4 5 6" &&
+		"add $SECOND" "delete $SECOND" "add $SECOND" "delete $RULES" &&
+	sync_to 8 "1 2 3 4 5 6 7 8" &&
 	on edge "[ ! -e $RULES_PINS ] && [ -e $SECOND_PINS/config ] && [ -d $PINS ]"
 '
 
@@ -403,8 +453,14 @@ test_expect_success 'the second application is still held to the rules of its sl
 	diff -u "$W/expected.second" "$W/denied" >&2
 '
 
+test_expect_success 'the child is held to the rules of the second application alone, the first to none' '
+	probe_stack &&
+	diff -u "$W/expected.second" "$W/denied.child" >&2 &&
+	test ! -s "$W/denied.parent"
+'
+
 test_expect_success 'the backend sees the node with the programs and the rules of slot 1 loaded' '
-	head_report 6 2
+	head_report 8 2
 '
 
 test_expect_success 'the operator deletes the rules of the second application and the programs' '
@@ -412,12 +468,13 @@ test_expect_success 'the operator deletes the rules of the second application an
 	tree_append_pushed delete "$W/append.programs" &&
 	tree_ingest &&
 	ops "add $UPATCH" "add $RULES" "delete $RULES" "add $RULES" \
-		"add $SECOND" "delete $RULES" "delete $SECOND" "delete $UPATCH"
+		"add $SECOND" "delete $SECOND" "add $SECOND" "delete $RULES" \
+		"delete $SECOND" "delete $UPATCH"
 '
 
 # An unload leaves the labels, which restrict nothing without the upatch.
 test_expect_success 'the node pulls the deletes and unloads both' '
-	sync_to 8 "1 2 3 4 5 6 7 8" &&
+	sync_to 10 "1 2 3 4 5 6 7 8 9 10" &&
 	on edge "[ ! -e $PINS ] && [ ! -e $RULES_PINS ] && [ ! -e $SECOND_PINS ]" &&
 	test "$(policy_bits "$APP_DIR/app")" = 0x1 &&
 	test "$(policy_bits "$APP_DIR/second")" = 0x100
@@ -431,7 +488,7 @@ test_expect_success 'both applications are denied nothing again' '
 '
 
 test_expect_success 'the backend sees the node at the deletes, nothing loaded' '
-	head_report 8 0
+	head_report 10 0
 '
 
 test_done

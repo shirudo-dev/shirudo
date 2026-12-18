@@ -1,17 +1,19 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# The sandbox t9114 puts end2end/app_sandbox_probe.py in.
+# The sandbox t9114 puts end2end/app_sandbox_probe.py in. It may also
+# execute the second application, whose rules are those of slot 1.
 
 [policies]
 probe = 0x1
 probe-helpers = 0x2
+second = 0x100
 
 [networks]
 loopback = ["127.0.0.0/8", "::1/128"]
 
 [sandbox.probe]
-exec = ["probe-helpers"]
+exec = ["probe-helpers", "second"]
 network = ["@loopback"]
 
 [sandbox.probe.deny]
