@@ -2766,13 +2766,14 @@ R29 Tree sync takes an answer from the network with runtime authority
 .. _tm-r30:
 
 R30 No node checks a snapshot against the segments it stands for
-   A node that joins a tree loads the operations of the snapshot the
-   head names. The publication's signature covers the snapshot's
-   digest, and the node checks its tree, ``seq``, ``history_root`` and
-   operation digests, but ``history_root`` folds every operation up to
-   the base and does not show which of them are still in effect.
-   The node fetches no segment to compare. A snapshot that
-   leaves out an ``add``, or keeps one a ``delete`` withdrew, is
+   A node that joins a tree walks back to the newest segment that names
+   a snapshot and loads the snapshot's operations. The publication's
+   signature covers the snapshot's digest, and the node checks its
+   tree, ``seq``, ``history_root`` and operation digests, but
+   ``history_root`` folds every operation up to the base and does not
+   show which of them are still in effect. The node fetches no segment
+   before that one to compare. A snapshot that leaves out an ``add``,
+   or keeps one a ``delete`` withdrew, is
    therefore taken by every node that joins through it, while the
    nodes already on the tree, which never read a snapshot, are
    unaffected. Only a holder of the signing key can publish one, by a
@@ -2790,7 +2791,7 @@ R30 No node checks a snapshot against the segments it stands for
    compares no snapshot with the segments before it: a joined node
    passes whether or not the snapshot is right. Mitigation, not built:
    a node already on the tree compares the snapshot with what it has
-   loaded when it reaches the head that names it.
+   loaded when it crosses into the segment that names it.
 
 Threats to resolve
 ------------------
