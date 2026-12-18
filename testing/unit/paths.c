@@ -33,6 +33,13 @@ static void pin_path_too_long_is_empty(void)
 	EXPECT_STREQ(out, "");
 }
 
+static void key_path_rejects_empty_filename(void)
+{
+	char out[sizeof("d/key")];
+
+	EXPECT_EQ(format_key_path(out, sizeof(out), "d", ""), -EINVAL);
+}
+
 static void join_is_dir_slash_name(void)
 {
 	char out[sizeof("dir/name")];
@@ -59,6 +66,7 @@ static void bpffs_name_round_trips(void)
 static const struct unit_case cases[] = {
 	UNIT_CASE(pin_path_is_the_bpffs_name_and_its_parts),
 	UNIT_CASE(pin_path_too_long_is_empty),
+	UNIT_CASE(key_path_rejects_empty_filename),
 	UNIT_CASE(join_is_dir_slash_name),
 	UNIT_CASE(bpffs_name_round_trips),
 	{}
