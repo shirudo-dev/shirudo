@@ -22,29 +22,47 @@ static char fuzz_path[64];
 #include "bpm_tree_state.c"
 
 /*
+ * Whether a line the reader took follows the one before it, of seq
+ * prev: the lines of a snapshot's operations come first, in rising seq,
+ * then the line of a join that is not below them, and the history after
+ * it or from seq 1 goes up by one.
+ */
+static bool outcome_in_place(const struct outcome_line *line, __s64 prev,
+			     bool history, bool snapshots)
+{
+	if (line->snapshot)
+		return !history && outcome_valid(line->outcome) &&
+		       line->seq > prev;
+	if (line->outcome == TREE_OUTCOME_JOINED)
+		return !history && line->seq >= prev && line->seq > 0;
+	return (history || !snapshots) && outcome_valid(line->outcome) &&
+	       line->seq == prev + 1;
+}
+
+/*
  * Each line the reader takes lies within the record, follows the line
- * before it, only the first being the line of a join at any seq, and is
- * written again as a line it takes the same.
+ * before it and is written again as a line it takes the same.
  */
 static void outcomes_read_back_as_written(int fd, size_t size)
 {
 	struct outcomes o = { .fd = fd };
+	bool history = false, snapshots = false;
 	struct outcome_line back;
 	char buf[OUTCOME_LINE_MAX];
 	__s64 seq = 0;
 	size_t len;
 
 	while (!outcomes_next(&o)) {
-		bool join = o.line.outcome == TREE_OUTCOME_JOINED;
-
-		if (join && seq)
+		if (!outcome_in_place(&o.line, seq, history, snapshots))
 			abort();
-		seq = join ? o.line.seq : seq + 1;
-		if ((size_t)o.end > size || o.line.seq != seq || seq <= 0 ||
-		    (!join && !outcome_valid(o.line.outcome)) ||
+		history = history || !o.line.snapshot;
+		snapshots = snapshots || o.line.snapshot;
+		seq = o.line.seq;
+		if ((size_t)o.end > size ||
 		    outcome_emit(&o.line, buf, sizeof(buf), &len) ||
 		    outcome_parse(buf, len, &back) ||
 		    back.seq != o.line.seq || back.outcome != o.line.outcome ||
+		    back.snapshot != o.line.snapshot ||
 		    memcmp(back.projection_root, o.line.projection_root, 32) ||
 		    memcmp(back.history_root, o.line.history_root, 32))
 			abort();

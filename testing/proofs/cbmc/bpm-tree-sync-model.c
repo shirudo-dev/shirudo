@@ -597,6 +597,19 @@ int tree_outcomes_join(__s64 seq, const __u8 projection_root[32],
 	return -EIO;
 }
 
+int tree_outcomes_join_resume(__s64 join_cursor)
+{
+	__CPROVER_assert(false, "no node of the model joins by a snapshot");
+	return -EIO;
+}
+
+int tree_outcome_append_snapshot(__s64 seq, enum tree_outcome outcome,
+				 const __u8 projection_root[32])
+{
+	__CPROVER_assert(false, "no node of the model joins by a snapshot");
+	return -EIO;
+}
+
 int tree_outcomes_resume(__s64 last_seq, __u8 history_root[32])
 {
 	struct write w = { .kind = W_TRUNCATE, .seq = last_seq };

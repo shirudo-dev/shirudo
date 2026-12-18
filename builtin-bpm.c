@@ -2100,13 +2100,21 @@ static int tree_measure_operation(const struct tree_operation *op,
 	return ret;
 }
 
+/*
+ * With joining, the operation is one of the snapshot the node joins
+ * through: it is no step of the node's history, which starts where the
+ * snapshot ends, and its line has no history root.
+ */
 static int tree_outcome_record(__s64 seq, const __u8 operation_digest[32],
 			       enum tree_outcome outcome,
 			       const __u8 projection_root[32],
-			       __u8 history_root[32])
+			       __u8 history_root[32], bool joining)
 {
 	int ret;
 
+	if (joining)
+		return tree_outcome_append_snapshot(seq, outcome,
+						    projection_root);
 	ret = chain_history_step(history_root, operation_digest, history_root);
 	if (ret)
 		return ret;
@@ -2115,14 +2123,14 @@ static int tree_outcome_record(__s64 seq, const __u8 operation_digest[32],
 
 static int tree_outcome_unmatched(const struct tree_operation *op,
 				  const __u8 projection_root[32],
-				  __u8 history_root[32])
+				  __u8 history_root[32], bool joining)
 {
 	__u8 digest[32];
 
 	if (sha256_digest_decode(op->operation_digest, digest))
 		return -EINVAL;
 	return tree_outcome_record(op->seq, digest, TREE_OUTCOME_UNMATCHED,
-				   projection_root, history_root);
+				   projection_root, history_root, joining);
 }
 
 /*
@@ -2131,9 +2139,9 @@ static int tree_outcome_unmatched(const struct tree_operation *op,
  * had.
  */
 static int tree_outcomes_passed(const struct tree_publication *pub,
-				__s64 last_seq, __s64 pending_seq,
+				__s64 cursor, __s64 pending_seq,
 				const __u8 projection_root[32],
-				__u8 history_root[32])
+				__u8 history_root[32], bool joining)
 {
 	int ret;
 
@@ -2142,9 +2150,10 @@ static int tree_outcomes_passed(const struct tree_publication *pub,
 
 		if (op->seq >= pending_seq)
 			break;
-		if (op->seq <= last_seq)
+		if (op->seq <= cursor)
 			continue;
-		ret = tree_outcome_unmatched(op, projection_root, history_root);
+		ret = tree_outcome_unmatched(op, projection_root, history_root,
+					     joining);
 		if (ret)
 			return ret;
 	}
@@ -2166,8 +2175,7 @@ static bool tree_state_joining(const struct tree_state *st)
  * module was absent.
  *
  * With joining, pub is the snapshot the node joins through: the cursor
- * is the one within it, and the operation leaves no outcome, as the
- * node's outcomes start once the join is done.
+ * is the one within it, and the lines are those of its operations.
  */
 static int tree_recover_pending(const struct tree_publication *pub,
 				struct tree_state *state,
@@ -2237,12 +2245,10 @@ static int tree_recover_pending(const struct tree_publication *pub,
 		if (ret)
 			return ret;
 	}
-	if (!joining) {
-		ret = tree_outcomes_passed(pub, state->last_seq, op->seq,
-					   previous, history_root);
-		if (ret)
-			return ret;
-	}
+	ret = tree_outcomes_passed(pub, *cursor, op->seq, previous,
+				   history_root, joining);
+	if (ret)
+		return ret;
 	absent = false;
 	if (!strcmp(op->op, "add")) {
 		ret = upatch_loaded_pins(op->id);
@@ -2250,14 +2256,12 @@ static int tree_recover_pending(const struct tree_publication *pub,
 			return ret;
 		absent = !ret && !java_agent_loaded(op->id);
 	}
-	if (!joining) {
-		ret = tree_outcome_record(op->seq, digest,
-					  absent ? TREE_OUTCOME_MODULE_ABSENT :
-						   TREE_OUTCOME_APPLIED,
-					  next, history_root);
-		if (ret)
-			return ret;
-	}
+	ret = tree_outcome_record(op->seq, digest,
+				  absent ? TREE_OUTCOME_MODULE_ABSENT :
+					   TREE_OUTCOME_APPLIED,
+				  next, history_root, joining);
+	if (ret)
+		return ret;
 	hex_encode(next, sizeof(next), state->projection_root);
 	hex_encode(next, sizeof(next), state->projection_root_tpm);
 	*cursor = op->seq;
@@ -2495,7 +2499,8 @@ struct tree_sync {
 	__u8 history_root[32];
 	/*
 	 * The operations being applied are a snapshot's: the cursor is
-	 * state.join_cursor, and none of them leaves an outcome.
+	 * state.join_cursor, and their outcomes are no step of the
+	 * history.
 	 */
 	bool joining;
 	bool dry_run;
@@ -2635,18 +2640,18 @@ static int tree_apply_operations(struct tree_sync *sync,
 				return ret;
 			continue;
 		}
-		if (!ret && sync->joining) {
-			st->join_cursor = op->seq;
-			continue;
-		}
 		if (!ret) {
 			ret = tree_outcome_unmatched(op, root,
-						     sync->history_root);
+						     sync->history_root,
+						     sync->joining);
 			if (ret) {
 				tree_sync_report_error("tree_outcome_append", op, ret);
 				return ret;
 			}
-			st->last_seq = op->seq;
+			if (sync->joining)
+				st->join_cursor = op->seq;
+			else
+				st->last_seq = op->seq;
 			continue;
 		}
 		ret = sha256_digest_decode(op->operation_digest, digest);
@@ -2700,12 +2705,12 @@ static int tree_apply_operations(struct tree_sync *sync,
 			tree_sync_report_error("tree_event_append", op, ret);
 			return ret;
 		}
-		ret = sync->joining ? 0 :
-		      tree_outcome_record(op->seq, digest,
+		ret = tree_outcome_record(op->seq, digest,
 					  skipped_module ?
 					  TREE_OUTCOME_MODULE_ABSENT :
 					  TREE_OUTCOME_APPLIED,
-					  next, sync->history_root);
+					  next, sync->history_root,
+					  sync->joining);
 		if (ret) {
 			tree_sync_report_error("tree_outcome_append", op, ret);
 			return ret;
@@ -3031,9 +3036,10 @@ static int tree_join_fetch(struct tree_source *src,
 }
 
 /*
- * The node's records from the snapshot on: its outcomes start with the
- * roots there, and the cursor moves to the snapshot's seq, from where a
- * sync goes on as on any node.
+ * The node's records from the snapshot on: the line of the join follows
+ * those of the snapshot's operations with the roots there, where the
+ * node's history starts, and the cursor moves to the snapshot's seq,
+ * from where a sync goes on as on any node.
  */
 static int tree_join_done(struct tree_sync *sync)
 {
@@ -3059,7 +3065,10 @@ static int tree_join_done(struct tree_sync *sync)
  * Join through a snapshot: its operations in place of every segment
  * before the one that names it, applied and measured as a segment's
  * are. The state names the snapshot before the first of them, so a join
- * that stops goes on with the same one.
+ * that stops goes on with the same one, from the outcomes its cursor
+ * covers: the lines past them are those of operations the state did not
+ * commit, which are processed again. A dry run that starts a join has
+ * no state and writes none, so it leaves the outcomes alone.
  */
 static int tree_join(struct tree_source *src, struct tree_sync *sync,
 		     const struct tree_publication *pub,
@@ -3080,6 +3089,13 @@ static int tree_join(struct tree_source *src, struct tree_sync *sync,
 		return ret;
 	}
 	sync->joining = true;
+	if (sync->have_state || !sync->dry_run) {
+		ret = tree_outcomes_join_resume(st->join_cursor);
+		if (ret) {
+			tree_sync_report_error("outcomes_check", NULL, ret);
+			goto out;
+		}
+	}
 	ret = tree_recover_pending(&snap, st, sync->history_root, true);
 	if (ret) {
 		tree_sync_report_error("pending_recovery", NULL, ret);

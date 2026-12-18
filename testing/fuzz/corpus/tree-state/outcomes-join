@@ -1,0 +1,5 @@
+{"schema":1,"seq":2,"outcome":1,"projection_root":"3946ca64ff78d93ca61090a437cbb6b3d2ca0d488f5f9ccf3059608368b27693"}
+{"schema":1,"seq":5,"outcome":2,"projection_root":"536c351ae15e5f5e3dc37bcc5dea8ab641e70fc0431a088a1d684aef2ebf3e5b"}
+{"schema":1,"seq":7,"outcome":3,"projection_root":"03fbd36c05856bca596b0bcb4466f4f30f0119a41be2b9fcebfa71d68178b116"}
+{"schema":1,"seq":7,"outcome":4,"projection_root":"03fbd36c05856bca596b0bcb4466f4f30f0119a41be2b9fcebfa71d68178b116","history_root":"f254a1e7d56840a4f2faa65b43f82d21e65add6e7376169cb5a51da30007822a"}
+{"schema":1,"seq":8,"outcome":1,"projection_root":"9b85c0828dcfbc883726fc200c987baa9826da6ba6a358643a69a52d8698d72e","history_root":"9f095ecf60fdfca89c7c42f4f01bffd630fa8393a8ae2ce5a0d9445464c8d359"}

@@ -783,11 +783,12 @@ tree:
    artifact is fetched and verified, loaded or unloaded, measured as a
    ``tree_op`` event with the operation's own ``seq`` and digest, and
    folded into the projection root, which starts from 32 zero bytes.
-   ``join_cursor`` moves with each. These operations leave no line in
-   ``outcomes``.
-#. The node writes the first line of ``outcomes``, at ``join_seq`` with
-   the projection root it has and the snapshot's ``history_root``, and
-   sets ``last_seq`` to ``join_seq``.
+   ``join_cursor`` moves with each. Every operation of the snapshot,
+   applied or not, gets a line in ``outcomes`` with its outcome and the
+   projection root after it, and without a ``history_root``.
+#. The node appends the line of the join to ``outcomes``, at
+   ``join_seq`` with outcome 4, the projection root it has and the
+   snapshot's ``history_root``, and sets ``last_seq`` to ``join_seq``.
 #. The sync goes on from there as on any node: a walk from
    ``<reference>`` back to the publication found, checks 4 to 9, and the
    operations of each publication after ``join_seq``, the segment's own
@@ -796,8 +797,10 @@ tree:
 A join that stops before step 4 goes on at the next sync with the
 snapshot ``state.json`` names, fetched by its digest and held to the
 values recorded there, even when ``<reference>`` has moved to a later
-publication with another snapshot. An operation left in progress is
-completed against the snapshot. A node that left another tree for this
+publication with another snapshot. The sync first drops the ``outcomes``
+lines after the one at ``join_cursor``, which the stopped sync did not
+commit, and processes their operations again. An operation left in
+progress is completed against the snapshot. A node that left another tree for this
 one goes on the same way: its leave checked the snapshot and wrote the
 state of step 2, see `Leaving a tree`_.
 
@@ -926,12 +929,15 @@ drops it.
 ~~~~~~~~~~~~
 
 One JSON object per line and processed operation, in order from ``seq`` 1.
-On a node that joined through a snapshot, the first line is that of
-``join_seq``, with outcome 4 and the roots there, and the lines after it
-run from ``join_seq`` + 1. The file then has no line for an earlier
-``seq``, and a read of one fails with ``ERANGE``. Nothing rebuilds or
-prunes the file. The keepalive reads its last 512 operations from it,
-whatever segments held them (:doc:`/reference/cli/status`).
+On a node that joined through a snapshot, the file starts with one line
+for each operation of the snapshot, in rising ``seq`` and without
+``history_root``. The line of ``join_seq`` follows them, with outcome 4
+and the roots there, and the lines after it run from ``join_seq`` + 1.
+The node's history starts at ``join_seq``: the file then has no
+``history_root`` for an earlier ``seq``, and a read of one fails with
+``ERANGE``. Nothing rebuilds or prunes the file. The keepalive reads its
+last 512 operations from it, whatever segments held them
+(:doc:`/reference/cli/status`).
 
 .. list-table::
    :header-rows: 1
@@ -944,7 +950,7 @@ whatever segments held them (:doc:`/reference/cli/status`).
    * - ``outcome``
      - 1 applied, 2 selector did not match, 3 an ``add`` measured but
        not loaded because of ``attach_target_missing``, 4 the join
-       through a snapshot, on the first line alone.
+       through a snapshot, on the line of ``join_seq`` alone.
    * - ``projection_root``
      - The node's projection root after the operation, which an
        unmatched one leaves where it was.
@@ -952,12 +958,16 @@ whatever segments held them (:doc:`/reference/cli/status`).
      - The SHA-256 of ``shirudo-tree-history``, a NUL byte, the previous
        history root and the raw operation digest, starting from 32 zero
        bytes. It counts every operation, whatever its outcome, so it is
-       the same on every node at the same ``seq``.
+       the same on every node at the same ``seq``. The line of a
+       snapshot's operation has no such key: the snapshot leaves out
+       operations of the history before ``join_seq``.
 
 A line at or below ``last_seq`` is never rewritten. A sync refuses a
 state with ``last_seq`` above 0 whose ``outcomes`` is missing
 (``ENOENT``), or has a gap or a malformed line or ends before
-``last_seq`` (``EBADMSG``).
+``last_seq`` (``EBADMSG``). A join in progress is refused the same way
+when ``join_cursor`` is above 0 and ``outcomes`` is missing or has no
+line of a snapshot's operation at ``join_cursor``.
 
 ``pending.json``
 ~~~~~~~~~~~~~~~~
@@ -1017,6 +1027,12 @@ The next sync does this with what a stopped one left:
   pending one, which that sync passed over, then the pending
   operation's, 3 when it is an ``add`` whose upatch is not loaded, with
   its ``status/<id>``, and 1 otherwise.
+
+A join writes the lines of a snapshot's operations in the same order,
+with ``join_cursor`` in place of ``last_seq``. An operation of the
+snapshot whose selector does not match moves ``join_cursor`` in memory
+alone, and ``state.json`` records it with the next operation applied or
+at the end of the join.
 
 Leaving a tree
 --------------

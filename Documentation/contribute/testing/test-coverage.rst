@@ -1090,7 +1090,9 @@ signed config image.
        and one that holds another number of operations than the head
        says, with nothing recorded, a dry run fetches the head and the
        snapshot and no segment, and a join killed at the artifact of a
-       snapshot operation sends a keepalive with no window and without
+       snapshot operation leaves the outcomes line of the operation it
+       passed over before that one and no cursor past it, sends a
+       keepalive with no window and without
        ``tree_log_mismatch``, and goes on with the same snapshot after
        the tree sealed again, then walks back before the join through a
        segment whose base it has no root for, with the tree eventlog,

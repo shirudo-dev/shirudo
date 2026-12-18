@@ -157,7 +157,7 @@ def agree(n):
     for op in snap["operations"] + operations(n)[JOIN:]:
         raw = bytes.fromhex(op["operation_digest"][len("sha256:"):])
         joined = op["seq"] > JOIN
-        if joined and not outcomes:
+        if joined and (JOIN, 4) not in [line[:2] for line in outcomes]:
             outcomes.append((JOIN, 4, projection.hex(), history.hex()))
         if joined:
             history = hashlib.sha256(b"shirudo-tree-history\0" + history +
@@ -167,14 +167,14 @@ def agree(n):
             projection = hashlib.sha256(projection + raw).digest()
             log.append((op["seq"], op["operation_digest"], projection.hex()))
             measured.append((op["seq"], op["operation_digest"]))
-        if joined:
-            outcomes.append((op["seq"], 1 if matched else 2,
-                             projection.hex(), history.hex()))
+        # The line of an operation of the snapshot has no history root.
+        outcomes.append((op["seq"], 1 if matched else 2, projection.hex(),
+                         history.hex() if joined else None))
     got = [(l["seq"], l["digest"], l["projection_root"])
            for l in lines(TREE / "tree-eventlog")]
     assert got == log, ("tree-eventlog", got, log)
-    got = [(l["seq"], l["outcome"], l["projection_root"], l["history_root"])
-           for l in lines(TREE / "outcomes")]
+    got = [(l["seq"], l["outcome"], l["projection_root"],
+            l.get("history_root")) for l in lines(TREE / "outcomes")]
     assert got == outcomes, ("outcomes", got, outcomes)
     got = [(r["tree"]["seq"], r["tree"]["operation_digest"])
            for r in lines(pathlib.Path("/var/lib/shirudo/eventlog"))
@@ -459,15 +459,24 @@ kill -9 "$SYNC_PID" 2>/dev/null || true
 wait "$SYNC_PID" 2>/dev/null || true
 rm -f "$REPO/manifests/$A4.hold"
 
-test_expect_success 'a join killed in its snapshot leaves the snapshot named and no operation processed' '
+# The operation at seq 2 does not select this node, so the join passed
+# it over before it stopped: its line is in outcomes, past the cursor.
+test_expect_success 'a join killed in its snapshot leaves the snapshot named and no operation committed' '
 	[ "$JOINING" = yes ] &&
 	[ ! -e "$WORK/joining.json" ] &&
 	[ -e "$PENDING" ] &&
 	state_is 0 9 5 5 &&
 	[ "$(tree_state_field join_seq)" = 5 ] &&
+	[ "$(tree_state_field join_cursor)" = 0 ] &&
 	[ "$(tree_state_field join_manifest_digest)" = "$S5" ] &&
 	[ ! -e "$TREE_EVENTLOG" ] &&
-	[ ! -e "$TREE_DIR/outcomes" ]
+	python3 - "$TREE_DIR/outcomes" <<-\PY
+	import json, pathlib, sys
+	got = [json.loads(text) for text in
+	       pathlib.Path(sys.argv[1]).read_text().splitlines()]
+	assert got == [{"schema": 1, "seq": 2, "outcome": 2,
+	                "projection_root": "0" * 64}], got
+	PY
 '
 
 test_expect_success 'the keepalive of a node in that join has no window and reports no damaged record' '
@@ -514,7 +523,9 @@ test_expect_success 'the keepalive window of the joined node starts at its join,
 	python3 - "$WORK/joined-body.json" "$TREE_DIR/outcomes" <<-\PY
 	import json, pathlib, sys
 	body = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
-	first = json.loads(pathlib.Path(sys.argv[2]).read_text().splitlines()[0])
+	# The line of the join follows those of the three operations of the
+	# snapshot.
+	first = json.loads(pathlib.Path(sys.argv[2]).read_text().splitlines()[3])
 	assert (first["seq"], first["outcome"]) == (5, 4), first
 	# A window of 7 operations, as the bundle has it, would start at 1.
 	assert body["join_seq"] == 5 and body["base_seq"] == 5, body

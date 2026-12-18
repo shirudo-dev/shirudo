@@ -74,20 +74,35 @@ def quote_extra(quote):
     return attest[offset + 2:offset + 2 + size].hex()
 
 
+def history_lines(outcomes_path):
+    """The lines of a node's history: every line of its outcomes but those
+    of the operations of a snapshot it joined through, which come first,
+    in rising seq."""
+    outcomes = lines(outcomes_path)
+    snapshot = [line for line in outcomes if "history_root" not in line]
+    seqs = [line["seq"] for line in snapshot]
+    assert outcomes[:len(snapshot)] == snapshot, outcomes_path
+    assert seqs == sorted(set(seqs)), seqs
+    return outcomes[len(snapshot):]
+
+
 def node(state_path, outcomes_path, eventlog_path, window=None):
     """A node's view: its roots, the window of its keepalive, which starts
     at seq 1 without a window size and never before the snapshot the node
     joined through, and the digests it chained. The outcomes of such a
-    node start with one line at the join, which the view leaves out."""
+    node start with a line for each operation of the snapshot, which has
+    no history root, and one line at the join, and the view leaves out
+    both."""
     with open(state_path, encoding="utf-8") as f:
         state = json.load(f)
-    outcomes = lines(outcomes_path)
+    outcomes = history_lines(outcomes_path)
     by_seq = {line["seq"]: line for line in outcomes}
     join = state.get("join_seq", 0)
     if join:
         assert (outcomes[0]["seq"], outcomes[0]["outcome"]) == (join, 4), outcomes[0]
         newest, outcomes = outcomes[-1], outcomes[1:]
     else:
+        assert outcomes == lines(outcomes_path), outcomes_path
         newest = outcomes[-1]
     seqs = [line["seq"] for line in outcomes]
     assert seqs == list(range(join + 1, state["last_seq"] + 1)), seqs
@@ -117,7 +132,7 @@ def node(state_path, outcomes_path, eventlog_path, window=None):
 def history(outcomes_path, gap):
     """The rows of node_ops for a node's outcomes: from seq 1 with gap 0,
     else from a gap row at seq gap that holds the root there."""
-    outcomes = lines(outcomes_path)
+    outcomes = history_lines(outcomes_path)
     by_seq = {line["seq"]: line for line in outcomes}
     rows = []
     if gap:

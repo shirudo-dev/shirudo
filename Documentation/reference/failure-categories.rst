@@ -809,7 +809,8 @@ about each phase.
      - An operation of the publication is malformed or its digest does
        not match.
    * - ``outcomes_check``
-     - The ``outcomes`` record does not cover the recorded ``last_seq``:
+     - The ``outcomes`` record does not cover the recorded ``last_seq``,
+       or the ``join_cursor`` of a join in progress:
        it is missing (``ENOENT``), has a gap or a malformed line, or ends
        early (``EBADMSG``), or it cannot be read or cut. Nothing is
        applied.
@@ -831,7 +832,7 @@ about each phase.
        sync fetches this one again. A node without a state writes no
        ``state.json``.
    * - ``tree_state_commit_join``
-     - The first line of ``outcomes`` or the state cannot be written at
+     - The line of the join in ``outcomes`` or the state cannot be written at
        the end of a join through a snapshot. The next sync goes on with
        the same snapshot.
    * - ``segment_fetch``

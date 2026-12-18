@@ -2013,8 +2013,9 @@ Package tree
        of a publication of another tree than the subscription names and
        of one from before a leave are left out, because they only refuse
        more. A join through a snapshot is left out, with the syncs of a
-       node after one, whose outcomes record starts at the snapshot's
-       seq, and with the state a leave writes for such a join
+       node after one, whose history in the outcomes record starts at
+       the snapshot's seq, and with the state a leave writes for such a
+       join
      - CBMC, all run in CI: ``bpm-tree-follows`` for
        ``tree_publication_follows()`` and for ``tree_segment_precedes()``
        against ``Precedes``; ``bpm-tree-sync-model`` and its

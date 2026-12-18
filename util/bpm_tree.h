@@ -420,28 +420,40 @@ enum tree_outcome {
 	TREE_OUTCOME_APPLIED = 1,
 	TREE_OUTCOME_UNMATCHED = 2,
 	TREE_OUTCOME_MODULE_ABSENT = 3,
-	/* The first line of a node that joined through a snapshot. */
+	/* Where the history of a node that joined through a snapshot starts. */
 	TREE_OUTCOME_JOINED = 4,
 };
 
 /*
- * tree_outcomes_join() starts the record of a node that joined through
- * a snapshot at seq: one line with the roots there, in place of any
- * record. Such a record has no line below seq, and asking for one is
- * -ERANGE.
+ * The record of a node that joined through a snapshot starts with a
+ * line for each operation of the snapshot, which
+ * tree_outcome_append_snapshot() adds in rising seq, without a history
+ * root. tree_outcomes_join() adds the line of the join after them, with
+ * the roots at seq, where the node's history starts: the record has no
+ * line of the history below seq, and asking for one is -ERANGE.
+ * tree_outcomes_join_resume() keeps the lines of the snapshot's
+ * operations up to the one at join_cursor, which a join that stopped
+ * committed, and drops every line after them. It is -EBADMSG for a
+ * record that has no line at a join_cursor above 0, and -ENOENT without
+ * a record unless join_cursor is 0.
  *
  * A writer holds the bpm lock. tree_outcomes_read() gives the outcomes
  * of seq from + 1 through seq to and the roots at from;
  * tree_outcomes_resume() gives the history root at last_seq and drops
  * the lines past it, which a sync that stopped left. Seq 0 has zero
- * roots. Both are -ENOENT without a record unless they ask for no line,
- * and -EBADMSG for one that ends early or is out of order.
+ * roots. Both read the history alone and pass over the lines of a
+ * snapshot's operations. Both are -ENOENT without a record unless they
+ * ask for no line, and -EBADMSG for one that ends early or is out of
+ * order.
  */
 int tree_outcome_append(__s64 seq, enum tree_outcome outcome,
 			const __u8 projection_root[32],
 			const __u8 history_root[32]) __must_check;
+int tree_outcome_append_snapshot(__s64 seq, enum tree_outcome outcome,
+				 const __u8 projection_root[32]) __must_check;
 int tree_outcomes_join(__s64 seq, const __u8 projection_root[32],
 		       const __u8 history_root[32]) __must_check;
+int tree_outcomes_join_resume(__s64 join_cursor) __must_check;
 int tree_outcomes_read(__s64 from, __s64 to, __u8 *codes,
 		       __u8 projection_root[32],
 		       __u8 history_root[32]) __must_check;

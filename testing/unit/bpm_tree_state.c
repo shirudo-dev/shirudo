@@ -634,6 +634,41 @@ static void expect_roots(const __u8 projection[32], const __u8 history[32],
 	"6565656565656565656565656565656565656565656565656565656565656565" \
 	"\"}\n"
 
+/* The line of an operation of a snapshot, which has no history root. */
+#define SNAPSHOT_LINE(seq, outcome)					\
+	"{\"schema\":1,\"seq\":" #seq ",\"outcome\":" #outcome ","	\
+	"\"projection_root\":\""					\
+	"0101010101010101010101010101010101010101010101010101010101010101" \
+	"\"}\n"
+
+/* The root a test gives a snapshot's line and the join's: every byte 1. */
+static void append_snapshot_outcome(__s64 seq, enum tree_outcome outcome)
+{
+	__u8 projection[32];
+
+	memset(projection, 1, sizeof(projection));
+	ASSERT_EQ(tree_outcome_append_snapshot(seq, outcome, projection), 0);
+}
+
+static void append_join(__s64 seq)
+{
+	__u8 projection[32], history[32];
+
+	memset(projection, 1, sizeof(projection));
+	memset(history, 101, sizeof(history));
+	ASSERT_EQ(tree_outcomes_join(seq, projection, history), 0);
+}
+
+static void expect_outcomes(const char *want)
+{
+	char *text;
+	size_t len;
+
+	ASSERT_EQ(read_file(outcomes_path, 4096, &text, &len), 0);
+	EXPECT_STREQ(text, want);
+	xfree(text, len + 1);
+}
+
 static void outcomes_append_and_read_back(void)
 {
 	__u8 codes[3] = {}, projection[32], history[32];
@@ -791,24 +826,24 @@ static void outcomes_gap_and_missing_line(void)
 }
 
 /*
- * The record of a node that joined through a snapshot starts at the seq
- * it joined at, and has no line below it.
+ * The history of a node that joined through a snapshot starts at the seq
+ * it joined at, and has no line below it. A join starts from an empty
+ * record, whatever an earlier one left.
  */
 static void outcomes_start_at_a_join(void)
 {
 	__u8 codes[4] = {}, projection[32], history[32];
-	char *text;
-	size_t len;
 
 	use_tree();
 	memset(projection, 1, sizeof(projection));
 	memset(history, 101, sizeof(history));
 	EXPECT_EQ(tree_outcomes_join(0, projection, history), -EINVAL);
+	EXPECT_EQ(tree_outcomes_join_resume(0), 0);
 	append_outcome(1, TREE_OUTCOME_APPLIED);
-	ASSERT_EQ(tree_outcomes_join(7, projection, history), 0);
-	ASSERT_EQ(read_file(outcomes_path, 4096, &text, &len), 0);
-	EXPECT_STREQ(text, OUTCOME_LINE(7, 4));
-	xfree(text, len + 1);
+	ASSERT_EQ(tree_outcomes_join_resume(0), 0);
+	EXPECT_EQ(outcomes_size(), 0);
+	append_join(7);
+	expect_outcomes(OUTCOME_LINE(7, 4));
 
 	ASSERT_EQ(tree_outcomes_read(7, 7, codes, projection, history), 0);
 	EXPECT_EQ(projection[0], 1);
@@ -844,6 +879,139 @@ static void outcomes_start_at_a_join(void)
 		  -ERANGE);
 	EXPECT_EQ(tree_outcomes_read(7, 9, codes, projection, history),
 		  -EBADMSG);
+	drop_tree();
+}
+
+/*
+ * The lines of a snapshot's operations come before the line of the
+ * join, in rising seq and none above it, and are no lines of the
+ * history: a read by seq passes over them.
+ */
+static void outcomes_of_a_snapshot_come_before_the_join(void)
+{
+	__u8 codes[4] = {}, projection[32], history[32];
+
+	use_tree();
+	memset(projection, 1, sizeof(projection));
+	EXPECT_EQ(tree_outcome_append_snapshot(0, TREE_OUTCOME_APPLIED,
+					       projection), -EINVAL);
+	EXPECT_EQ(tree_outcome_append_snapshot(2, 0, projection), -EINVAL);
+	EXPECT_EQ(tree_outcome_append_snapshot(2, TREE_OUTCOME_JOINED,
+					       projection), -EINVAL);
+	append_snapshot_outcome(2, TREE_OUTCOME_APPLIED);
+	append_snapshot_outcome(5, TREE_OUTCOME_UNMATCHED);
+	append_snapshot_outcome(7, TREE_OUTCOME_MODULE_ABSENT);
+	expect_outcomes(SNAPSHOT_LINE(2, 1) SNAPSHOT_LINE(5, 2)
+			SNAPSHOT_LINE(7, 3));
+	EXPECT_EQ(tree_outcomes_read(0, 0, codes, projection, history), 0);
+	expect_roots(projection, history, 0);
+	/* The history has no line before the join is done. */
+	EXPECT_EQ(tree_outcomes_read(7, 7, codes, projection, history),
+		  -EBADMSG);
+	EXPECT_EQ(tree_outcomes_resume(7, history), -EBADMSG);
+
+	append_join(7);
+	ASSERT_EQ(tree_outcomes_read(7, 7, codes, projection, history), 0);
+	EXPECT_EQ(projection[0], 1);
+	EXPECT_EQ(history[31], 101);
+	append_outcome(8, TREE_OUTCOME_UNMATCHED);
+	append_outcome(9, TREE_OUTCOME_APPLIED);
+	ASSERT_EQ(tree_outcomes_read(7, 9, codes, projection, history), 0);
+	EXPECT_EQ(codes[0], 2);
+	EXPECT_EQ(codes[1], 1);
+	EXPECT_EQ(tree_outcomes_read(0, 9, codes, projection, history),
+		  -ERANGE);
+	EXPECT_EQ(tree_outcomes_read(5, 9, codes, projection, history),
+		  -ERANGE);
+	EXPECT_EQ(tree_outcomes_resume(5, history), -ERANGE);
+	ASSERT_EQ(tree_outcomes_resume(8, history), 0);
+	EXPECT_EQ(history[0], 108);
+	ASSERT_EQ(tree_outcomes_resume(7, history), 0);
+	EXPECT_EQ(history[0], 101);
+	expect_outcomes(SNAPSHOT_LINE(2, 1) SNAPSHOT_LINE(5, 2)
+			SNAPSHOT_LINE(7, 3) OUTCOME_LINE(7, 4));
+
+	/* No line of a snapshot follows a line of the history. */
+	append_snapshot_outcome(8, TREE_OUTCOME_APPLIED);
+	EXPECT_EQ(tree_outcomes_read(7, 8, codes, projection, history),
+		  -EBADMSG);
+	EXPECT_EQ(read_outcomes(OUTCOME_LINE(1, 1) SNAPSHOT_LINE(2, 1)
+				OUTCOME_LINE(2, 1), 2), -EBADMSG);
+
+	EXPECT_EQ(read_outcomes(SNAPSHOT_LINE(5, 1) OUTCOME_LINE(5, 4), 0), 0);
+	EXPECT_EQ(tree_outcomes_read(5, 5, codes, projection, history), 0);
+	EXPECT_EQ(read_outcomes(SNAPSHOT_LINE(5, 1) SNAPSHOT_LINE(5, 1)
+				OUTCOME_LINE(7, 4), 0), 0);
+	EXPECT_EQ(tree_outcomes_read(7, 7, codes, projection, history),
+		  -EBADMSG);
+	EXPECT_EQ(read_outcomes(SNAPSHOT_LINE(5, 1) SNAPSHOT_LINE(3, 1)
+				OUTCOME_LINE(7, 4), 0), 0);
+	EXPECT_EQ(tree_outcomes_read(7, 7, codes, projection, history),
+		  -EBADMSG);
+	/* The join is not below an operation of its snapshot. */
+	EXPECT_EQ(read_outcomes(SNAPSHOT_LINE(5, 1) OUTCOME_LINE(4, 4), 0), 0);
+	EXPECT_EQ(tree_outcomes_read(4, 4, codes, projection, history),
+		  -EBADMSG);
+	/* Only the line of the join follows them. */
+	EXPECT_EQ(read_outcomes(SNAPSHOT_LINE(1, 1) OUTCOME_LINE(2, 1), 2),
+		  -EBADMSG);
+	EXPECT_EQ(read_outcomes(SNAPSHOT_LINE(1, 1), 1), -EBADMSG);
+	EXPECT_EQ(read_outcomes(SNAPSHOT_LINE(1, 4) OUTCOME_LINE(1, 4), 0), 0);
+	EXPECT_EQ(tree_outcomes_read(1, 1, codes, projection, history),
+		  -EBADMSG);
+	drop_tree();
+}
+
+/*
+ * A join that stopped goes on from the lines its cursor covers: the
+ * lines after the one at the cursor are dropped, the line of the join
+ * included.
+ */
+static void outcomes_join_resume_keeps_the_committed_lines(void)
+{
+	__u8 history[32];
+
+	use_tree();
+	EXPECT_EQ(tree_outcomes_join_resume(-1), -EINVAL);
+	EXPECT_EQ(tree_outcomes_join_resume(3), -ENOENT);
+	EXPECT_EQ(tree_outcomes_join_resume(0), 0);
+
+	append_snapshot_outcome(2, TREE_OUTCOME_APPLIED);
+	append_snapshot_outcome(5, TREE_OUTCOME_UNMATCHED);
+	append_snapshot_outcome(7, TREE_OUTCOME_APPLIED);
+	append_join(7);
+	EXPECT_EQ(tree_outcomes_join_resume(3), -EBADMSG);
+	EXPECT_EQ(tree_outcomes_join_resume(9), -EBADMSG);
+	expect_outcomes(SNAPSHOT_LINE(2, 1) SNAPSHOT_LINE(5, 2)
+			SNAPSHOT_LINE(7, 1) OUTCOME_LINE(7, 4));
+	ASSERT_EQ(tree_outcomes_join_resume(7), 0);
+	expect_outcomes(SNAPSHOT_LINE(2, 1) SNAPSHOT_LINE(5, 2)
+			SNAPSHOT_LINE(7, 1));
+	ASSERT_EQ(tree_outcomes_join_resume(2), 0);
+	expect_outcomes(SNAPSHOT_LINE(2, 1));
+
+	/* A line that did not finish is dropped with the lines after the cursor. */
+	write_text(outcomes_path, "{\"schema\":1,\"seq\":5", O_APPEND);
+	ASSERT_EQ(tree_outcomes_join_resume(2), 0);
+	expect_outcomes(SNAPSHOT_LINE(2, 1));
+	append_snapshot_outcome(5, TREE_OUTCOME_APPLIED);
+	append_join(5);
+	ASSERT_EQ(tree_outcomes_resume(5, history), 0);
+	EXPECT_EQ(history[0], 101);
+	ASSERT_EQ(tree_outcomes_join_resume(0), 0);
+	EXPECT_EQ(outcomes_size(), 0);
+
+	/* The lines up to the cursor are those of a snapshot's operations. */
+	write_text(outcomes_path, OUTCOME_LINE(1, 1) OUTCOME_LINE(2, 1),
+		   O_TRUNC);
+	EXPECT_EQ(tree_outcomes_join_resume(1), -EBADMSG);
+	write_text(outcomes_path, OUTCOME_LINE(7, 4), O_TRUNC);
+	EXPECT_EQ(tree_outcomes_join_resume(7), -EBADMSG);
+	write_text(outcomes_path, SNAPSHOT_LINE(2, 1) "not a line\n"
+		   SNAPSHOT_LINE(5, 1), O_TRUNC);
+	EXPECT_EQ(tree_outcomes_join_resume(5), -EBADMSG);
+	ASSERT_EQ(tree_outcomes_join_resume(2), 0);
+	expect_outcomes(SNAPSHOT_LINE(2, 1));
 	drop_tree();
 }
 
@@ -1071,6 +1239,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(outcomes_resume_cuts_past_last_seq),
 	UNIT_CASE(outcomes_gap_and_missing_line),
 	UNIT_CASE(outcomes_start_at_a_join),
+	UNIT_CASE(outcomes_of_a_snapshot_come_before_the_join),
+	UNIT_CASE(outcomes_join_resume_keeps_the_committed_lines),
 	UNIT_CASE(outcomes_longer_line_is_malformed),
 	UNIT_CASE(outcomes_cover_the_state),
 	UNIT_CASE(state_names_its_publication_head_and_base),

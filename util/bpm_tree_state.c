@@ -1013,6 +1013,12 @@ int tree_event_replay(__u8 out[32])
 struct outcome_line {
 	__s64	seq;
 	__s64	outcome;
+	/*
+	 * The line of an operation of the snapshot the node joined
+	 * through, which has no history root: the node's history starts
+	 * where the snapshot ends.
+	 */
+	bool	snapshot;
 	__u8	projection_root[32];
 	__u8	history_root[32];
 };
@@ -1036,8 +1042,10 @@ static int outcome_emit(const struct outcome_line *line, char *buf,
 	json_kv_int(&e, "outcome", line->outcome);
 	hex_encode(line->projection_root, 32, root);
 	json_kv_string(&e, "projection_root", root);
-	hex_encode(line->history_root, 32, root);
-	json_kv_string(&e, "history_root", root);
+	if (!line->snapshot) {
+		hex_encode(line->history_root, 32, root);
+		json_kv_string(&e, "history_root", root);
+	}
 	json_obj_close(&e);
 	*len = e.len;
 	return e.err;
@@ -1061,9 +1069,13 @@ static int outcome_parse(const char *text, size_t len,
 	*out = (struct outcome_line){};
 	if (json_parse(text, len, f, ARRAY_SIZE(f)) || schema != 1 ||
 	    out->seq <= 0 ||
-	    (!outcome_valid(out->outcome) &&
+	    hex_decode(projection, out->projection_root, 32))
+		return -EBADMSG;
+	out->snapshot = !f[4].seen;
+	if (out->snapshot)
+		return outcome_valid(out->outcome) ? 0 : -EBADMSG;
+	if ((!outcome_valid(out->outcome) &&
 	     out->outcome != TREE_OUTCOME_JOINED) ||
-	    hex_decode(projection, out->projection_root, 32) ||
 	    hex_decode(history, out->history_root, 32))
 		return -EBADMSG;
 	return 0;
@@ -1073,13 +1085,30 @@ static int outcome_parse(const char *text, size_t len,
 struct outcomes {
 	int			fd;
 	off_t			end;
+	/* A line of the history was read, the line of a join included. */
+	bool			history;
 	struct outcome_line	line;
 };
 
 /*
- * Every seq has its line, so the next one is a whole line of seq + 1 or
- * the record is not one; only the first line of a node that joined
- * through a snapshot is of the seq it joined at, with that outcome. A
+ * The record of a node that joined through a snapshot starts with the
+ * lines of the snapshot's operations, in rising seq, and the line of the
+ * join after them, at the seq it joined at, which none of them is above.
+ * Every seq of the history has its line, so each line after that, and
+ * each line of a node that joined through none, is of seq + 1.
+ */
+static bool outcome_follows(const struct outcomes *o,
+			    const struct outcome_line *next)
+{
+	if (next->snapshot)
+		return !o->history && next->seq > o->line.seq;
+	if (next->outcome == TREE_OUTCOME_JOINED)
+		return !o->history && next->seq >= o->line.seq;
+	return (o->history || !o->end) && next->seq == o->line.seq + 1;
+}
+
+/*
+ * The next line, whole and in its place, or the record is not one. A
  * last line without its newline is an append that did not finish, and
  * counts as no line.
  */
@@ -1103,14 +1132,24 @@ static int outcomes_next(struct outcomes *o)
 		have += (size_t)got;
 	}
 	newline = memchr(buf, '\n', have);
-	if (!newline || outcome_parse(buf, (size_t)(newline - buf), &next))
+	if (!newline || outcome_parse(buf, (size_t)(newline - buf), &next) ||
+	    !outcome_follows(o, &next))
 		return -EBADMSG;
-	if (next.outcome == TREE_OUTCOME_JOINED ? o->end != 0 :
-	    next.seq != o->line.seq + 1)
-		return -EBADMSG;
+	o->history = o->history || !next.snapshot;
 	o->line = next;
 	o->end += newline - buf + 1;
 	return 0;
+}
+
+/* The next line of the history, past the lines of a snapshot's operations. */
+static int outcomes_next_history(struct outcomes *o)
+{
+	int ret;
+
+	do {
+		ret = outcomes_next(o);
+	} while (!ret && o->line.snapshot);
+	return ret;
 }
 
 static int outcomes_seek(struct outcomes *o, __s64 seq)
@@ -1118,11 +1157,28 @@ static int outcomes_seek(struct outcomes *o, __s64 seq)
 	int ret = 0;
 
 	while (!ret && o->line.seq < seq)
-		ret = outcomes_next(o);
+		ret = outcomes_next_history(o);
 	/* The node joined past seq, and has no line for it. */
 	if (!ret && o->line.seq > seq)
 		ret = -ERANGE;
 	return ret;
+}
+
+static int outcome_append(const struct outcome_line *line)
+{
+	char buf[OUTCOME_LINE_MAX];
+	size_t len;
+	int ret;
+
+	if (line->seq <= 0)
+		return -EINVAL;
+	ret = outcome_emit(line, buf, sizeof(buf), &len);
+	if (ret)
+		return ret;
+	ret = seal_mkdir_p(BPM_TREE_VAR_DIR, 0700);
+	if (ret)
+		return ret;
+	return seal_append_line(BPM_TREE_OUTCOMES_PATH, buf, len);
 }
 
 int tree_outcomes_join(__s64 seq, const __u8 projection_root[32],
@@ -1132,19 +1188,25 @@ int tree_outcomes_join(__s64 seq, const __u8 projection_root[32],
 		.seq = seq,
 		.outcome = TREE_OUTCOME_JOINED,
 	};
-	char buf[OUTCOME_LINE_MAX];
-	size_t len;
-	int ret;
 
-	if (seq <= 0)
-		return -EINVAL;
 	memcpy(line.projection_root, projection_root, 32);
 	memcpy(line.history_root, history_root, 32);
-	ret = outcome_emit(&line, buf, sizeof(buf) - 1, &len);
-	if (ret)
-		return ret;
-	buf[len++] = '\n';
-	return tree_atomic_write(BPM_TREE_OUTCOMES_PATH, buf, len);
+	return outcome_append(&line);
+}
+
+int tree_outcome_append_snapshot(__s64 seq, enum tree_outcome outcome,
+				 const __u8 projection_root[32])
+{
+	struct outcome_line line = {
+		.seq = seq,
+		.outcome = outcome,
+		.snapshot = true,
+	};
+
+	if (!outcome_valid(outcome))
+		return -EINVAL;
+	memcpy(line.projection_root, projection_root, 32);
+	return outcome_append(&line);
 }
 
 int tree_outcome_append(__s64 seq, enum tree_outcome outcome,
@@ -1152,21 +1214,12 @@ int tree_outcome_append(__s64 seq, enum tree_outcome outcome,
 			const __u8 history_root[32])
 {
 	struct outcome_line line = { .seq = seq, .outcome = outcome };
-	char buf[OUTCOME_LINE_MAX];
-	size_t len;
-	int ret;
 
-	if (seq <= 0 || !outcome_valid(outcome))
+	if (!outcome_valid(outcome))
 		return -EINVAL;
 	memcpy(line.projection_root, projection_root, 32);
 	memcpy(line.history_root, history_root, 32);
-	ret = outcome_emit(&line, buf, sizeof(buf), &len);
-	if (ret)
-		return ret;
-	ret = seal_mkdir_p(BPM_TREE_VAR_DIR, 0700);
-	if (ret)
-		return ret;
-	return seal_append_line(BPM_TREE_OUTCOMES_PATH, buf, len);
+	return outcome_append(&line);
 }
 
 int tree_outcomes_read(__s64 from, __s64 to, __u8 *codes,
@@ -1191,7 +1244,7 @@ int tree_outcomes_read(__s64 from, __s64 to, __u8 *codes,
 		memcpy(history_root, o.line.history_root, 32);
 	}
 	while (!ret && o.line.seq < to) {
-		ret = outcomes_next(&o);
+		ret = outcomes_next_history(&o);
 		/* From seq 0 on a record that starts at a join. */
 		if (!ret && o.line.outcome == TREE_OUTCOME_JOINED)
 			ret = -ERANGE;
@@ -1236,6 +1289,31 @@ int tree_outcomes_resume(__s64 last_seq, __u8 history_root[32])
 		ret = outcomes_cut(&o);
 	if (!ret)
 		memcpy(history_root, o.line.history_root, 32);
+	if (close(o.fd) && !ret)
+		ret = -errno;
+	return ret;
+}
+
+int tree_outcomes_join_resume(__s64 join_cursor)
+{
+	struct outcomes o = {};
+	int ret;
+
+	if (join_cursor < 0)
+		return -EINVAL;
+	o.fd = seal_open(BPM_TREE_OUTCOMES_PATH, O_RDWR, 0);
+	if (o.fd == -ENOENT && !join_cursor)
+		return 0;
+	if (o.fd < 0)
+		return o.fd;
+	ret = lock_exclusive(o.fd);
+	while (!ret && o.line.seq < join_cursor) {
+		ret = outcomes_next(&o);
+		if (!ret && (!o.line.snapshot || o.line.seq > join_cursor))
+			ret = -EBADMSG;
+	}
+	if (!ret)
+		ret = outcomes_cut(&o);
 	if (close(o.fd) && !ret)
 		ret = -errno;
 	return ret;

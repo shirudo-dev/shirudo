@@ -217,10 +217,11 @@ it, as :ref:`upatch-tree-format` describes. The join
 records ``join_seq``, ``join_history_root`` and
 ``join_manifest_digest`` in ``state.json`` before it applies the first
 operation of the snapshot, and moves ``join_cursor`` in place of
-``last_seq``. Its operations leave no ``outcomes`` line, and the
-``outcomes`` record starts with the line the join writes when it is
-done, outcome 4 at ``join_seq``. From then on ``last_seq`` is
-``join_seq`` and the target syncs as any target does.
+``last_seq``. Each of its operations gets an ``outcomes`` line without
+a history root, and the line the join writes when it is done, outcome 4
+at ``join_seq``, follows them. The target's history starts at that
+line. From then on ``last_seq`` is ``join_seq`` and the target syncs as
+any target does.
 
 A join that stops goes on with the snapshot ``state.json`` names, even
 when the reference has moved to a publication that names a later
@@ -352,8 +353,8 @@ A sync that fails is not retried before the next run of
 failed started.
 
 The Lean model and the CBMC harnesses of the sync leave out the join
-through a snapshot and the syncs after such a join, whose ``outcomes``
-record starts at the snapshot's ``seq``. The functional and end-to-end
+through a snapshot and the syncs after such a join, whose history in
+the ``outcomes`` record starts at the snapshot's ``seq``. The functional and end-to-end
 tests below cover it.
 
 Proofs and tests
