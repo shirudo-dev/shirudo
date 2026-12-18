@@ -70,6 +70,13 @@ release stores, compare-and-exchange and fetch-and-add. It never gives
 out references to arena memory. The allocation must remain live while a
 handle is used, and reconstructing a handle from a stored address is unsafe.
 
+`task_iterator_support!()` enables `iter::TaskIter`, `iter::VmaIter` and
+`iter::RcuGuard`. Pin an iterator before calling its unsafe `start`;
+dropping it calls the matching destroy kfunc even when initialization
+failed. `next` returns a raw kernel pointer, valid only under the kernel's
+iterator and RCU rules. The verifier checks the program type and RCU
+context.
+
 `fetch_add` uses a C helper because Rust's `AtomicU64::fetch_add` is not
 available on the BPF target. The build driver selects the C shim. The
 macro emits a distinct map struct for each map to avoid generic BTF

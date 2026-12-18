@@ -22,6 +22,7 @@ enum Record {
     },
     Atomic,
     Arena,
+    TaskIter,
     ArenaMap {
         name: String,
         pages: u32,
@@ -154,6 +155,7 @@ fn parse(mut data: &[u8]) -> Result<Vec<Record>, String> {
                 records.push(Record::Atomic);
             }
             "BPF_CORE_ARENA_V1" => records.push(Record::Arena),
+            "BPF_CORE_TASK_ITER_V1" => records.push(Record::TaskIter),
             "BPF_CORE_ARENA_MAP_V1" => {
                 let name = item(&mut data)?;
                 let pages = integer(item(&mut data)?).and_then(|v| u32::try_from(v).ok());
@@ -175,14 +177,28 @@ fn parse(mut data: &[u8]) -> Result<Vec<Record>, String> {
 
 /// Return the kfunc names that may remain undefined in the BPF object.
 pub fn kfunc_names(data: &[u8]) -> Result<Vec<String>, String> {
-    Ok(parse(data)?
-        .into_iter()
-        .filter_map(|record| match record {
-            Record::Kfunc { name, .. } => Some(name),
-            Record::ArenaMap { .. } => Some("bpf_arena_alloc_pages".into()),
-            _ => None,
-        })
-        .collect())
+    let mut names = Vec::new();
+    for record in parse(data)? {
+        match record {
+            Record::Kfunc { name, .. } => names.push(name),
+            Record::ArenaMap { .. } => names.push("bpf_arena_alloc_pages".into()),
+            Record::TaskIter => names.extend(
+                [
+                    "bpf_iter_task_new",
+                    "bpf_iter_task_next",
+                    "bpf_iter_task_destroy",
+                    "bpf_iter_task_vma_new",
+                    "bpf_iter_task_vma_next",
+                    "bpf_iter_task_vma_destroy",
+                    "bpf_rcu_read_lock",
+                    "bpf_rcu_read_unlock",
+                ]
+                .map(str::to_string),
+            ),
+            _ => (),
+        }
+    }
+    Ok(names)
 }
 
 /// Global map names defined by the generated shim.
@@ -204,6 +220,7 @@ pub fn generate(data: &[u8]) -> Result<String, String> {
     let mut atomic = false;
     let mut arena = false;
     let mut arena_maps = BTreeMap::new();
+    let mut task_iter = false;
     for record in parse(data)? {
         match record {
             Record::Field { root, field, ty } => {
@@ -229,6 +246,7 @@ pub fn generate(data: &[u8]) -> Result<String, String> {
             }
             Record::Atomic => atomic = true,
             Record::Arena => arena = true,
+            Record::TaskIter => task_iter = true,
             Record::ArenaMap { name, pages, extra } => {
                 if let Some(old) = arena_maps.insert(name, (pages, extra)) {
                     if old != (pages, extra) {
@@ -241,6 +259,10 @@ pub fn generate(data: &[u8]) -> Result<String, String> {
     let mut out = String::from(
         "// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause\n// Copyright (c) 2026 Authors of shirudo\n#include <bpf/bpf_helpers.h>\n",
     );
+    if task_iter {
+        out.push_str("extern int bpf_iter_task_new(struct bpf_iter_task *, struct task_struct *, unsigned int) __ksym;\nextern struct task_struct *bpf_iter_task_next(struct bpf_iter_task *) __ksym;\nextern void bpf_iter_task_destroy(struct bpf_iter_task *) __ksym;\nextern int bpf_iter_task_vma_new(struct bpf_iter_task_vma *, struct task_struct *, unsigned long long) __ksym;\nextern struct vm_area_struct *bpf_iter_task_vma_next(struct bpf_iter_task_vma *) __ksym;\nextern void bpf_iter_task_vma_destroy(struct bpf_iter_task_vma *) __ksym;\nextern void bpf_rcu_read_lock(void) __ksym;\nextern void bpf_rcu_read_unlock(void) __ksym;\n");
+        out.push_str("__attribute__((always_inline)) int __bpf_iter_task_new(struct bpf_iter_task *i, struct task_struct *t, unsigned int f) { return bpf_iter_task_new(i, t, f); }\n__attribute__((always_inline)) struct task_struct *__bpf_iter_task_next(struct bpf_iter_task *i) { return bpf_iter_task_next(i); }\n__attribute__((always_inline)) void __bpf_iter_task_destroy(struct bpf_iter_task *i) { bpf_iter_task_destroy(i); }\n__attribute__((always_inline)) int __bpf_iter_vma_new(struct bpf_iter_task_vma *i, struct task_struct *t, unsigned long long a) { return bpf_iter_task_vma_new(i, t, a); }\n__attribute__((always_inline)) struct vm_area_struct *__bpf_iter_vma_next(struct bpf_iter_task_vma *i) { return bpf_iter_task_vma_next(i); }\n__attribute__((always_inline)) void __bpf_iter_vma_destroy(struct bpf_iter_task_vma *i) { bpf_iter_task_vma_destroy(i); }\n__attribute__((always_inline)) void __bpf_rcu_lock(void) { bpf_rcu_read_lock(); }\n__attribute__((always_inline)) void __bpf_rcu_unlock(void) { bpf_rcu_read_unlock(); }\n");
+    }
     if atomic {
         out.push_str("__attribute__((always_inline)) unsigned long long __bpf_atomic_fetch_add_u64(unsigned long long *p, unsigned long long v) { return __sync_fetch_and_add(p, v); }\n");
     }
@@ -432,5 +454,17 @@ mod tests {
         assert!(
             generate(b"BPF_CORE_ARENA_MAP_V1\0m\01\00\0BPF_CORE_ARENA_MAP_V1\0m\02\00\0").is_err()
         );
+    }
+
+    #[test]
+    fn task_iterator_records_emit_kfunc_calls() {
+        let bytes = b"BPF_CORE_TASK_ITER_V1\0";
+        let c = generate(bytes).unwrap();
+        assert!(c.contains("return bpf_iter_task_new(i, t, f)"));
+        assert!(c.contains("return bpf_iter_task_vma_next(i)"));
+        assert!(c.contains("bpf_rcu_read_unlock()"));
+        let names = kfunc_names(bytes).unwrap();
+        assert!(names.contains(&"bpf_iter_task_destroy".into()));
+        assert!(names.contains(&"bpf_iter_task_vma_destroy".into()));
     }
 }

@@ -32,6 +32,7 @@ pub mod arena;
 pub mod errno;
 pub mod helpers;
 pub mod hooks;
+pub mod iter;
 pub mod kernel;
 pub mod kfunc;
 pub mod maps;
