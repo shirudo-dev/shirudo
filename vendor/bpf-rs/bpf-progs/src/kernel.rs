@@ -223,6 +223,18 @@ macro_rules! kernel_types {
     };
 }
 
+/// Mark kernel type names declared by C typedefs instead of struct tags.
+///
+/// Declare the same names with [`kernel_types!`]. This tells the shim to
+/// use the typedef spelling for field and embedded-member accessors.
+#[macro_export]
+macro_rules! kernel_typedefs {
+    ($($name:ident),+ $(,)?) => {
+        $crate::__core_backend!("kernel_typedefs!");
+        $($crate::__core_record!("BPF_CORE_TYPEDEF_V1", ::core::stringify!($name));)+
+    };
+}
+
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __kernel_type {

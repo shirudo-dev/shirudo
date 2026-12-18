@@ -39,6 +39,10 @@ kernel struct pointer arguments including `Kptr<T>`, and `()` returns;
 the driver generates the shim needed
 to retain their BTF references.
 
+For names that are C typedefs instead of struct tags, declare their fields
+with `kernel_types!` and name them in `kernel_typedefs!`; the generated
+accessors use the typedef spelling for the type and embedded members.
+
 ## Maps, helpers and atomics
 
 `maps!` declares `Array<T, N>` and `PerCpuArray<T, N>` maps with `u32`

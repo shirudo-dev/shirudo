@@ -3,7 +3,7 @@
 
 //! Generate the temporary Clang shim from Rust BPF probe records.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::process::Command;
@@ -24,6 +24,7 @@ enum Record {
     Arena,
     TaskIter,
     SharedAtomic,
+    Typedef(String),
     ArenaMap {
         name: String,
         pages: u32,
@@ -158,6 +159,11 @@ fn parse(mut data: &[u8]) -> Result<Vec<Record>, String> {
             "BPF_CORE_ARENA_V1" => records.push(Record::Arena),
             "BPF_CORE_TASK_ITER_V1" => records.push(Record::TaskIter),
             "BPF_CORE_SHARED_ATOMIC_V1" => records.push(Record::SharedAtomic),
+            "BPF_CORE_TYPEDEF_V1" => {
+                let name = item(&mut data)?;
+                if !identifier(name) { return Err("invalid typedef record".into()); }
+                records.push(Record::Typedef(name.into()));
+            }
             "BPF_CORE_ARENA_MAP_V1" => {
                 let name = item(&mut data)?;
                 let pages = integer(item(&mut data)?).and_then(|v| u32::try_from(v).ok());
@@ -224,6 +230,7 @@ pub fn generate(data: &[u8]) -> Result<String, String> {
     let mut arena_maps = BTreeMap::new();
     let mut task_iter = false;
     let mut shared_atomic = false;
+    let mut typedefs = BTreeSet::new();
     for record in parse(data)? {
         match record {
             Record::Field { root, field, ty } => {
@@ -251,6 +258,7 @@ pub fn generate(data: &[u8]) -> Result<String, String> {
             Record::Arena => arena = true,
             Record::TaskIter => task_iter = true,
             Record::SharedAtomic => shared_atomic = true,
+            Record::Typedef(name) => { typedefs.insert(name); }
             Record::ArenaMap { name, pages, extra } => {
                 if let Some(old) = arena_maps.insert(name, (pages, extra)) {
                     if old != (pages, extra) {
@@ -294,20 +302,23 @@ pub fn generate(data: &[u8]) -> Result<String, String> {
         }
     }
     for ((root, field), ty) in fields {
+        let root_type = if typedefs.contains(&root) { root.clone() } else { format!("struct {root}") };
         if ty == "addr" {
-            writeln!(out, "_Static_assert(__builtin_classify_type(((struct {root} *)0)->{field}) == 5, \"field type mismatch: {root}.{field} is not a pointer\");").unwrap();
-            writeln!(out, "__attribute__((always_inline)) unsigned long long __bpf_read_{root}_{field}(const struct {root} *p) {{ return (unsigned long long)p->{field}; }}").unwrap();
-            writeln!(out, "__attribute__((always_inline)) int __bpf_exists_{root}_{field}(const struct {root} *p) {{ return __builtin_preserve_field_info(p->{field}, 2); }}").unwrap();
+            writeln!(out, "_Static_assert(__builtin_classify_type((({root_type} *)0)->{field}) == 5, \"field type mismatch: {root}.{field} is not a pointer\");").unwrap();
+            writeln!(out, "__attribute__((always_inline)) unsigned long long __bpf_read_{root}_{field}(const {root_type} *p) {{ return (unsigned long long)p->{field}; }}").unwrap();
+            writeln!(out, "__attribute__((always_inline)) int __bpf_exists_{root}_{field}(const {root_type} *p) {{ return __builtin_preserve_field_info(p->{field}, 2); }}").unwrap();
             continue;
         }
         if let Some(target) = ty.strip_prefix("embed_") {
-            writeln!(out, "_Static_assert(__builtin_types_compatible_p(__typeof__(((struct {root} *)0)->{field}), struct {target}), \"field type mismatch: {root}.{field}\");").unwrap();
-            writeln!(out, "__attribute__((always_inline)) const void *__bpf_read_{root}_{field}(const struct {root} *p) {{ return &p->{field}; }}").unwrap();
-            writeln!(out, "__attribute__((always_inline)) int __bpf_exists_{root}_{field}(const struct {root} *p) {{ return __builtin_preserve_field_info(p->{field}, 2); }}").unwrap();
+            let target_type = if typedefs.contains(target) { target.to_owned() } else { format!("struct {target}") };
+            writeln!(out, "_Static_assert(__builtin_types_compatible_p(__typeof__((({root_type} *)0)->{field}), {target_type}), \"field type mismatch: {root}.{field}\");").unwrap();
+            writeln!(out, "__attribute__((always_inline)) const void *__bpf_read_{root}_{field}(const {root_type} *p) {{ return &p->{field}; }}").unwrap();
+            writeln!(out, "__attribute__((always_inline)) int __bpf_exists_{root}_{field}(const {root_type} *p) {{ return __builtin_preserve_field_info(p->{field}, 2); }}").unwrap();
             continue;
         }
         if let Some(target) = ty.strip_prefix("ptr_") {
-            writeln!(out, "_Static_assert(__builtin_types_compatible_p(__typeof__(((struct {root} *)0)->{field}), struct {target} *) || __builtin_types_compatible_p(__typeof__(((struct {root} *)0)->{field}), const struct {target} *), \"field type mismatch: {root}.{field}\");").unwrap();
+            let target_type = if typedefs.contains(target) { target.to_owned() } else { format!("struct {target}") };
+            writeln!(out, "_Static_assert(__builtin_types_compatible_p(__typeof__((({root_type} *)0)->{field}), {target_type} *) || __builtin_types_compatible_p(__typeof__((({root_type} *)0)->{field}), const {target_type} *), \"field type mismatch: {root}.{field}\");").unwrap();
         } else {
             let size = match ty.as_str() {
                 "u8" | "i8" => 1,
@@ -316,10 +327,10 @@ pub fn generate(data: &[u8]) -> Result<String, String> {
                 _ => 8,
             };
             let signed = usize::from(ty.starts_with('i'));
-            writeln!(out, "_Static_assert(sizeof(((struct {root} *)0)->{field}) == {size} && (((__typeof__(((struct {root} *)0)->{field}))-1 < (__typeof__(((struct {root} *)0)->{field}))0) == {signed}), \"field type mismatch: {root}.{field}\");").unwrap();
+            writeln!(out, "_Static_assert(sizeof((({root_type} *)0)->{field}) == {size} && (((__typeof__((({root_type} *)0)->{field}))-1 < (__typeof__((({root_type} *)0)->{field}))0) == {signed}), \"field type mismatch: {root}.{field}\");").unwrap();
         }
-        writeln!(out, "__attribute__((always_inline)) __typeof__(((struct {root} *)0)->{field}) __bpf_read_{root}_{field}(const struct {root} *p) {{ return p->{field}; }}").unwrap();
-        writeln!(out, "__attribute__((always_inline)) int __bpf_exists_{root}_{field}(const struct {root} *p) {{ return __builtin_preserve_field_info(p->{field}, 2); }}").unwrap();
+        writeln!(out, "__attribute__((always_inline)) __typeof__((({root_type} *)0)->{field}) __bpf_read_{root}_{field}(const {root_type} *p) {{ return p->{field}; }}").unwrap();
+        writeln!(out, "__attribute__((always_inline)) int __bpf_exists_{root}_{field}(const {root_type} *p) {{ return __builtin_preserve_field_info(p->{field}, 2); }}").unwrap();
     }
     for (name, (result, args)) in kfuncs {
         let result = c_type(&result).unwrap();
@@ -482,5 +493,14 @@ mod tests {
         assert!(c.contains("__sync_val_compare_and_swap"));
         assert!(c.contains("__bpf_shared_load_acquire_u32"));
         assert!(c.contains("__ATOMIC_ACQUIRE"));
+    }
+
+    #[test]
+    fn typedef_fields_and_embedded_types_use_typedef_spelling() {
+        let bytes = b"BPF_CORE_FIELD_V1\0cred\0euid\0embed_kuid_t\0BPF_CORE_FIELD_V1\0kuid_t\0val\0u32\0BPF_CORE_TYPEDEF_V1\0kuid_t\0";
+        let c = generate(bytes).unwrap();
+        assert!(c.contains("__typeof__(((struct cred *)0)->euid), kuid_t"));
+        assert!(c.contains("__bpf_read_kuid_t_val(const kuid_t *p)"));
+        assert!(generate(b"BPF_CORE_TYPEDEF_V1\0bad-name\0").is_err());
     }
 }
