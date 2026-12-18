@@ -449,9 +449,10 @@ signed config image.
    * - ``t3124-metrics-bridge``
      - A signed bridge, watcher and Java shield load in the target VM.
        A watched process gets a target-issued nonce. The test checks
-       reuse of that nonce across a bridge reload, rejects a report
-       from another process and from a revoked registration, and reads
-       the counter, gauge and cgroup through the bridge decoder.
+       reuse of that nonce across a bridge reload and rejects reports
+       from another process or a revoked registration. It checks that
+       malformed and unauthorized reports leave the exported metrics
+       unchanged and reads the counter, gauge and cgroup.
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with

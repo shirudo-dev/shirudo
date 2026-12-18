@@ -3,6 +3,7 @@
 # Copyright (c) 2026 Authors of shirudo
 
 import errno
+import json
 import mmap
 import os
 import subprocess
@@ -63,6 +64,23 @@ def main(runtime, fixtures, work):
                 report("c", nonce, HIT, 1)
                 os._exit(0)
             assert os.waitpid(child, 0)[1] == 0
+
+            snapshot = subprocess.check_output(
+                [runtime, "upatch", "map", "metrics-bridge", "metrics", "--json", "--peek"]
+            )
+            metrics = {metric["name"]: metric for metric in json.loads(snapshot)}
+            assert set(metrics) == {"shirudo.app." + HIT, "shirudo.app." + MODE}, metrics
+            points = metrics["shirudo.app." + HIT]["sum"]["dataPoints"]
+            assert len(points) == 1 and int(points[0]["asInt"]) == 2, points
+
+            snapshot = subprocess.check_output(
+                [runtime, "upatch", "map", "metrics-bridge", "metric_stats", "--json", "--peek"]
+            )
+            points = json.loads(snapshot)[0]["sum"]["dataPoints"]
+            outcomes = {p["attributes"][0]["value"]["stringValue"]: int(p["asInt"])
+                        for p in points}
+            assert outcomes == {"accepted": 4, "dropped": 0, "rejected": 1,
+                                "unauthorized": 5}, outcomes
 
             # Keep the reporter alive across an operator reload of the bridge.
             subprocess.run([runtime, "upatch", "unload",
