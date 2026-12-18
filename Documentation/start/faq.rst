@@ -19,6 +19,20 @@ Yes. The `online getting-started lab
 shirudo in a browser. On your own Linux machine,
 :doc:`/start/quickstart` boots a test target in a virtual machine.
 
+Isovalent's other online labs apply upatches of this tree to one case
+each:
+
+- `Mitigating Java4Shell with Shirudo
+  <https://labs.isovalent.com/#/lab/shirudo-mitigating-java4shell>`__
+- `Mitigating PHP2Shell with Shirudo
+  <https://labs.isovalent.com/#/lab/shirudo-mitigating-php2shell>`__
+- `Mitigating Copy Fail with Shirudo
+  <https://labs.isovalent.com/#/lab/shirudo-kernel-shields>`__
+- `Enforcing Post-Quantum Safe Crypto with Shirudo
+  <https://labs.isovalent.com/#/lab/shirudo-enforcing-pqc-tls>`__
+- `CI Runner Sandboxing with Shirudo
+  <https://labs.isovalent.com/#/lab/shirudo-ci-runner-sandboxing>`__
+
 What is a upatch?
 ------------------
 
