@@ -487,6 +487,18 @@ signed config image.
        unload of the first replaces the agent in them, which takes the
        shield out and installs it again. A JVM started with options of
        another version than ``2`` starts without the agent and says so.
+   * - ``t3125-metrics-bridge``
+     - The ``metrics-bridge`` upatch of ``upatches/metrics-bridge``, built from
+       its shipped source and two test reporters, counts what a
+       ``stat()`` of ``/.shirudo-m/v1/<kind>/<key>/<name>/<n>``
+       reports and returns it through its decoders: a counter adds, a
+       gauge keeps the last value, and the data point names the cgroup
+       of the reporter. A key that is not listed, or a name outside the
+       prefix of its key, is counted as unauthorized and kept nowhere.
+       A path that breaks a rule is counted as rejected, ordinary
+       lookups and near misses of the prefix report nothing, a name of
+       every length from 1 to 47 characters is accepted, a read takes
+       nothing away, and after the unload a report counts nowhere.
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
