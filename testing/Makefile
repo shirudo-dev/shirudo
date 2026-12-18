@@ -342,12 +342,14 @@ functional-ci-4: $(addprefix functional/,$(filter-out $(CI_UPATCH_FAMILIES) tamp
 # host.sh boots the VMs with build nothing: all VMs boot this bundle, and a
 # rebuild between them, for an input changed meanwhile, would replace the
 # key the operator signs with and the targets trust.
+END2END_SHARD ?= all
 end2end: build-operator
-	$(Q)$(ROOT)/testing/run-tests.sh end2end
+	$(Q)$(if $(filter trees,$(END2END_SHARD)),:,$(ROOT)/testing/run-tests.sh end2end)
 	+$(Q)$(if $(filter 0,$(VM)),:,$(MAKE) test-vm-bundle && \
 		TEST_VM_HOST_BUNDLE="$(abspath $(TEST_VM_BUNDLE_DIR))" \
 		TEST_VM_HOST_PRIVATE_DIR="$(abspath $(TEST_VM_HOST_PRIVATE_DIR))" \
-		MAKE="$(MAKE)" $(ROOT)/testing/end2end/host.sh)
+		END2END_SHARD="$(END2END_SHARD)" MAKE="$(MAKE)" \
+		$(ROOT)/testing/end2end/host.sh)
 
 vm-operator-end2end:
 	$(Q)VM_MODE=serve TEST_VM_ROLE=operator TEST_VM_INITRD=0 \

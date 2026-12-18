@@ -59,8 +59,8 @@ Before you begin
   Central, or from Google's mirror of it when Central refuses. After
   ``upatches/java-pqc-tls/fetch-libs.sh`` has run on the host once, the
   operator VM finds them in ``upatches/java-pqc-tls/target/libs/`` of
-  the checkout and does not download them. The end-to-end job of the
-  ``CI suite`` keeps that directory in the Actions cache.
+  the checkout and does not download them. The main end-to-end shard of
+  the ``CI suite`` keeps that directory in the Actions cache.
 
 The ``CI suite`` workflow runs the x86-64 unit and script checks,
 four functional shards, and the end-to-end tests in parallel jobs.
@@ -68,6 +68,11 @@ The functional shards run the two upatch families, tamperproof, the BPM
 families, and the remaining families, each booting two families' VMs at
 a time. The arm64 host job runs unit, script, and host functional tests
 together.
+The end-to-end tests run in two shards. The trees shard runs ``t9122`` to
+``t9124`` with a registry and fresh target VMs on a separate runner.
+The main shard runs the other end-to-end tests with the operator VM and
+the keepalive backend. The required ``CI end-to-end tests`` check waits
+for both shards.
 
 The merge queue tests a pull request again on top of the changes that
 land before it, and runs only what such a change most often breaks: the
@@ -1214,6 +1219,10 @@ tests.
 
    $ make -C testing end2end
 
+Pass ``END2END_SHARD=main`` or ``END2END_SHARD=trees`` to run one shard.
+Run the shards on separate hosts to run them concurrently because they
+use the same registry port and work directory.
+
 The host side writes to ``build/test-vm/end2end/``. The VMs are named
 ``end2end-<pid>-operator`` and ``end2end-<pid>-end2end``, or
 ``<name>-operator`` and ``<name>-end2end`` with ``VM_NAME=<name>``; the
@@ -1622,10 +1631,10 @@ it joins a tree and when it leaves its tree for another tree, and
 refusing both while the registry does not serve that snapshot as the
 publication names it. The node then goes back to the tree it left, not
 for a publication from before it left and then for the one it left at,
-and follows that tree on. ``host.sh`` runs it after ``t9114``, against a
-fifth fresh edge node, a registry that holds no tree and a tree service
-the test starts on the host as ``t9121`` does, without the backend, and
-its output is ``build/test-vm/end2end/t9122.log``. It:
+and follows that tree on. ``host.sh`` runs it against a fresh edge node,
+a registry that holds no tree and a tree service the test starts on the
+host as ``t9121`` does, without the backend, and its output is
+``build/test-vm/end2end/t9122.log``. It:
 
 #. builds ``xfs-fix`` 1.0.0 and 1.1.0 and ``net-guard`` on the host and
    appends five operations to ``shirudo/pipeline-tree`` as the tree

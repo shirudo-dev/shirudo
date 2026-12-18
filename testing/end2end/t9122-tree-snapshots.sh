@@ -29,9 +29,9 @@
 # first tree and what that tree loaded still loaded. So does a second
 # tree that does not accept nodes of the first.
 #
-# end2end/host.sh runs it on the host after t9114, against a fifth fresh
-# edge node, a registry that holds no tree and a tree service the test
-# starts on the host.
+# end2end/host.sh runs it on the host against a fresh edge node, a
+# registry that holds no tree and a tree service the test starts on the
+# host.
 
 cd "$(dirname "$0")/.."
 . ./test-lib.sh
@@ -63,7 +63,7 @@ BLOBS=/var/lib/registry/docker/registry/v2/blobs/sha256
 WINDOW=7
 
 [ -n "${END2END_KEYS-}" ] ||
-	test_skip_all "end2end/host.sh runs it after t9114, on a fresh edge node"
+	test_skip_all "end2end/host.sh runs it on a fresh edge node"
 KEYS=$END2END_KEYS
 command -v docker >/dev/null 2>&1 || test_skip_all "no docker"
 command -v python3 >/dev/null 2>&1 || test_skip_all "no python3"

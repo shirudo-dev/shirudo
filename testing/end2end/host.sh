@@ -18,6 +18,7 @@
 # starts, a third pair of an edge node and node B for t9123, a fourth
 # pair for t9124, and on x86-64, which tls-pqc-kex is written for, a
 # sixth edge node for t9115.
+# The trees shard runs t9122 to t9124 with its own registry and nodes.
 
 set -eu
 
@@ -216,6 +217,27 @@ lone_node() {
 	}
 }
 
+tree_tests() {
+	lone_node -5 fifth
+	host_test t9122-tree-snapshots
+	node_down edge ""
+	node_clean edge
+
+	fresh_pair -7 third
+	host_test t9123-tree-merge
+	node_down edge ""
+	node_clean edge
+	node_down b ""
+	node_clean b
+
+	fresh_pair -8 fourth
+	host_test t9124-tree-merge-update
+	node_down edge ""
+	node_clean edge
+	node_down b ""
+	node_clean b
+}
+
 # Publish the example tree of the keepalive fixtures, signed with the
 # operator key, at oci://$REGISTRY/$1:stable. Its operations name
 # artifacts that do not exist, so bpm tree append cannot write it: the
@@ -307,6 +329,12 @@ if [ $# -eq 1 ]; then
 fi
 [ $# -eq 0 ] || die "usage: $0"
 
+shard=${END2END_SHARD:-all}
+case "$shard" in
+all|main|trees) ;;
+*) die "END2END_SHARD must be all, main or trees" ;;
+esac
+
 command -v docker >/dev/null 2>&1 || die "docker is required"
 [ -x "$CHECKER" ] || die "no quote checker: $CHECKER; run make quote-check"
 private_dir="$(realpath -m "$HOST_PRIVATE_DIR")"
@@ -325,6 +353,12 @@ install -d -m 0755 "$TLS_DIR"
 trap down EXIT
 
 stack_prepare
+if [ "$shard" = trees ]; then
+	tree_tests
+	say "ok"
+	exit 0
+fi
+
 say "the registry, collector and ClickHouse"
 stack_oci || die "the registry did not come up"
 stack_telemetry || die "the telemetry stack did not come up"
@@ -429,24 +463,9 @@ host_test t9114-app-sandbox
 node_down edge ""
 node_clean edge
 
-lone_node -5 fifth
-host_test t9122-tree-snapshots
-node_down edge ""
-node_clean edge
-
-fresh_pair -7 third
-host_test t9123-tree-merge
-node_down edge ""
-node_clean edge
-node_down b ""
-node_clean b
-
-fresh_pair -8 fourth
-host_test t9124-tree-merge-update
-node_down edge ""
-node_clean edge
-node_down b ""
-node_clean b
+if [ "$shard" = all ]; then
+	tree_tests
+fi
 
 if [ "$(uname -m)" = x86_64 ]; then
 	lone_node -6 sixth

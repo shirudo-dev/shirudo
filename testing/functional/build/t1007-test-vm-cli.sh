@@ -1040,12 +1040,12 @@ test_expect_success 'the runners split the tests by number' '
 		run-target-tests.sh &&
 	grep -Fqx "host_test t9121-tree-service-retry" end2end/host.sh &&
 	grep -Fqx "	end2end/t9122-tree-snapshots.sh) continue ;;" run-target-tests.sh &&
-	grep -Fqx "host_test t9122-tree-snapshots" end2end/host.sh &&
+	grep -Fqx "	host_test t9122-tree-snapshots" end2end/host.sh &&
 	grep -Fqx "	end2end/t9123-tree-merge.sh) continue ;;" run-target-tests.sh &&
-	grep -Fqx "host_test t9123-tree-merge" end2end/host.sh &&
+	grep -Fqx "	host_test t9123-tree-merge" end2end/host.sh &&
 	grep -Fqx "	end2end/t9124-tree-merge-update.sh) continue ;;" \
 		run-target-tests.sh &&
-	grep -Fqx "host_test t9124-tree-merge-update" end2end/host.sh
+	grep -Fqx "	host_test t9124-tree-merge-update" end2end/host.sh
 '
 
 test_expect_success 'test-vm rejects unknown policy modes before boot' '

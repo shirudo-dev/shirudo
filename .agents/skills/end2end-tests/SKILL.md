@@ -30,6 +30,10 @@ boots, node A runs its tests, `operator.sh verify` checks node A's
 evidence. Then host.sh runs the host tests in rounds, each on fresh
 nodes. `<name>` below is `end2end-<pid>`, or `VM_NAME` when set.
 
+CI runs the tree snapshot and merge tests `t9122` to `t9124` in a
+separate job with fresh nodes and a registry. `END2END_SHARD=trees`
+selects those tests. `END2END_SHARD=main` selects the other tests.
+
 | Test | Runs | Sources | Started by |
 |---|---|---|---|
 | `t90??`, as `t9001` | on the host, before any VM | `test-lib.sh` | `run-tests.sh end2end` |

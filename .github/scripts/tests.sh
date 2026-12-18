@@ -10,11 +10,12 @@
 # in a VM of its own, or one part of them: unit runs the unit and
 # ci-checks tests, functional and end2end the tier of that name.
 # functional-ci-N runs shard N of the functional tests.
+# end2end-main and end2end-trees run the two end-to-end shards.
 # With VM=0, setup installs only host test dependencies using the kernel
 # CI artifact's BTF, and run leaves out target VMs. CI supplies this artifact
 # built from kernel/.
 #
-#   .github/scripts/tests.sh setup|run [unit|functional|functional-ci-[1-4]|end2end]
+#   .github/scripts/tests.sh setup|run [unit|functional|functional-ci-[1-4]|end2end|end2end-main|end2end-trees]
 #
 # Runs as a user with passwordless sudo, from the checkout.
 
@@ -117,7 +118,7 @@ setup() {
 case "${1:-}" in
 setup|run) ;;
 *)
-	echo "usage: $0 setup|run [unit|functional|functional-ci-[1-4]|end2end]" >&2
+	echo "usage: $0 setup|run [unit|functional|functional-ci-[1-4]|end2end|end2end-main|end2end-trees]" >&2
 	exit 2
 	;;
 esac
@@ -126,11 +127,12 @@ case "${2:-}" in
 '') goals=tests ;;
 unit) goals='-C testing unit ci-checks' ;;
 functional|end2end) goals="-C testing $2" ;;
+end2end-main|end2end-trees) goals="-C testing end2end END2END_SHARD=${2#end2end-}" ;;
 # A shard boots two families' VMs at once, of 4 GB each on a runner of
 # 16, and prints each family's output whole, once it is done.
 functional-ci-[1-4]) goals="-C testing -k -j2 -Otarget $2" ;;
 *)
-	echo "usage: $0 setup|run [unit|functional|functional-ci-[1-4]|end2end]" >&2
+	echo "usage: $0 setup|run [unit|functional|functional-ci-[1-4]|end2end|end2end-main|end2end-trees]" >&2
 	exit 2
 	;;
 esac

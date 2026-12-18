@@ -90,18 +90,14 @@ jobs:
             runner: ubuntu-latest
             vm: '1'
             suite: functional-ci-4
-          - name: CI end-to-end tests
-            runner: ubuntu-latest
-            vm: '1'
-            suite: end2end
           - name: CI host tests (arm64)
             runner: ubuntu-24.04-arm
             vm: '0'
             suite: host
-    env:
+    env: &test-env
       VM: ${{ matrix.vm }}
 
-    steps:
+    steps: &test-steps
       - name: Require successful kernel preparation
         if: >-
           github.event_name != 'merge_group' &&
@@ -160,12 +156,12 @@ jobs:
           path: build/test-vm/cache
           key: test-vm-runtime-and-operator-${{ hashFiles('testing/vm/runtime-packages', 'testing/vm/operator-packages', 'testing/vm/prepare-runtime.sh', 'testing/vm/build-bundle.sh', 'testing/vm/arch.sh', '.github/scripts/install-clang.sh', '.github/scripts/install-static-libcrypto-deps.sh', 'testing/container/Containerfile', 'testing/container/packages', 'Makefile.target-deps') }}
 
-      # Only end-to-end builds the java-pqc-tls agent, in the operator VM,
+      # The main end-to-end shard builds the java-pqc-tls agent, in the operator VM,
       # where fetch-libs.sh finds the jars the runner already has. Maven
       # Central answers 429 for a while to an address that asked for too
       # much, and a runner shares its address with other jobs.
       - name: Restore the libraries of java-pqc-tls
-        if: github.event_name != 'merge_group' && matrix.suite == 'end2end'
+        if: github.event_name != 'merge_group' && matrix.suite == 'end2end-main'
         id: java-libs
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -173,7 +169,7 @@ jobs:
           key: java-pqc-tls-libs-${{ hashFiles('upatches/java-pqc-tls/libs.sha256') }}
 
       - name: Fetch the libraries of java-pqc-tls
-        if: github.event_name != 'merge_group' && matrix.suite == 'end2end' && steps.java-libs.outputs.cache-hit != 'true'
+        if: github.event_name != 'merge_group' && matrix.suite == 'end2end-main' && steps.java-libs.outputs.cache-hit != 'true'
         id: java-libs-fetch
         run: upatches/java-pqc-tls/fetch-libs.sh
 
@@ -237,20 +233,50 @@ jobs:
           key: ${{ steps.host-libtpms.outputs.cache-primary-key }}
 
       - name: Save the libraries of java-pqc-tls
-        if: always() && matrix.suite == 'end2end' && steps.java-libs.outputs.cache-hit != 'true' && steps.java-libs-fetch.outcome == 'success'
+        if: always() && matrix.suite == 'end2end-main' && steps.java-libs.outputs.cache-hit != 'true' && steps.java-libs-fetch.outcome == 'success'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: upatches/java-pqc-tls/target/libs
           key: ${{ steps.java-libs.outputs.cache-primary-key }}
 
-      # Only end-to-end builds the operator image. Save the shared cache
+      # The main end-to-end shard builds the operator image. Save the shared cache
       # from that job once the image's key file marks it complete.
       - name: Save the VM images
-        if: always() && matrix.suite == 'end2end' && steps.images.outputs.cache-hit != 'true' && hashFiles('build/test-vm/cache/runtime/.operator-*.key') != ''
+        if: always() && matrix.suite == 'end2end-main' && steps.images.outputs.cache-hit != 'true' && hashFiles('build/test-vm/cache/runtime/.operator-*.key') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/test-vm/cache
           key: ${{ steps.images.outputs.cache-primary-key }}
+
+  end2end-shards:
+    needs: [kernel-plan, kernel-build]
+    if: ${{ !cancelled() }}
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: CI end-to-end tests (main)
+            vm: '1'
+            suite: end2end-main
+          - name: CI end-to-end tests (trees)
+            vm: '1'
+            suite: end2end-trees
+    env: *test-env
+    steps: *test-steps
+
+  # Branch protection requires this name. Both shards must pass.
+  end2end:
+    name: CI end-to-end tests
+    needs: end2end-shards
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both end-to-end shards
+        if: needs.end2end-shards.result != 'success'
+        run: /usr/bin/false
 
   backend:
     name: Backend SQL tests

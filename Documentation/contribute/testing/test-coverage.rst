@@ -1479,7 +1479,7 @@ signed config image.
        loading its upatch
    * - ``t9122-tree-snapshots``
      - A join and a leave through the newest snapshot, run by
-       ``host.sh`` after ``t9114`` on a fifth fresh edge node, with
+       ``host.sh`` against a fresh edge node, with
        :src:`testing/helper/tree-mock.py` on the host as the tree
        service: two trees of two sealed segments each, with snapshots
        at seq 2 and 4; a node without tree state joining the first
