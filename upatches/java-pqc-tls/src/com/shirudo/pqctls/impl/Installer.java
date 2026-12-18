@@ -230,6 +230,8 @@ public final class Installer implements Shield {
 			}
 		}
 
+		Metrics.count(attached ? "pqctls.agent_attached" : "pqctls.agent_loaded", 1);
+		Metrics.gauge("pqctls.mode_strict", filter != null ? 1 : 0);
 		System.err.println("java-pqc-tls: BCJSSE is the first TLS provider, "
 				   + (attached ? "loaded" : "to load at the first TLS use") + ", mode " + mode
 				   + ", SSLContext rewritten with " + rewriter.with());

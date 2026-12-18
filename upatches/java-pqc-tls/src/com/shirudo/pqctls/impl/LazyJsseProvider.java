@@ -50,7 +50,11 @@ final class LazyJsseProvider extends Provider {
 			if (s == null)
 				throw new ProviderException(NAME + " has no " + getType() + " " + getAlgorithm());
 			try {
-				return s.newInstance(param);
+				Object instance = s.newInstance(param);
+
+				if (getType().equals("SSLContext"))
+					Metrics.count("pqctls.sslcontexts", 1);
+				return instance;
 			} catch (NoSuchAlgorithmException e) {
 				throw new ProviderException(NAME + " cannot make a " + getType() + " " + getAlgorithm(), e);
 			}
@@ -97,9 +101,11 @@ final class LazyJsseProvider extends Provider {
 				real = (Provider) Class.forName("com.shirudo.pqctls.impl.BcJsse", true,
 								getClass().getClassLoader())
 					.getMethod("provider").invoke(null);
+				Metrics.count("pqctls.bc_loaded", 1);
 				return real;
 			} catch (Throwable t) {
 				failure = new ProviderException("java-pqc-tls cannot load BouncyCastle", t);
+				Metrics.count("pqctls.bc_load_failed", 1);
 				throw failure;
 			}
 		}

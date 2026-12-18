@@ -72,7 +72,7 @@ reporter needs no capability, no socket and no file.
 | sh, BusyBox sh | `stat`, `test -e` | yes |
 | Python | `os.stat()` | yes |
 | Perl | `stat()` | yes |
-| Java | `File.exists()` | no |
+| Java | `File.exists()` | yes, by `java-pqc-tls` on JDK 21 and 25 |
 | C and C++, dynamic or static | `stat()`, `statx()` | yes |
 | Go, Node.js, Rust, .NET | `os.Stat`, `fs.statSync`, `fs::metadata`, `File.Exists` | no |
 
@@ -150,7 +150,12 @@ every well-formed report counts as unauthorized.
    `shirudo build`, name the directory of the header with
    `--extra-cflags -I<dir>`.
 
-4. Build the reporter with the same key.
+4. Build the reporter with the same key. `java-pqc-tls` takes it from
+   `PQCTLS_METRICS_KEY`:
+
+   ```sh
+   PQCTLS_METRICS_KEY=0123456789abcdef upatches/java-pqc-tls/build.sh 0.1.0
+   ```
 
 To change a key, build both with the new key and roll them out together.
 List the old and the new key in the header while the reporters change
