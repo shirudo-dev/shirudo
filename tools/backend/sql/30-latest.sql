@@ -39,6 +39,7 @@ CREATE TABLE IF NOT EXISTS shirudo.keepalive_latest
     base_seq Nullable(UInt64),
     last_seq Nullable(UInt64),
     base_root Nullable(String),
+    join_seq Nullable(UInt64),
     projection_root Nullable(String),
     mask Nullable(String),
     set_sha256 String,

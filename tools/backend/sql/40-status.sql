@@ -473,6 +473,7 @@ WITH
                ifNull(l.base_root, '') AS p_root,
                ifNull(l.mask, '') AS p_mask,
                ifNull(l.config_root, '') AS p_config,
+               ifNull(l.join_seq, 0) AS p_join,
                -- A tree starts from the zero root: node_ops_mv folds a
                -- window at seq 0 from it, whatever base_root the record
                -- names, so another one there has no history to agree with.
@@ -610,27 +611,42 @@ WITH
     -- group alone; an untrusted one against all of them. A group never
     -- spans two tenants: the nodes of one tenant are no peers of
     -- another's.
+    --
+    -- The pairs of a mask are held against the whole group, the root at
+    -- base_seq against the nodes that joined at the same seq alone. The
+    -- root folds every operation from the join on, and two snapshots of
+    -- one tree can differ by an add and its delete that the later one
+    -- left out: nodes that joined through each hold different roots for
+    -- good, with the same set loaded. Before the window has passed both
+    -- joins, base_seq is the join and the two are in different groups.
     peers AS
     (
         SELECT ak_name,
                if(enrolled, n_enrolled, n_all) AS n,
-               if(enrolled, same_enrolled, same_all) AS same,
-               if(enrolled, max(same_enrolled) OVER grp, max(same_all) OVER grp) AS most
+               if(enrolled, mask_enrolled, mask_all) AS same_mask,
+               if(enrolled, max(mask_enrolled) OVER grp, max(mask_all) OVER grp) AS most_mask,
+               if(enrolled, root_enrolled, root_all) AS same_root,
+               if(enrolled, max(root_enrolled) OVER joined, max(root_all) OVER joined) AS most_root
         FROM
         (
-            SELECT ak_name, tenant, p_tree, p_base, p_last, p_config, kernel_release,
+            SELECT ak_name, tenant, p_tree, p_base, p_last, p_config, kernel_release, p_join,
                    trust = 'enrolled' AS enrolled,
                    count() OVER grp AS n_all,
                    countIf(enrolled) OVER grp AS n_enrolled,
-                   count() OVER path AS same_all,
-                   countIf(enrolled) OVER path AS same_enrolled
+                   count() OVER mask_path AS mask_all,
+                   countIf(enrolled) OVER mask_path AS mask_enrolled,
+                   count() OVER root_path AS root_all,
+                   countIf(enrolled) OVER root_path AS root_enrolled
             FROM node
             WHERE skip = ''
             WINDOW grp AS (PARTITION BY tenant, p_tree, p_base, p_last, p_config, kernel_release),
-                   path AS (PARTITION BY tenant, p_tree, p_base, p_last, p_config, kernel_release, p_root,
-                            walked)
+                   mask_path AS (PARTITION BY tenant, p_tree, p_base, p_last, p_config, kernel_release,
+                                 walked),
+                   root_path AS (PARTITION BY tenant, p_tree, p_base, p_last, p_config, kernel_release,
+                                 p_join, p_root)
         )
-        WINDOW grp AS (PARTITION BY tenant, p_tree, p_base, p_last, p_config, kernel_release)
+        WINDOW grp AS (PARTITION BY tenant, p_tree, p_base, p_last, p_config, kernel_release),
+               joined AS (PARTITION BY tenant, p_tree, p_base, p_last, p_config, kernel_release, p_join)
     ),
     boot AS
     (
@@ -713,7 +729,8 @@ WITH
                        if(expected_set = '', lower(hex(SHA256(''))), expected_set) = k.set_sha256, 'pass',
                        'FAIL drift') AS set_state,
                NOT startsWith(set_state, 'FAIL') AS ok6,
-               k.skip != '' OR p.n = 1 OR p.same = p.most AS ok7
+               k.skip != '' OR p.n = 1
+                   OR (p.same_mask = p.most_mask AND p.same_root = p.most_root) AS ok7
         FROM node AS k
         LEFT JOIN boot AS b ON b.ak_name = k.ak_name AND b.boot_id = k.boot_id
         LEFT JOIN refused AS r ON r.ak_name = k.ak_name

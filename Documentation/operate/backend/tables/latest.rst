@@ -95,6 +95,9 @@ shirudo.keepalive_latest
    :base_seq: The record's window starts after this operation seq (exclusive).
    :last_seq: Last operation the node has applied (inclusive end of the window).
    :base_root: Hash-chain root at base_seq, 64 hex digits.
+   :join_seq: The seq the node joined its tree at through a snapshot, NULL for a node
+      that walked the tree from seq 0. Check 7 compares base_root only among nodes of
+      the same join_seq.
    :projection_root: Hash-chain root after last_seq. Check 4 refolds the tree to reproduce
       it.
    :mask: Base64, two bits per operation in the window: 1 applied, 2 selector

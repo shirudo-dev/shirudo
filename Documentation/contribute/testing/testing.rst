@@ -371,10 +371,10 @@ is the second of the kind: it checks that ``init`` refuses a boot config
 that vouches for a signer whose key is not ML-DSA-87, and runs in a
 separate VM that the ``image`` family boots with such a config.
 
-``t9109`` to ``t9115`` and ``t9121`` to ``t9125`` carry target numbers but
+``t9109`` to ``t9115`` and ``t9121`` to ``t9126`` carry target numbers but
 run on the host: :src:`testing/end2end/host.sh` runs them after node A's
 suite, ``t9109``, ``t9110``, ``t9112``, ``t9111``, ``t9121``, ``t9113``,
-``t9114``, ``t9122``, ``t9123``, ``t9124``, ``t9125`` and then
+``t9114``, ``t9122``, ``t9123``, ``t9124``, ``t9125``, ``t9126`` and then
 ``t9115``, against other nodes (see :ref:`testing-two-nodes`), and node
 A's runner leaves them out.
 
@@ -1128,7 +1128,9 @@ shows the run in order.
          empty, a third pair boots and t9123 runs on the host; the
          registry starts again empty, a fourth pair boots and t9124 runs
          on the host; the registry starts again empty, a fifth pair boots
-         and t9125 runs on the host; on x86-64 only, the registry starts
+         and t9125 runs on the host; the registry starts again empty, a
+         sixth pair boots and t9126 runs on the host; on x86-64 only, the
+         registry starts
          again empty, a sixth edge node boots and t9115 runs on the host,
          then teardown.
 
@@ -1184,7 +1186,10 @@ shows the run in order.
    ``t9124`` runs on the host against them
    (:ref:`testing-merge-update`). The registry starts again without a
    volume and a fifth pair boots; ``t9125`` runs on the host against
-   them (:ref:`testing-head-segments`). On
+   them (:ref:`testing-head-segments`). The registry starts again
+   without a volume and a sixth pair boots; ``t9126`` runs on the host
+   against them with the keepalive backend
+   (:ref:`testing-join-classes`). On
    x86-64, the registry then starts again without a volume and a sixth
    fresh edge node boots alone; ``t9115`` runs on the host against it
    (:ref:`testing-tls`). Then the nodes and the containers stop.
@@ -1203,7 +1208,7 @@ and node A name the registry ``registry.test``, at QEMU's address for
 the host, so the tree names it as node A reaches it. The host's own
 build and the operator key it keeps still play the operator for the
 keepalive backend's example tree and for ``t9109`` to ``t9115`` and
-``t9121`` to ``t9125``, which run on the host.
+``t9121`` to ``t9126``, which run on the host.
 
 To check the collector, :src:`testing/end2end/check-otlp.py` relies on
 the earlier ``kernel-obs`` tests, which export each map snapshot as
@@ -1254,7 +1259,8 @@ ClickHouse, both through QEMU's address for the host. After node A,
 ``host.sh`` runs ``t9109`` to ``t9115`` against the same backend, see
 :ref:`testing-pipeline`, :ref:`testing-history`,
 :ref:`testing-activation`, :ref:`testing-walk`, :ref:`testing-shield`,
-:ref:`testing-sandbox` and :ref:`testing-tls`, and ``t9121`` to
+:ref:`testing-sandbox`, :ref:`testing-join-classes` and
+:ref:`testing-tls`, and ``t9121`` to
 ``t9125``, which use no backend, see :ref:`testing-service-retry`,
 :ref:`testing-snapshots`, :ref:`testing-merged`,
 :ref:`testing-merge-update` and :ref:`testing-head-segments`.
@@ -1346,7 +1352,9 @@ separate config image. The pair boots once the first has stopped, so two
 guests still run at most; their boot costs the tier two more boots.
 ``t9123`` and ``t9124`` need two such nodes of different roles as well,
 and get a third and a fourth pair the same way. ``t9125`` needs two
-nodes that follow its tree from different points, and gets a fifth.
+nodes that follow its tree from different points, and gets a fifth;
+``t9126`` two nodes that join one tree through different snapshots,
+and gets a sixth.
 
 All nodes declare an image: :src:`testing/vm/files/end2end.os-release`,
 ``IMAGE_ID=fleet-os`` and ``IMAGE_VERSION=end2end-1``, is added to their
@@ -1607,7 +1615,7 @@ peers``. The edge node's base and set are unverified, as for any node
 whose history the backend does not hold from seq 1, and node B's,
 which it walked from seq 0, pass.
 :src:`testing/end2end/pipeline-lib.sh` holds what ``t9109`` to ``t9115``
-and ``t9121`` to ``t9125`` do to the nodes, the registry and ClickHouse,
+and ``t9121`` to ``t9126`` do to the nodes, the registry and ClickHouse,
 how they build the packages of the pipeline fixtures, and how they start
 and stop the tree service.
 
@@ -1877,6 +1885,36 @@ holds its document alone, the head is signed, the tags ``segment-<k>``
 name the sealed segments and no other manifest, no head names a
 snapshot, and the snapshot the newest segment that names one holds the
 operations in effect at that segment's base.
+
+.. _testing-join-classes:
+
+Two nodes that joined through different snapshots
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9126`` checks that two nodes holding different roots for the same
+upatches pass check 7 of the backend as peers once the window has
+passed their joins. ``host.sh`` runs it after ``t9125``, against a sixth
+fresh pair of an edge node and node B, a registry that holds no tree
+and the keepalive backend, with the window lowered to 7 operations, and
+its output is ``build/test-vm/end2end/t9126.log``. It:
+
+#. activates ``config-edge`` on node B, so both nodes are ``role=edge``
+   with one ``config_root``;
+#. appends ``xfs-fix`` 1.0.0, ``net-guard`` and the delete of
+   ``xfs-fix`` 1.0.0 in segments of 2. The edge node joins at seq 2
+   through the snapshot that holds ``xfs-fix`` 1.0.0 and ``net-guard``,
+   and applies the delete;
+#. appends ``xfs-fix`` 1.1.0 and the delete of ``net-guard``. Node B
+   joins at seq 4 through a snapshot that leaves out the add and the
+   delete of ``xfs-fix`` 1.0.0, and both nodes load ``xfs-fix`` 1.1.0
+   alone, with different projection roots;
+#. reports from both nodes. The backend ingests each ``join_seq``, and
+   with each window starting at its join, each node has ``no peers, 1
+   in group``;
+#. appends seven adds and deletes of ``net-guard``, syncing both nodes
+   at seq 9 and 12. At seq 12 both windows start at seq 5, the nodes
+   hold different ``base_root`` values and the same mask and upatches,
+   and check 7 reads ``pass, 2 in group`` for both.
 
 .. _testing-shield:
 

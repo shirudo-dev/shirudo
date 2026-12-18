@@ -26,6 +26,7 @@ generation:      3
 base_seq:        0
 last_seq:        3
 base_root:       0000000000000000000000000000000000000000000000000000000000000000
+join_seq:        ᴺᵁᴸᴸ
 projection_root: b90f96d03ebc2149e51273ac354f32defc039d78402edead0745a9f54cc811ec
 mask:            VA==
 set_sha256:      74e5bd2c665109f6d8f926af5476c266ad70ab07293ff13b1a13d0b89aa5c1bf
@@ -59,6 +60,7 @@ generation:      ᴺᵁᴸᴸ
 base_seq:        ᴺᵁᴸᴸ
 last_seq:        ᴺᵁᴸᴸ
 base_root:       ᴺᵁᴸᴸ
+join_seq:        ᴺᵁᴸᴸ
 projection_root: ᴺᵁᴸᴸ
 mask:            ᴺᵁᴸᴸ
 set_sha256:      e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855

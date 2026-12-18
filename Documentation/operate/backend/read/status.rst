@@ -183,19 +183,26 @@ passed. Checks 3 to 6 have a section each below.
      - ``FAIL drift``
    * - 7
      - ``7 peers:``
-     - The node's ``base_root`` and its mask up to ``last_seq`` are the most common pair among the nodes with the same ``tree_id``, ``base_seq``, ``last_seq``, ``config_root`` and ``kernel_release`` in its tenant, or one of several equally common ones. An enrolled node is compared with the enrolled nodes of that group only, an untrusted one with all of them. Alone in its group it has ``no peers``.
+     - The node's mask up to ``last_seq`` is the most common among the nodes with the same ``tree_id``, ``base_seq``, ``last_seq``, ``config_root`` and ``kernel_release`` in its tenant, and its ``base_root`` the most common among those of them with the same ``join_seq``, or one of several equally common ones. An enrolled node is compared with the enrolled nodes of that group only, an untrusted one with all of them. Alone in its group it has ``no peers``.
      - ``FAIL outlier``
 
 An outlier is a reason to attest a node, not an alarm by itself: a node
 whose labels changed partway through a tree differs from its peers for
-a good reason. So does a node that joined its tree through a snapshot
-(:doc:`/reference/formats/upatch-tree`), once the snapshot leaves out
-an operation its peers applied: its root folds the snapshot's
-operations alone, and the backend, which does not read the ``join_seq``
-of a keepalive, holds it against every node of its group.
+a good reason.
+
+Nodes that joined their tree through different snapshots
+(:doc:`/reference/formats/upatch-tree`) can hold different roots for
+good with the same upatches loaded: a later snapshot leaves out an add
+and its delete that the nodes of an earlier one applied, and the root
+folds every operation from the join on. So check 7 holds ``base_root``
+only against the nodes that joined at the same ``join_seq``, and the
+mask against the whole group. Until the window has passed both joins,
+``base_seq`` is the join, and the two sets of nodes are in different
+groups. A node alone in its join class has no peer for its root; check
+4 holds that root to the node's own history.
 
 Whoever can post to the collector can make keys, as many as it takes to
-be the most common pair of a group. Untrusted keys therefore have no
+be the most common mask or root of a group. Untrusted keys therefore have no
 say about an enrolled node: they can neither make it an outlier nor
 hide one among them. Among untrusted nodes they can do both, so enroll
 the nodes whose check 7 you rely on

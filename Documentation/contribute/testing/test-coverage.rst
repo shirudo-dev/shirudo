@@ -1509,6 +1509,17 @@ signed config image.
        registry's access log shows; both nodes ending with the same
        ``history_root`` and upatches, and a later sync fetching
        ``stable`` alone
+   * - ``t9126-peer-join-classes``
+     - Check 7 of the keepalive backend for two nodes that joined one
+       tree through different snapshots, run by ``host.sh`` after
+       ``t9125`` on a sixth fresh edge node and node B, both with
+       ``config-edge``: the edge node joining at seq 2 through a snapshot
+       that holds an add a later delete takes away, node B at seq 4
+       through one without either; ``join_seq`` ingested for both, a
+       group of its own for each while its window starts at its join,
+       and, with the window of 7 past both joins at seq 12, different
+       ``base_root`` values with one mask and both nodes passing as
+       peers
    * - ``t9115-tls-pqc-kex``
      - The ``tls-pqc-kex`` upatch from its sources to a node and back,
        run by ``host.sh`` last, on x86-64, on a sixth fresh edge node
@@ -1808,6 +1819,7 @@ against a ClickHouse container (:ref:`testing-backend`):
 - the tenant a record is filed under (``test/ingest-tenant-stub``)
 - a key's trust from ``untrusted`` to ``enrolled``
 - each status check and the history it reads, peers kept within a tenant
+  and roots compared only among nodes that joined at the same seq
   (``test/status-peers``) and a node held only against its own tenant's
   tree (``test/status-head``)
 - ``node_vulns`` and its inputs, and an image's SBOM read only by the
@@ -1929,7 +1941,7 @@ Coverage by area
        ``t7015``, ``t7101``, ``t7102``, ``t7103``, ``t7104``, ``t7105``, ``t7106``,
        ``t7107``, ``t7108``, ``t7109``, ``t7110``, ``t7113``,
        ``t9105``, ``t9109``, ``t9110``, ``t9111``, ``t9121``,
-       ``t9122``, ``t9123``, ``t9124``, ``t9125``.
+       ``t9122``, ``t9123``, ``t9124``, ``t9125``, ``t9126``.
        Fuzz: ``tree``, ``tree-merge``, ``tree-union``,
        ``tree-service``, ``tree-state``, ``kconfig``. Unit: ``bpm_tree``,
        ``bpm_tree_overlap``, ``bpm_tree_state``, ``tree_classes``,

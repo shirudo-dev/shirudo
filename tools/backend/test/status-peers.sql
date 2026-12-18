@@ -17,6 +17,15 @@
 -- The nodes of one tenant are no peers of another's: on kernel 7.6.0
 -- the globex node walks another path than the two acme nodes, and has
 -- no peers rather than failing as the group's outlier.
+--
+-- The root at base_seq is held against the nodes that joined at the
+-- same seq alone, the mask against the whole group: on kernel 7.7.0,
+-- with a window from seq 1, two nodes that joined there hold one root,
+-- a node that walked the tree from seq 0 holds another, alone in its
+-- class, and passes, as two snapshots of a tree can differ by an add and
+-- its delete. A node that joined at seq 1 with a third root is the
+-- outlier of its class, and one whose mask is not the group's fails
+-- whatever its root.
 
 -- The publication of testing/fixtures/keepalive/tree-1.1.0.json, as the
 -- ingest job loads it: generation 3 with its three operations.
@@ -78,6 +87,26 @@ FROM
     ]) AS node
 ) AS n
 INNER JOIN fixture AS f ON f.name = node.2;
+INSERT INTO shirudo.checked (host_name, body, ok, ak_name, ak_public, reset_count, clock)
+SELECT node.1,
+       replaceOne(replaceOne(replaceOne(replaceOne(replaceOne(f.body,
+           '"kernel_release":"7.4.2"', '"kernel_release":"7.7.0"'),
+           '"base_seq":0', '"base_seq":1'),
+           '"base_root":"0000000000000000000000000000000000000000000000000000000000000000"', concat('"base_root":"', node.2, '"')),
+           '"projection_root":"b90f96d03ebc2149e51273ac354f32defc039d78402edead0745a9f54cc811ec"', concat(node.3, '"projection_root":"', node.5, '"')),
+           '"mask":"VA=="', concat('"mask":"', node.4, '"')),
+       1, concat('000b', node.1), 'QUtB', 1, 1000
+FROM
+(
+    SELECT arrayJoin([
+        ('joined-01', '1111111111111111111111111111111111111111111111111111111111111111', '"join_seq":1,', 'oA==', '1111111111111111111111111111111111111111111111111111111111111111'),
+        ('joined-02', '1111111111111111111111111111111111111111111111111111111111111111', '"join_seq":1,', 'oA==', '1111111111111111111111111111111111111111111111111111111111111111'),
+        ('walked-01', '2222222222222222222222222222222222222222222222222222222222222222', '', 'oA==', '2222222222222222222222222222222222222222222222222222222222222222'),
+        ('joined-other-root', '3333333333333333333333333333333333333333333333333333333333333333', '"join_seq":1,', 'oA==', '3333333333333333333333333333333333333333333333333333333333333333'),
+        ('joined-other-mask', '1111111111111111111111111111111111111111111111111111111111111111', '"join_seq":1,', 'YA==', '0ace1c8533d17ab123514d08bc5d23fcc903f3020652297dfe86f6a645ebf0e8')
+    ]) AS node
+) AS n
+INNER JOIN fixture AS f ON f.name = 'node-a-1.1.0';
 SYSTEM REFRESH VIEW shirudo.node_status_mv;
 SYSTEM WAIT VIEW shirudo.node_status_mv;
 SELECT tenant, node_id, host_name, status, trust, failed_check, generation, last_seq, head_seq, loaded
