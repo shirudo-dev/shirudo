@@ -13,12 +13,21 @@
 # Run build.sh --jar-only and fetch-libs.sh first. Needs keytool, nc and
 # zip.
 #
+# One case per JDK checks the metrics the agent reports: it loads the
+# metrics-bridge upatch with a reporter for the prefix pqctls., builds a
+# copy of the agent with that reporter's key and with another key, and
+# reads the maps of the upatch after each run. It needs root on Linux
+# with bpftool, clang 23, jq and a JDK of release 24 or newer to build
+# the copies, and is skipped without them.
+#
 #   JDKS     JAVA_HOME directories, space separated. Default: Homebrew's
 #            openjdk@21 and openjdk@25
 #   OPENSSL  an OpenSSL 3.5 or newer, the peer. Default: openssl
 #   JAR      the agent jar. Default: java-pqc-tls.jar of the package
 #   LIBS     the directory of the jars fetch-libs.sh fetched, which the
 #            test application takes its own BouncyCastle from
+#   CLANG    the compiler of the metrics-bridge upatch. Default: clang
+#   BPFTOOL  Default: bpftool
 #
 # Exit status: 0 when every case passes, 1 when one fails, 2 when the
 # test cannot run.
@@ -30,6 +39,9 @@ pkg=$(dirname "$here")
 jar=${JAR:-$pkg/java-pqc-tls.jar}
 libs=${LIBS:-$pkg/target/libs}
 openssl=${OPENSSL:-openssl}
+clang=${CLANG:-clang}
+bpftool=${BPFTOOL:-bpftool}
+root=$(cd "$pkg/../.." && pwd)
 jdks=${JDKS:-"/opt/homebrew/opt/openjdk@21 /opt/homebrew/opt/openjdk@25"}
 
 hybrid="Negotiated TLS1.3 group: X25519MLKEM768"
@@ -39,9 +51,12 @@ port=14600
 rc=0
 spid=
 work=
+mpins=
+metrics=0
 
 cleanup() {
 	[ -z "$spid" ] || kill "$spid" 2>/dev/null || true
+	[ -z "$mpins" ] || rm -rf "$mpins" "$mpins-maps" || true
 	[ -z "$work" ] || rm -rf "$work" || true
 }
 trap cleanup EXIT
@@ -183,6 +198,68 @@ jserve() {
 		sleep 0.1
 	done
 }
+
+# jdk_feature <jdk>: the feature release of a JDK, 8 for 1.8.
+jdk_feature() {
+	v=$("$1/bin/java" -version 2>&1 | sed -n '1s/.*"\(.*\)".*/\1/p')
+	case $v in
+	1.*) v=${v#1.} ;;
+	esac
+	printf '%s\n' "${v%%[!0-9]*}"
+}
+
+# build_jar <key> <dir> <jdk>: a copy of the agent with that key in <dir>,
+# built with the JDK, which has to be of release 24 or newer.
+build_jar() {
+	mkdir -p "$2"
+	cp -R "$pkg/src" "$pkg/src24" "$pkg/build.sh" "$pkg/libs.sha256" "$2/"
+	(cd "$2" && JAVA_HOME=$3 PATH="$3/bin:$PATH" LIBS=$libs PQCTLS_METRICS_KEY=$1 \
+		sh build.sh --jar-only 0.0.0) >"$work/build.log" 2>&1
+}
+
+# mval <name>: the value of the metric of that name in the metrics map of
+# the upatch, added over cgroups. mstat <index>: accepted 0, rejected 1,
+# dropped 2, unauthorized 3, added over CPUs.
+mval() {
+	"$bpftool" -j map dump pinned "$mpins-maps/metrics" | jq -r --arg n "$1" \
+		'[.[] | select(.formatted.key.name == $n) | .formatted.value.value] | add // 0'
+}
+
+mstat() {
+	"$bpftool" -j map dump pinned "$mpins-maps/metric_stats" | jq -r --argjson i "$1" \
+		'[.[] | select(.formatted.key == $i) | .formatted.values[].value] | add // 0'
+}
+
+# The upatch with one reporter, whose key the agent copy carries.
+if [ "$(uname -s)" != Linux ] || [ "$(id -u)" -ne 0 ]; then
+	printf 'skip metrics: needs root on Linux\n'
+elif ! command -v "$bpftool" >/dev/null || ! command -v "$clang" >/dev/null || ! command -v jq >/dev/null; then
+	printf 'skip metrics: needs bpftool, clang and jq\n'
+else
+	bjdk=
+	for jdk in $jdks; do
+		[ -n "$bjdk" ] || [ "$(jdk_feature "$jdk")" -lt 24 ] || bjdk=$jdk
+	done
+	if [ -z "$bjdk" ]; then
+		printf 'skip metrics: no JDK of release 24 or newer to build the agent copies\n'
+	else
+		mkey=$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')
+		wkey=$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')
+		mkdir "$work/reporters"
+		printf 'METRIC_REPORTER("%s", "pqctls.")\n' "$mkey" >"$work/reporters/metrics-bridge-reporters.h"
+		"$clang" -target bpf -mcpu=v4 -fno-jump-tables -O2 -g -Wno-missing-declarations \
+			-I"$work/reporters" -I"$root/vendor/linux" -I"$root/vendor/libbpf" -I"$root/bpf/lib" \
+			-c "$root/upatches/metrics-bridge/metrics-bridge.bpf.c" -o "$work/metrics-bridge.o" ||
+			die "cannot compile the metrics-bridge upatch"
+		mpins=/sys/fs/bpf/pqctls-test-$$
+		mkdir "$mpins-maps"
+		"$bpftool" prog loadall "$work/metrics-bridge.o" "$mpins" autoattach pinmaps "$mpins-maps" ||
+			die "cannot load the metrics-bridge upatch"
+		build_jar "$mkey" "$work/keyed" "$bjdk" || die "cannot build the agent copy: $(tail -3 "$work/build.log")"
+		build_jar "$wkey" "$work/wrong" "$bjdk" || die "cannot build the agent copy: $(tail -3 "$work/build.log")"
+		metrics=1
+	fi
+fi
 
 for jdk in $jdks; do
 	ver=$("$jdk/bin/java" -version 2>&1 | sed -n '1s/.*"\(.*\)".*/\1/p')
@@ -526,6 +603,67 @@ for jdk in $jdks; do
 		ok "client, EC key in a SunX509 key manager: sends its certificate"
 	else
 		bad "client, EC key: rc=$rc $(tr '\n' ' ' <"$work/probe.out") $(tail -2 "$work/server.log" | tr '\n' ' ')"
+	fi
+
+	# 15. The metrics the agent reports to the metrics-bridge upatch.
+	[ "$metrics" -eq 1 ] || continue
+	kopts="-javaagent:$work/keyed/java-pqc-tls.jar"
+	loaded=$(mval pqctls.agent_loaded)
+	bcl=$(mval pqctls.bc_loaded)
+	ctxs=$(mval pqctls.sslcontexts)
+	accepted=$(mstat 0)
+	serve X25519MLKEM768:X25519 1
+	probe "$jdk" "$kopts -Dshirudo.pqctls.mode=strict" tls
+	reap
+	if [ "$rc" -eq 0 ] && [ $(($(mval pqctls.agent_loaded) - loaded)) -eq 1 ] &&
+	   [ $(($(mval pqctls.bc_loaded) - bcl)) -eq 1 ] && [ $(($(mval pqctls.sslcontexts) - ctxs)) -ge 1 ] &&
+	   [ "$(mval pqctls.mode_strict)" -eq 1 ] && [ $(($(mstat 0) - accepted)) -ge 3 ]; then
+		ok "metrics: the agent reports that it loaded, loaded BouncyCastle and made a context, in strict mode"
+	else
+		bad "metrics, strict: rc=$rc loaded=$(($(mval pqctls.agent_loaded) - loaded)) bc=$(($(mval pqctls.bc_loaded) - bcl)) contexts=$(($(mval pqctls.sslcontexts) - ctxs)) strict=$(mval pqctls.mode_strict)"
+	fi
+
+	loaded=$(mval pqctls.agent_loaded)
+	serve X25519MLKEM768:X25519 1
+	probe "$jdk" "$kopts -Dshirudo.pqctls.mode=prefer" tls
+	reap
+	if [ "$rc" -eq 0 ] && [ $(($(mval pqctls.agent_loaded) - loaded)) -eq 1 ] &&
+	   [ "$(mval pqctls.mode_strict)" -eq 0 ]; then
+		ok "metrics: the gauge shows prefer mode"
+	else
+		bad "metrics, prefer: rc=$rc loaded=$(($(mval pqctls.agent_loaded) - loaded)) strict=$(mval pqctls.mode_strict)"
+	fi
+
+	pins=$(mval pqctls.pin_rewrites)
+	serve X25519MLKEM768:X25519 1
+	probe "$jdk" "$kopts" pinned
+	reap
+	if [ "$rc" -eq 0 ] && [ $(($(mval pqctls.pin_rewrites) - pins)) -ge 1 ]; then
+		ok "metrics: a SunJSSE pin that the agent rewrites is counted"
+	else
+		bad "metrics, pin: rc=$rc rewrites=$(($(mval pqctls.pin_rewrites) - pins))"
+	fi
+
+	accepted=$(mstat 0)
+	unauthorized=$(mstat 3)
+	serve X25519MLKEM768:X25519 1
+	probe "$jdk" "-javaagent:$work/wrong/java-pqc-tls.jar" tls
+	reap
+	if [ "$rc" -eq 0 ] && [ "$(mstat 0)" -eq "$accepted" ] && [ $(($(mstat 3) - unauthorized)) -ge 3 ]; then
+		ok "metrics: an agent with a key that is not listed is counted as unauthorized"
+	else
+		bad "metrics, wrong key: rc=$rc accepted=$(($(mstat 0) - accepted)) unauthorized=$(($(mstat 3) - unauthorized))"
+	fi
+
+	accepted=$(mstat 0)
+	unauthorized=$(mstat 3)
+	serve X25519MLKEM768:X25519 1
+	probe "$jdk" "" tls
+	reap
+	if [ "$(mstat 0)" -eq "$accepted" ] && [ "$(mstat 3)" -eq "$unauthorized" ]; then
+		ok "metrics: a JVM without the agent makes no report"
+	else
+		bad "metrics, no agent: accepted=$(($(mstat 0) - accepted)) unauthorized=$(($(mstat 3) - unauthorized))"
 	fi
 done
 

@@ -377,7 +377,7 @@ A upatch without direct eBPF map access cannot write to a map, so
 ``stat()`` of a path that never exists, with an access key that the
 operator gave the reporter, is the report. The program returns after one 15-byte
 read for every other path, and a Java agent reports with
-``new File(path).exists()``.
+``new File(path).exists()``. ``java-pqc-tls`` is the first reporter.
 ``t3124-metrics-bridge`` loads the package through shirudo and reads it
 with ``shirudo upatch map`` (:doc:`/contribute/testing/test-coverage`),
 and ``test/run-tests.sh`` of the package drives the program and its
