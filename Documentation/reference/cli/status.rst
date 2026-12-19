@@ -46,8 +46,8 @@ The report shows nine conditions, each ``OK``, ``WARN`` or ``ALERT``:
 
 The human report follows the verdict, the time of this boot's ``init``
 and where it ran, with the conditions, the tamper and integrity
-counters that moved this boot, the loaded upatches and this boot's
-events. Five sections are folded unless ``--show-full`` asks for them:
+counters that moved this boot, the loaded upatches, whether JVMs run
+the loaded Java shields and this boot's events. Five sections are folded unless ``--show-full`` asks for them:
 the ``.bpf`` and ``.dm-verity`` keyrings with the certificates each
 should hold and the key that holds each one, the TPM measurement state,
 the config activation, the upatch tree where one is configured, has

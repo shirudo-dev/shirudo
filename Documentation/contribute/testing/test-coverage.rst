@@ -394,9 +394,11 @@ unit tests offline with the pinned Rust toolchain.
        readable by an unprivileged user and unchangeable by root, in a
        directory root cannot move while the state root stays ``0700``,
        and writes no index or options while ``java-agent`` is not
-       loaded, which it says; the load of ``java-agent`` then writes the
-       sealed index naming both and the option of ``java-agent.jar`` with
-       the index's digest in a ``0644`` file of a ``0755`` directory. The
+       loaded, which the load and ``status`` say; the load of
+       ``java-agent`` then writes the sealed index naming both and the
+       option of ``java-agent.jar`` with the index's digest in a ``0644``
+       file of a ``0755`` directory, and ``status`` reports the agent
+       loaded and that digest. The
        load measures a ``java_load`` that ``status`` counts as in place
        and lists with the location ``java``, and a second load is
        refused; one signed by a key not enrolled, one relabelled BPF with
