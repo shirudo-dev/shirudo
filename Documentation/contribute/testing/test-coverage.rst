@@ -507,6 +507,8 @@ unit tests offline with the pinned Rust toolchain.
        With ``java-watch.bpf.o``, it runs the JVM and agent cases for
        both implementations and repeats each signed load and unload 20
        times, waiting for the unloaded program IDs to disappear.
+       The Rust quickstart and first-upatch examples load and unload in
+       that guest, and the latter counts calls to ``do_nanosleep()``.
 
 ``tpm`` (4)
 ~~~~~~~~~~~

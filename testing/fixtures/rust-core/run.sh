@@ -179,6 +179,15 @@ digest=$(./shirudo upatch info --json "$bundle/fixtures/rust/rust-core-e2e.upatc
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')
 tools/shirudo-build/shirudo-build --unload rust-core-e2e --payload-sha256 "$digest" \
 	--keys-dir "$keys" -o "$bundle/fixtures/rust/rust-core-e2e.unload.upatch" >>"$work/sign.log" 2>&1
+for name in basic sleep-count; do
+	"$work/shirudo-build" "testing/fixtures/$name.bpf.rs" --experimental-rust-core \
+		--vmlinux "$BPF_VMLINUX_H" --rust-sysroot "$TEST_BPF_SYSROOT" \
+		--keys-dir "$keys" -o "$bundle/fixtures/rust/$name.upatch" >>"$work/sign.log" 2>&1
+	digest=$(./shirudo upatch info --json "$bundle/fixtures/rust/$name.upatch" |
+		python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')
+	tools/shirudo-build/shirudo-build --unload "$name" --payload-sha256 "$digest" \
+		--keys-dir "$keys" -o "$bundle/fixtures/rust/$name.unload.upatch" >>"$work/sign.log" 2>&1
+done
 TEST_FILTER='^t3121-rust-upatches' make -C testing vm-test-upatch \
 	VM_KERNEL_ARTIFACT_DIR="$KERNEL_DIR" TEST_VM_BUNDLE_DIR="$bundle" \
 	TEST_VM_HOST_PRIVATE_DIR="$private" TEST_VM_WORK_DIR="$vmwork" \

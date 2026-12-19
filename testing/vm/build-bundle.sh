@@ -377,6 +377,9 @@ fi
 if [[ -n ${TEST_VM_RUST_OBJECTS:-} && -f "$TEST_VM_RUST_OBJECTS/java-watch.bpf.o" ]]; then
 	rust_inputs+=(java-watch.bpf.o decoders/jvms.lua)
 fi
+if [[ -n ${TEST_VM_RUST_OBJECTS:-} && -f "$TEST_VM_RUST_OBJECTS/basic.bpf.o" ]]; then
+	rust_inputs+=(basic.bpf.o sleep-count.bpf.o)
+fi
 
 bundle_is_current()
 {
