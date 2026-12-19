@@ -2,21 +2,23 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# upatches/java-pqc-tls/test/run-tests.sh -- test the java-pqc-tls agent
+# upatches/java-pqc-tls/test/run-tests.sh -- test the java-pqc-tls shield
 # against OpenSSL as the peer, on one JDK or several.
 #
 #   upatches/java-pqc-tls/test/run-tests.sh
 #
 # OpenSSL prints the key exchange it negotiated, which a JVM cannot tell,
-# so every case reads it from OpenSSL's side. The agent reaches each JVM
-# the way shirudo delivers it, through JAVA_TOOL_OPTIONS=-javaagent.
-# Run build.sh --jar-only and fetch-libs.sh first. Needs keytool, nc and
-# zip.
+# so every case reads it from OpenSSL's side. The shield reaches each JVM
+# the way shirudo delivers it: java-agent, named in
+# JAVA_TOOL_OPTIONS=-javaagent, installs it from the index beside it.
+# Run fetch-libs.sh, then build.sh --jar-only here and in java-agent,
+# first. Needs keytool, nc, sha256sum and zip.
 #
 #   JDKS     JAVA_HOME directories, space separated. Default: Homebrew's
 #            openjdk@21 and openjdk@25
 #   OPENSSL  an OpenSSL 3.5 or newer, the peer. Default: openssl
-#   JAR      the agent jar. Default: java-pqc-tls.jar of the package
+#   JAR      the shield's jar. Default: java-pqc-tls.jar of the package
+#   AGENT    the agent's jar. Default: java-agent.jar of upatches/java-agent
 #   LIBS     the directory of the jars fetch-libs.sh fetched, which the
 #            test application takes its own BouncyCastle from
 #
@@ -28,6 +30,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 pkg=$(dirname "$here")
 jar=${JAR:-$pkg/java-pqc-tls.jar}
+agent_jar=${AGENT:-$(dirname "$pkg")/java-agent/java-agent.jar}
 libs=${LIBS:-$pkg/target/libs}
 openssl=${OPENSSL:-openssl}
 jdks=${JDKS:-"/opt/homebrew/opt/openjdk@21 /opt/homebrew/opt/openjdk@25"}
@@ -64,7 +67,8 @@ bad() {
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/pqctls-test.XXXXXX")
 
-[ -f "$jar" ] || die "no agent jar at $jar: run build.sh --jar-only"
+[ -f "$jar" ] || die "no shield jar at $jar: run build.sh --jar-only"
+[ -f "$agent_jar" ] || die "no agent jar at $agent_jar: run upatches/java-agent/build.sh --jar-only"
 "$openssl" list -kem-algorithms 2>/dev/null | grep -qi mlkem ||
 	die "$openssl has no ML-KEM: need OpenSSL 3.5 or newer"
 command -v nc >/dev/null || die "nc not found"
@@ -94,10 +98,35 @@ appcp="$libs/bcprov-jdk18on-1.87.jar:$libs/bcutil-jdk18on-1.87.jar:$libs/bctls-j
 mkdir -p "$work/cls"
 "$first/bin/javac" --release 11 -cp "$appcp" -d "$work/cls" "$here/Probe.java" "$here/ServerProbe.java" \
 	"$here/Retransformer.java" || die "cannot compile the test programs; run fetch-libs.sh"
-# The agent without bctls.jar, as a jar that lost BouncyCastle would be.
+# sha <file>: its SHA-256 in hex.
+sha() {
+	sha256sum "$1" | cut -d' ' -f1
+}
+
+# index <dir> [shield jar]: the index of java-agent.jar in dir, naming
+# the shield when one is given, as the target writes it.
+index() {
+	printf 'shirudo-java-index 1\nagent %s\n' "$(sha "$1/java-agent.jar")"
+	[ $# -lt 2 ] || printf 'shield java-pqc-tls %s\n' "$(sha "$2")"
+}
+
+# run <dir> <shield jar>: a directory as the target's /run/shirudo-java,
+# with the agent, the shield and its index. Prints the agent and its
+# options, for -javaagent: or an attach.
+run() {
+	mkdir -p "$1"
+	cp "$agent_jar" "$1/java-agent.jar"
+	cp "$2" "$1/java-pqc-tls.jar"
+	index "$1" "$1/java-pqc-tls.jar" >"$1/index"
+	printf '%s/java-agent.jar=2:shirudo.agent=%s' "$1" "$(sha "$1/index")"
+}
+
+# The shield without bctls.jar, as a jar that lost BouncyCastle would be.
 command -v zip >/dev/null || die "zip not found"
 cp "$jar" "$work/broken.jar"
-zip -q -d "$work/broken.jar" com/shirudo/pqctls/lib/bctls.jar || die "cannot build the broken agent"
+zip -q -d "$work/broken.jar" com/shirudo/pqctls/lib/bctls.jar || die "cannot build the broken shield"
+installed=$(run "$work/run" "$jar")
+broken=$(run "$work/broken" "$work/broken.jar")
 printf 'Agent-Class: Retransformer\nCan-Retransform-Classes: true\n' >"$work/retransformer.mf"
 "$first/bin/jar" cfm "$work/retransformer.jar" "$work/retransformer.mf" -C "$work/cls" Retransformer.class ||
 	die "cannot build the second agent"
@@ -187,9 +216,9 @@ jserve() {
 for jdk in $jdks; do
 	ver=$("$jdk/bin/java" -version 2>&1 | sed -n '1s/.*"\(.*\)".*/\1/p')
 	printf '== JDK %s (%s)\n' "$ver" "$jdk"
-	agent="-javaagent:$jar"
-	strict="-javaagent:$jar -Dshirudo.pqctls.mode=strict"
-	prefer="-javaagent:$jar -Dshirudo.pqctls.mode=prefer"
+	agent="-javaagent:$installed"
+	strict="-javaagent:$installed -Dshirudo.pqctls.mode=strict"
+	prefer="-javaagent:$installed -Dshirudo.pqctls.mode=prefer"
 	keystore="-Djavax.net.ssl.keyStore=$work/server.p12 -Djavax.net.ssl.keyStoreType=PKCS12"
 	keystore="$keystore -Djavax.net.ssl.keyStorePassword=changeit"
 
@@ -289,7 +318,7 @@ for jdk in $jdks; do
 
 	# 6. Attach to a JVM that runs: new handshakes change, the earlier one did not.
 	serve X25519MLKEM768:X25519 2
-	probe "$jdk" "" late "$jar"
+	probe "$jdk" "" late "$installed"
 	reap
 	b=$(peer_key 1)
 	a=$(peer_key 2)
@@ -326,7 +355,7 @@ for jdk in $jdks; do
 	# rather than fall back to SunJSSE's classical groups.
 	for mode in tls pinned; do
 		serve X25519MLKEM768:X25519 1
-		probe "$jdk" "-javaagent:$work/broken.jar" "$mode"
+		probe "$jdk" "-javaagent:$broken" "$mode"
 		reap
 		if [ "$rc" -ne 0 ] && grep -q 'FAIL ProviderException: java-pqc-tls cannot load BouncyCastle' \
 			"$work/probe.out" && [ -z "$(peer_key 1)" ]; then
@@ -385,7 +414,7 @@ for jdk in $jdks; do
 	# 12. Attach after SunJSSE built the default context: the agent builds
 	# it again on BCJSSE, with the key store.
 	serve X25519MLKEM768:X25519 2 -Verify 1 -CAfile "$work/cert.pem"
-	probe "$jdk" "$keystore" late-default "$jar"
+	probe "$jdk" "$keystore" late-default "$installed"
 	reap
 	if [ "$rc" -eq 0 ] && grep -q 'before provider=SunJSSE' "$work/probe.out" &&
 	   grep -q 'after provider=BCJSSE' "$work/probe.out" && [ "$(peer_key 2)" = X25519MLKEM768 ] &&
@@ -397,7 +426,7 @@ for jdk in $jdks; do
 
 	# A default the application set holds its own key and trust managers:
 	# the attach leaves it.
-	probe "$jdk" "" late-own "$jar"
+	probe "$jdk" "" late-own "$installed"
 	if [ "$rc" -eq 0 ] && grep -q 'late-own kept=true' "$work/probe.out"; then
 		ok "late attach, the application's own default context: kept"
 	else
@@ -408,7 +437,7 @@ for jdk in $jdks; do
 	# attach replaces the one of SunJSSE's default context, and leaves one
 	# that the application set.
 	serve X25519MLKEM768:X25519 2
-	probe "$jdk" "" late-https "$jar"
+	probe "$jdk" "" late-https "$installed"
 	reap
 	if [ "$rc" -eq 0 ] && grep -q 'before .*factory=sun.security.ssl' "$work/probe.out" &&
 	   grep -q 'after .*factory=org.bouncycastle' "$work/probe.out" && [ "$(peer_key 2)" = X25519MLKEM768 ]; then
@@ -417,7 +446,7 @@ for jdk in $jdks; do
 		bad "late attach, HttpsURLConnection: rc=$rc after '$(peer_key 2)' $(tr '\n' ' ' <"$work/probe.out") $(head -c 300 "$work/probe.err")"
 	fi
 
-	probe "$jdk" "" late-https-own "$jar"
+	probe "$jdk" "" late-https-own "$installed"
 	if [ "$rc" -eq 0 ] && grep -q 'late-https-own kept=true' "$work/probe.out"; then
 		ok "late attach, the application's own HttpsURLConnection socket factory: kept"
 	else
@@ -427,7 +456,7 @@ for jdk in $jdks; do
 	# A context made before the attach is SunJSSE's and stays so: the JVM
 	# restarts to take the policy there.
 	serve X25519MLKEM768:X25519 2
-	probe "$jdk" "" late-held "$jar"
+	probe "$jdk" "" late-held "$installed"
 	reap
 	if [ "$rc" -eq 0 ] && [ "$(grep -c 'provider=SunJSSE' "$work/probe.out")" -eq 2 ] && [ "$(peer_key 2)" = "$base" ]; then
 		ok "late attach, a context made before it: stays on SunJSSE, $base"
@@ -437,7 +466,7 @@ for jdk in $jdks; do
 
 	# Strict mode binds what the attach reaches.
 	serve X25519 2
-	probe "$jdk" "-Dshirudo.pqctls.mode=strict" late "$jar"
+	probe "$jdk" "-Dshirudo.pqctls.mode=strict" late "$installed"
 	reap
 	if [ "$rc" -ne 0 ] && grep -q 'before provider=SunJSSE' "$work/probe.out" &&
 	   grep -q 'after FAIL' "$work/probe.out" && [ "$(grep -c 'Protocol version' "$work/server.log")" -eq 1 ]; then
@@ -445,6 +474,23 @@ for jdk in $jdks; do
 	else
 		bad "late attach, strict: rc=$rc $(tr '\n' ' ' <"$work/probe.out") $(head -c 300 "$work/probe.err")"
 	fi
+
+	# Unloaded, in a JVM that started with it: new contexts, pins and the
+	# default context are SunJSSE's again.
+	serve X25519MLKEM768:X25519 5
+	index "$work/run" >"$work/index.empty"
+	probe "$jdk" "$agent" unload "$installed" "$work/index.empty"
+	reap
+	if [ "$rc" -eq 0 ] && grep -q 'before provider=BCJSSE' "$work/probe.out" &&
+	   grep -q 'after provider=SunJSSE' "$work/probe.out" &&
+	   grep -q 'after-pinned provider=SunJSSE' "$work/probe.out" &&
+	   grep -q 'after-default provider=SunJSSE' "$work/probe.out" &&
+	   grep -q 'java-pqc-tls: BCJSSE removed' "$work/probe.err"; then
+		ok "unload: SunJSSE after it, the default context and pins included"
+	else
+		bad "unload: rc=$rc $(tr '\n' ' ' <"$work/probe.out") $(head -c 600 "$work/probe.err")"
+	fi
+	index "$work/run" "$work/run/java-pqc-tls.jar" >"$work/run/index"
 
 	# 13. Strict mode holds against what the application asks for: TLS 1.2
 	# by the name of the context or on the socket, and a classical group in

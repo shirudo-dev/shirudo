@@ -15,6 +15,10 @@ import org.objectweb.asm.Opcodes;
  * valid.
  */
 final class AsmPinRewriter extends PinRewriter {
+	AsmPinRewriter(int nameSlot, int providerSlot) {
+		super(nameSlot, providerSlot);
+	}
+
 	@Override
 	String with() {
 		return "ASM";
@@ -36,16 +40,16 @@ final class AsmPinRewriter extends PinRewriter {
 				public MethodVisitor visitMethod(int access, String name, String desc,
 								 String sig, String[] exc) {
 					MethodVisitor mv = super.visitMethod(access, name, desc, sig, exc);
-					final String method;
+					final int slot;
 					final String methodDesc;
 
 					if (!name.equals("getInstance"))
 						return mv;
 					if (desc.equals(BY_NAME)) {
-						method = "name";
+						slot = nameSlot;
 						methodDesc = NAME_DESC;
 					} else if (desc.equals(BY_OBJECT)) {
-						method = "provider";
+						slot = providerSlot;
 						methodDesc = OBJECT_DESC;
 					} else {
 						return mv;
@@ -54,10 +58,13 @@ final class AsmPinRewriter extends PinRewriter {
 						@Override
 						public void visitCode() {
 							super.visitCode();
+							visitLdcInsn(slot);
+							visitMethodInsn(Opcodes.INVOKESTATIC, HOOKS, "handle",
+									HANDLE_DESC, false);
 							visitVarInsn(Opcodes.ALOAD, 0);
 							visitVarInsn(Opcodes.ALOAD, 1);
-							visitMethodInsn(Opcodes.INVOKESTATIC, REDIRECT,
-									method, methodDesc, false);
+							visitMethodInsn(Opcodes.INVOKEVIRTUAL, MH, "invokeExact",
+									methodDesc, false);
 							visitVarInsn(Opcodes.ASTORE, 1);
 							count[0]++;
 						}
