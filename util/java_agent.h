@@ -2,8 +2,9 @@
 /*
  * Copyright (c) 2026 Authors of shirudo
  *
- * The Java agents a target runs: each loaded Java upatch's jar, sealed
- * under JAVA_DIR, and the JAVA_TOOL_OPTIONS that names them.
+ * The Java agent a target runs and the shields it runs: each loaded Java
+ * upatch's jar, sealed under JAVA_DIR, the index of shields beside them
+ * and the JAVA_TOOL_OPTIONS that names the agent.
  */
 
 #ifndef SHIRUDO_UTIL_JAVA_AGENT_H
@@ -76,49 +77,67 @@ int java_agents_each_loaded(int (*cb)(const char *name,
  */
 int java_agents_unbacked(int (*cb)(const char *name, void *ctx), void *ctx);
 
-/* The system property an agent of the Java upatch <name> sets in its JVM. */
-#define JAVA_AGENT_PROPERTY	"shirudo.agent."
-#define JAVA_AGENT_PROPERTY_MAX	\
-	(sizeof(JAVA_AGENT_PROPERTY) + NAME_MAX + 1 + 2 * UPATCH_PAYLOAD_HASH_LEN)
+/*
+ * The system property the agent sets in its JVM once it runs every shield
+ * of the index, to the index's SHA-256 in hex.
+ */
+#define JAVA_AGENTS_PROPERTY	"shirudo.agent"
+#define JAVA_AGENTS_PROPERTY_MAX \
+	(sizeof(JAVA_AGENTS_PROPERTY "=") + 2 * UPATCH_PAYLOAD_HASH_LEN)
+
+struct java_shield {
+	const char	*name;
+	__u8		payload[UPATCH_PAYLOAD_HASH_LEN];
+};
 
 /**
- * java_agent_property() - format the system property of a Java upatch's agent
- * @name: the Java upatch
- * @payload: its payload digest
- * @buf: where "shirudo.agent.<name>=<payload in hex>" goes
- * @cap: the size of @buf
+ * java_index_format() - format the index of shields the agent reads
+ * @agent: the payload digest of the agent
+ * @shields: the shields, in the order they are written
+ * @n: their number
+ * @out: where the index goes, NUL-terminated
+ * @cap: the size of @out
  *
- * The agent is handed the string as its options, after JAR_AGENT_VERSION, and
- * sets the property with it once it runs in a JVM.
+ * One line "shirudo-java-index 1", one "agent <payload>" and one
+ * "shield <name> <payload>" for each shield, payloads in lowercase hex.
  *
- * Return: 0, or %-ENAMETOOLONG when it does not fit.
+ * Return: the length of the index, or %-E2BIG when it does not fit.
  */
-int java_agent_property(const char *name, const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
-			char *buf, size_t cap) __must_check;
+int java_index_format(const __u8 agent[UPATCH_PAYLOAD_HASH_LEN],
+		      const struct java_shield *shields, size_t n,
+		      char *out, size_t cap) __must_check;
 
 /**
  * java_tool_options() - format the JAVA_TOOL_OPTIONS line of an environment.d file
- * @names: the agents, in the order their options are written
- * @properties: the property of each, or NULL for an agent that takes no options
- * @n: the number of agents
+ * @index_digest: the SHA-256 of the index, in lowercase hex
  * @out: where the line goes, NUL-terminated
  * @cap: the size of @out
  *
- * Each agent is a -javaagent of its jar with "<JAR_AGENT_VERSION>:" and its
- * property as the options.
+ * The line appends one -javaagent of the agent's jar, with the options
+ * "<JAR_AGENT_VERSION>:shirudo.agent=<index_digest>".
  *
  * Return: the length of the line, or %-E2BIG when it does not fit.
  */
-int java_tool_options(const char *const *names, const char *const *properties, size_t n,
-		      char *out, size_t cap) __must_check;
+int java_tool_options(const char *index_digest, char *out, size_t cap) __must_check;
 
 /*
- * The jars and the options brought in line with the archive: a jar whose
- * archive is not a Java load is replaced with the placeholder, and the
- * options name every other jar, the file rewritten only when that changes
- * it and removed when no jar is named. A jar whose archive cannot be read
- * is kept and named. 0, or the first -errno, the rest still done; the
- * options are left alone when the jar directory cannot be read.
+ * "shirudo.agent=<digest>" into buf for the index installed now: the
+ * property an agent that runs it sets, and the options an attach hands
+ * the agent after JAR_AGENT_VERSION. 0, -ENOENT without an index, or
+ * another -errno.
+ */
+int java_agents_property(char *buf, size_t cap) __must_check;
+
+/*
+ * The jars, the index and the options brought in line with the archive:
+ * a jar whose archive is not a Java load is replaced with the
+ * placeholder. While the agent is loaded, the index names every other
+ * Java upatch loaded and the options name the agent with the index's
+ * digest; without it neither file is there. Each file is rewritten only
+ * when that changes it. A jar whose archive cannot be read is kept, and
+ * left out of the index. 0, or the first -errno, the rest still done;
+ * the index and the options are left alone when the jar directory cannot
+ * be read.
  */
 int __must_check java_agents_sync(void);
 

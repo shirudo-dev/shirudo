@@ -72,10 +72,16 @@ Java upatch with the directive's payload. Without an archive it reports
 ``already_unloaded``. It then extends the register with the
 ``java_unload`` event, replaces ``/run/shirudo-java/<name>.jar`` with a
 placeholder jar whose agent changes no class, removes the archive, and
-rewrites ``/run/environment.d/shirudo.conf``. The jar stays until the
-next boot: a user manager started before the unload still names it in
-``JAVA_TOOL_OPTIONS``, and a JVM does not start when a ``-javaagent``
-jar is missing. A BPF unload directive that names a Java upatch is
+rewrites the index of shields ``/run/shirudo-java/index`` and
+``/run/environment.d/shirudo.conf`` without the upatch. While
+``java-agent`` is loaded it then asks each JVM already running to load
+the agent again, which takes the shield out, as a load does
+(:ref:`java-agents-running`); ``unload`` takes no ``--no-java-attach``.
+The unload of ``java-agent`` removes the index and the options file and
+asks no JVM; the JVMs that run keep the agent and its shields until they
+restart. The jar stays until the next boot: a user manager started
+before the unload still names the agent's jar in ``JAVA_TOOL_OPTIONS``,
+and a JVM does not start when a ``-javaagent`` jar is missing. A BPF unload directive that names a Java upatch is
 refused with ``payload_mismatch``.
 
 An unload moves the register forward. It never returns the register to

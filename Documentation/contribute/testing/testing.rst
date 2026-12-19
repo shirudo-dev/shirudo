@@ -1147,15 +1147,18 @@ shows the run in order.
    into a package with ``bpm build``, against the headers and
    ``vmlinux.h`` of the package, pushes it with ``bpm push``, appends it
    to a signed upatch tree with ``bpm tree append``, does the same with
-   ``e2e-java``, a Java agent it compiles from
-   :src:`testing/end2end/java-agent/Agent.java` with ``javac``, and
+   the Java agent ``java-agent``, which it builds from
+   :src:`upatches/java-agent`, and with ``e2e-java``, a Java shield it
+   compiles from :src:`testing/end2end/java-agent/E2eShield.java` with
+   ``javac``, and
    picks the nonce the targets attest with. The host publishes the keepalive backend's
    example tree and loads it with the tree ingest job.
 #. Node A boots, activates a signed config that points at the tree and
    the collector, and its units pull, verify, load and export. A JVM
    that a user manager of node A starts after the sync picks up
    ``JAVA_TOOL_OPTIONS`` from ``environment.d`` and runs the agent from
-   its sealed jar; the runtime image carries a JRE for it. Its
+   its sealed jar, which installs the shield; the runtime image carries a
+   JRE for it. Its
    tests, ``t91??``, run over SSH from the host, which writes what they
    print to ``result/guest.log`` as a family's VM does. Node B boots
    beside it.
@@ -1315,8 +1318,9 @@ image, as ``t9105`` configures node A:
    * - ``config-end2end``
      - ``role=edge``
      - The tree ``shirudo/end2end-tree`` and the test's collector. Node
-       A activates it in ``t9105``, and the ``kernel-obs``, ``e2e-java``
-       and ``cve-2026-31431-alg-splice-block`` operations select
+       A activates it in ``t9105``, and the ``kernel-obs``,
+       ``java-agent``, ``e2e-java`` and
+       ``cve-2026-31431-alg-splice-block`` operations select
        ``role=edge``.
    * - ``config-edge``
      - ``role=edge``

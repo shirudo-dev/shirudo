@@ -106,7 +106,7 @@ Reproduce both flaws
    and refuses the input itself; a vulnerable one writes past the
    destination array. :src:`testing/end2end/guarded-jvm.sh` creates a
    user, starts a user manager for it and runs the jar in a service of
-   that manager, which is how a JVM comes to load the Java agents of a
+   that manager, which is how a JVM comes to load the Java agent of a
    target: :doc:`/upatches/write/java-agents` explains why.
 
 Publish the shields

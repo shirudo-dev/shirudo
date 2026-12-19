@@ -30,8 +30,8 @@ Is every upatch a BPF program?
 ------------------------------
 
 No. Most are BPF programs, in the kernel or on functions of userspace
-programs through uprobes. A Java agent upatch patches the JVMs that load
-it (:doc:`/upatches/write/java-agents`). Kernel live patches are planned
+programs through uprobes. A Java upatch patches the JVMs that run the
+Java agent (:doc:`/upatches/write/java-agents`). Kernel live patches are planned
 as upatches too, tracked in `issue 83
 <https://github.com/shirudo-dev/shirudo/issues/83>`__. Support for
 other userspace runtimes is planned as well.

@@ -289,10 +289,12 @@ signed config image.
    * - ``t3014-java-build``
      - A jar signs into a Java load whose signature covers its data, and
        an unload directive of it, by ``build`` and by ``bpm build``; a file
-       that is no jar, a jar without a ``Premain-Class``, a jar
-       without a ``Shirudo-Agent-Version`` that is a number or with a
-       later one than ``build`` signs, ``--java`` alone, rodata on a
-       Java upatch and a header relabelled BPF are refused.
+       that is no jar, a shield's jar without a ``Shirudo-Shield-Class``,
+       a ``java-agent`` without a ``Premain-Class`` or an
+       ``Agent-Class``, a jar without a ``Shirudo-Agent-Version`` that
+       is a number or with another one than ``build`` signs, ``--java``
+       alone, rodata on a Java upatch and a header relabelled BPF are
+       refused, and a ``java-agent`` that names both classes signs.
    * - ``t3015-usdt-metadata``
      - ``usdt`` and ``usdt.s`` record each site's file offset, semaphore
        offset and argument spec, one spec id for identical specs across
@@ -377,18 +379,22 @@ signed config image.
        functions, run on entry and return, report their kind and count,
        unload cleanly, and reject a missing target.
    * - ``t3114-java-agent``
-     - A Java load under a umask of ``077`` writes the jar sealed,
+     - A shield's load under a umask of ``077`` writes the jar sealed,
        readable by an unprivileged user and unchangeable by root, in a
        directory root cannot move while the state root stays ``0700``,
-       names it in ``JAVA_TOOL_OPTIONS`` in a ``0644`` file of a ``0755``
-       directory, measures a ``java_load`` that ``status``
-       counts as in place and lists with the location ``java``, and
-       refuses a second load; one signed by a key
-       not enrolled, one relabelled BPF with a loader its header bounds
-       admit, and a BPF unload directive that names the agent are
-       refused; the unload removes options and archive, measures a
+       and writes no index or options while ``java-agent`` is not
+       loaded, which it says; the load of ``java-agent`` then writes the
+       sealed index naming both and the option of ``java-agent.jar`` with
+       the index's digest in a ``0644`` file of a ``0755`` directory. The
+       load measures a ``java_load`` that ``status`` counts as in place
+       and lists with the location ``java``, and a second load is
+       refused; one signed by a key not enrolled, one relabelled BPF with
+       a loader its header bounds admit, and a BPF unload directive that
+       names the shield are refused; the shield's unload takes it out of
+       the index and the option, removes the archive, measures a
        ``java_unload`` and leaves a jar whose agent has an empty
-       ``premain()``.
+       ``premain()``, and the unload of ``java-agent`` removes the index
+       and the options.
    * - ``t3115-af-alg-block``
      - The CVE-2026-31431 mitigation of ``upatches/kernel-cve``, built
        from its shipped source, driven by the shipped reproducer against
@@ -437,11 +443,11 @@ signed config image.
      - The ``java-watch`` upatch of ``upatches/java-watch``, built from
        its shipped source, lists real JVMs through its serializer and
        decoder: one started before the load, which the load's scan
-       lists with its agents unknown, one started without options with
-       no agent, both of them with the agent once the load of a Java
-       upatch had them take it, one started with the agent that upatch
-       installed with that agent, and one started with a copy of that
-       jar outside the sealed directory with none. A read without
+       lists with its jars unknown, one started without options with
+       none, both of them with the jars of ``java-agent`` and a shield
+       once their loads had them take the agent, one started with the
+       option the loads wrote with both jars, and one started with a
+       copy of the agent's jar outside the sealed directory with none. A read without
        ``--peek`` removes no JVM from the list, and a JVM that exits
        leaves the list through ``tp_btf/sched_process_exit``.
    * - ``t3122-binaries-covered``
@@ -462,24 +468,23 @@ signed config image.
        args too; a target whose build ID changed is refused with
        ``binary_mismatch`` before any BPF load.
    * - ``t3124-java-attach``
-     - A load with ``--no-java-attach`` asks no JVM already running,
-       reports no ``java_attach`` and names the agent in the options
-       file, and ``unload`` refuses the option. Without it the load of
-       a Java upatch whose jar names an ``Agent-Class`` has
-       real JVMs already running load the agent: one of root's and one
-       of another user's are counted ``attached`` in the report, one
-       started with ``-XX:+DisableAttachMechanism`` is counted
-       ``unreached`` and keeps running, one started with ``-Xrs`` is not
-       signalled and keeps running, as does a process that is no JVM,
-       and no trigger file stays in ``/tmp``. A later load of the
-       payload counts the JVMs that took the agent ``present`` and asks
-       none again, and a load of another payload under the name names
-       them as running the earlier agent. A JVM started with options of
-       another version than ``1`` starts without the agent and says so,
-       and the install of one started with ``,x=y,z`` after the
-       property's value is handed ``x=y,z``.
-       The load of a jar without an ``Agent-Class`` reports no
-       ``java_attach`` and attaches to nothing.
+     - A load of ``java-agent`` with ``--no-java-attach`` asks no JVM
+       already running, reports no ``java_attach`` and names the agent in
+       the options file, and ``unload`` refuses the option. Without it
+       the load of a shield has real JVMs already running load the agent
+       again: one of root's and one of another user's are counted
+       ``attached`` in the report and install the shield, one started
+       with ``-XX:+DisableAttachMechanism`` is counted ``unreached`` and
+       keeps running, one started with ``-Xrs`` is not signalled and
+       keeps running, as does a process that is no JVM, and no trigger
+       file stays in ``/tmp``. An unload that brings the index back to
+       the digest the JVMs applied counts them ``present`` and asks none
+       again. The unload of the shield takes it out of the running JVMs,
+       a load of another payload under its name installs that one in
+       them, and a load of another release of ``java-agent`` after the
+       unload of the first replaces the agent in them, which takes the
+       shield out and installs it again. A JVM started with options of
+       another version than ``2`` starts without the agent and says so.
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
@@ -1176,10 +1181,10 @@ signed config image.
        is not the one ``bpm tree append`` writes are refused before the
        node records anything, and the publisher's form is taken again.
    * - ``t7112-bpm-tree-java``
-     - A Java upatch through the tree: an ``add`` installs its jar and
-       names it in ``JAVA_TOOL_OPTIONS`` under a ``java_load``, a
-       ``delete`` takes the agent and the options out under a
-       ``java_unload``.
+     - A Java shield through the tree, with ``java-agent`` loaded: an
+       ``add`` installs its jar and names it in the index of shields
+       under a ``java_load``, a ``delete`` takes it out of the index
+       under a ``java_unload``.
    * - ``t7113-bpm-tree-pending-passed``
      - In ``functional/bpm-pending/``, a separate VM, on the tree
        ``t7108`` walks, from a signed copy of its first segment at the
@@ -1330,10 +1335,10 @@ signed config image.
        takes the node off with every upatch unloaded and ``status``
        ``ok``. The test prints how long the loads and the unloads took.
    * - ``t7125-bpm-package-java``
-     - A package with a Java upatch and real JVMs: an install that finds
-       the payload already loaded, as one retried after a stop, has a
-       JVM started since the load take the agent and leaves alone the
-       one that has it.
+     - A package with a Java shield, ``java-agent`` loaded and real JVMs:
+       an install that finds the payload already loaded, as one retried
+       after a stop, has a JVM started since the load install the shield
+       and leaves alone the one that runs it.
 
 ``otel`` (8)
 ~~~~~~~~~~~~
@@ -1412,12 +1417,14 @@ signed config image.
    * - ``t9105-delivery``
      - The operator package built and installed in an operator VM
        without a TPM, which publishes ``kernel-obs``, the Java agent
-       ``e2e-java`` it compiles and the precise CVE-2026-31431 mitigation
+       ``java-agent`` and the Java shield ``e2e-java`` it compiles and the
+       precise CVE-2026-31431 mitigation
        ``cve-2026-31431-alg-splice-block``, and verifies the evidence,
-       its ``java_load`` and the mitigation's load included; registry,
-       tree sync, load, export and attestation on the target, a JVM a
-       user manager starts picking up ``JAVA_TOOL_OPTIONS`` and running
-       the agent from its sealed jar, and the shipped CVE probe, which
+       the ``java_load`` of both and the mitigation's load included;
+       registry, tree sync, load, export and attestation on the target,
+       the index of shields naming ``e2e-java``, a JVM a user manager
+       starts picking up ``JAVA_TOOL_OPTIONS`` and running the agent from
+       its sealed jar, which installs the shield, and the shipped CVE probe, which
        reached the zero-copy splice into an AF_ALG socket before the
        sync, refused once the delivered mitigation is loaded
    * - ``t9106-policy-exec-graph``
@@ -1661,9 +1668,11 @@ The unit suites in :src:`testing/unit/` cover 49 of the modules in
 ``upatch_usdt``, ``upatch_verify``, ``usdt`` and ``xdp``, and
 ``overflow`` the arithmetic of
 :src:`include/shirudo/overflow.h`. ``jar`` covers the
-checks of a Java agent's jar in :src:`util/jar.c`: stored and deflated manifests, a
+checks of a Java upatch's jar in :src:`util/jar.c`: stored and deflated manifests, a
 missing or empty ``Premain-Class``, one outside the main section, an
-``Agent-Class`` in the main section or only in an entry's, every
+``Agent-Class`` in the main section or only in an entry's, a
+``Shirudo-Shield-Class`` in the main section, and none for the agent's
+manifest, an empty one or one only in an entry's, every
 truncation and byte flip of a jar, and the ``Shirudo-Agent-Version`` of
 a jar: read whatever the case of its name, none for a jar that names it
 nowhere or outside the main section, and refused when it is empty,

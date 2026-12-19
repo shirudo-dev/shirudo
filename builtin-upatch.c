@@ -3156,8 +3156,8 @@ static int java_verify(const struct upatch *u, const char *label,
 
 /*
  * build signs a jar of the version it knows, so one of another version is
- * of a later build and is not the plain agent this shirudo would install
- * it as. A jar that names no version was signed before there was one.
+ * of another build and does not speak to the agent or the shields as this
+ * shirudo does.
  */
 static int java_version_taken(const struct upatch *u, const char *label, struct op_report *rep)
 {
@@ -3167,9 +3167,12 @@ static int java_version_taken(const struct upatch *u, const char *label, struct 
 
 	jar = upatch_signed_jar(u, &len);
 	ret = jar_agent_version(jar, len, &version);
-	if (ret == -ENOENT || (!ret && version == JAR_AGENT_VERSION))
+	if (!ret && version == JAR_AGENT_VERSION)
 		return 0;
-	if (ret)
+	if (ret == -ENOENT)
+		pr_err("upatch: %s: the jar names no Shirudo-Agent-Version; this shirudo takes version %u",
+		       label, JAR_AGENT_VERSION);
+	else if (ret)
 		pr_err("upatch: %s: the Shirudo-Agent-Version of the jar cannot be read (%s)",
 		       label, strerror(-ret));
 	else
@@ -3177,6 +3180,39 @@ static int java_version_taken(const struct upatch *u, const char *label, struct 
 		       label, version, JAR_AGENT_VERSION);
 	rep_fail(rep, "java_verify", "parser_rejected", ret ? -ret : ENOTSUP,
 		 "Java agent version not taken");
+	return 1;
+}
+
+/*
+ * Every JVM the options reach takes the jar of java-agent as its agent,
+ * and one without a Premain-Class does not start; any other Java upatch is
+ * a shield the agent installs from its Shirudo-Shield-Class.
+ */
+static int java_kind_taken(const struct upatch *u, const char *name, const char *label,
+			   struct op_report *rep)
+{
+	bool agent = !strcmp(name, JAVA_AGENT_NAME);
+	__u32 len;
+	const void *jar;
+	int ret;
+
+	jar = upatch_signed_jar(u, &len);
+	if (agent) {
+		ret = jar_premain_class(jar, len);
+		if (!ret)
+			ret = jar_agent_class(jar, len);
+	} else {
+		ret = jar_shield_class(jar, len);
+	}
+	if (!ret)
+		return 0;
+	if (agent)
+		pr_err("upatch: %s: the jar of %s names no Premain-Class and Agent-Class (%s); a JVM would not start with it",
+		       label, JAVA_AGENT_NAME, strerror(-ret));
+	else
+		pr_err("upatch: %s: the jar names no Shirudo-Shield-Class (%s); the Java agent installs a shield from it",
+		       label, strerror(-ret));
+	rep_fail(rep, "java_verify", "parser_rejected", -ret, "Java upatch of the wrong kind");
 	return 1;
 }
 
@@ -3210,7 +3246,8 @@ static int java_apply(const struct upatch *u, const char *label,
 	}
 	if (java_verify(u, label, rep))
 		return 1;
-	if (!upatch_is_unload(u) && java_version_taken(u, label, rep))
+	if (!upatch_is_unload(u) &&
+	    (java_version_taken(u, label, rep) || java_kind_taken(u, name, label, rep)))
 		return 1;
 	if (verify_only)
 		return 0;
@@ -3884,15 +3921,15 @@ static int undo_unmeasured(struct op_report *rep, const char *op,
 }
 
 struct jvms_attached {
-	const char			*name;
+	const char			*op;
 	struct java_attach_counts	counts;
 };
 
 static void jvm_unreached(const struct jvms_attached *a, const struct java_attach_event *ev,
 			  const char *why)
 {
-	pr_warn("upatch load: %s: JVM %d runs without the agent until it restarts: %s",
-		a->name, ev->pid, why);
+	pr_warn("upatch %s: JVM %d keeps the Java shields it ran until it restarts: %s",
+		a->op, ev->pid, why);
 }
 
 /* What the JVM answered is its user's to write: it is printed cut and sanitized. */
@@ -3903,8 +3940,8 @@ static void jvm_refused(const struct jvms_attached *a, const struct java_attach_
 	if (span_to_str(text, sizeof(text), ev->text, min(ev->text_len, sizeof(text) - 1)))
 		text[0] = '\0';
 	text_sanitize(text, strlen(text), false);
-	pr_warn("upatch load: %s: JVM %d runs without the agent until it restarts: it refused the load (%lld)%s%s",
-		a->name, ev->pid, ev->code, *text ? ": " : "", text);
+	pr_warn("upatch %s: JVM %d keeps the Java shields it ran until it restarts: it refused the load (%lld)%s%s",
+		a->op, ev->pid, ev->code, *text ? ": " : "", text);
 }
 
 static void jvm_attached(const struct java_attach_event *ev, void *ctx)
@@ -3916,21 +3953,15 @@ static void jvm_attached(const struct java_attach_event *ev, void *ctx)
 		a->counts.present++;
 		return;
 	}
-	if (ev->result == JAVA_ATTACH_RESULT_OLDER) {
-		a->counts.unreached++;
-		pr_warn("upatch load: %s: JVM %d runs an earlier agent of this name until it restarts",
-			a->name, ev->pid);
-		return;
-	}
 	if (ev->result == JAVA_ATTACH_RESULT_LOADED) {
 		a->counts.attached++;
-		pr_audit("upatch load: %s: agent loaded into running JVM %d", a->name, ev->pid);
+		pr_audit("upatch %s: running JVM %d runs the Java shields loaded", a->op, ev->pid);
 		return;
 	}
 	a->counts.unreached++;
 	switch (ev->result) {
 	case JAVA_ATTACH_RESULT_JAR_UNSEEN:
-		jvm_unreached(a, ev, "it does not see the jar, as in a container");
+		jvm_unreached(a, ev, "it does not see the agent's jar, as in a container");
 		break;
 	case JAVA_ATTACH_RESULT_NO_LISTENER:
 		jvm_unreached(a, ev, "it starts no attach listener");
@@ -3950,43 +3981,43 @@ static void jvm_attached(const struct java_attach_event *ev, void *ctx)
 }
 
 /*
- * A -javaagent option reaches a JVM that starts. The JVMs already
- * running are asked to load the agent now, which they do for a jar that
- * names an Agent-Class. The load is measured and stands whatever they
+ * A JVM that starts reads the index of shields through the agent's
+ * -javaagent option. The JVMs already running are asked to load the agent
+ * again, which then applies the index as it is now: what a Java load or
+ * unload changed reaches them. A JVM whose agent applied this index is
+ * left alone. The load or unload is measured and stands whatever they
  * answer: what a JVM answers is no state of the target's.
  */
-static void java_attach_loaded(const struct upatch *u, const char *name, bool no_java_attach,
-			       struct op_report *rep)
+static void java_shields_attach(const char *op, const char *name, bool no_java_attach,
+				struct op_report *rep)
 {
-	struct jvms_attached a = { .name = name };
-	char property[JAVA_AGENT_PROPERTY_MAX];
+	struct jvms_attached a = { .op = op };
+	char property[JAVA_AGENTS_PROPERTY_MAX];
 	char path[PATH_MAX];
-	const void *jar;
-	__u32 len;
 	int ret;
 
-	jar = upatch_signed_jar(u, &len);
-	if (jar_agent_class(jar, len)) {
-		pr_info("upatch load: %s names no Agent-Class; JVMs already running keep running without it",
-			name);
+	if (!java_agent_loaded(JAVA_AGENT_NAME)) {
+		if (strcmp(name, JAVA_AGENT_NAME))
+			pr_info("upatch %s: %s: no %s upatch is loaded; JVMs run no Java shield until it is",
+				op, name, JAVA_AGENT_NAME);
 		return;
 	}
 	if (no_java_attach) {
-		pr_info("upatch load: %s: --no-java-attach was given; JVMs already running keep running without the agent",
-			name);
+		pr_info("upatch %s: %s: --no-java-attach was given; JVMs already running keep the Java shields they run",
+			op, name);
 		return;
 	}
-	ret = java_agent_path(name, path, sizeof(path));
+	ret = java_agent_path(JAVA_AGENT_NAME, path, sizeof(path));
 	if (!ret)
-		ret = java_agent_property(name, u->hdr.payload_sha256, property, sizeof(property));
+		ret = java_agents_property(property, sizeof(property));
 	if (!ret)
 		ret = java_attach_running(path, property, jvm_attached, &a);
 	if (ret)
-		pr_warn("upatch load: %s: cannot ask the running JVMs to load the agent: %s",
-			name, strerror(-ret));
+		pr_warn("upatch %s: %s: cannot ask the running JVMs to apply the Java shields: %s",
+			op, name, strerror(-ret));
 	if (a.counts.attached || a.counts.present || a.counts.unreached)
-		pr_info("upatch load: %s: agent loaded into %zu running JVMs, %zu had it, %zu not reached",
-			name, a.counts.attached, a.counts.present, a.counts.unreached);
+		pr_info("upatch %s: %s: %zu running JVMs took the Java shields, %zu had them, %zu not reached",
+			op, name, a.counts.attached, a.counts.present, a.counts.unreached);
 	rep->java_attach = &rep->java_attach_counts;
 	*rep->java_attach = a.counts;
 }
@@ -4156,7 +4187,7 @@ done:
 	eventlog_unlock(lock);
 	/* Outside the register lock: a JVM may take its time to answer. */
 	if (java_attach)
-		java_attach_loaded(&u, name, args->no_java_attach, &rep);
+		java_shields_attach("load", name, args->no_java_attach, &rep);
 	if (ret == 1 && rep.category &&
 	    !strcmp(rep.category, "attach_target_missing"))
 		ret = UPATCH_INSTALL_TARGET_MISSING;
@@ -4255,6 +4286,7 @@ static int upatch_unload(const struct op_args *args, int fd)
 	char name[UPATCH_NAME_MAX + 1] = {};
 	int err, lock = -1, pinned, ret = 1;
 	char persisted[PATH_MAX];
+	bool java_attach = false;
 	struct upatch u = {};
 	__u8 *buf = NULL;
 	size_t len = 0;
@@ -4338,6 +4370,7 @@ static int upatch_unload(const struct op_args *args, int fd)
 	}
 	if (u.hdr.type == UPATCH_TYPE_JAVA) {
 		ret = java_unload_locked(name, payload, persisted, &rep);
+		java_attach = !ret;
 		goto done;
 	}
 
@@ -4451,6 +4484,9 @@ static int upatch_unload(const struct op_args *args, int fd)
 	ret = 0;
 done:
 	eventlog_unlock(lock);
+	/* Outside the register lock, as after a load: the shield leaves the running JVMs. */
+	if (java_attach)
+		java_shields_attach("unload", name, false, &rep);
 	if (ret != 0)
 		pr_err("upatch unload: %s was not unloaded (phase: %s, category: %s): %s",
 		       name[0] ? name : "the directive's upatch",

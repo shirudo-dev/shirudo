@@ -407,10 +407,12 @@ maps stay empty or its counters stay at 0.
           the initial network namespace, and the program sees only what a
           device receives. ``status`` lists a selected device that runs
           without it under ``XdpCovered``.
-      * - A JVM that does not start with a Java upatch's agent
-        - A JVM gets the agent only from a user manager that started
-          after the load. :doc:`/upatches/write/java-agents` lists what
-          else keeps the agent from a JVM.
+      * - A JVM that does not run a Java shield
+        - A JVM starts with the agent only from a user manager that
+          started after the load of ``java-agent``, and a JVM that runs
+          takes a shield only through its attach listener, while
+          ``java-agent`` is loaded. :doc:`/upatches/write/java-agents`
+          lists what else keeps a shield from a JVM.
 
    :doc:`/operate/run/read-status` gives each detail of
    ``BinariesCovered`` and ``XdpCovered``.
