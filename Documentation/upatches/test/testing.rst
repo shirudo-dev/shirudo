@@ -342,6 +342,30 @@ before load and after unload, and omit ``--unloaded`` while attached. The
 metric. The ``rust-fentry-fexit`` test checks the paired file allocation
 hooks, including a successful call and an error return.
 
+Compare the TLS key exchange upatches
+-------------------------------------
+
+On an initialized x86-64 test VM with the libssl build named in
+:src:`upatches/tls-pqc-kex/README.md`, build and sign the C and Rust
+packages with the VM's trusted key and its copy of libssl. Use
+:src:`testing/fixtures/tls-pqc-kex/probe.Beefile` and
+:src:`testing/fixtures/tls-pqc-kex/probe.Beefile.rust` so the packages
+label the test server. Extract each package's load and unload directives
+into a directory visible in the guest, named ``c.upatch``,
+``c.unload.upatch``, ``rust.upatch`` and ``rust.unload.upatch``.
+
+In the guest, run:
+
+.. code-block:: sh
+
+   sh /workspace/shirudo/testing/fixtures/tls-pqc-kex/parity.sh <artifact-directory>
+
+The script needs ``bpftool``, ``curl``, OpenSSL and Python 3. It checks
+four handshakes and their counters over 20 signed loads and unloads of
+each implementation. After each unload it waits for both program IDs to
+disappear before checking that the server accepts the handshakes again.
+It creates ``/tmp/shirudo-tls-pqc-kex`` and refuses to reuse that path.
+
 Test the experimental Rust CO-RE path
 -------------------------------------
 
