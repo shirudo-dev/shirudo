@@ -24,7 +24,7 @@
 
     <build>
         <plugins>
-            <!-- The class that runs every agent from its entry points is compiled into the jar. -->
+            <!-- The shield API and ShirudoHooks of java-agent, to compile against. -->
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>build-helper-maven-plugin</artifactId>
@@ -38,14 +38,15 @@
                         <configuration>
                             <sources>
                                 <source>${project.basedir}/../../java-agent/src</source>
+                                <source>${project.basedir}/../../java-agent/hooks</source>
                             </sources>
                         </configuration>
                     </execution>
                 </executions>
             </plugin>
             <!--
-              It is compiled for release 8, before the agent: a JVM takes it from the
-              first agent jar that has it, for agents that run on an older JVM as well.
+              Compiled before the shield, for release 8 as java-agent compiles them,
+              and left out of the jar: java-agent holds them in the JVM.
             -->
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -63,7 +64,8 @@
                                 <arg>-Xlint:-options</arg>
                             </compilerArgs>
                             <includes>
-                                <include>com/shirudo/agent/**</include>
+                                <include>com/shirudo/agent/api/**</include>
+                                <include>com/shirudo/agent/hooks/**</include>
                             </includes>
                         </configuration>
                     </execution>
@@ -79,6 +81,15 @@
             </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <configuration>
+                    <excludes>
+                        <exclude>com/shirudo/**</exclude>
+                    </excludes>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-shade-plugin</artifactId>
                 <version>3.5.1</version>
                 <configuration>
@@ -87,10 +98,8 @@
                     <transformers>
                         <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                             <manifestEntries>
-                                <Premain-Class>com.security.rasp.RaspAgent</Premain-Class>
-                                <Shirudo-Agent-Version>1</Shirudo-Agent-Version>
-                                <Can-Redefine-Classes>true</Can-Redefine-Classes>
-                                <Can-Retransform-Classes>true</Can-Retransform-Classes>
+                                <Shirudo-Shield-Class>com.security.rasp.SqlInjectionShield</Shirudo-Shield-Class>
+                                <Shirudo-Agent-Version>2</Shirudo-Agent-Version>
                             </manifestEntries>
                         </transformer>
                     </transformers>

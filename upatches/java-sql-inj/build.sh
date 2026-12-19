@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# Build the agent and the application with Maven, then the package into
+# Build the shield and the application with Maven, then the package into
 # the current directory:
 #   upatches/java-sql-inj/build.sh <version> [bpm build options...]
 
