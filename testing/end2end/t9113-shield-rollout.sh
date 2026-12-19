@@ -360,6 +360,30 @@ test_expect_success 'the backend sees the node at the head of the tree, java-age
 	head_report 4 2
 '
 
+test_expect_success 'a JVM the shield runs in reports its pin rewrites, and ClickHouse has them' '
+	on edge ". /etc/shirudo-test-vm.env &&
+		$RUNTIME upatch load \"\$SHIRUDO_TEST_FIXTURES_DIR/metrics-bridge.upatch\" &&
+		JAVA_TOOL_OPTIONS= && . /run/environment.d/shirudo.conf &&
+		systemd-run --unit=shield-hit-probe -p Type=exec \
+			--setenv=JAVA_TOOL_OPTIONS=\"\$JAVA_TOOL_OPTIONS\" \
+			java -jar $NODE_PROBE hits 14441" &&
+	hit_cgroup=$(on edge "stat -c %i \"/sys/fs/cgroup\$(systemctl show -p ControlGroup --value shield-hit-probe.service)\"") &&
+	test "$hit_cgroup" -gt 0 &&
+	on edge "i=0; until ss -ltn | grep -q \":14441 \"; do
+		i=\$((i + 1)); test \$i -lt 100 || exit 1; sleep 0.1
+	done" &&
+	on edge "sh /workspace/shirudo/testing/end2end/pqc_tls_jvm.sh hits 7" &&
+	on edge "set -a && . /etc/shirudo/map-export.env &&
+		$RUNTIME upatch map metrics-bridge metrics --otel" &&
+	quote=$(printf "\047") &&
+	ch_wait "SELECT toUInt32(max(Value)) FROM otel.otel_metrics_sum
+		WHERE MetricName = ${quote}shirudo.app.pqctls.pin_rewrites${quote}
+		AND Attributes[${quote}cgroup_id${quote}] = ${quote}$hit_cgroup${quote}" 7 &&
+	on edge ". /etc/shirudo-test-vm.env &&
+		systemctl stop shield-hit-probe.service &&
+		$RUNTIME upatch unload \"\$SHIRUDO_TEST_FIXTURES_DIR/metrics-bridge.unload.upatch\""
+'
+
 test_expect_success 'the operator deletes java-pqc-tls from the tree' '
 	tree_append_pushed delete &&
 	tree_ingest &&

@@ -22,13 +22,20 @@
 //   java -jar pqcTlsProbe.jar resident <port>  a JVM that keeps running
 //       and makes them for each connection to 127.0.0.1:<port>, writing
 //       the lines to it: one that ran before the shield loaded
+//   java -jar pqcTlsProbe.jar hits <port>      a JVM that, for each
+//       count n written to 127.0.0.1:<port>, asks n times for an
+//       SSLContext of SunJSSE, which the shield rewrites to BCJSSE, and
+//       writes n back
 
+import java.io.BufferedReader;
 import java.io.FileInputStream;
+import java.io.InputStreamReader;
 import java.io.InputStream;
 import java.io.PrintStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.cert.CertificateFactory;
 import javax.net.ssl.SSLContext;
@@ -81,13 +88,36 @@ public class PqcTlsProbe {
         }
     }
 
+    private static void hits(int port) throws Exception {
+        try (ServerSocket control = new ServerSocket(port, 1, InetAddress.getByName("127.0.0.1"))) {
+            for (;;) {
+                try (Socket c = control.accept();
+                     BufferedReader in = new BufferedReader(new InputStreamReader(
+                         c.getInputStream(), StandardCharsets.US_ASCII));
+                     PrintStream out = new PrintStream(c.getOutputStream(), true, "UTF-8")) {
+                    int count = Integer.parseInt(in.readLine());
+                    for (int i = 0; i < count; i++) {
+                        SSLContext ctx = SSLContext.getInstance("TLS", "SunJSSE");
+                        if (!ctx.getProvider().getName().equals("BCJSSE"))
+                            throw new IllegalStateException("the shield did not redirect SunJSSE");
+                    }
+                    out.println(count);
+                }
+            }
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length == 0) {
             all(System.out);
             return;
         }
+        if (args.length == 2 && args[0].equals("hits")) {
+            hits(Integer.parseInt(args[1]));
+            return;
+        }
         if (args.length != 2 || !args[0].equals("resident"))
-            throw new IllegalArgumentException("usage: pqcTlsProbe [resident <port>]");
+            throw new IllegalArgumentException("usage: pqcTlsProbe [resident|hits <port>]");
         try (ServerSocket control = new ServerSocket(Integer.parseInt(args[1]), 1,
                                                      InetAddress.getByName("127.0.0.1"))) {
             for (;;) {
