@@ -30,16 +30,23 @@ Byte Buddy's transformer, which retransforms those classes back.
 
 ## Build
 
-The build needs Maven, a JDK of release 11 or newer and
-`upatches/java-agent` beside the package, whose shield API and
-`ShirudoHooks` it compiles against and leaves out of the jar. It
-fetches Byte Buddy and H2 on first use:
+The build needs a JDK of release 11 or newer, `upatches/java-agent`
+beside the package, whose shield API and `ShirudoHooks` the shield
+compiles against and leaves out of its jar, and the Byte Buddy jar that
+`libs.sha256` pins. `fetch-libs.sh` takes it from Maven Central, or from
+Google's mirror of it when Central refuses, and refuses a file whose
+SHA-256 differs. The application needs Maven, which fetches H2 on first
+use:
 
 ```sh
+upatches/java-sql-inj/fetch-libs.sh
+upatches/java-sql-inj/build.sh --jar-only
 upatches/java-sql-inj/build.sh 0.1.0 --keys-dir <keys>
 ```
 
-It writes `java-sql-inj-0.1.0.bee` into the current directory.
+The second command writes `java-sql-inj.jar`, with Byte Buddy inside
+it, and needs no Maven. The third builds the application and the
+package, `java-sql-inj-0.1.0.bee`, into the current directory.
 
 ## Try it on a target
 
