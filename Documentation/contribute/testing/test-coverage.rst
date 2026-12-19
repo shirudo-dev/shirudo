@@ -1508,6 +1508,19 @@ signed config image.
        had its agent apply the index; after the delete a JVM started
        then and the one that kept running taking every peer on SunJSSE,
        with ``5 head`` and ``6 set`` of the node's status at each step
+   * - ``t9127-java-shields``
+     - Every Java shield in one ``java-agent``, run by ``host.sh`` on
+       x86-64 after ``t9113``, on its node and tree: ``java-base64``,
+       ``java-pqc-tls`` and ``java-sql-inj`` appended at seq 6 to 8 and
+       loaded in one sync, a JVM its user manager starts and one that
+       ran before the sync both refusing ``badDecoder.jar``'s input by
+       the guard, on ``BCJSSE`` for a context pinned to ``SunJSSE`` too,
+       and blocking a JDBC statement with ``OR 1=1``; the delete of
+       ``java-sql-inj`` taking it alone out of both; ``java-agent``
+       replaced by a release of another payload, a delete and an add in
+       one sync, the running JVM swapping its agent and keeping the two
+       shields, with ``5 head`` and ``6 set`` of the node's status at
+       each step
    * - ``t9114-app-sandbox``
      - The ``app-sandbox`` upatch from its sources to a node and back,
        run by ``host.sh`` last, on a fourth fresh edge node and an empty
