@@ -1,0 +1,231 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+#
+# upatches/java-agent/test/run-tests.sh -- test the shirudo Java agent in
+# JVMs on this host, without shirudo: a directory stands in for
+# /run/shirudo-java with the agent jar, a test shield and the index, and
+# the JDK's attach stands in for shirudo's.
+#
+#   upatches/java-agent/test/run-tests.sh
+#
+# Builds the agent with build.sh --jar-only first. Needs a JDK of release
+# 24 or newer, for the Class-File API the test shield uses.
+#
+#   JAVA_HOME  the JDK to run. Default: the one javac on PATH belongs to
+#
+# Exit status: 0 when every case passes, 1 when one fails, 2 when the
+# test cannot run.
+
+set -eu
+
+here=$(cd "$(dirname "$0")" && pwd)
+pkg=$(dirname "$here")
+if [ -n "${JAVA_HOME:-}" ]; then
+	bin=$JAVA_HOME/bin/
+else
+	bin=
+fi
+pass=0
+nfail=0
+work=
+pids=
+
+cleanup() {
+	for p in $pids; do
+		kill "$p" 2>/dev/null || true
+	done
+	[ -z "$work" ] || rm -rf "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+work=$(mktemp -d)
+
+die() {
+	printf 'run-tests: %s\n' "$*" >&2
+	exit 2
+}
+
+ok() {
+	pass=$((pass + 1))
+	printf 'ok - %s\n' "$1"
+}
+
+fail() {
+	nfail=$((nfail + 1))
+	printf 'not ok - %s\n' "$1"
+}
+
+check() {
+	if [ "$2" = "$3" ]; then
+		ok "$1"
+	else
+		fail "$1: got '$2', want '$3'"
+	fi
+}
+
+command -v "${bin}javac" >/dev/null || die "no javac; install a JDK of release 24 or newer"
+"$pkg/build.sh" --jar-only >/dev/null || die "the agent does not build"
+
+# The test shield, the application and the attach driver.
+mkdir -p "$work/shield" "$work/app" "$work/driver" "$work/run"
+"${bin}javac" -d "$work/app" "$here"/app/com/test/*.java
+"${bin}javac" -cp "$pkg/target/classes:$pkg/target/hooks" -d "$work/shield" \
+	"$here/shield/com/test/shield/Upper.java"
+"${bin}javac" -d "$work/driver" "$here/driver/com/test/Attach.java"
+printf 'Manifest-Version: 1.0\nShirudo-Agent-Version: 2\nShirudo-Shield-Class: com.test.shield.Upper\n' \
+	>"$work/shield.mf"
+"${bin}jar" cfm "$work/upper.jar" "$work/shield.mf" -C "$work/shield" .
+run=$work/run
+cp "$pkg/java-agent.jar" "$run/java-agent.jar"
+
+payload_a=$(printf a | sha256sum | cut -d' ' -f1)
+payload_b=$(printf b | sha256sum | cut -d' ' -f1)
+
+# The index naming the shields given, as name:payload, with the agent; its digest on stdout.
+index() {
+	{
+		printf 'shirudo-java-index 1\nagent %s\n' "$payload_a"
+		for s in "$@"; do
+			printf 'shield %s %s\n' "${s%%:*}" "${s#*:}"
+		done
+	} >"$run/index.tmp"
+	mv "$run/index.tmp" "$run/index"
+	sha256sum "$run/index" | cut -d' ' -f1
+}
+
+# Installs a shield jar under name, as a new file, as shirudo does.
+place() {
+	cp "$work/upper.jar" "$run/$1.jar.tmp"
+	mv "$run/$1.jar.tmp" "$run/$1.jar"
+}
+
+# Starts the application as JVM <tag> with the JVM options given, its
+# stdin a FIFO the caller opens; its PID in $jvm_pid.
+start() {
+	tag=$1
+	shift
+	mkfifo "$work/$tag.in"
+	"${bin}java" "$@" -cp "$work/app" com.test.App <"$work/$tag.in" \
+		>"$work/$tag.out" 2>"$work/$tag.err" &
+	jvm_pid=$!
+	pids="$pids $jvm_pid"
+}
+
+# Waits for JVM <tag> to say it is ready: 0 once it has, 1 when it exits first.
+ready() {
+	i=0
+	while ! grep -qx ready "$work/$1.out"; do
+		kill -0 "$2" 2>/dev/null || return 1
+		i=$((i + 1))
+		[ "$i" -lt 300 ] || return 1
+		sleep 0.1
+	done
+}
+
+# The answer of JVM <tag> on descriptor <fd> to a command.
+ask() {
+	n=$(wc -l <"$work/$1.out")
+	printf '%s\n' "$3" >&"$2"
+	i=0
+	while [ "$(wc -l <"$work/$1.out")" -le "$n" ]; do
+		i=$((i + 1))
+		[ "$i" -lt 100 ] || { printf 'timeout\n'; return; }
+		sleep 0.1
+	done
+	sed -n "$((n + 1))p" "$work/$1.out"
+}
+
+attach() {
+	"${bin}java" -cp "$work/driver" com.test.Attach "$1" "$run/java-agent.jar" \
+		"2:shirudo.agent=$2" 2>>"$work/attach.err"
+}
+
+place upper
+digest=$(index "upper:$payload_b")
+
+# JVM one starts with the agent, as JAVA_TOOL_OPTIONS starts it.
+start one -javaagent:"$run/java-agent.jar=2:shirudo.agent=$digest"
+one=$jvm_pid
+exec 3>"$work/one.in"
+ready one "$one" || die "JVM one did not start: $(cat "$work/one.err")"
+check "the shield rewrites the class at the start" "$(ask one 3 greet)" "shielded:hello"
+check "the agent sets the index digest" "$(ask one 3 'prop shirudo.agent')" "$digest"
+check "the agent sets the shield's payload" "$(ask one 3 'prop shirudo.agent.upper')" "$payload_b"
+check "application code gets no capability and cannot rebind a slot" \
+	"$(ask one 3 steal)" "claim=null bind=SecurityException"
+
+# An index without the shield takes it out of the running JVM.
+digest=$(index)
+attach "$one" "$digest" && ok "an attach applies an index without the shield" ||
+	fail "an attach applies an index without the shield"
+check "the class is back as it was" "$(ask one 3 greet)" "hello"
+check "the shield's property goes" "$(ask one 3 'prop shirudo.agent.upper')" "null"
+
+# The shield again, under another name.
+place guard
+digest=$(index "guard:$payload_b")
+attach "$one" "$digest" && ok "an attach installs a shield into a running JVM" ||
+	fail "an attach installs a shield into a running JVM"
+check "the shield runs after the attach" "$(ask one 3 greet)" "shielded:hello"
+
+# A new agent jar: the stub starts the new implementation, which installs the shields again.
+mkdir -p "$work/stage"
+(cd "$work/stage" && "${bin}jar" xf "$run/java-agent.jar" && printf 'next\n' >marker)
+"${bin}jar" cfm "$run/java-agent.jar.tmp" "$work/stage/META-INF/MANIFEST.MF" -C "$work/stage" .
+mv "$run/java-agent.jar.tmp" "$run/java-agent.jar"
+attach "$one" "$digest" && ok "an attach with a replaced agent jar succeeds" ||
+	fail "an attach with a replaced agent jar succeeds"
+check "the shield runs under the new implementation" "$(ask one 3 greet)" "shielded:hello"
+check "the new implementation started once more" \
+	"$(grep -c 'shirudo agent: started' "$work/one.err")" "2"
+check "the application still gets no capability" "$(ask one 3 steal)" \
+	"claim=null bind=SecurityException"
+
+# JVM two runs before any agent, and gets it by an attach alone.
+start two
+two=$jvm_pid
+exec 4>"$work/two.in"
+ready two "$two" || die "JVM two did not start: $(cat "$work/two.err")"
+check "a JVM without the agent runs the class as it is" "$(ask two 4 greet)" "hello"
+attach "$two" "$digest" && ok "an attach starts the agent in a running JVM" ||
+	fail "an attach starts the agent in a running JVM"
+check "the shield runs after the first attach" "$(ask two 4 greet)" "shielded:hello"
+
+# A shield that fails: the attach fails, the other shield stays, the digest goes.
+place fails
+digest=$(index "fails:$payload_b" "guard:$payload_b")
+if attach "$two" "$digest"; then
+	fail "an attach whose shield fails to install fails"
+else
+	ok "an attach whose shield fails to install fails"
+fi
+check "the other shield still runs" "$(ask two 4 greet)" "shielded:hello"
+check "the digest goes while a shield fails" "$(ask two 4 'prop shirudo.agent')" "null"
+
+# JVM three: a shield fails at the start, and the JVM starts without it.
+start three -javaagent:"$run/java-agent.jar=2:shirudo.agent=$digest"
+three=$jvm_pid
+exec 5>"$work/three.in"
+ready three "$three" || die "JVM three did not start: $(cat "$work/three.err")"
+check "a JVM whose shield fails at the start still starts" "$(ask three 5 greet)" "shielded:hello"
+check "the digest stays unset while a shield fails" "$(ask three 5 'prop shirudo.agent')" "null"
+check "the failed shield has no property" "$(ask three 5 'prop shirudo.agent.fails')" "null"
+
+# JVM four: a shield that asks for it stops a JVM it fails to start in.
+printf 'Manifest-Version: 1.0\nShirudo-Agent-Version: 2\nShirudo-Shield-Class: com.test.shield.Upper\nShirudo-Shield-Required: true\n' \
+	>"$work/required.mf"
+"${bin}jar" cfm "$run/fails-required.jar" "$work/required.mf" -C "$work/shield" .
+digest=$(index "fails-required:$payload_b" "guard:$payload_b")
+start four -javaagent:"$run/java-agent.jar=2:shirudo.agent=$digest"
+four=$jvm_pid
+exec 6>"$work/four.in"
+if ready four "$four"; then
+	fail "a JVM whose required shield fails does not start"
+else
+	ok "a JVM whose required shield fails does not start"
+fi
+
+exec 3>&- 4>&- 5>&- 6>&-
+printf '%d passed, %d failed\n' "$pass" "$nfail"
+[ "$nfail" -eq 0 ] || exit 1
