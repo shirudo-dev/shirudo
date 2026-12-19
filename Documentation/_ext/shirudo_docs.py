@@ -13,10 +13,43 @@ import os
 import re
 
 from docutils import nodes
+from docutils.parsers.rst import Directive
 from pygments.lexer import RegexLexer, bygroups, default, using
 from pygments.lexers.shell import BashLexer
 from pygments.token import Generic, Whitespace
 from sphinx.util.nodes import split_explicit_title
+
+
+class Tabs(Directive):
+    has_content = True
+
+    def run(self):
+        document = self.state.document
+        document.tab_group = [document.settings.env.new_serialno("tabs"), 0]
+        container = nodes.container(classes=["tabs"])
+        self.state.nested_parse(self.content, self.content_offset, container)
+        del document.tab_group
+        return [container]
+
+
+class Tab(Directive):
+    has_content = True
+    required_arguments = 1
+    final_argument_whitespace = True
+
+    def run(self):
+        group, index = self.state.document.tab_group
+        self.state.document.tab_group[1] += 1
+        name = f"tabs-{group}"
+        ident = f"{name}-{index}"
+        checked = " checked" if index == 0 else ""
+        start = (f'<input type="radio" name="{name}" id="{ident}"{checked}>'
+                 f'<label for="{ident}">')
+        panel = nodes.container(classes=["tab-panel"])
+        self.state.nested_parse(self.content, self.content_offset, panel)
+        return [nodes.raw("", start, format="html"),
+                nodes.inline("", self.arguments[0]),
+                nodes.raw("", "</label>", format="html"), panel]
 
 
 # "operator$ " runs on the operator host, "target# " as root on a target,
@@ -193,6 +226,8 @@ def src_role(name, rawtext, text, lineno, inliner, options=None,
 
 
 def setup(app):
+    app.add_directive("tabs", Tabs)
+    app.add_directive("tab", Tab)
     app.add_role("src", src_role)
     app.add_lexer("console", ConsoleLexer)
     app.add_lexer("shell-session", ConsoleLexer)

@@ -43,6 +43,11 @@ The Beefile has a tree entry for `java-watch`, without a selector, so a
 signed upatch tree can take it to every node that syncs the tree, beside
 the Java upatches it watches.
 
+`Beefile.rust` selects the Rust version beside the C source. Build it
+with `shirudo bpm build upatches/java-watch --version 1.0.0 --file
+upatches/java-watch/Beefile.rust --experimental-rust-core` and the
+matching Rust BPF sysroot.
+
 ## Read the list
 
 ```sh

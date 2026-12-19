@@ -300,3 +300,11 @@ table.columns p.default { font-size: 12.5px; }
 table.sizes td:last-child, table.sizes th:last-child { text-align: right; padding-right: 0; }
 table.sizes p.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 table.sizes tr.total td { font-weight: 600; border-top: 2px solid var(--line); border-bottom: 0; }
+
+.tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(5em, max-content)); }
+.tabs > input { position: absolute; opacity: 0; }
+.tabs > label { cursor: pointer; padding: 6px 16px; border-bottom: 2px solid var(--line); }
+.tabs > input:checked + label { border-color: var(--fg); font-weight: 600; }
+.tabs > input:focus-visible + label { outline: 2px solid var(--fg); }
+.tabs > .tab-panel { display: none; grid-column: 1 / -1; grid-row: 2; min-width: 0; }
+.tabs > input:checked + label + .tab-panel { display: block; }

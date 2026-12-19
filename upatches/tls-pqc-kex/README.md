@@ -216,6 +216,20 @@ right.
 The program names registers of x86-64. Another architecture needs
 its own, in a kernel that lets a `uprobe` program write them.
 
+## The Rust build
+
+`tls-pqc-kex.bpf.rs` implements the same probes and decoder manifest as
+`tls-pqc-kex.bpf.c`. `Beefile.rust` uses the same server policy bits:
+
+```sh
+shirudo bpm build upatches/tls-pqc-kex --file upatches/tls-pqc-kex/Beefile.rust \
+    --experimental-rust-core --version 1.0.0 --keys-dir <keys> \
+    --uprobe-file /usr/lib/x86_64-linux-gnu/libssl.so.3=<libssl.so.3>
+```
+
+The Rust source uses the same libssl build ID and offsets listed above.
+Keep both Beefiles' policy entries the same.
+
 ## Try it
 
 A machine with both servers as Ubuntu 26.04 packages them, nginx on

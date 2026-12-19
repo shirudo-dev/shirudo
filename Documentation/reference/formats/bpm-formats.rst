@@ -202,6 +202,9 @@ build-environment.json
    * - ``rust_toolchain.rustc_version``, ``rust_toolchain.llc_version``
      - The output of ``rustc -vV`` and ``llc --version`` when the package
        was built from Rust source.
+   * - ``rust_toolchain.clang_version``, ``rust_toolchain.opt_version``,
+       ``rust_toolchain.llvm_link_version``
+     - The output of each tool's ``--version`` for Rust CO-RE builds.
    * - ``shirudo.path``, ``shirudo.version``
      - Path and version of the building binary.
    * - ``shirudo.spki_sha256_fingerprint``

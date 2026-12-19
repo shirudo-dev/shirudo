@@ -41,37 +41,50 @@ Write the program
    Git ignores ``build/``, and the guest sees the directory as
    ``/workspace/shirudo/build/tutorial``.
 
-2. Write ``build/tutorial/sleep-count.bpf.c``:
+2. Write the program:
 
-   .. guide-check: write build/tutorial/sleep-count.bpf.c
+   .. tabs::
 
-   .. code-block:: c
+      .. tab:: C
 
-      // SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
-      #include "vmlinux.h"
-      #include <bpf/bpf_helpers.h>
-      #include <bpf/bpf_tracing.h>
+         Write ``build/tutorial/sleep-count.bpf.c``:
 
-      char _license[] SEC("license") = "Dual BSD/GPL";
+         .. guide-check: write build/tutorial/sleep-count.bpf.c
 
-      struct {
-              __uint(type, BPF_MAP_TYPE_ARRAY);
-              __uint(max_entries, 1);
-              __type(key, __u32);
-              __type(value, __u64);
-      } calls SEC(".maps");
+         .. code-block:: c
 
-      SEC("fentry/do_nanosleep")
-      int BPF_PROG(count_nanosleep)
-      {
-              __u32 key = 0;
-              __u64 *n;
+            // SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+            #include "vmlinux.h"
+            #include <bpf/bpf_helpers.h>
+            #include <bpf/bpf_tracing.h>
 
-              n = bpf_map_lookup_elem(&calls, &key);
-              if (n)
-                      __sync_fetch_and_add(n, 1);
-              return 0;
-      }
+            char _license[] SEC("license") = "Dual BSD/GPL";
+
+            struct {
+                    __uint(type, BPF_MAP_TYPE_ARRAY);
+                    __uint(max_entries, 1);
+                    __type(key, __u32);
+                    __type(value, __u64);
+            } calls SEC(".maps");
+
+            SEC("fentry/do_nanosleep")
+            int BPF_PROG(count_nanosleep)
+            {
+                    __u32 key = 0;
+                    __u64 *n;
+
+                    n = bpf_map_lookup_elem(&calls, &key);
+                    if (n)
+                            __sync_fetch_and_add(n, 1);
+                    return 0;
+            }
+
+      .. tab:: Rust
+
+         Write ``build/tutorial/sleep-count.bpf.rs``:
+
+         .. literalinclude:: /../testing/fixtures/sleep-count.bpf.rs
+            :language: rust
 
    The ``fentry`` program runs on every entry to the kernel function
    ``do_nanosleep()``, which ``nanosleep(2)`` and ``clock_nanosleep(2)``
@@ -87,10 +100,22 @@ Build and sign it
 
 1. Build the upatch:
 
-   .. code-block:: console
+   .. tabs::
 
-      operator$ shirudo build build/tutorial/sleep-count.bpf.c --keys-dir "$KEYS" -o build/tutorial/sleep-count.upatch
-      build: wrote build/tutorial/sleep-count.upatch, upatch sleep-count, 1 program, 1 map, 0 decoders, 148 loader instructions
+      .. tab:: C
+
+         .. code-block:: console
+
+            operator$ shirudo build build/tutorial/sleep-count.bpf.c --keys-dir "$KEYS" -o build/tutorial/sleep-count.upatch
+            build: wrote build/tutorial/sleep-count.upatch, upatch sleep-count, 1 program, 1 map, 0 decoders, 148 loader instructions
+
+      .. tab:: Rust
+
+         .. guide-check: skip
+
+         .. code-block:: console
+
+            operator$ shirudo build build/tutorial/sleep-count.bpf.rs --experimental-rust-core --keys-dir "$KEYS" -o build/tutorial/sleep-count.upatch
 
    Run from the checkout root, the helper finds the libbpf headers in
    :src:`vendor/libbpf` and the kernel types in ``vendor/linux/vmlinux.h``.

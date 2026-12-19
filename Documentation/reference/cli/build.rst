@@ -122,6 +122,9 @@ Building a upatch
    Use a ``#![no_std]`` crate with a BPF hook section and a license
    section. For Cargo dependencies, build scripts or a linked C accessor,
    build the object separately and pass it to this command.
+   With ``--experimental-rust-core``, the helper compiles the installed
+   ``bpf-progs`` crate with the driver installed beside it. The driver uses the
+   clang and LLVM 23 paths fixed when the helper was built.
 #. A ``.bpf.o`` or ``.o`` input is packaged as it is. A ``.jar`` input is
    a Java agent, see `Building a Java upatch`_. Any other input is
    refused.
@@ -265,7 +268,8 @@ Options
    * - ``--vmlinux``
      - ``<vmlinux-h>``
      - see above
-     - ``vmlinux.h`` of the kernel the upatch is for. Refused for Rust input.
+     - ``vmlinux.h`` of the kernel the upatch is for. Rust input requires
+       ``--experimental-rust-core``.
    * - ``--rust-sysroot``
      - ``<dir>``
      - see above
