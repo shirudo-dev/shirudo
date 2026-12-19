@@ -1926,13 +1926,15 @@ A shield rolled out and taken back
 ``t9113`` follows two shields, one after the other, from their
 publication to a node and back, as an operator rolls a fix out for an
 advisory against a platform and takes it back once the platform is
-fixed. The first shield is ``java-base64`` of
-:src:`upatches/java-base64/`, a Java agent, whose selector names
+fixed. The tree takes the Java agent ``java-agent`` of
+:src:`upatches/java-agent/` first, which runs the Java shields. The
+first shield is ``java-base64`` of :src:`upatches/java-base64/`, a Java
+shield, whose selector names
 ``x86_64``, so ``host.sh`` runs the test on x86-64 alone: against
 a third fresh edge node, which has followed no tree, a registry that
 holds none, and the same backend. Its output is
 ``build/test-vm/end2end/t9113.log``. The host has no JDK to rely on, so
-the operator VM builds the jars of ``java-base64`` and
+the operator VM builds the jars of ``java-agent``, ``java-base64`` and
 :src:`upatches/java-pqc-tls/`, whose libraries it fetches from Maven
 Central or its mirror unless the checkout holds them, and ``badDecoder.jar``,
 ``pqcTlsProbe.jar`` and
@@ -1958,45 +1960,51 @@ Central or its mirror unless the checkout holds them, and ``badDecoder.jar``,
    OpenSSL clients of the same four kinds. A probe started as a service
    of a separate user manager, which keeps running, takes every server
    too;
-#. publishes the shield with :src:`tools/put-shields`, from a copy of
-   the package without its ``build.sh``, so that the jar of the operator
-   VM is the one signed, loads the catalog with
-   :doc:`/operate/backend/run/jobs/shields-put`, and checks its row in
-   ``shield_catalog``;
-#. creates ``shirudo/pipeline-tree`` with ``bpm tree append`` of the
-   shield by the reference and manifest digest ``put-shields`` printed,
+#. publishes ``java-agent`` with :src:`tools/put-shields`, from a copy
+   of the package without its ``build.sh``, so that the jar of the
+   operator VM is the one signed, and leaves it out of the backend's
+   catalog; creates ``shirudo/pipeline-tree`` with ``bpm tree append``
+   of it by the reference and manifest digest ``put-shields`` printed,
    which is what xtop runs to create a tree, and loads it with the
    ingest job;
 #. syncs the node, which reaches seq 1 with one ``tree_op`` event,
-   installs the package's jar as ``/run/shirudo-java/java-base64.jar``
-   and names it in
-   ``/run/environment.d/shirudo.conf``, and runs ``badDecoder.jar``
-   again: the guard refuses the input, exit status 0;
-#. sends a keepalive and checks ``5 head: pass, seq 1 of 1`` and ``6
-   set: pass, 1 loaded`` in the node's status;
+   installs ``/run/shirudo-java/java-agent.jar``, names it in
+   ``/run/environment.d/shirudo.conf`` and writes an index of no shield;
+#. publishes the shield the same way, loads the catalog with
+   :doc:`/operate/backend/run/jobs/shields-put`, and checks its row in
+   ``shield_catalog``;
+#. appends the shield to the tree and loads it;
+#. syncs the node, which reaches seq 2, installs the package's jar as
+   ``/run/shirudo-java/java-base64.jar`` and names it in the index of
+   shields, and runs ``badDecoder.jar`` again: the guard refuses the
+   input, exit status 0;
+#. sends a keepalive and checks ``5 head: pass, seq 2 of 2`` and ``6
+   set: pass, 2 loaded`` in the node's status;
 #. appends the shield again with ``--op delete``, loads the tree, syncs
-   the node, which reaches seq 2, replaces the jar with one whose agent
-   has an empty ``premain()`` and takes it out of ``shirudo.conf``, and
-   runs ``badDecoder.jar`` a third time, which the JDK refuses again;
-#. sends a keepalive and checks ``seq 2 of 2`` and ``0 loaded``;
+   the node, which reaches seq 3, replaces the jar with a placeholder and
+   takes it out of the index, and runs ``badDecoder.jar`` a third time,
+   which the JDK refuses again;
+#. sends a keepalive and checks ``seq 3 of 3`` and ``1 loaded``;
 #. publishes ``java-pqc-tls`` the same way, its Beefile given an
    ``[upatches.tree]`` entry that the package leaves out, and checks both
    rows in ``shield_catalog``;
-#. appends it to the tree, syncs the node, which reaches seq 3 and
-   installs ``/run/shirudo-java/java-pqc-tls.jar``, and runs
+#. appends it to the tree, syncs the node, which reaches seq 4,
+   installs ``/run/shirudo-java/java-pqc-tls.jar`` and names it in the
+   index, and runs
    ``pqcTlsProbe.jar`` and ``pqcTlsServer.jar`` again: a JVM completes a
    handshake only in TLS 1.3 with ``X25519MLKEM768``, on BouncyCastle's
    sockets, the pinned one too, and refuses the other three kinds, the
    shield being strict by default. The group alone cannot tell the shield
    ran, as the JDK negotiates it without it. The probe that ran at the
-   load, whose user manager read ``environment.d`` before it, refuses
-   the same three kinds: the load had it load the agent
+   load, which started before ``java-agent`` loaded, refuses the same
+   three kinds: the load of ``java-agent`` had it load the agent, and the
+   load of the shield had the agent apply the index again
    (:ref:`java-agents-running`);
-#. checks ``seq 3 of 3`` and ``1 loaded``, deletes the shield at seq 4,
+#. checks ``seq 4 of 4`` and ``2 loaded``, deletes the shield at seq 5,
    checks that a JVM started after it takes every peer on SunJSSE again,
-   as client and as server, that the probe that kept running keeps the
-   agent and still refuses the three kinds, and ``seq 4 of 4`` and ``0
-   loaded``.
+   as client and as server, that the probe that kept running is back on
+   SunJSSE too, since the delete had its agent apply the index without
+   the shield, and ``seq 5 of 5`` and ``1 loaded``.
 
 It does not check that the node is ``healthy``: a user manager tries
 ``bpf()`` as it starts, which shirudo refuses and counts, and check 3
