@@ -55,12 +55,13 @@ Before you begin
   first time, when the runner adds clang 23 from apt.llvm.org and the
   operator's build dependencies, a JDK among them, to the image of the
   operator VM. Every run needs network access too, because the operator
-  VM fetches the libraries of :src:`upatches/java-pqc-tls/` from Maven
-  Central, or from Google's mirror of it when Central refuses. After
-  ``upatches/java-pqc-tls/fetch-libs.sh`` has run on the host once, the
-  operator VM finds them in ``upatches/java-pqc-tls/target/libs/`` of
-  the checkout and does not download them. The main end-to-end shard of
-  the ``CI suite`` keeps that directory in the Actions cache.
+  VM fetches the libraries of :src:`upatches/java-pqc-tls/` and
+  :src:`upatches/java-sql-inj/` from Maven Central, or from Google's
+  mirror of it when Central refuses. After the ``fetch-libs.sh`` of each
+  has run on the host once, the operator VM finds them in the package's
+  ``target/libs/`` of the checkout and does not download them. The main
+  end-to-end shard of the ``CI suite`` keeps those directories in the
+  Actions cache.
 
 The ``CI suite`` workflow runs the x86-64 unit and script checks,
 four functional shards, and the end-to-end tests in parallel jobs.
@@ -368,10 +369,10 @@ is the second of the kind: it checks that ``init`` refuses a boot config
 that vouches for a signer whose key is not ML-DSA-87, and runs in a
 separate VM that the ``image`` family boots with such a config.
 
-``t9109`` to ``t9115`` and ``t9121`` to ``t9126`` carry target numbers but
+``t9109`` to ``t9115`` and ``t9121`` to ``t9127`` carry target numbers but
 run on the host: :src:`testing/end2end/host.sh` runs them after node A's
 suite, ``t9109``, ``t9110``, ``t9112``, ``t9111``, ``t9121``, ``t9113``,
-``t9114``, ``t9122``, ``t9123``, ``t9124``, ``t9125``, ``t9126`` and then
+``t9127``, ``t9114``, ``t9122``, ``t9123``, ``t9124``, ``t9125``, ``t9126`` and then
 ``t9115``, against other nodes (see :ref:`testing-two-nodes`), and node
 A's runner leaves them out.
 
@@ -1120,7 +1121,7 @@ shows the run in order.
          t9112 on the host. 7: the registry starts again empty and the
          second pair boots. 8: t9111 and t9121 on the host. 9, on x86-64
          only: the registry starts again empty, a third fresh edge node
-         boots and t9113 runs on the host. 10: the registry starts again
+         boots and t9113 and t9127 run on the host. 10: the registry starts again
          empty, a fourth fresh edge node boots and t9114 runs on the host.
          11: the registry starts again empty, a fifth fresh edge node
          boots and t9122 runs on the host; the registry starts again
@@ -1175,7 +1176,8 @@ shows the run in order.
    stops.
 #. On x86-64, the registry starts again without a volume and a third
    fresh edge node boots alone; ``t9113`` runs on the host against it
-   (:ref:`testing-shield`).
+   (:ref:`testing-shield`), then ``t9127`` against the same node
+   (:ref:`testing-java-shields`).
 #. The registry starts again without a volume and a fourth fresh edge
    node boots alone; ``t9114`` runs on the host against it
    (:ref:`testing-sandbox`).
@@ -1210,7 +1212,7 @@ and node A name the registry ``registry.test``, at QEMU's address for
 the host, so the tree names it as node A reaches it. The host's own
 build and the operator key it keeps still play the operator for the
 keepalive backend's example tree and for ``t9109`` to ``t9115`` and
-``t9121`` to ``t9126``, which run on the host.
+``t9121`` to ``t9127``, which run on the host.
 
 To check the collector, :src:`testing/end2end/check-otlp.py` relies on
 the earlier ``kernel-obs`` tests, which export each map snapshot as
@@ -1617,7 +1619,7 @@ and node B from seq 1, with no contradiction marked, and both nodes are
 ``healthy`` with ``5 head: pass, seq 5 of 5, generation 10``, ``6 set:
 pass`` and ``7 peers: no peers``.
 :src:`testing/end2end/pipeline-lib.sh` holds what ``t9109`` to ``t9115``
-and ``t9121`` to ``t9126`` do to the nodes, the registry and ClickHouse,
+and ``t9121`` to ``t9127`` do to the nodes, the registry and ClickHouse,
 how they build the packages of the pipeline fixtures, and how they start
 and stop the tree service.
 
@@ -2009,6 +2011,52 @@ Central or its mirror unless the checkout holds them, and ``badDecoder.jar``,
 It does not check that the node is ``healthy``: a user manager tries
 ``bpf()`` as it starts, which shirudo refuses and counts, and check 3
 fails a node whose tamper counters rose since its first record.
+
+.. _testing-java-shields:
+
+Every Java shield at once
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9127`` loads ``java-base64``, ``java-pqc-tls`` and
+:src:`upatches/java-sql-inj/` into one ``java-agent`` and takes them out
+again, one by one and by an update of the agent. ``host.sh`` runs it
+right after ``t9113``, on x86-64 alone, against the same node, tree and
+backend, from where ``t9113`` left them: ``java-agent`` loaded at seq 5
+and no shield in the index. Its output is
+``build/test-vm/end2end/t9127.log``. The operator VM builds the jar of
+``java-sql-inj``, whose Byte Buddy it fetches as it fetches the
+libraries of ``java-pqc-tls``, a ``java-agent-next.jar`` with one entry
+more than ``java-agent.jar``, so another payload, and
+``javaShields.jar`` of :src:`upatches/test/`. That program reports one
+line for each shield, by what the shield does in the JVM: the guard
+refuses the input ``badDecoder.jar`` decodes, ``BCJSSE`` is the
+provider of a TLS context and of one pinned to ``SunJSSE``, a JDBC
+statement with ``OR 1=1`` is blocked, and a last line with the
+``shirudo.agent`` property, the digest of the index the agent in the
+JVM applied. The test:
+
+#. checks that the node is at seq 5 with ``java-agent`` loaded and an
+   index of no shield, and that a JVM started now runs none, with the
+   digest of that index;
+#. starts ``javaShields.jar`` as a service of a separate user manager,
+   with :src:`testing/end2end/java_shields_jvm.sh`, a JVM that keeps
+   running;
+#. publishes the three shields with ``put-shields`` at 1.1.0, each with
+   a tree entry, and appends them to the tree at seq 6, 7 and 8 before
+   the node syncs;
+#. syncs the node, which loads the three in one sync, and checks that a
+   JVM a user manager starts and the one that kept running both run
+   the three, with the digest of the new index, and ``seq 8 of 8`` and
+   ``4 loaded`` in the node's status;
+#. deletes ``java-sql-inj`` at seq 9: both JVMs run the statement again
+   and keep the two other shields; ``3 loaded``;
+#. deletes ``java-agent`` 1.0.0 at seq 10, by the reference and digest
+   the backend's ``tree_ops`` hold for its add, and adds the next
+   release at seq 11, before the node syncs. The node installs the new
+   jar and an index that names it with the two shields. A JVM started
+   then runs both, and the JVM that kept running reports the digest of
+   that index: its agent was swapped for the new one, which installed
+   the two shields again. ``seq 11 of 11`` and ``3 loaded``.
 
 .. _testing-sandbox:
 
