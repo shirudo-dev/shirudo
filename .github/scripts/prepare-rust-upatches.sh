@@ -65,6 +65,19 @@ reject_installed_sysroot() {
 ./shirudo build --bpf --emit-artifacts "$af_alg" --name af-alg \
 	-o "$work/objects/af-alg.bpf.upatch"
 test -s "$work/objects/af-alg.bpf.o"
+cargo +"$version" build --offline --locked --release --manifest-path vendor/bpf-rs/bpf-build/Cargo.toml
+rm -f tools/shirudo-build/compile.o
+make shirudo-build \
+	SHIRUDO_BPF_BUILD_PATH="$PWD/vendor/bpf-rs/target/release/bpf-build" \
+	SHIRUDO_BPF_SOURCE_PATH="$PWD/vendor/bpf-rs/bpf-progs/src/lib.rs"
+for name in basic sleep-count; do
+	./shirudo build --bpf --emit-artifacts --experimental-rust-core \
+		"testing/fixtures/$name.bpf.rs" --rust-sysroot "$sysroot" \
+		-o "$work/objects/$name.bpf.upatch"
+	test -s "$work/objects/$name.bpf.o"
+done
+rm -f tools/shirudo-build/compile.o
+make shirudo-build
 {
 	printf 'RUSTUP_HOME=%s\n' "$RUSTUP_HOME"
 	printf 'TEST_BPF_RELEASE_SYSROOT=1\n'
