@@ -16,7 +16,7 @@ each a separate package, ``app-sandbox``, which enforces with
 policy labels and takes its rules from a config upatch of generated
 ``.rodata``, ``tls-pqc-kex``, which
 changes what a function of a userspace library answers in the tasks
-its policy labels select, ``java-pqc-tls``, a Java agent, and
+its policy labels select, ``java-pqc-tls``, a Java shield, and
 ``java-watch``, which keeps a table of state rather than of events in
 its arena.
 
@@ -292,7 +292,7 @@ java-pqc-tls
      - ``java-pqc-tls``, a Java upatch (``type = "java"``) built from
        ``java-pqc-tls.jar`` by :src:`upatches/java-pqc-tls/build.sh`
    * - Reaches
-     - the JVMs that start with its ``-javaagent`` option, see
+     - the JVMs the ``java-agent`` upatch runs in, see
        :doc:`/upatches/write/java-agents`
    * - Enforces
      - the JVM's TLS takes hybrid ML-KEM groups on TLS 1.3 alone, and
@@ -302,23 +302,25 @@ java-pqc-tls
      - none: the build fetches its libraries from Maven Central
 
 JDK 21.0.13.1 offers classical groups alone in TLS, and JDK 25.0.5.1
-also offers ``X25519MLKEM768``. On a JDK without it, the agent registers
+also offers ``X25519MLKEM768``. On a JDK without it, the shield registers
 BouncyCastle's JSSE provider in the first place, which then builds the
 default ``SSLContext`` as well, and rewrites the two
 ``SSLContext.getInstance`` overloads that take a provider so that code
-pinning ``SunJSSE`` gets it too. BouncyCastle loads at the JVM's first
-TLS use, so a JVM that never uses TLS does not pay for it. BouncyCastle
-and ASM load through a separate class loader, so they cannot clash
-with the application's copies.
+pinning ``SunJSSE`` gets it too, through a ``ShirudoHooks`` slot.
+BouncyCastle loads at the JVM's first TLS use, so a JVM that never uses
+TLS does not pay for it. BouncyCastle and ASM load through a separate
+class loader, so they cannot clash with the application's copies. When
+the target unloads the shield, a running JVM gets ``SunJSSE`` back for
+the contexts it makes after that.
 
-The agent decides the key exchange. It leaves certificates and the
+The shield decides the key exchange. It leaves certificates and the
 algorithms an application uses outside TLS as they are, and it does not
 reach a library with its own TLS, such as Netty on tcnative. A
 connection that is open at the load keeps its keys, so the JVM restarts
 to take the policy fully. The package's ``README.md`` gives the modes,
-the limits and the build, and ``test/run-tests.sh`` runs the agent
+the limits and the build, and ``test/run-tests.sh`` runs the shield
 against OpenSSL on one or several JDKs and reads the negotiated group
-from OpenSSL's side.
+from OpenSSL's side, with ``java-agent`` installing it.
 ``t9113-shield-rollout`` takes it through a tree to a node and back,
 against the peers ``t9115`` checks ``tls-pqc-kex`` with
 (:ref:`testing-shield`), and :doc:`/start/guides/post-quantum-java`

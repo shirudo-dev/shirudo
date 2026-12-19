@@ -3,6 +3,9 @@
 
 import com.sun.tools.attach.VirtualMachine;
 import java.io.FileInputStream;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.lang.management.ManagementFactory;
 import java.net.URI;
 import java.security.KeyStore;
@@ -40,6 +43,8 @@ import javax.net.ssl.SSLSocketFactory;
  * late-https-own  the same, after the application set its own default socket factory
  * retransform another agent, args[2], retransforms SSLContext, then a pinned handshake
  * app-bc      the application brings its own BouncyCastle and registers BCJSSE
+ * unload      handshakes, then args[3] moved over the index beside the agent
+ *             jar of args[2] and the agent attached, then handshakes again
  *
  * It prints "RESULT <label> provider=... protocol=... cipher=..." for each
  * handshake, or "RESULT <label> FAIL <exception>", and exits 1 on a failure.
@@ -77,12 +82,16 @@ public final class Probe {
 		handshake(label, ctx, port, null);
 	}
 
-	/* Loads an agent into this JVM, as an attach from outside would. */
-	private static void loadAgent(String jar) throws Exception {
+	/* Loads an agent, "<jar>" or "<jar>=<options>", into this JVM, as an attach from outside would. */
+	private static void loadAgent(String agent) throws Exception {
 		String pid = ManagementFactory.getRuntimeMXBean().getName().split("@")[0];
 		VirtualMachine vm = VirtualMachine.attach(pid);
+		int eq = agent.indexOf('=');
 
-		vm.loadAgent(jar);
+		if (eq < 0)
+			vm.loadAgent(agent);
+		else
+			vm.loadAgent(agent.substring(0, eq), agent.substring(eq + 1));
 		vm.detach();
 	}
 
@@ -225,6 +234,16 @@ public final class Probe {
 				handshake("app-bc", context("TLS", null), port);
 				break;
 			}
+			case "unload":
+				handshake("before", context("TLS", null), port);
+				handshake("before-default", SSLContext.getDefault(), port);
+				Files.move(Paths.get(args[3]), Paths.get(args[2].split("=", 2)[0]).resolveSibling("index"),
+					   StandardCopyOption.REPLACE_EXISTING);
+				loadAgent(args[2]);
+				handshake("after", context("TLS", null), port);
+				handshake("after-pinned", context("TLS", "SunJSSE"), port);
+				handshake("after-default", SSLContext.getDefault(), port);
+				break;
 			default:
 				throw new IllegalArgumentException("mode " + mode);
 			}

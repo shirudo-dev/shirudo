@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: BSD-2-Clause
 // Copyright (c) 2026 Authors of shirudo
-package com.shirudo.pqctls.boot;
+package com.shirudo.pqctls.impl;
 
 import java.security.Provider;
 import java.security.Security;
 
 /*
  * Called from the body of javax.net.ssl.SSLContext.getInstance(String,
- * String) and getInstance(String, Provider), which is java.base code, so
- * this class rides on the bootstrap class path and uses nothing but
- * java.base. An application that pins SunJSSE by name or by object gets
- * the BCJSSE provider the agent registered instead, when that provider
+ * String) and getInstance(String, Provider), through the ShirudoHooks
+ * slots the installer binds them to: java.base code sees no class of
+ * this loader. An application that pins SunJSSE by name or by object gets
+ * the BCJSSE provider the shield registered instead, when that provider
  * implements the protocol asked for. Every other provider is left alone.
  */
 public final class Redirect {
