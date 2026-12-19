@@ -130,13 +130,60 @@ shield retransforms it, the agent clears ``shirudo.agent`` and
 installs it again.
 
 The agent and ``ShirudoHooks`` are compiled for release 8, so they run
-in every JVM. A shield runs in every JVM the agent runs in too: compile
-it for the oldest release among them, or check the release in
-``install()`` and return without changing anything on an older one.
+in every JVM. A shield runs in every JVM the agent runs in too, unless
+its manifest names the Java versions it guards (see
+:ref:`java-agents-affects`): compile it for the oldest release among
+those.
 
 :src:`upatches/java-agent/test` has a shield that rewrites a method
 through a hook, and a test that installs and takes it out in running
 JVMs.
+
+.. _java-agents-affects:
+
+Java versions a shield guards
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A shield for a flaw that some Java versions have names those versions
+in its manifest, so that the agent leaves every other JVM alone:
+
+.. code-block:: text
+
+   Shirudo-Shield-Affects: ..17.0.14 18..21.0.6 22..25.0.1
+
+The value is one or more ranges separated by spaces. A range is
+``<low>..<high>``, ``<low>..`` or ``..<high>``, with both ends included.
+An end is one to four decimal numbers joined by dots, each of at most
+nine digits and without a leading zero, the first 8 or more. A JVM is
+in a range when its version, compared number by number on as many
+numbers as an end has, is neither below the low end nor above the high
+end, so ``..21.0.6`` takes in 21.0.6 and 21.0.6.1, and ``18..21`` every
+version of 18 through 21. The agent reads the version from the
+``java.version`` property, and that of Java 8, ``1.8.0_441``, as
+``8.0.441``.
+
+The agent reads the line before it loads the shield's class. On a JVM
+outside every range it skips the shield and prints ``shirudo agent:
+skipped: <name>: Java <version> is outside its Shirudo-Shield-Affects
+<value>``. A skipped shield is no failure, ``Shirudo-Shield-Required``
+included. The agent sets no ``shirudo.agent.<name>`` for it and sets
+``shirudo.agent`` all the same, so the JVM counts as having the index.
+It reads the line again each time it applies an index, and a JVM keeps
+its version for its life.
+
+The line says which versions have the flaw, not which ones the shield
+can run on. A shield that cannot run on a version it names fails there,
+as it would without the line, and that JVM does not set
+``shirudo.agent``. Without the line the shield runs on every JVM, and the
+agent also installs it when it cannot read the value or the JVM's
+version. ``shirudo build`` refuses a value of another form.
+
+The ranges are of upstream version numbers. A vendor build that carries
+the fix before the version an upstream release gave it is still in the
+range and gets the shield. A condition other than the version, such as
+a CPU feature or a JVM option the flaw needs, the shield checks in
+``install()``; a JVM where it returns without a change still counts the
+shield as installed.
 
 Build and ship
 --------------
@@ -151,7 +198,8 @@ carries no loader: its signed data holds the name, the payload type and
 the jar (:doc:`/reference/formats/upatch-format`).
 
 The jar must say ``Shirudo-Agent-Version: 2`` in its manifest, name a
-``Shirudo-Shield-Class`` there, and with its signature fit the 16 MiB a
+``Shirudo-Shield-Class`` there, give a ``Shirudo-Shield-Affects`` of the
+form above if it names one, and with its signature fit the 16 MiB a
 ``.upatch`` may have; ``build`` refuses one that does not. Only the
 upatch named ``java-agent`` is the agent, and its jar names a
 ``Premain-Class`` and an ``Agent-Class`` in place of a
@@ -226,8 +274,8 @@ shirudo hands the agent one string as its options, the argument of its
 
 ``2`` is the agent version, the version of what shirudo, the agent and
 the shields expect of each other, and the rest the system property the
-agent sets once every shield of the index runs, with the SHA-256 of the
-index as its value. The agent also sets ``shirudo.agent.<name>`` to the
+agent sets once every shield of the index runs or was skipped for the
+JVM's Java version, with the SHA-256 of the index as its value. The agent also sets ``shirudo.agent.<name>`` to the
 payload of each shield it installed, and clears it when it takes the
 shield out or a transformer of the shield throws.
 ``jcmd <pid> VM.system_properties`` shows them.

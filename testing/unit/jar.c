@@ -392,6 +392,64 @@ static void jar_without_a_shield_class_is_no_shield(void)
 	EXPECT_EQ(jar_shield_class(no_manifest, sizeof(no_manifest)), -ENOENT);
 }
 
+#define SHIELD		"Shirudo-Shield-Class: a.S\r\n"
+#define AFFECTS		SHIELD "Shirudo-Shield-Affects: %s\r\n\r\n"
+
+static int affects_of(const char *value)
+{
+	char manifest[256];
+	__u8 jar[512];
+
+	if (strsprintf(manifest, sizeof(manifest), AFFECTS, value) <= 0)
+		return -E2BIG;
+	return jar_shield_affects(jar, jar_of(manifest, jar, sizeof(jar)));
+}
+
+static void affects_takes_ranges_of_java_versions(void)
+{
+	static const char *const values[] = {
+		"..8", "24..", "21..21", "21.0.7..21", "21..21.0.0.1",
+		"..17.0.14 18..21.0.6 22..25.0.1", "  ..8   25.. ", "8.999999999..",
+		"\r\n ..17 21..", "..1\r\n 7",
+	};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(values); i++) {
+		if (affects_of(values[i]))
+			fprintf(stderr, "refused: \"%s\"\n", values[i]);
+		EXPECT_EQ(affects_of(values[i]), 0);
+	}
+}
+
+/* A JVM joins a continuation line to the value: "..1" and " 7" are ..17 to it. */
+static void affects_that_is_no_range_is_refused(void)
+{
+	static const char *const values[] = {
+		"..", "8", "8.0", "..8 ..", "1.8..", "7..", "..7", "08..", "-8..",
+		"+8..", "21..17", "21.0.7..21.0.6", "21...", "21....22", "..21..",
+		"21.0.0.0.0..", "21...22", "21..x", "..21 junk", "21.", "21.0...",
+		"8.1234567890..", "..8\t", "..8,9..", "\r\n 21",
+	};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(values); i++) {
+		if (affects_of(values[i]) != -EBADMSG)
+			fprintf(stderr, "accepted: \"%s\"\n", values[i]);
+		EXPECT_EQ(affects_of(values[i]), -EBADMSG);
+	}
+}
+
+static void jar_without_affects_has_none(void)
+{
+	__u8 jar[512];
+
+	EXPECT_EQ(jar_shield_affects(jar, jar_of(SHIELD "\r\n", jar, sizeof(jar))), -ENOENT);
+	EXPECT_EQ(jar_shield_affects(jar, jar_of(SHIELD "\r\nName: a\r\nShirudo-Shield-Affects: ..8\r\n",
+						 jar, sizeof(jar))),
+		  -ENOENT);
+	EXPECT_EQ(jar_shield_affects(no_manifest, sizeof(no_manifest)), -ENOENT);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(agent_jar_is_accepted_stored_or_deflated),
 	UNIT_CASE(jar_without_premain_is_no_agent),
@@ -406,6 +464,9 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(version_that_is_no_number_from_one_up_is_refused),
 	UNIT_CASE(shield_jar_names_its_class),
 	UNIT_CASE(jar_without_a_shield_class_is_no_shield),
+	UNIT_CASE(affects_takes_ranges_of_java_versions),
+	UNIT_CASE(affects_that_is_no_range_is_refused),
+	UNIT_CASE(jar_without_affects_has_none),
 	{}
 };
 

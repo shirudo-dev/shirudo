@@ -299,9 +299,11 @@ unit tests offline with the pinned Rust toolchain.
        that is no jar, a shield's jar without a ``Shirudo-Shield-Class``,
        a ``java-agent`` without a ``Premain-Class`` or an
        ``Agent-Class``, a jar without a ``Shirudo-Agent-Version`` that
-       is a number or with another one than ``build`` signs, ``--java``
+       is a number or with another one than ``build`` signs, a
+       ``Shirudo-Shield-Affects`` that is no list of ranges, ``--java``
        alone, rodata on a Java upatch and a header relabelled BPF are
-       refused, and a ``java-agent`` that names both classes signs.
+       refused, and a ``java-agent`` that names both classes and a
+       shield with a list of ranges sign.
    * - ``t3015-usdt-metadata``
      - ``usdt`` and ``usdt.s`` record each site's file offset, semaphore
        offset and argument spec, one spec id for identical specs across
@@ -1768,7 +1770,12 @@ manifest, an empty one or one only in an entry's, every
 truncation and byte flip of a jar, and the ``Shirudo-Agent-Version`` of
 a jar: read whatever the case of its name, none for a jar that names it
 nowhere or outside the main section, and refused when it is empty,
-continued on a second line or no number from 1 to 2\ :sup:`32` - 1.
+continued on a second line or no number from 1 to 2\ :sup:`32` - 1, and
+the ``Shirudo-Shield-Affects`` of a shield's jar: ranges with either end
+open, a list of them and a value continued on the next line taken,
+ranges reversed, ends below 8, with a leading zero, a sign, five numbers
+or ten digits refused, and none for a jar that names it nowhere or
+outside the main section.
 ``tree_snapshot`` covers the
 snapshot a sealed segment leaves in
 :src:`tools/shirudo-build/tree-snapshot.c`: the adds no delete took
@@ -1911,7 +1918,8 @@ output.
        superblock
    * - ``jar``
      - A Java agent's jar, and a manifest in a jar written around it, as
-       ``shirudo-build`` checks them
+       ``shirudo-build`` checks them, its ``Shirudo-Shield-Affects``
+       included
    * - ``java-attach``
      - A HotSpot attach listener's answer to an agent load and to a
        request for the system properties, and the ``/proc`` status and

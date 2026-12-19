@@ -64,6 +64,25 @@ int jar_agent_class(const __u8 *jar, size_t len) __must_check;
 int jar_shield_class(const __u8 *jar, size_t len) __must_check;
 
 /**
+ * jar_shield_affects() - check the Shirudo-Shield-Affects of a jar's manifest
+ * @jar: the jar's bytes
+ * @len: their number
+ *
+ * The value, with its continuation lines, is one or more ranges
+ * separated by spaces: "<low>..<high>", "<low>.." or "..<high>", each end
+ * one to four decimal numbers of at most nine digits joined by dots, with
+ * no leading zero and the first 8 or more, and the low end not above the
+ * high end in the numbers both have. The Java agent skips a shield on a
+ * JVM outside every range.
+ *
+ * Return: 0 when the value is of that form, or
+ * * %-ENOENT - the manifest names no Shirudo-Shield-Affects
+ * * %-EBADMSG - the value is not of that form
+ * * the other errors of jar_premain_class()
+ */
+int jar_shield_affects(const __u8 *jar, size_t len) __must_check;
+
+/**
  * jar_agent_version() - read the Shirudo-Agent-Version of a jar's manifest
  * @jar: the jar's bytes
  * @len: their number

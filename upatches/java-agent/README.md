@@ -35,8 +35,9 @@ The jar holds three parts:
 The options shirudo hands the agent are `2:shirudo.agent=<digest>`, the
 SHA-256 of the index. Each shield installed sets the system property
 `shirudo.agent.<name>=<payload>`, and the agent sets
-`shirudo.agent=<digest>` once every shield the index names runs, which
-tells shirudo that the JVM runs what the target has loaded. A shield
+`shirudo.agent=<digest>` once every shield the index names runs or was
+skipped for the JVM's Java version, which tells shirudo that the JVM
+runs what the target has loaded. A shield
 that fails to install leaves the others running and the digest unset,
 so the next attach tries it again; at JVM start it stops the JVM only
 when its manifest says `Shirudo-Shield-Required: true`. A shield whose
@@ -55,6 +56,19 @@ public interface Shield {
 	void uninstall() throws Exception;
 }
 ```
+
+A shield for a flaw that some Java versions have names them, and the
+agent skips it on every other JVM:
+
+```
+Shirudo-Shield-Affects: ..17.0.14 18..21.0.6 22..25.0.1
+```
+
+Each range is `<low>..<high>`, `<low>..` or `..<high>`, both ends
+included, and an end is compared with as many numbers of `java.version`
+as it has, so `..21.0.6` takes in 21.0.6.1. A skipped shield gets no
+property, is no failure, and leaves the digest set. Without the line, or
+with a value or a `java.version` the agent cannot read, the shield runs.
 
 `Context.hook()` puts a handle in a `ShirudoHooks` slot and returns the
 slot, which the shield's rewritten bytecode loads before it calls:

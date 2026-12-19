@@ -542,7 +542,9 @@ java_shields
    * - ``index_sha256``
      - string or ``null``
      - The SHA-256 of ``/run/shirudo-java/index``, the value a JVM that
-       runs every shield of the index sets ``shirudo.agent`` to.
+       runs every shield of the index, but those whose
+       ``Shirudo-Shield-Affects`` leaves its Java version out, sets
+       ``shirudo.agent`` to.
        ``null`` without an index, which is the case while ``java-agent``
        is not loaded, or when the index cannot be read.
 

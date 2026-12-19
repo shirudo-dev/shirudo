@@ -2509,6 +2509,23 @@ static int check_agent_version(const char *path, const __u8 *buf, size_t len)
 }
 
 /*
+ * Checked here alone. The agent installs a shield whose value it cannot
+ * read, so a value of another form leaves no JVM unguarded; it only keeps
+ * the shield on the versions its author meant to leave out.
+ */
+static int check_shield_affects(const char *path, const __u8 *buf, size_t len)
+{
+	int err = jar_shield_affects(buf, len);
+
+	if (err == -ENOENT)
+		return 0;
+	if (err == -EBADMSG)
+		pr_err("%s: %s names a Shirudo-Shield-Affects that is no list of Java version ranges such as ..17.0.14 21..21.0.6",
+		       build_cmd, path);
+	return err;
+}
+
+/*
  * Refused here, where the operator sees it, and again by the target: the
  * jar of java-agent is the -javaagent of every JVM the options reach, and
  * one a JVM does not take as an agent stops them all.
@@ -2539,7 +2556,9 @@ static int check_agent_jar(const char *path, const char *upatch_name, const __u8
 		pr_err("%s: the manifest is too large", path);
 	else if (err)
 		pr_err("%s: %s is not a jar", build_cmd, path);
-	return err ? err : check_agent_version(path, buf, len);
+	if (!err)
+		err = check_agent_version(path, buf, len);
+	return err || agent ? err : check_shield_affects(path, buf, len);
 }
 
 int build_package_java_load(const char *jar_path, const char *out_path,

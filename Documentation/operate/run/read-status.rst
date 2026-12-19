@@ -531,8 +531,9 @@ Shown while a Java upatch is loaded.
 
 ``Index sha256``
     The SHA-256 of ``/run/shirudo-java/index``, the list of shields the
-    agent runs. A JVM that runs every shield of it reports the same
-    value in its ``shirudo.agent`` system property, which
+    agent runs. A JVM that runs every shield of it, but those whose
+    ``Shirudo-Shield-Affects`` leaves its Java version out, reports the
+    same value in its ``shirudo.agent`` system property, which
     ``jcmd <pid> VM.system_properties`` prints. ``none`` while
     ``java-agent`` is not loaded.
 

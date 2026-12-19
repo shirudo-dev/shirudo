@@ -206,7 +206,10 @@ a file that is no zip archive. For the upatch ``java-agent`` it refuses
 a jar whose manifest names no ``Premain-Class`` and ``Agent-Class``: a
 JVM given such a jar as ``-javaagent`` does not start. For any other
 name it refuses a jar whose manifest names no ``Shirudo-Shield-Class``,
-from which the agent installs the shield. It refuses a jar whose
+from which the agent installs the shield, or a ``Shirudo-Shield-Affects``
+that is no list of Java version ranges (:ref:`java-agents-affects`),
+printing ``build: <jar> names a Shirudo-Shield-Affects that is no list
+of Java version ranges such as ..17.0.14 21..21.0.6``. It refuses a jar whose
 manifest does not say ``Shirudo-Agent-Version: 2``, the version of what
 shirudo, the agent and the shields expect of each other that this
 ``build`` signs (:ref:`java-agents-property`). It also refuses a zip64 archive and a

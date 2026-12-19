@@ -4,8 +4,9 @@
 #
 # t3014 -- Java upatches: shirudo build signs a .jar into a Java load and
 # its unload directive, offline (no kernel, no root), refuses a shield
-# that names no Shirudo-Shield-Class and a java-agent that names no
-# Premain-Class and Agent-Class, and the reader refuses a header whose
+# that names no Shirudo-Shield-Class or a Shirudo-Shield-Affects that is no
+# list of ranges and a java-agent that names no Premain-Class and
+# Agent-Class, and the reader refuses a header whose
 # type the signed sections do not carry. The jar is a zip that python3
 # writes; no JDK is needed.
 
@@ -185,6 +186,21 @@ test_expect_success 'a jar of another version is refused' '
 		-o "$WORK/v3.upatch" 2>"$WORK/v3.err" &&
 	grep -q "is of Shirudo-Agent-Version 3, this build signs version 2" "$WORK/v3.err" &&
 	test ! -e "$WORK/v3.upatch"
+'
+
+test_expect_success 'a Shirudo-Shield-Affects that is no list of ranges is refused' '
+	agent_jar "$WORK/far.jar" "Shirudo-Agent-Version: 2" \
+		"Shirudo-Shield-Affects: 21..17" &&
+	! "$SHB" "$WORK/far.jar" --key "$WORK/k.pem" --cert "$WORK/c.der" \
+		-o "$WORK/far.upatch" 2>"$WORK/far.err" &&
+	grep -q "names a Shirudo-Shield-Affects that is no list of Java version ranges" \
+		"$WORK/far.err" &&
+	test ! -e "$WORK/far.upatch" &&
+	agent_jar "$WORK/near.jar" "Shirudo-Agent-Version: 2" \
+		"Shirudo-Shield-Affects: ..17.0.14 21..21.0.6" &&
+	"$SHB" "$WORK/near.jar" --key "$WORK/k.pem" --cert "$WORK/c.der" \
+		-o "$WORK/near.upatch" >/dev/null 2>&1 &&
+	test -s "$WORK/near.upatch"
 '
 
 test_expect_success 'a header relabelled BPF is refused' '

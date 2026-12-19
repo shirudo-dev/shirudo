@@ -34,6 +34,7 @@ import java.util.zip.ZipEntry;
 public final class Agent {
 	static final String PROPERTY = "shirudo.agent";
 	static final String VERSION = "2";
+	private static final String AFFECTS = "Shirudo-Shield-Affects";
 	private static final int JAR_MAX = 64 << 20;
 
 	final Instrumentation inst;
@@ -73,7 +74,8 @@ public final class Agent {
 
 	/*
 	 * Brings the shields in line with the index. null when every shield
-	 * the index names runs; otherwise what failed, for the stub to throw
+	 * the index names runs, or was skipped as not affecting the JVM's
+	 * Java version; otherwise what failed, for the stub to throw
 	 * where it must. A shield that fails to install leaves the others
 	 * installed, and leaves shirudo.agent unset so the next attach tries
 	 * it again. So does a shield whose transformer threw since it
@@ -151,6 +153,8 @@ public final class Agent {
 			throw new IllegalStateException("Shirudo-Agent-Version is " + version + ", not " + VERSION);
 		if (type == null)
 			throw new IllegalStateException("the manifest names no Shirudo-Shield-Class");
+		if (!affected(name, main.getValue(AFFECTS)))
+			return;
 
 		ClassLoader loader = new ShieldLoader(name, entries, Agent.class.getClassLoader());
 		Shield shield = (Shield) Class.forName(type, true, loader).getConstructor().newInstance();
@@ -191,6 +195,37 @@ public final class Agent {
 		} catch (Throwable t) {
 			System.err.println("shirudo agent: " + name + ": classes not restored: " + t);
 		}
+	}
+
+	/*
+	 * Whether the JVM is of a Java version the shield's
+	 * Shirudo-Shield-Affects names; every one is without the line. A value
+	 * or a java.version the agent cannot read counts as affected, since
+	 * only a skip leaves a JVM unguarded.
+	 */
+	private static boolean affected(String name, String value) {
+		if (value == null)
+			return true;
+
+		String javaVersion = System.getProperty("java.version");
+		List<int[][]> ranges = Affects.parse(value);
+		int[] version = Affects.version(javaVersion);
+
+		if (ranges == null) {
+			System.err.println("shirudo agent: " + name + ": Shirudo-Shield-Affects " + value
+					   + " is no list of Java version ranges; installing the shield");
+			return true;
+		}
+		if (version == null) {
+			System.err.println("shirudo agent: " + name + ": java.version " + javaVersion
+					   + " is no Java version; installing the shield");
+			return true;
+		}
+		if (Affects.within(ranges, version))
+			return true;
+		System.err.println("shirudo agent: skipped: " + name + ": Java " + javaVersion
+				   + " is outside its Shirudo-Shield-Affects " + value);
+		return false;
 	}
 
 	private boolean requiredShield(String name) {

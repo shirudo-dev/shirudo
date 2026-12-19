@@ -4,7 +4,8 @@
  *
  * A jar as shirudo-build checks it before it signs a Java agent: the
  * input as the archive, and the input as the manifest of a jar written
- * around it, stored and deflated, which must give the manifest's answer.
+ * around it, stored and deflated, which must give the manifest's answer
+ * and the same verdict on its Shirudo-Shield-Affects.
  */
 
 #include <errno.h>
@@ -71,26 +72,32 @@ static __u8 *jar_around(__u16 method, const __u8 *packed, __u32 packed_len,
 	return jar;
 }
 
-static int verdict_of_jar_around(__u16 method, const __u8 *packed,
-				 __u32 packed_len, __u32 len)
+struct verdict {
+	int	premain;
+	int	affects;
+};
+
+static struct verdict verdict_of_jar_around(__u16 method, const __u8 *packed,
+					    __u32 packed_len, __u32 len)
 {
+	struct verdict v;
 	size_t jar_len;
 	__u8 *jar;
-	int ret;
 
 	jar = jar_around(method, packed, packed_len, len, &jar_len);
-	ret = jar_premain_class(jar, jar_len);
+	v.premain = jar_premain_class(jar, jar_len);
+	v.affects = jar_shield_affects(jar, jar_len);
 	xfree(jar, jar_len);
-	return ret;
+	return v;
 }
 
-static int verdict_deflated(const __u8 *manifest, __u32 len)
+static struct verdict verdict_deflated(const __u8 *manifest, __u32 len)
 {
+	struct verdict v;
 	__u32 packed_len;
 	z_stream z = {};
 	__u8 *packed;
 	uLong bound;
-	int ret;
 
 	if (deflateInit2(&z, Z_BEST_SPEED, Z_DEFLATED, -MAX_WBITS, 8,
 			 Z_DEFAULT_STRATEGY) != Z_OK)
@@ -107,9 +114,9 @@ static int verdict_deflated(const __u8 *manifest, __u32 len)
 		abort();
 	packed_len = (__u32)z.total_out;
 	deflateEnd(&z);
-	ret = verdict_of_jar_around(ZIP_DEFLATED, packed, packed_len, len);
+	v = verdict_of_jar_around(ZIP_DEFLATED, packed, packed_len, len);
 	xfree(packed, bound);
-	return ret;
+	return v;
 }
 
 /* The entry's bytes lie within the archive it was found in. */
@@ -135,13 +142,20 @@ static bool documented(int ret)
 	       ret == -EFBIG || ret == -EINVAL || ret == -ENOMEM;
 }
 
+static bool affects_documented(int ret)
+{
+	return documented(ret) || ret == -EBADMSG;
+}
+
 int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 {
-	int want, stored, deflated;
+	struct verdict stored, deflated;
 	size_t val_len;
+	int want;
 
 	if (!documented(jar_premain_class(data, size)) ||
-	    !documented(jar_shield_class(data, size)))
+	    !documented(jar_shield_class(data, size)) ||
+	    !affects_documented(jar_shield_affects(data, size)))
 		abort();
 	check_entry_bounds(data, size);
 
@@ -152,7 +166,10 @@ int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 	stored = verdict_of_jar_around(ZIP_STORED, data, (__u32)size,
 				       (__u32)size);
 	deflated = verdict_deflated(data, (__u32)size);
-	if (stored != want || deflated != want)
+	if (stored.premain != want || deflated.premain != want ||
+	    !affects_documented(stored.affects) ||
+	    (stored.affects != -ENOMEM && deflated.affects != -ENOMEM &&
+	     stored.affects != deflated.affects))
 		abort();
 	return 0;
 }

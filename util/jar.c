@@ -4,7 +4,8 @@
  *
  * The manifest of a jar, read from its zip central directory, and the
  * Premain-Class and Agent-Class attributes that make it a Java agent, with
- * the version of what shirudo and the agent expect of each other.
+ * the version of what shirudo and the agent expect of each other and the
+ * Java versions a shield names.
  */
 
 #include <errno.h>
@@ -35,6 +36,11 @@ static const char premain_attr[] = "Premain-Class:";
 static const char agent_attr[] = "Agent-Class:";
 static const char version_attr[] = "Shirudo-Agent-Version:";
 static const char shield_attr[] = "Shirudo-Shield-Class:";
+static const char affects_attr[] = "Shirudo-Shield-Affects:";
+
+#define AFFECTS_PARTS_MAX	4
+#define AFFECTS_DIGITS_MAX	9
+#define AFFECTS_FEATURE_MIN	8u
 
 struct zip_entry {
 	__u16	method;
@@ -255,6 +261,123 @@ static int manifest_agent_version(const __u8 *m, size_t len, __u32 *version)
 	return 0;
 }
 
+/*
+ * The value of attr with the lines that continue it, each without the one
+ * space it starts with, as a JVM joins them: in *val, *val_len bytes and a
+ * NUL, xmalloc'd with len + 1.
+ */
+static int manifest_value(const __u8 *m, size_t len, const char *attr, char **val,
+			  size_t *val_len)
+{
+	size_t first_len, at, end, n;
+	const __u8 *first;
+	char *buf;
+
+	first = manifest_attr(m, len, attr, &first_len);
+	if (!first)
+		return -ENOENT;
+	buf = xmalloc(len + 1);
+	if (!buf)
+		return -ENOMEM;
+	memcpy(buf, first, first_len);
+	n = first_len;
+	at = line_after(m, len, (size_t)(first - m) + first_len);
+	while (at < len && m[at] == ' ') {
+		for (end = ++at; end < len && !line_end(m[end]); end++)
+			;
+		memcpy(buf + n, m + at, end - at);
+		n += end - at;
+		at = line_after(m, len, end);
+	}
+	buf[n] = '\0';
+	*val = buf;
+	*val_len = n;
+	return 0;
+}
+
+static bool decimal_digit(char c)
+{
+	return c >= '0' && c <= '9';
+}
+
+/*
+ * A version at *s, one to four numbers joined by dots, the first
+ * AFFECTS_FEATURE_MIN or more, in v: how many numbers, past which *s
+ * moves, or 0 when *s holds none of that form. The dot that starts ".."
+ * ends it.
+ */
+static size_t affects_version(const char **s, __u32 v[AFFECTS_PARTS_MAX])
+{
+	const char *p = *s;
+	size_t n = 0, digits;
+
+	for (;;) {
+		if (n == AFFECTS_PARTS_MAX || !decimal_digit(*p))
+			return 0;
+		v[n] = 0;
+		for (digits = 0; decimal_digit(p[digits]); digits++) {
+			if (digits == AFFECTS_DIGITS_MAX)
+				return 0;
+			v[n] = v[n] * 10 + (__u32)(p[digits] - '0');
+		}
+		if (digits > 1 && p[0] == '0')
+			return 0;
+		p += digits;
+		n++;
+		if (p[0] != '.' || p[1] == '.')
+			break;
+		p++;
+	}
+	if (v[0] < AFFECTS_FEATURE_MIN)
+		return 0;
+	*s = p;
+	return n;
+}
+
+static int affects_compare(const __u32 *a, const __u32 *b, size_t n)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++) {
+		if (a[i] != b[i])
+			return a[i] < b[i] ? -1 : 1;
+	}
+	return 0;
+}
+
+/*
+ * Ranges "<low>..<high>", "<low>.." or "..<high>" separated by spaces, at
+ * least one, each low end at most its high end in the numbers both have.
+ * The Java agent reads the same form (Affects.parse() of
+ * upatches/java-agent).
+ */
+static int affects_ranges(const char *val, size_t val_len)
+{
+	__u32 low[AFFECTS_PARTS_MAX], high[AFFECTS_PARTS_MAX];
+	size_t low_n, high_n, ranges = 0;
+	const char *s = val;
+
+	if (memchr(val, '\0', val_len))
+		return -EBADMSG;
+	for (;;) {
+		while (*s == ' ')
+			s++;
+		if (!*s)
+			break;
+		low_n = *s == '.' ? 0 : affects_version(&s, low);
+		if (s[0] != '.' || s[1] != '.')
+			return -EBADMSG;
+		s += 2;
+		high_n = !*s || *s == ' ' ? 0 : affects_version(&s, high);
+		if ((*s && *s != ' ') || (!low_n && !high_n))
+			return -EBADMSG;
+		if (low_n && high_n && affects_compare(low, high, min(low_n, high_n)) > 0)
+			return -EBADMSG;
+		ranges++;
+	}
+	return ranges ? 0 : -EBADMSG;
+}
+
 /* The manifest's bytes, xmalloc'd with one more, *len of them. */
 static int jar_manifest(const __u8 *jar, size_t jar_len, __u8 **manifest, size_t *len)
 {
@@ -296,6 +419,25 @@ int jar_agent_class(const __u8 *jar, size_t len)
 int jar_shield_class(const __u8 *jar, size_t len)
 {
 	return jar_main_attr(jar, len, shield_attr);
+}
+
+int jar_shield_affects(const __u8 *jar, size_t len)
+{
+	size_t manifest_len, val_len;
+	__u8 *manifest;
+	char *val;
+	int ret;
+
+	ret = jar_manifest(jar, len, &manifest, &manifest_len);
+	if (ret)
+		return ret;
+	ret = manifest_value(manifest, manifest_len, affects_attr, &val, &val_len);
+	if (!ret) {
+		ret = affects_ranges(val, val_len);
+		xfree(val, manifest_len + 1);
+	}
+	xfree(manifest, manifest_len + 1);
+	return ret;
 }
 
 int jar_agent_version(const __u8 *jar, size_t len, __u32 *version)

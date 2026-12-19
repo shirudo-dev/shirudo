@@ -204,8 +204,8 @@ Parts
        ``Premain-Class`` and ``Agent-Class``, ``ShirudoHooks``, and the
        API ``com.shirudo.agent.api.v1`` shields compile against.
    * - ``shirudo build``, :src:`tools/shirudo-build/package.c`
-     - Checks the manifest and signs the jar into a ``.upatch``, on the
-       operator.
+     - Checks the manifest, its ``Shirudo-Shield-Affects`` included,
+       and signs the jar into a ``.upatch``, on the operator.
    * - :src:`util/jar.c`
      - Reads the manifest from the jar's zip directory, for ``build``
        and for the target.
@@ -219,7 +219,8 @@ Parts
        attach listener takes and answers.
    * - The agent's property
      - ``shirudo.agent=<index digest>``, which the agent sets in its JVM
-       once every shield of the index runs.
+       once every shield of the index runs or was skipped for the JVM's
+       Java version.
    * - :src:`upatches/java-watch/java-watch.bpf.c`
      - The BPF programs that list JVMs and the sealed jars they opened.
 
@@ -441,7 +442,10 @@ Property the agent sets
 Both ways hand the agent the same options. ``2`` is the agent version,
 the number the jars' manifests name, and the rest is the system property
 the agent sets once every shield of the index runs, with the index's
-digest as its value. The agent also sets ``shirudo.agent.<name>`` to the
+digest as its value. A shield whose ``Shirudo-Shield-Affects`` leaves
+the JVM's Java version out counts as run: the agent skips it, sets no
+``shirudo.agent.<name>`` for it and sets the digest all the same (see
+:ref:`java-agents-affects`). The agent also sets ``shirudo.agent.<name>`` to the
 payload of each shield it installed, and clears it when it takes the
 shield out or a transformer of the shield throws.
 
@@ -454,7 +458,8 @@ The property is how a load knows a JVM without keeping state about it:
    * - The JVM's ``shirudo.agent``
      - What the load does
    * - This digest
-     - Nothing. The JVM runs what the index names: ``present``.
+     - Nothing. The JVM runs what the index names for its Java version:
+       ``present``.
    * - Absent, or another digest
      - Asks the JVM to load the agent again, which applies the index as
        it is now: ``attached``, or ``unreached`` with the reason.
@@ -745,8 +750,8 @@ Two views of one JVM
      - The agent, in its JVM
      - BPF programs, in the kernel
    * - What it says
-     - Every shield of this index runs, and each shield of this payload
-       was installed
+     - Every shield of this index runs or was skipped for the JVM's Java
+       version, and each shield of this payload was installed
      - The JVM opened a sealed jar of this name
    * - Who reads it
      - ``upatch load``, through the attach listener

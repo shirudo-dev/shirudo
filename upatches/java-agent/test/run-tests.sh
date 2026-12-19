@@ -68,11 +68,13 @@ command -v "${bin}javac" >/dev/null || die "no javac; install a JDK of release 2
 "$pkg/build.sh" --jar-only >/dev/null || die "the agent does not build"
 
 # The test shield, the application and the attach driver.
-mkdir -p "$work/shield" "$work/app" "$work/driver" "$work/run"
+mkdir -p "$work/shield" "$work/app" "$work/driver" "$work/unit" "$work/run"
 "${bin}javac" -d "$work/app" "$here"/app/com/test/*.java
 "${bin}javac" -cp "$pkg/target/classes:$pkg/target/hooks" -d "$work/shield" \
 	"$here/shield/com/test/shield/Upper.java"
 "${bin}javac" -d "$work/driver" "$here/driver/com/test/Attach.java"
+"${bin}javac" -cp "$pkg/target/classes" -d "$work/unit" \
+	"$here/unit/com/shirudo/agent/impl/AffectsCheck.java"
 printf 'Manifest-Version: 1.0\nShirudo-Agent-Version: 2\nShirudo-Shield-Class: com.test.shield.Upper\n' \
 	>"$work/shield.mf"
 "${bin}jar" cfm "$work/upper.jar" "$work/shield.mf" -C "$work/shield" .
@@ -255,6 +257,80 @@ fi
 check "the shield runs again" "$(ask six 8 greet)" "shielded:hello"
 check "the digest is back" "$(ask six 8 'prop shirudo.agent')" "$digest"
 
+# The ranges of Shirudo-Shield-Affects against java.version values: what
+# AffectsCheck answers, then the version and the ranges it reads.
+cat >"$work/affects" <<'EOF'
+in 21.0.6|..21.0.6
+in 21.0.6.1|..21.0.6
+out 21.0.7|..21.0.6
+out 17.0.15|..17.0.14 18..21.0.6 22..25.0.1
+in 19.0.2|..17.0.14 18..21.0.6 22..25.0.1
+in 22|..17.0.14 18..21.0.6 22..25.0.1
+in 25.0.1|..17.0.14 18..21.0.6 22..25.0.1
+out 25.0.2|..17.0.14 18..21.0.6 22..25.0.1
+in 26-ea|24..
+in 21.0.9|21.0.7..21
+out 21.0.6|21.0.7..21
+in 1.8.0_441|..8
+out 1.8.0_441|..8.0.440
+out 1.8.0_441|9..
+in 25.0.5.1|  ..8   25..
+unread abc|..8
+bad 21|
+bad 21|..
+bad 21|1.8..
+bad 21|7..
+bad 21|21..17
+bad 21|21.0.7..21.0.6
+bad 21|21..x
+bad 21|21...
+bad 21|21.0.0.0.0..
+bad 21|08..
+bad 21|-21..
+bad 21|..21 junk
+EOF
+cut -d' ' -f2- "$work/affects" |
+	"${bin}java" -cp "$pkg/target/classes:$work/unit" com.shirudo.agent.impl.AffectsCheck \
+	>"$work/affects.out"
+paste -d' ' "$work/affects.out" "$work/affects" >"$work/affects.both"
+while read -r got want case; do
+	check "Java $case" "$got" "$want"
+done <"$work/affects.both"
+
+# JVM seven: the shield for Java 8 and older alone, which it skips, then
+# for 8 and newer and with ranges reversed, which it installs.
+printf 'Manifest-Version: 1.0\nShirudo-Agent-Version: 2\nShirudo-Shield-Class: com.test.shield.Upper\nShirudo-Shield-Affects: ..8\n' \
+	>"$work/old.mf"
+"${bin}jar" cfm "$run/old.jar" "$work/old.mf" -C "$work/shield" .
+digest=$(index "old:$payload_b")
+start seven -javaagent:"$run/java-agent.jar=2:shirudo.agent=$digest"
+seven=$jvm_pid
+exec 9>"$work/seven.in"
+ready seven "$seven" || die "JVM seven did not start: $(cat "$work/seven.err")"
+check "a shield whose ranges leave the JVM out does not run" "$(ask seven 9 greet)" "hello"
+check "the agent sets the digest all the same" "$(ask seven 9 'prop shirudo.agent')" "$digest"
+check "the skipped shield has no property" "$(ask seven 9 'prop shirudo.agent.old')" "null"
+check "the agent says why it skipped the shield" \
+	"$(grep -c 'skipped: old: Java .* is outside its Shirudo-Shield-Affects \.\.8$' "$work/seven.err")" "1"
+printf 'Manifest-Version: 1.0\nShirudo-Agent-Version: 2\nShirudo-Shield-Class: com.test.shield.Upper\nShirudo-Shield-Affects: 8..\n' \
+	>"$work/later.mf"
+"${bin}jar" cfm "$run/later.jar" "$work/later.mf" -C "$work/shield" .
+printf 'Manifest-Version: 1.0\nShirudo-Agent-Version: 2\nShirudo-Shield-Class: com.test.shield.Upper\nShirudo-Shield-Affects: 21..17\n' \
+	>"$work/odd.mf"
+"${bin}jar" cfm "$run/odd.jar" "$work/odd.mf" -C "$work/shield" .
+digest=$(index "later:$payload_b" "odd:$payload_b" "old:$payload_b")
+if attach "$seven" "$digest"; then
+	ok "an attach applies an index with a shield whose ranges take the JVM in"
+else
+	fail "an attach applies an index with a shield whose ranges take the JVM in"
+fi
+check "that shield runs" "$(ask seven 9 'prop shirudo.agent.later')" "$payload_b"
+check "a shield whose ranges the agent cannot read runs" "$(ask seven 9 'prop shirudo.agent.odd')" "$payload_b"
+check "the agent says it cannot read them" \
+	"$(grep -c 'odd: Shirudo-Shield-Affects 21\.\.17 is no list of Java version ranges; installing the shield$' "$work/seven.err")" "1"
+check "the skipped shield stays out" "$(ask seven 9 'prop shirudo.agent.old')" "null"
+check "the digest names that index" "$(ask seven 9 'prop shirudo.agent')" "$digest"
+
 # JVM five runs under strace, which shows the stat() of each report the
 # agent and the shield send the metrics-bridge upatch.
 reports() {
@@ -289,6 +365,6 @@ else
 	printf 'skip - the reports, which need strace\n'
 fi
 
-exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&-
+exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&-
 printf '%d passed, %d failed\n' "$pass" "$nfail"
 [ "$nfail" -eq 0 ] || exit 1
