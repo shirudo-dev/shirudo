@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 Authors of shirudo
+
+package com.shirudo.agent.impl;
+
+import com.shirudo.agent.api.v1.Shield;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.instrument.Instrumentation;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.jar.Attributes;
+import java.util.jar.JarInputStream;
+import java.util.jar.Manifest;
+import java.util.zip.ZipEntry;
+
+/*
+ * The agent's implementation, which the stub runs. It installs the shields
+ * the index names, each from its jar next to the index and in a class
+ * loader of its own, and takes out those it no longer names.
+ *
+ * Each installed shield sets shirudo.agent.<name>=<payload>; the whole
+ * index applied sets shirudo.agent=<digest>, which tells shirudo that this
+ * JVM runs what the target has loaded.
+ */
+public final class Agent {
+	static final String PROPERTY = "shirudo.agent";
+	static final String VERSION = "2";
+	private static final int JAR_MAX = 64 << 20;
+
+	final Instrumentation inst;
+	final Object capability;
+	final Dispatcher dispatcher = new Dispatcher();
+	private final Path dir;
+	/* Name to installed shield, in the order they installed. */
+	private final Map<String, Installed> installed = new LinkedHashMap<>();
+
+	private static final class Installed {
+		final String payload;
+		final Shield shield;
+		final ShieldContext ctx;
+
+		Installed(String payload, Shield shield, ShieldContext ctx) {
+			this.payload = payload;
+			this.shield = shield;
+			this.ctx = ctx;
+		}
+	}
+
+	public Agent(Instrumentation inst, Object capability, String dir) {
+		this.inst = inst;
+		this.capability = capability;
+		this.dir = Paths.get(dir);
+		inst.addTransformer(dispatcher, true);
+		System.err.println("shirudo agent: started from " + dir);
+	}
+
+	/*
+	 * Brings the shields in line with the index. null when every shield
+	 * the index names runs; otherwise what failed, for the stub to throw
+	 * where it must. A shield that fails to install leaves the others
+	 * installed, and leaves shirudo.agent unset so the next attach tries
+	 * it again.
+	 */
+	public synchronized String apply(boolean attached, String digest) throws Exception {
+		Index index = Index.read(dir);
+		List<String> failed = new ArrayList<>();
+		String required = null;
+
+		if (digest != null && !digest.equals(index.digest))
+			System.err.println("shirudo agent: the index changed since the attach; applying the one there now");
+		for (String name : new ArrayList<>(installed.keySet())) {
+			String want = index.shields.get(name);
+
+			if (want == null || !want.equals(installed.get(name).payload))
+				uninstall(name);
+		}
+		for (Map.Entry<String, String> e : index.shields.entrySet()) {
+			if (installed.containsKey(e.getKey()))
+				continue;
+			try {
+				install(e.getKey(), e.getValue(), attached);
+			} catch (Throwable t) {
+				String why = e.getKey() + ": " + t;
+
+				System.err.println("shirudo agent: not installed: " + why);
+				failed.add(why);
+				if (required == null && requiredShield(e.getKey()))
+					required = why;
+			}
+		}
+		if (failed.isEmpty()) {
+			System.setProperty(PROPERTY, index.digest);
+			return null;
+		}
+		System.clearProperty(PROPERTY);
+		if (!attached)
+			return required;
+		return String.join("; ", failed);
+	}
+
+	/* Takes every shield out, last installed first, for the implementation that follows. */
+	public synchronized void stop() {
+		List<String> names = new ArrayList<>(installed.keySet());
+
+		for (int i = names.size() - 1; i >= 0; i--)
+			uninstall(names.get(i));
+		inst.removeTransformer(dispatcher);
+		System.clearProperty(PROPERTY);
+	}
+
+	private void install(String name, String payload, boolean attached) throws Exception {
+		Map<String, byte[]> entries = new HashMap<>();
+		Manifest manifest = readJar(name, entries);
+		Attributes main = manifest.getMainAttributes();
+		String version = main.getValue("Shirudo-Agent-Version");
+		String type = main.getValue("Shirudo-Shield-Class");
+
+		if (!VERSION.equals(version))
+			throw new IllegalStateException("Shirudo-Agent-Version is " + version + ", not " + VERSION);
+		if (type == null)
+			throw new IllegalStateException("the manifest names no Shirudo-Shield-Class");
+
+		ClassLoader loader = new ShieldLoader(name, entries, Agent.class.getClassLoader());
+		Shield shield = (Shield) Class.forName(type, true, loader).getConstructor().newInstance();
+		ShieldContext ctx = new ShieldContext(this, name, attached);
+
+		try {
+			shield.install(ctx);
+		} catch (Throwable t) {
+			takeDown(name, shield, ctx);
+			throw t;
+		}
+		installed.put(name, new Installed(payload, shield, ctx));
+		System.setProperty(PROPERTY + "." + name, payload);
+	}
+
+	private void uninstall(String name) {
+		Installed s = installed.remove(name);
+
+		System.clearProperty(PROPERTY + "." + name);
+		if (s != null)
+			takeDown(name, s.shield, s.ctx);
+	}
+
+	/* Every step runs, whatever the one before it threw. */
+	private void takeDown(String name, Shield shield, ShieldContext ctx) {
+		ctx.unbindHooks();
+		try {
+			shield.uninstall();
+		} catch (Throwable t) {
+			System.err.println("shirudo agent: " + name + ": uninstall failed: " + t);
+		}
+		try {
+			ctx.restoreClasses();
+		} catch (Throwable t) {
+			System.err.println("shirudo agent: " + name + ": classes not restored: " + t);
+		}
+	}
+
+	private boolean requiredShield(String name) {
+		try {
+			Manifest m = readJar(name, new HashMap<String, byte[]>());
+
+			return "true".equals(m.getMainAttributes().getValue("Shirudo-Shield-Required"));
+		} catch (Exception e) {
+			return false;
+		}
+	}
+
+	/* The shield's jar read whole, so a jar replaced later changes nothing loaded from it. */
+	private Manifest readJar(String name, Map<String, byte[]> entries) throws IOException {
+		Path jar = dir.resolve(name + ".jar");
+
+		if (Files.size(jar) > JAR_MAX)
+			throw new IOException(jar + " is larger than " + JAR_MAX + " bytes");
+
+		ByteArrayOutputStream buf = new ByteArrayOutputStream();
+		byte[] chunk = new byte[8192];
+
+		try (JarInputStream in = new JarInputStream(new ByteArrayInputStream(Files.readAllBytes(jar)))) {
+			Manifest manifest = in.getManifest();
+
+			if (manifest == null)
+				throw new IOException(jar + " has no manifest");
+			for (ZipEntry e = in.getNextEntry(); e != null; e = in.getNextEntry()) {
+				int n;
+
+				if (e.isDirectory())
+					continue;
+				buf.reset();
+				while ((n = in.read(chunk)) > 0)
+					buf.write(chunk, 0, n);
+				entries.put(e.getName(), buf.toByteArray());
+			}
+			return manifest;
+		}
+	}
+
+	/*
+	 * A shield's classes, with the agent's loader as parent: a shield sees
+	 * the API and java.*, never another shield's classes nor the
+	 * application's.
+	 */
+	static final class ShieldLoader extends ClassLoader {
+		private final Map<String, byte[]> entries;
+
+		ShieldLoader(String name, Map<String, byte[]> entries, ClassLoader parent) {
+			super(parent);
+			this.entries = entries;
+		}
+
+		@Override
+		protected Class<?> findClass(String name) throws ClassNotFoundException {
+			byte[] b = entries.get(name.replace('.', '/') + ".class");
+
+			if (b == null)
+				throw new ClassNotFoundException(name);
+			return defineClass(name, b, 0, b.length);
+		}
+
+		@Override
+		public InputStream getResourceAsStream(String name) {
+			byte[] b = entries.get(name);
+
+			return b != null ? new ByteArrayInputStream(b) : super.getResourceAsStream(name);
+		}
+	}
+}

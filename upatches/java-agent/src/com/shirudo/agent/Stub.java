@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: BSD-2-Clause
+// Copyright (c) 2026 Authors of shirudo
+
+package com.shirudo.agent;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.instrument.Instrumentation;
+import java.lang.reflect.InvocationTargetException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.jar.JarFile;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+/*
+ * The Premain-Class and Agent-Class of the shirudo Java agent. A JVM keeps
+ * the first copy of a class on its system class path, so this one never
+ * changes: what the agent does lives in the implementation, which this
+ * loads from the agent jar as it is on disk, into a class loader of its
+ * own, and loads again when an attach finds the jar replaced.
+ *
+ * shirudo hands the options "2:shirudo.agent=<digest>", the SHA-256 of
+ * the index of shields next to the jar. The implementation installs what
+ * the index names and sets that property once it has.
+ */
+public final class Stub {
+	private static final String PREFIX = "2:shirudo.agent=";
+	private static final String HOOKS = "com.shirudo.agent.hooks.v1.ShirudoHooks";
+	private static final String IMPL = "com.shirudo.agent.impl.Agent";
+	private static final String HOOKS_JAR = "hooks.jar";
+	private static final int JAR_MAX = 64 << 20;
+
+	private static Object capability;
+	private static Object impl;
+	private static byte[] implDigest;
+
+	private Stub() {
+	}
+
+	/* An exception from premain ends the JVM: only a shield that asks for that gets it. */
+	public static void premain(String options, Instrumentation inst) throws Exception {
+		try {
+			run(options, inst, false);
+		} catch (RequiredShieldFailed e) {
+			throw e;
+		} catch (Throwable e) {
+			System.err.println("shirudo agent: not started: " + e);
+		}
+	}
+
+	/* An exception from agentmain is the answer to whoever asked for the attach. */
+	public static void agentmain(String options, Instrumentation inst) throws Exception {
+		run(options, inst, true);
+	}
+
+	/* A shield whose manifest says the JVM must not run without it failed in premain. */
+	static final class RequiredShieldFailed extends Exception {
+		private static final long serialVersionUID = 1L;
+
+		RequiredShieldFailed(String message) {
+			super(message);
+		}
+	}
+
+	private static synchronized void run(String options, Instrumentation inst, boolean attached)
+		throws Exception {
+		String digest = digestOf(options);
+		File jar = selfJar();
+		byte[] bytes = read(jar);
+		byte[] jarDigest = MessageDigest.getInstance("SHA-256").digest(bytes);
+		Map<String, byte[]> entries = unzip(bytes);
+
+		if (capability == null)
+			capability = claimHooks(inst, entries);
+		if (impl == null || !Arrays.equals(jarDigest, implDigest)) {
+			stopImpl();
+			impl = startImpl(inst, entries, jar);
+			implDigest = jarDigest;
+		}
+
+		String failed = (String) call("apply", new Class<?>[] { boolean.class, String.class },
+					      attached, digest);
+
+		if (failed != null) {
+			if (!attached)
+				throw new RequiredShieldFailed(failed);
+			throw new IllegalStateException(failed);
+		}
+	}
+
+	/* The index digest in the options, or null for a -javaagent written by hand. */
+	private static String digestOf(String options) {
+		if (options == null || options.isEmpty())
+			return null;
+		if (!options.startsWith(PREFIX) || !options.substring(PREFIX.length()).matches("[0-9a-f]{64}"))
+			throw new IllegalArgumentException("options are not of Shirudo-Agent-Version 2: " + options);
+		return options.substring(PREFIX.length());
+	}
+
+	private static File selfJar() throws Exception {
+		return new File(Stub.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+	}
+
+	private static byte[] read(File file) throws IOException {
+		long len = file.length();
+
+		if (len > JAR_MAX)
+			throw new IOException(file + " is larger than " + JAR_MAX + " bytes");
+		return Files.readAllBytes(file.toPath());
+	}
+
+	private static Map<String, byte[]> unzip(byte[] jar) throws IOException {
+		Map<String, byte[]> entries = new HashMap<>();
+		ByteArrayOutputStream buf = new ByteArrayOutputStream();
+		byte[] chunk = new byte[8192];
+
+		try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(jar))) {
+			for (ZipEntry e = in.getNextEntry(); e != null; e = in.getNextEntry()) {
+				int n;
+
+				if (e.isDirectory())
+					continue;
+				buf.reset();
+				while ((n = in.read(chunk)) > 0)
+					buf.write(chunk, 0, n);
+				entries.put(e.getName(), buf.toByteArray());
+			}
+		}
+		return entries;
+	}
+
+	/*
+	 * Puts ShirudoHooks on the bootstrap class path, the first time in this
+	 * JVM, and claims its capability. The bootstrap loader takes a jar
+	 * file: a private directory of the JVM's user holds it until the class
+	 * is loaded, and the loader keeps the file open after.
+	 */
+	private static Object claimHooks(Instrumentation inst, Map<String, byte[]> entries) throws Exception {
+		if (!hooksLoaded()) {
+			byte[] hooks = entries.get(HOOKS_JAR);
+
+			if (hooks == null)
+				throw new IOException("the agent jar has no " + HOOKS_JAR);
+
+			Path dir = Files.createTempDirectory("shirudo-agent");
+			Path file = dir.resolve(HOOKS_JAR);
+
+			try {
+				Files.write(file, hooks);
+				try (JarFile jar = new JarFile(file.toFile())) {
+					inst.appendToBootstrapClassLoaderSearch(jar);
+				}
+				Class.forName(HOOKS, true, null);
+			} finally {
+				Files.deleteIfExists(file);
+				Files.deleteIfExists(dir);
+			}
+		}
+
+		Object cap = Class.forName(HOOKS, true, null).getMethod("claim").invoke(null);
+
+		if (cap == null)
+			throw new IllegalStateException("another agent holds the ShirudoHooks capability");
+		return cap;
+	}
+
+	private static boolean hooksLoaded() {
+		try {
+			Class.forName(HOOKS, false, null);
+			return true;
+		} catch (ClassNotFoundException e) {
+			return false;
+		}
+	}
+
+	/* The platform loader as parent: java.* is visible, the application's classes are not. */
+	private static Object startImpl(Instrumentation inst, Map<String, byte[]> entries, File jar)
+		throws Exception {
+		ClassLoader loader = new JarBytesLoader(entries, ClassLoader.getSystemClassLoader().getParent());
+
+		return Class.forName(IMPL, true, loader)
+			.getConstructor(Instrumentation.class, Object.class, String.class)
+			.newInstance(inst, capability, jar.getParent());
+	}
+
+	/* The implementation running takes its shields out before the next one starts. */
+	private static void stopImpl() throws Exception {
+		if (impl == null)
+			return;
+		try {
+			call("stop", new Class<?>[0]);
+		} finally {
+			impl = null;
+			implDigest = null;
+		}
+	}
+
+	private static Object call(String method, Class<?>[] types, Object... args) throws Exception {
+		try {
+			return impl.getClass().getMethod(method, types).invoke(impl, args);
+		} catch (InvocationTargetException e) {
+			Throwable cause = e.getCause();
+
+			if (cause instanceof Exception)
+				throw (Exception) cause;
+			throw e;
+		}
+	}
+
+	/* The classes of a jar read into memory, so a jar replaced on disk changes none of them. */
+	static final class JarBytesLoader extends ClassLoader {
+		private final Map<String, byte[]> entries;
+
+		JarBytesLoader(Map<String, byte[]> entries, ClassLoader parent) {
+			super(parent);
+			this.entries = entries;
+		}
+
+		@Override
+		protected Class<?> findClass(String name) throws ClassNotFoundException {
+			byte[] b = entries.get(name.replace('.', '/') + ".class");
+
+			if (b == null)
+				throw new ClassNotFoundException(name);
+			return defineClass(name, b, 0, b.length);
+		}
+
+		@Override
+		public InputStream getResourceAsStream(String name) {
+			byte[] b = entries.get(name);
+
+			return b != null ? new ByteArrayInputStream(b) : super.getResourceAsStream(name);
+		}
+	}
+}

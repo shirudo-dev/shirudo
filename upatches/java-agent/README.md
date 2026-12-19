@@ -1,0 +1,85 @@
+# java-agent
+
+The `java-agent` package installs the `java-agent` Java upatch: the one
+Java agent a target's JVMs run. It installs the Java shields the target
+has loaded, each from its own jar, and takes out those it no longer
+has. A JVM gets it at start through `-javaagent` and while it runs
+through HotSpot's attach, and in both it reads the index of shields
+that shirudo writes next to the jar, `/run/shirudo-java/index`.
+
+## How it is built
+
+The jar holds three parts:
+
+- `com.shirudo.agent.Stub`, its `Premain-Class` and `Agent-Class`. A JVM
+  keeps the first copy of a class on its system class path, so the stub
+  never changes. It reads the agent jar from disk and runs the
+  implementation from it in a class loader of its own, and runs a new
+  one when an attach finds the jar replaced: a load of a new
+  `java-agent` reaches the JVMs that run the old one.
+- `hooks.jar`, holding `com.shirudo.agent.hooks.v1.ShirudoHooks` alone,
+  which the stub appends to the bootstrap class path once per JVM. Code
+  a shield rewrites, `java.base` code among it, calls the shield
+  through a slot of `ShirudoHooks`. A slot holds the shield's
+  `MethodHandle` while the shield is installed and a fallback after, so
+  a shield can be taken out of a running JVM. Changing a slot takes a
+  capability the stub claims once: application code can see the class
+  but not replace a shield's handle.
+- The implementation (`com.shirudo.agent.impl`) and the API shields
+  compile against (`com.shirudo.agent.api.v1`). It registers one
+  transformer, which hands a class only to the shields that named it,
+  and loads each shield in a class loader whose parent is its own:
+  a shield sees the API and `java.*`, never the application's classes
+  nor another shield's.
+
+The options shirudo hands the agent are `2:shirudo.agent=<digest>`, the
+SHA-256 of the index. Each shield installed sets the system property
+`shirudo.agent.<name>=<payload>`, and the agent sets
+`shirudo.agent=<digest>` once every shield the index names runs, which
+tells shirudo that the JVM runs what the target has loaded. A shield
+that fails to install leaves the others running and the digest unset,
+so the next attach tries it again; at JVM start it stops the JVM only
+when its manifest says `Shirudo-Shield-Required: true`.
+
+## A shield
+
+A shield jar's manifest names `Shirudo-Agent-Version: 2` and its
+`Shirudo-Shield-Class`, which implements
+`com.shirudo.agent.api.v1.Shield`:
+
+```java
+public interface Shield {
+	void install(Context ctx) throws Exception;
+	void uninstall() throws Exception;
+}
+```
+
+`Context.hook()` puts a handle in a `ShirudoHooks` slot and returns the
+slot, which the shield's rewritten bytecode loads before it calls:
+
+```
+ldc <slot>
+invokestatic com/shirudo/agent/hooks/v1/ShirudoHooks.handle(I)Ljava/lang/invoke/MethodHandle;
+<arguments>
+invokevirtual java/lang/invoke/MethodHandle.invokeExact(<descriptor>)
+```
+
+`Context.transform()` has the agent hand the shield a class by its
+internal name. On uninstall the agent puts the fallbacks back, drops
+the shield's transformers and retransforms the classes it named, so
+they run their original bytes again; `uninstall()` undoes what the
+shield did outside the `Context`. A retransform cannot add a field or a
+method, so a shield changes method bodies only.
+
+## Build and test
+
+The build needs a JDK of release 9 or newer, with `javac` and `jar` on
+`PATH`; the jar is compiled for release 8:
+
+```sh
+upatches/java-agent/build.sh 0.1.0 --keys-dir <keys>
+```
+
+`test/run-tests.sh` runs the agent in JVMs on the host, with a test
+shield and the JDK's attach in place of shirudo's, and needs a JDK of
+release 24 or newer for the Class-File API the test shield uses.
