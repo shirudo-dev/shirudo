@@ -15,9 +15,10 @@ detectors exported from a mitigation campaign and one CVE mitigation,
 each a separate package, ``app-sandbox``, which enforces with
 policy labels and generated ``.rodata``, ``tls-pqc-kex``, which
 changes what a function of a userspace library answers in the tasks
-its policy labels select, ``java-pqc-tls``, a Java agent, and
+its policy labels select, ``java-pqc-tls``, a Java shield,
 ``java-watch``, which keeps a table of state rather than of events in
-its arena.
+its arena, and ``metrics-bridge``, which lets Java shields report
+counters and gauges with a ``stat()``.
 
 Beyond the packages in this tree, third-party projects publish
 registries of upatches, which the `community page
@@ -278,7 +279,7 @@ java-pqc-tls
      - ``java-pqc-tls``, a Java upatch (``type = "java"``) built from
        ``java-pqc-tls.jar`` by :src:`upatches/java-pqc-tls/build.sh`
    * - Reaches
-     - the JVMs that start with its ``-javaagent`` option, see
+     - the JVMs the ``java-agent`` upatch runs in, see
        :doc:`/upatches/write/java-agents`
    * - Enforces
      - the JVM's TLS takes hybrid ML-KEM groups on TLS 1.3 alone, and
@@ -288,23 +289,25 @@ java-pqc-tls
      - none: the build fetches its libraries from Maven Central
 
 JDK 21.0.13.1 offers classical groups alone in TLS, and JDK 25.0.5.1
-also offers ``X25519MLKEM768``. On a JDK without it, the agent registers
+also offers ``X25519MLKEM768``. On a JDK without it, the shield registers
 BouncyCastle's JSSE provider in the first place, which then builds the
 default ``SSLContext`` as well, and rewrites the two
 ``SSLContext.getInstance`` overloads that take a provider so that code
-pinning ``SunJSSE`` gets it too. BouncyCastle loads at the JVM's first
-TLS use, so a JVM that never uses TLS does not pay for it. BouncyCastle
-and ASM load through a separate class loader, so they cannot clash
-with the application's copies.
+pinning ``SunJSSE`` gets it too, through a ``ShirudoHooks`` slot.
+BouncyCastle loads at the JVM's first TLS use, so a JVM that never uses
+TLS does not pay for it. BouncyCastle and ASM load through a separate
+class loader, so they cannot clash with the application's copies. When
+the target unloads the shield, a running JVM gets ``SunJSSE`` back for
+the contexts it makes after that.
 
-The agent decides the key exchange. It leaves certificates and the
+The shield decides the key exchange. It leaves certificates and the
 algorithms an application uses outside TLS as they are, and it does not
 reach a library with its own TLS, such as Netty on tcnative. A
 connection that is open at the load keeps its keys, so the JVM restarts
 to take the policy fully. The package's ``README.md`` gives the modes,
-the limits and the build, and ``test/run-tests.sh`` runs the agent
+the limits and the build, and ``test/run-tests.sh`` runs the shield
 against OpenSSL on one or several JDKs and reads the negotiated group
-from OpenSSL's side.
+from OpenSSL's side, with ``java-agent`` installing it.
 ``t9113-shield-rollout`` takes it through a tree to a node and back,
 against the peers ``t9115`` checks ``tls-pqc-kex`` with
 (:ref:`testing-shield`), and :doc:`/start/guides/post-quantum-java`
@@ -348,6 +351,48 @@ it with real JVMs (:doc:`/contribute/testing/test-coverage`).
 together.
 
 .. include:: ../../../upatches/java-watch/README.md
+   :parser: myst_parser.sphinx_
+
+metrics-bridge
+--------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Item
+     - Content
+   * - Package
+     - ``metrics-bridge``, from :src:`upatches/metrics-bridge/Beefile`
+   * - upatch
+     - ``metrics-bridge``, built from ``metrics-bridge.bpf.c``
+   * - Attach kinds
+     - ``fexit/getname_flags``, which every path lookup of a system call
+       passes, ``lsm/mmap_file`` and ``lsm/bprm_committed_creds``, which
+       give a JVM its slot and take it away, and
+       ``shirudo_test__metrics_bridge``, which gives the JVMs running at
+       the load theirs
+   * - Maps
+     - ``metrics``, a hash map of 512 entries keyed by cgroup and name,
+       and ``metric_stats``, a per-CPU array of four counters, each
+       with a metric decoder, and ``jvm_slots``, task storage that holds
+       the nonce each JVM bound
+   * - Enforces
+     - nothing, the program observes
+
+A JVM cannot write to a map, so ``metrics-bridge`` reads what the JVM
+asks the kernel instead: a ``stat()`` of a path that never exists, with
+the nonce ``java-agent`` drew for the JVM, is the report. The first
+report of the JVM binds the nonce. The program returns after one
+15-byte read for every other path, and ``java-agent`` reports with
+``new File(path).exists()``. ``java-pqc-tls`` is the first shield that
+reports.
+``t3125-metrics-bridge`` loads the package through shirudo and reads it
+with ``shirudo upatch map`` (:doc:`/contribute/testing/test-coverage`),
+and ``test/run-tests.sh`` of the package drives the program and its
+decoders on any Linux host.
+
+.. include:: ../../../upatches/metrics-bridge/README.md
    :parser: myst_parser.sphinx_
 
 Related

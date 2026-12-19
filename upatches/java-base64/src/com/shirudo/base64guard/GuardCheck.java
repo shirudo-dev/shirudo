@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Authors of shirudo
 package com.shirudo.base64guard;
 
-/** Loaded by the bootstrap loader so java.base can call it from decode0. */
+/** The guard decode0 calls, through the shield's ShirudoHooks slot. */
 public final class GuardCheck {
     private GuardCheck() {}
 

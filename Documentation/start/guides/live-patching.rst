@@ -17,9 +17,10 @@ The first is Copy Fail (CVE-2026-31431), a vulnerability in the
 kernel's ``AF_ALG`` sockets. A BPF upatch refuses the zero-copy splice
 into such a socket that the exploit builds on, and every other use of
 the socket goes on as before. The second is java2shell
-(CVE-2026-114938), an exploit of the JDK's Base64 decoder. A Java agent
+(CVE-2026-114938), an exploit of the JDK's Base64 decoder. A Java shield
 checks the decoder's input and refuses only input with the structure
-that the JDK's fix describes.
+that the JDK's fix describes. The ``java-agent`` upatch runs it in the
+target's JVMs.
 
 You publish both upatches as packages, append them to the upatch tree
 the target follows and watch the target pull them. At the end you
@@ -106,7 +107,7 @@ Reproduce both flaws
    and refuses the input itself; a vulnerable one writes past the
    destination array. :src:`testing/end2end/guarded-jvm.sh` creates a
    user, starts a user manager for it and runs the jar in a service of
-   that manager, which is how a JVM comes to load the Java agents of a
+   that manager, which is how a JVM comes to load the Java agent of a
    target: :doc:`/upatches/write/java-agents` explains why.
 
 Publish the shields
@@ -117,23 +118,29 @@ Publish the shields
    .. code-block:: console
 
       operator$ mkdir -p build/tutorial
-      operator$ tools/put-shields --version 1.0.0 --keys-dir "$KEYS" --catalog build/tutorial/shields.json --new-index oci://127.0.0.1:15444/live-patching upatches/kernel-cve/cve-2026-31431-alg-splice-block.bee upatches/java-base64
+      operator$ tools/put-shields --version 1.0.0 --keys-dir "$KEYS" --catalog build/tutorial/shields.json --new-index oci://127.0.0.1:15444/live-patching upatches/kernel-cve/cve-2026-31431-alg-splice-block.bee upatches/java-agent upatches/java-base64
       put-shields: pushed oci://127.0.0.1:15444/live-patching/cve-2026-31431-alg-splice-block:1.0.0 sha256:907fd7f79f14e3d2d869ba5d7bb140cd16dee131ec3b3b1d68aca686a049994f
       shirudo bpm tree append oci://127.0.0.1:15444/live-patching/cve-2026-31431-alg-splice-block:1.0.0 --package-digest sha256:907fd7f79f14e3d2d869ba5d7bb140cd16dee131ec3b3b1d68aca686a049994f oci://<registry>/<tree> --tree-id <tree-id>
-      put-shields: pushed oci://127.0.0.1:15444/live-patching/java-base64:1.0.0 sha256:d37ad3d8a345f3a1e5e19a9d85ebe66e076b9a0540f8f17952d3709030aebbb4
-      shirudo bpm tree append oci://127.0.0.1:15444/live-patching/java-base64:1.0.0 --package-digest sha256:d37ad3d8a345f3a1e5e19a9d85ebe66e076b9a0540f8f17952d3709030aebbb4 oci://<registry>/<tree> --tree-id <tree-id>
+      put-shields: pushed oci://127.0.0.1:15444/live-patching/java-agent:1.0.0 sha256:<java-agent digest>
+      shirudo bpm tree append oci://127.0.0.1:15444/live-patching/java-agent:1.0.0 --package-digest sha256:<java-agent digest> oci://<registry>/<tree> --tree-id <tree-id>
+      put-shields: pushed oci://127.0.0.1:15444/live-patching/java-base64:1.0.0 sha256:<java-base64 digest>
+      shirudo bpm tree append oci://127.0.0.1:15444/live-patching/java-base64:1.0.0 --package-digest sha256:<java-base64 digest> oci://<registry>/<tree> --tree-id <tree-id>
 
    :src:`tools/put-shields` runs ``shirudo bpm build`` and ``shirudo bpm
    push`` for each package, which sign the upatches and the namespace's
    index with the key in ``KEYS``. For each package it prints the
    ``shirudo bpm tree append`` command that takes it into a tree, by its
    reference and the digest of its manifest. Your digests differ.
+   ``java-agent`` is the Java agent that runs every Java shield a target
+   loads; without it in the tree, a target loads ``java-base64`` and no
+   JVM runs it.
 
-2. Keep the two digests for the commands below:
+2. Keep the three digests for the commands below:
 
    .. code-block:: console
 
       operator$ CVE_DIGEST=$(jq -r 'first(.shields[] | select(.package == "cve-2026-31431-alg-splice-block")).manifest_digest' build/tutorial/shields.json)
+      operator$ AGENT_DIGEST=$(jq -r 'first(.shields[] | select(.package == "java-agent")).manifest_digest' build/tutorial/shields.json)
       operator$ JAVA_DIGEST=$(jq -r 'first(.shields[] | select(.package == "java-base64")).manifest_digest' build/tutorial/shields.json)
 
    The catalog ``put-shields`` wrote holds, for each package, the
@@ -145,13 +152,14 @@ Publish the shields
 
       operator$ tools/backend/jobs/shields-put build/tutorial/shields.json
       shields-put: oci://127.0.0.1:15444/live-patching/cve-2026-31431-alg-splice-block:1.0.0 cve-2026-31431-alg-splice-block (CVE-2026-31431)
+      shields-put: oci://127.0.0.1:15444/live-patching/java-agent:1.0.0 java-agent (no advisory)
       shields-put: oci://127.0.0.1:15444/live-patching/java-base64:1.0.0 java-base64 (CVE-2026-114938)
-      shields-put: loaded shields: 2
+      shields-put: loaded shields: 3
 
    ``--catalog`` had ``put-shields`` write what it pushed, with the
    advisories each shield mitigates, and
    :doc:`/operate/backend/run/jobs/shields-put` loads that file. xtop
-   lists the two in its shields view. Nothing runs on the target yet: a
+   lists the three in its shields view. Nothing runs on the target yet: a
    published package reaches a target only through the tree.
 
 Block the kernel flaw
@@ -222,59 +230,65 @@ Block the kernel flaw
 Guard the JVM
 -------------
 
-1. Append the Java shield:
+1. Append the Java agent, then the Java shield:
 
    .. code-block:: console
 
+      operator$ shirudo bpm tree append oci://127.0.0.1:15444/live-patching/java-agent:1.0.0 --package-digest "$AGENT_DIGEST" "$TREE" --tree-id local-tree --keys-dir "$KEYS"
       operator$ shirudo bpm tree append oci://127.0.0.1:15444/live-patching/java-base64:1.0.0 --package-digest "$JAVA_DIGEST" "$TREE" --tree-id local-tree --keys-dir "$KEYS"
-      oci://127.0.0.1:15444/shirudo/local-tree:stable sha256:02c6eb7391955e4c95e12883400f8def7c96f5fd79c5e2334c6704c5aafef566
+
+   Each command prints the tree's new head, as the append of the kernel
+   shield did.
 
 2. After the next sync, list the target's upatches:
 
    .. code-block:: console
 
       target# shirudo upatch list
-      upatches (2):
+      upatches (3):
         NAME                             LOADED  ARCHIVED  TYPE    KIND  PAYLOAD
         cve-2026-31431-alg-splice-block  yes     yes       load    bpf   42dc3be289a0f3d7..
-        java-base64                      yes     yes       load    java  fea9e483dd384ec7..
+        java-agent                       yes     yes       load    java  <payload>
+        java-base64                      yes     yes       load    java  <payload>
 
-   A Java upatch is a signed agent jar. The target verified it as it
-   verifies a BPF upatch, sealed the jar, named it in
+   A Java upatch is a signed jar. The target verified each as it
+   verifies a BPF upatch and sealed the jar. It wrote the sealed index
+   of shields, which names ``java-base64``, named ``java-agent`` in
    ``JAVA_TOOL_OPTIONS`` for the JVMs that start from here on, and had
-   the JVMs already running load it.
+   the JVMs already running load the agent, which installs every shield
+   the index names.
 
 3. Run the crafted input again:
 
    .. code-block:: console
 
       target# sh /workspace/shirudo/testing/end2end/guarded-jvm.sh /workspace/shirudo/upatches/test/badDecoder.jar
-      Picked up JAVA_TOOL_OPTIONS: -javaagent:/run/shirudo-java/java-base64.jar=1:shirudo.agent.java-base64=fea9e483dd384ec7..
+      Picked up JAVA_TOOL_OPTIONS: -javaagent:/run/shirudo-java/java-agent.jar=2:shirudo.agent=<index digest>
       OpenJDK 64-Bit Server VM warning: Sharing is only supported for boot loader classes because bootstrap classpath has been appended
+      shirudo agent: started from /run/shirudo-java
       Base64 guard installed on java.util.Base64$Decoder.decode0
       Base64 guard rejected candidate: length=66, padding=1, remainder=2, alphabet=standard
       badDecoder: refused by the guard
       status 0
 
-   The agent refuses the input before the decoder of the JDK sees it. The
-   JDK and the application's jar are unchanged.
+   The shield refuses the input before the decoder of the JDK sees it.
+   The JDK and the application's jar are unchanged.
 
 Take the shields back
 ---------------------
 
-1. Append a delete for each shield:
+1. Append a delete for each shield and for the Java agent:
 
    .. code-block:: console
 
       operator$ shirudo bpm tree append oci://127.0.0.1:15444/live-patching/java-base64:1.0.0 --package-digest "$JAVA_DIGEST" "$TREE" --tree-id local-tree --keys-dir "$KEYS" --op delete
-      oci://127.0.0.1:15444/shirudo/local-tree:stable sha256:21a2aaa16532bb25d310014ec3c32d0cf282b7ead233bb0df911cf05d4942a65
+      operator$ shirudo bpm tree append oci://127.0.0.1:15444/live-patching/java-agent:1.0.0 --package-digest "$AGENT_DIGEST" "$TREE" --tree-id local-tree --keys-dir "$KEYS" --op delete
       operator$ shirudo bpm tree append oci://127.0.0.1:15444/live-patching/cve-2026-31431-alg-splice-block:1.0.0 --package-digest "$CVE_DIGEST" "$TREE" --tree-id local-tree --keys-dir "$KEYS" --op delete
-      oci://127.0.0.1:15444/shirudo/local-tree:stable sha256:4817283178193d0ef0c858b701db7e585efbcad153abee015caba0efc67c6f19
 
    The tree only grows: a delete is one more signed operation, and the
    adds stay on record before it.
 
-2. After the next sync, check that the target unloaded both:
+2. After the next sync, check that the target unloaded all three:
 
    .. code-block:: console
 
@@ -295,19 +309,19 @@ Take the shields back
    .. code-block:: console
 
       operator$ tools/backend/jobs/tree-ingest --shirudo "$PWD/shirudo" --cert "$KEYS/cert.der" "$TREE"
-      tree-ingest: loaded local-tree generation 4 (operations: 4, fixes: 2)
+      tree-ingest: loaded local-tree generation 6 (operations: 6, fixes: 2)
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SYSTEM REFRESH VIEW shirudo.node_status_mv; SYSTEM WAIT VIEW shirudo.node_status_mv"
       operator$ docker exec -i shirudo-dev-clickhouse clickhouse-client --query "SELECT arrayJoin(log) FROM shirudo.node_status"
       1 signed: pass, enrolled, 0 rejected in the last hour
       2 fresh: pass, last record 7 s ago
       3 reported: FAIL, verdict ok, cond 0x5555, flags 0, tamper +50, build 63e9e230
       4 chain: pass, root bf2aa1ff
-      5 head: pass, seq 4 of 4, generation 4
+      5 head: pass, seq 6 of 6, generation 6
       6 set: pass, 0 loaded
       7 peers: no peers, 1 in group
 
-   The target is at operation 4 of 4 with nothing loaded, which is what
-   two adds and two deletes leave.
+   The target is at operation 6 of 6 with nothing loaded, which is what
+   three adds and three deletes leave.
 
 Tear down
 ---------

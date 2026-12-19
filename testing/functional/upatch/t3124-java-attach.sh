@@ -2,19 +2,18 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# t3124 -- a load with --no-java-attach asks no JVM already running, names
-# the agent in the options of those that start, and an unload refuses the
-# option. Without it the load of a Java upatch has the JVMs already running
-# load its agent: one of root's and one of another user's take it, one started
-# without the attach mechanism is reported as not reached and keeps
-# running, one that handles no SIGQUIT is not signalled and keeps running,
-# as does a process that is no JVM, and no trigger file is left in /tmp. A
-# later load of the same payload finds the agent's property in the JVMs
-# that took it and asks none of them again, and a load of another payload
-# under the name reports the earlier agent in them. A JVM started with
-# options of another version starts without the agent, and the install of
-# one started with options after the property's value is handed them. A jar
-# that names no Agent-Class is attached to nothing.
+# t3124 -- a load with --no-java-attach asks no JVM already running, and an
+# unload refuses the option. Without it a Java load or unload has the JVMs
+# already running load java-agent again, which applies the index of
+# shields as it is then: one of root's and one of another user's take the
+# shield a load adds, one started without the attach mechanism is
+# reported as not reached and keeps running, one that handles no SIGQUIT
+# is not signalled and keeps running, as does a process that is no JVM,
+# and no trigger file is left in /tmp. A JVM whose agent applied the index
+# there is not asked again. An unload takes the shield out of the JVMs,
+# a load of another payload of it installs that one in them, and a load
+# of another release of java-agent replaces the agent in them. A JVM
+# started with options of another version starts without the agent.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -24,30 +23,32 @@ command -v java >/dev/null 2>&1 || test_skip_all "no java"
 command -v setpriv >/dev/null 2>&1 || test_skip_all "no setpriv"
 
 FIXTURES=${SHIRUDO_TEST_FIXTURES_DIR:?target fixture directory is not set}
-AGENT=shirudo-test-java-watch
-STARTUP=shirudo-test-java
-SEALED=/run/shirudo-java/$AGENT.jar
+SHIELD=shirudo-test-java-watch
+OTHER_SHIELD=$SHIELD-other
+SEALED=/run/shirudo-java/java-agent.jar
 WORK=$(mktemp -d)
-JAR="$WORK/idle-agent.jar"
+JAR="$WORK/idle-shield.jar"
 PIDS=
 
-for f in "$FIXTURES/$AGENT.upatch" "$FIXTURES/$AGENT.unload.upatch" \
-	"$FIXTURES/$STARTUP.upatch" "$FIXTURES/$STARTUP.unload.upatch" \
-	"$FIXTURES/$AGENT-next.upatch" "$FIXTURES/$AGENT-next.unload.upatch" \
-	"$FIXTURES/idle-agent.jar"; do
+for f in "$FIXTURES/$SHIELD.upatch" "$FIXTURES/$SHIELD.unload.upatch" \
+	"$FIXTURES/$SHIELD-next.upatch" "$FIXTURES/$SHIELD-next.unload.upatch" \
+	"$FIXTURES/$OTHER_SHIELD.upatch" "$FIXTURES/$OTHER_SHIELD.unload.upatch" \
+	"$FIXTURES/java-agent.upatch" "$FIXTURES/java-agent.unload.upatch" \
+	"$FIXTURES/java-agent-next.upatch" "$FIXTURES/java-agent-next.unload.upatch" \
+	"$FIXTURES/idle-shield.jar"; do
 	[ -s "$f" ] || test_skip_all "missing fixture $f"
 done
 chmod 755 "$WORK"
-cp "$FIXTURES/idle-agent.jar" "$JAR"
+cp "$FIXTURES/idle-shield.jar" "$JAR"
 chmod 644 "$JAR"
 
 restore() {
 	for pid in $PIDS; do
 		kill -9 "$pid" 2>/dev/null || true
 	done
-	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$AGENT.unload.upatch" >/dev/null 2>&1 || true
-	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$AGENT-next.unload.upatch" >/dev/null 2>&1 || true
-	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$STARTUP.unload.upatch" >/dev/null 2>&1 || true
+	for u in "$SHIELD" "$SHIELD-next" "$OTHER_SHIELD" java-agent java-agent-next; do
+		"$SHIRUDO_BIN" upatch unload "$FIXTURES/$u.unload.upatch" >/dev/null 2>&1 || true
+	done
 	rm -rf "$WORK"
 }
 trap restore EXIT HUP INT TERM
@@ -62,12 +63,12 @@ start() {
 	PIDS="$PIDS $!"
 }
 
-# idle_jvm <var> <command>...: a JVM that idles, what it prints in
-# $WORK/<var>.log.
+# idle_jvm <var> <command>...: a JVM that sleeps, what it and its agent
+# print in $WORK/<var>.log.
 idle_jvm() {
 	var=$1
 	shift
-	env -u JAVA_TOOL_OPTIONS -u JDK_JAVA_OPTIONS "$@" -cp "$JAR" shirudo.test.Idle \
+	env -u JAVA_TOOL_OPTIONS -u JDK_JAVA_OPTIONS "$@" -cp "$JAR" shirudo.test.Sleep \
 		>"$WORK/$var.log" 2>&1 &
 	eval "$var=$!"
 	PIDS="$PIDS $!"
@@ -108,13 +109,18 @@ import json, sys
 print(json.load(open(sys.argv[1]))["java_attach"][sys.argv[2]])' "$1" "$2"
 }
 
+# count <text> <var>: how many lines of $WORK/<var>.log are <text>.
+count() {
+	grep -cxF "$1" "$WORK/$2.log" || true
+}
+
 idle_jvm ROOT java
 idle_jvm OTHER setpriv --reuid=65534 --regid=65534 --clear-groups java
 idle_jvm DISABLED java -XX:+DisableAttachMechanism
 idle_jvm UNSIGNALLED java -Xrs
 start NOJVM sleep 600
 
-test_expect_success 'the JVMs run before the Java upatch loads' '
+test_expect_success 'the JVMs run before the Java upatches load' '
 	eventually catches_quit "$ROOT" &&
 	eventually catches_quit "$OTHER" &&
 	eventually catches_quit "$DISABLED" &&
@@ -125,38 +131,37 @@ test_expect_success 'the JVMs run before the Java upatch loads' '
 
 # The JVMs that start take the agent from the options file all the same.
 test_expect_success 'a load with --no-java-attach asks no JVM already running' '
-	"$SHIRUDO_BIN" upatch load "$FIXTURES/$AGENT.upatch" --no-java-attach \
+	"$SHIRUDO_BIN" upatch load "$FIXTURES/java-agent.upatch" --no-java-attach \
 		--report="$WORK/quiet.json" >/dev/null 2>"$WORK/quiet.err" &&
 	python3 -c "
 import json, sys
 r = json.load(open(sys.argv[1]))
 assert r[\"result\"] == \"ok\" and \"java_attach\" not in r, r
 " "$WORK/quiet.json" &&
-	grep -q "$AGENT: --no-java-attach was given" "$WORK/quiet.err" &&
+	grep -q "java-agent: --no-java-attach was given" "$WORK/quiet.err" &&
 	! grep -q "running JVM" "$WORK/quiet.err" &&
 	grep -qF -- "-javaagent:$SEALED=" /run/environment.d/shirudo.conf &&
 	sleep 2 &&
-	! grep -q "installed" "$WORK/ROOT.log" &&
-	! grep -q "installed" "$WORK/OTHER.log" &&
-	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$AGENT.unload.upatch" >/dev/null 2>&1
+	! grep -q "shirudo agent" "$WORK/ROOT.log" &&
+	! grep -q "shirudo agent" "$WORK/OTHER.log"
 '
 
 test_expect_success 'an unload takes no --no-java-attach' '
 	{ "$SHIRUDO_BIN" upatch unload --no-java-attach \
-		"$FIXTURES/$AGENT.unload.upatch" 2>"$WORK/usage.err"; test $? -eq 2; } &&
+		"$FIXTURES/java-agent.unload.upatch" 2>"$WORK/usage.err"; test $? -eq 2; } &&
 	grep -q "unknown option .--no-java-attach." "$WORK/usage.err"
 '
 
-test_expect_success 'the load reports the JVMs it reached and the one it did not' '
-	"$SHIRUDO_BIN" upatch load "$FIXTURES/$AGENT.upatch" \
+test_expect_success 'the load of a shield reports the JVMs it reached and the one it did not' '
+	"$SHIRUDO_BIN" upatch load "$FIXTURES/$SHIELD.upatch" \
 		--report="$WORK/report.json" >/dev/null 2>"$WORK/load.err" &&
 	[ "$(attach_count "$WORK/report.json" attached)" -ge 2 ] &&
 	[ "$(attach_count "$WORK/report.json" unreached)" -ge 1 ] &&
-	grep -q "agent loaded into running JVM $ROOT\$" "$WORK/load.err" &&
-	grep -q "agent loaded into running JVM $OTHER\$" "$WORK/load.err" &&
-	grep -q "JVM $DISABLED runs without the agent" "$WORK/load.err" &&
-	grep -qx "idle agent 1 installed" "$WORK/ROOT.log" &&
-	grep -qx "idle agent 1 installed" "$WORK/OTHER.log"
+	grep -q "running JVM $ROOT runs the Java shields loaded\$" "$WORK/load.err" &&
+	grep -q "running JVM $OTHER runs the Java shields loaded\$" "$WORK/load.err" &&
+	grep -q "JVM $DISABLED keeps the Java shields it ran until it restarts" "$WORK/load.err" &&
+	[ "$(count "idle shield 1 installed" ROOT)" = 1 ] &&
+	[ "$(count "idle shield 1 installed" OTHER)" = 1 ]
 '
 
 # A JVM started with -Xrs has no handler for SIGQUIT, which would end it.
@@ -174,65 +179,62 @@ test_expect_success 'no trigger file stays in /tmp' '
 	[ -z "$(ls -A /tmp | grep "^\.attach_pid")" ]
 '
 
-# The agent set its property in the JVMs that took it, which an unload
-# leaves there.
-test_expect_success 'a later load of the payload asks no JVM that has the agent' '
-	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$AGENT.unload.upatch" >/dev/null 2>&1 &&
-	"$SHIRUDO_BIN" upatch load "$FIXTURES/$AGENT.upatch" \
+# The load with --no-java-attach reaches no JVM, and the unload brings the
+# index back to the one the JVMs applied.
+test_expect_success 'a JVM whose agent applied the index is not asked again' '
+	"$SHIRUDO_BIN" upatch load "$FIXTURES/$OTHER_SHIELD.upatch" --no-java-attach \
+		>/dev/null 2>&1 &&
+	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$OTHER_SHIELD.unload.upatch" \
 		--report="$WORK/again.json" >/dev/null 2>"$WORK/again.err" &&
 	[ "$(attach_count "$WORK/again.json" present)" -ge 2 ] &&
 	[ "$(attach_count "$WORK/again.json" attached)" = 0 ] &&
-	! grep -q "agent loaded into running JVM" "$WORK/again.err" &&
-	[ "$(grep -cx "idle agent 1 installed" "$WORK/ROOT.log")" = 1 ]
+	! grep -q "runs the Java shields loaded" "$WORK/again.err" &&
+	[ "$(count "idle shield 1 installed" ROOT)" = 1 ]
 '
 
-# A JVM keeps the classes of the agent it has, so the agent of another
-# payload under the name cannot take its place.
-test_expect_success 'a load of another payload reports the earlier agent in a JVM' '
-	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$AGENT.unload.upatch" >/dev/null 2>&1 &&
-	"$SHIRUDO_BIN" upatch load "$FIXTURES/$AGENT-next.upatch" \
-		--report="$WORK/next.json" >/dev/null 2>"$WORK/next.err" &&
-	[ "$(attach_count "$WORK/next.json" attached)" = 0 ] &&
-	[ "$(attach_count "$WORK/next.json" present)" = 0 ] &&
-	[ "$(attach_count "$WORK/next.json" unreached)" -ge 2 ] &&
-	grep -q "JVM $ROOT runs an earlier agent of this name" "$WORK/next.err" &&
-	grep -q "JVM $OTHER runs an earlier agent of this name" "$WORK/next.err" &&
-	! grep -q "idle agent 2 installed" "$WORK/ROOT.log" &&
+test_expect_success 'an unload takes the shield out of the running JVMs' '
+	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$SHIELD.unload.upatch" \
+		--report="$WORK/unload.json" >/dev/null 2>&1 &&
+	[ "$(attach_count "$WORK/unload.json" attached)" -ge 2 ] &&
+	[ "$(count "idle shield 1 uninstalled" ROOT)" = 1 ] &&
+	[ "$(count "idle shield 1 uninstalled" OTHER)" = 1 ]
+'
+
+test_expect_success 'a load of another payload of the shield installs it in the running JVMs' '
+	"$SHIRUDO_BIN" upatch load "$FIXTURES/$SHIELD-next.upatch" \
+		--report="$WORK/next.json" >/dev/null 2>&1 &&
+	[ "$(attach_count "$WORK/next.json" attached)" -ge 2 ] &&
+	[ "$(count "idle shield 2 installed" ROOT)" = 1 ] &&
+	[ "$(count "idle shield 2 installed" OTHER)" = 1 ] &&
 	alive "$ROOT" &&
 	alive "$OTHER"
 '
 
+# While java-agent is unloaded the running JVMs keep the agent and the
+# shields they run; the next release applies the index in its place.
+test_expect_success 'another release of java-agent replaces the agent in the running JVMs' '
+	"$SHIRUDO_BIN" upatch unload "$FIXTURES/java-agent.unload.upatch" >/dev/null 2>&1 &&
+	[ ! -e /run/environment.d/shirudo.conf ] &&
+	[ "$(count "idle shield 2 uninstalled" ROOT)" = 0 ] &&
+	"$SHIRUDO_BIN" upatch load "$FIXTURES/java-agent-next.upatch" \
+		--report="$WORK/agent.json" >/dev/null 2>&1 &&
+	[ "$(attach_count "$WORK/agent.json" attached)" -ge 2 ] &&
+	[ "$(grep -c "^shirudo agent: started from /run/shirudo-java\$" "$WORK/ROOT.log")" = 2 ] &&
+	[ "$(count "idle shield 2 uninstalled" ROOT)" = 1 ] &&
+	[ "$(count "idle shield 2 installed" ROOT)" = 2 ] &&
+	alive "$ROOT"
+'
+
 # The options start with their version. An agent handed one it does not
-# know leaves the JVM without what it installs, and without the property.
-idle_jvm FUTURE java "-javaagent:$SEALED=2:shirudo.agent.$AGENT=00"
+# know leaves the JVM without shields, and without the property.
+idle_jvm FUTURE java "-javaagent:$SEALED=1:shirudo.agent.x=00"
 
 test_expect_success 'a JVM started with options of another version starts without the agent' '
-	eventually grep -qxF \
-		"idle agent: options are not of Shirudo-Agent-Version 1: 2:shirudo.agent.$AGENT=00" \
+	eventually grep -qF \
+		"options are not of Shirudo-Agent-Version 2: 1:shirudo.agent.x=00" \
 		"$WORK/FUTURE.log" &&
 	eventually catches_quit "$FUTURE" &&
 	! grep -q "installed" "$WORK/FUTURE.log"
-'
-
-# The property's value ends at the first comma. What follows is the
-# install's, which the idle agent prints.
-idle_jvm REST java "-javaagent:$SEALED=1:shirudo.agent.$AGENT=00,x=y,z"
-
-test_expect_success 'the install is handed what follows the value of the property' '
-	eventually grep -qx "idle agent [0-9]* options x=y,z" "$WORK/REST.log" &&
-	grep -qx "idle agent [0-9]* installed" "$WORK/REST.log" &&
-	! grep -q "options x=y,z" "$WORK/ROOT.log"
-'
-
-test_expect_success 'a jar without an Agent-Class is attached to nothing' '
-	"$SHIRUDO_BIN" upatch load "$FIXTURES/$STARTUP.upatch" \
-		--report="$WORK/startup.json" >/dev/null 2>&1 &&
-	python3 -c "
-import json, sys
-r = json.load(open(sys.argv[1]))
-assert r[\"result\"] == \"ok\" and \"java_attach\" not in r, r
-" "$WORK/startup.json" &&
-	alive "$ROOT"
 '
 
 test_done

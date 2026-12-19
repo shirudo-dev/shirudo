@@ -37,6 +37,7 @@
  * jars they name, so that options never outlive the jars across a boot.
  */
 #define JAVA_DIR		"/run/shirudo-java"
+#define JAVA_INDEX_PATH		JAVA_DIR "/index"
 #define JAVA_ENV_DIR		"/run/environment.d"
 #define JAVA_ENV_PATH		JAVA_ENV_DIR "/shirudo.conf"
 #define LOCKS_DIR		VAR_LIB "/locks"

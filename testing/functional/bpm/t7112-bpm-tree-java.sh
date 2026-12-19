@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# t7112 -- a Java upatch through the tree: an add installs its jar and
-# names it in JAVA_TOOL_OPTIONS under a java_load, and a delete takes the
-# agent and the options out again under a java_unload. Runs after t7111,
-# on the tree it left.
+# t7112 -- a Java shield through the tree, with java-agent loaded: an add
+# installs its jar and names it in the index of shields under a
+# java_load, and a delete takes it out of the index again under a
+# java_unload. Runs after t7111, on the tree it left.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -18,7 +18,7 @@ TREE_REPO="$REGISTRY/shirudo/upatch-tree"
 NAME=shirudo-test-java
 JAR=/run/shirudo-java/$NAME.jar
 ARCHIVE=/var/lib/shirudo/upatches/$NAME.upatch
-ENV_FILE=/run/environment.d/shirudo.conf
+INDEX=/run/shirudo-java/index
 EVENTLOG=/var/lib/shirudo/eventlog
 WORK=$(mktemp -d)
 
@@ -27,6 +27,8 @@ for fixture in \
 	"$TREE_REPO/manifests/java-deleted" \
 	"$FIXTURES/$NAME.jar" \
 	"$FIXTURES/$NAME.unload.upatch" \
+	"$FIXTURES/java-agent.upatch" \
+	"$FIXTURES/java-agent.unload.upatch" \
 	"$SHIRUDO_TEST_KEY_FIXTURES/config-tree-java-added.img" \
 	"$SHIRUDO_TEST_KEY_FIXTURES/config-tree-java-deleted.img" \
 	"./helper/test-oci-registry.py"
@@ -45,6 +47,7 @@ cleanup()
 	if [ -e "$ARCHIVE" ]; then
 		"$SHIRUDO_BIN" upatch unload "$FIXTURES/$NAME.unload.upatch" >/dev/null 2>&1 || true
 	fi
+	"$SHIRUDO_BIN" upatch unload "$FIXTURES/java-agent.unload.upatch" >/dev/null 2>&1 || true
 	tree_cleanup_config
 	rm -rf "$WORK"
 }
@@ -65,23 +68,28 @@ has_event() {
 
 tree_registry_start "$REGISTRY" "$WORK"
 
-test_expect_success 'an add installs the jar and names it in the options' '
+test_expect_success 'java-agent loads' '
+	"$SHIRUDO_BIN" upatch load "$FIXTURES/java-agent.upatch" >/dev/null 2>&1 &&
+	! grep -q "^shield " "$INDEX"
+'
+
+test_expect_success 'an add installs the jar and names it in the index' '
 	tree_configure java-added &&
 	tree_sync "$WORK/added.json" &&
 	[ "$(report_field applied <"$WORK/added.json")" = 1 ] &&
 	[ "$(report_field last_seq <"$WORK/added.json")" = 23 ] &&
 	cmp "$JAR" "$FIXTURES/$NAME.jar" &&
-	grep -qx "JAVA_TOOL_OPTIONS=\"\${JAVA_TOOL_OPTIONS:+\$JAVA_TOOL_OPTIONS }-javaagent:$JAR=1:shirudo\.agent\.$NAME=[0-9a-f]\{64\}\"" "$ENV_FILE" &&
+	grep -qx "shield $NAME [0-9a-f]\{64\}" "$INDEX" &&
 	has_event java_load
 '
 
-test_expect_success 'a delete takes the agent and the options out' '
+test_expect_success 'a delete takes the shield out of the index' '
 	tree_configure java-deleted &&
 	tree_sync "$WORK/deleted.json" &&
 	[ "$(report_field applied <"$WORK/deleted.json")" = 1 ] &&
 	[ "$(report_field last_seq <"$WORK/deleted.json")" = 24 ] &&
 	! cmp -s "$JAR" "$FIXTURES/$NAME.jar" &&
-	[ ! -e "$ENV_FILE" ] &&
+	! grep -q "^shield " "$INDEX" &&
 	[ ! -e "$ARCHIVE" ] &&
 	has_event java_unload
 '

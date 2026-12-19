@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# upatches/java-pqc-tls/build.sh -- build the agent jar, then the package
+# upatches/java-pqc-tls/build.sh -- build the shield's jar, then the package
 # into the current directory.
 #
 #   upatches/java-pqc-tls/build.sh [--jar-only] <version> [bpm build options...]
@@ -39,30 +39,30 @@ bcutil=$libs/bcutil-jdk18on-1.87.jar
 bctls=$libs/bctls-jdk18on-1.87.jar
 asm=$libs/asm-9.11.1.jar
 
-rm -rf target/classes target/stage
-mkdir -p target/classes/boot target/classes/impl target/classes/agent target/stage/com/shirudo/pqctls/lib
+rm -rf target/api target/classes target/stage
+mkdir -p target/api target/classes/impl target/classes/shield target/stage/com/shirudo/pqctls/lib
 
-javac --release 8 -Xlint:-options -d target/classes/boot src/com/shirudo/pqctls/boot/*.java
-javac --release 8 -Xlint:-options -cp "$asm:$bcprov:$bcutil:$bctls" -d target/classes/impl \
+# The shield API java-agent gives its shields, to compile against: the
+# agent, not this jar, holds it at run time.
+javac --release 8 -Xlint:-options -d target/api ../java-agent/src/com/shirudo/agent/api/v1/*.java
+javac --release 8 -Xlint:-options -cp "target/api:$asm:$bcprov:$bcutil:$bctls" -d target/classes/impl \
 	src/com/shirudo/pqctls/impl/*.java
-javac --release 24 -cp target/classes/impl -d target/classes/impl src24/com/shirudo/pqctls/impl/*.java
-javac --release 8 -Xlint:-options -d target/classes/agent src/com/shirudo/pqctls/PqcTlsAgent.java
+javac --release 24 -cp target/api:target/classes/impl -d target/classes/impl src24/com/shirudo/pqctls/impl/*.java
+javac --release 8 -Xlint:-options -cp target/api -d target/classes/shield src/com/shirudo/pqctls/PqcTls.java
 
 lib=target/stage/com/shirudo/pqctls/lib
-jar cf $lib/boot.jar -C target/classes/boot .
 jar cf $lib/impl.jar -C target/classes/impl .
 cp "$asm" $lib/asm.jar
 cp "$bcprov" $lib/bcprov.jar
 cp "$bcutil" $lib/bcutil.jar
 cp "$bctls" $lib/bctls.jar
-cp -r target/classes/agent/com target/stage/
+cp -r target/classes/shield/com target/stage/
 
 cat > target/MANIFEST.MF <<'MF'
 Manifest-Version: 1.0
-Premain-Class: com.shirudo.pqctls.PqcTlsAgent
-Agent-Class: com.shirudo.pqctls.PqcTlsAgent
-Can-Retransform-Classes: true
-Shirudo-Agent-Version: 1
+Shirudo-Shield-Class: com.shirudo.pqctls.PqcTls
+Shirudo-Shield-Required: true
+Shirudo-Agent-Version: 2
 MF
 jar cfm java-pqc-tls.jar target/MANIFEST.MF -C target/stage .
 

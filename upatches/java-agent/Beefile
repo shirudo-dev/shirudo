@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+
+[package]
+name = "java-agent"
+description = "The shirudo Java agent that runs the Java shields loaded on a target"
+license = "BSD-2-Clause"
+authors = ["Authors of shirudo"]
+
+[[upatches]]
+type = "java"
+source = "java-agent.jar"
+
+[upatches.tree]
+id = "java-agent"

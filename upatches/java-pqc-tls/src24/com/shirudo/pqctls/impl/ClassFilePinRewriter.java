@@ -21,7 +21,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  * only on such a JVM.
  */
 final class ClassFilePinRewriter extends PinRewriter {
-	private static final ClassDesc REDIRECT_DESC = ClassDesc.ofInternalName(REDIRECT);
+	private static final ClassDesc HOOKS_DESC = ClassDesc.ofInternalName(HOOKS);
+	private static final ClassDesc MH_DESC = ClassDesc.ofInternalName(MH);
+
+	ClassFilePinRewriter(int nameSlot, int providerSlot) {
+		super(nameSlot, providerSlot);
+	}
 
 	@Override
 	String with() {
@@ -32,13 +37,15 @@ final class ClassFilePinRewriter extends PinRewriter {
 		return m.methodName().equalsString("getInstance") && m.methodType().equalsString(desc);
 	}
 
-	private static CodeTransform redirect(String method, String desc, AtomicInteger count) {
+	private static CodeTransform redirect(int slot, String desc, AtomicInteger count) {
 		MethodTypeDesc type = MethodTypeDesc.ofDescriptor(desc);
 
 		return new CodeTransform() {
 			@Override
 			public void atStart(CodeBuilder b) {
-				b.aload(0).aload(1).invokestatic(REDIRECT_DESC, method, type).astore(1);
+				b.loadConstant(slot)
+					.invokestatic(HOOKS_DESC, "handle", MethodTypeDesc.ofDescriptor(HANDLE_DESC))
+					.aload(0).aload(1).invokevirtual(MH_DESC, "invokeExact", type).astore(1);
 				count.incrementAndGet();
 			}
 
@@ -64,8 +71,8 @@ final class ClassFilePinRewriter extends PinRewriter {
 			 * transformingMethodBodies chained with andThen never run
 			 * the first one's atStart.
 			 */
-			CodeTransform byName = redirect("name", NAME_DESC, count);
-			CodeTransform byObject = redirect("provider", OBJECT_DESC, count);
+			CodeTransform byName = redirect(nameSlot, NAME_DESC, count);
+			CodeTransform byObject = redirect(providerSlot, OBJECT_DESC, count);
 			byte[] out = cf.transformClass(model, (cb, e) -> {
 				if (e instanceof MethodModel m && is(m, BY_NAME))
 					cb.transformMethod(m, MethodTransform.transformingCode(byName));

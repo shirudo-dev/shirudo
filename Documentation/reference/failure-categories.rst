@@ -160,7 +160,11 @@ Categories
        - Invalid attach metadata: the errno of its check.
        - A Java upatch whose jar names a ``Shirudo-Agent-Version`` other
          than the one this shirudo takes: ``ENOTSUP``; one that is no
-         number: ``EBADMSG``.
+         number: ``EBADMSG``; none: ``ENOENT``.
+       - A Java upatch whose jar is of the wrong kind for its name, a
+         ``java-agent`` without a ``Premain-Class`` and an
+         ``Agent-Class`` or another name without a
+         ``Shirudo-Shield-Class``: ``ENOENT``.
        - In ``target_verify``, a uprobe offset or a usdt semaphore
          beyond the target file or another target the checks refuse:
          ``ERANGE``, ``EINVAL`` or ``E2BIG``.

@@ -296,10 +296,12 @@ unit tests offline with the pinned Rust toolchain.
    * - ``t3014-java-build``
      - A jar signs into a Java load whose signature covers its data, and
        an unload directive of it, by ``build`` and by ``bpm build``; a file
-       that is no jar, a jar without a ``Premain-Class``, a jar
-       without a ``Shirudo-Agent-Version`` that is a number or with a
-       later one than ``build`` signs, ``--java`` alone, rodata on a
-       Java upatch and a header relabelled BPF are refused.
+       that is no jar, a shield's jar without a ``Shirudo-Shield-Class``,
+       a ``java-agent`` without a ``Premain-Class`` or an
+       ``Agent-Class``, a jar without a ``Shirudo-Agent-Version`` that
+       is a number or with another one than ``build`` signs, ``--java``
+       alone, rodata on a Java upatch and a header relabelled BPF are
+       refused, and a ``java-agent`` that names both classes signs.
    * - ``t3015-usdt-metadata``
      - ``usdt`` and ``usdt.s`` record each site's file offset, semaphore
        offset and argument spec, one spec id for identical specs across
@@ -388,18 +390,24 @@ unit tests offline with the pinned Rust toolchain.
        functions, run on entry and return, report their kind and count,
        unload cleanly, and reject a missing target.
    * - ``t3114-java-agent``
-     - A Java load under a umask of ``077`` writes the jar sealed,
+     - A shield's load under a umask of ``077`` writes the jar sealed,
        readable by an unprivileged user and unchangeable by root, in a
        directory root cannot move while the state root stays ``0700``,
-       names it in ``JAVA_TOOL_OPTIONS`` in a ``0644`` file of a ``0755``
-       directory, measures a ``java_load`` that ``status``
-       counts as in place and lists with the location ``java``, and
-       refuses a second load; one signed by a key
-       not enrolled, one relabelled BPF with a loader its header bounds
-       admit, and a BPF unload directive that names the agent are
-       refused; the unload removes options and archive, measures a
+       and writes no index or options while ``java-agent`` is not
+       loaded, which the load and ``status`` say; the load of
+       ``java-agent`` then writes the sealed index naming both and the
+       option of ``java-agent.jar`` with the index's digest in a ``0644``
+       file of a ``0755`` directory, and ``status`` reports the agent
+       loaded and that digest. The
+       load measures a ``java_load`` that ``status`` counts as in place
+       and lists with the location ``java``, and a second load is
+       refused; one signed by a key not enrolled, one relabelled BPF with
+       a loader its header bounds admit, and a BPF unload directive that
+       names the shield are refused; the shield's unload takes it out of
+       the index and the option, removes the archive, measures a
        ``java_unload`` and leaves a jar whose agent has an empty
-       ``premain()``.
+       ``premain()``, and the unload of ``java-agent`` removes the index
+       and the options.
    * - ``t3115-af-alg-block``
      - The CVE-2026-31431 mitigation of ``upatches/kernel-cve``, built
        from its shipped source, driven by the shipped reproducer against
@@ -448,11 +456,11 @@ unit tests offline with the pinned Rust toolchain.
      - The ``java-watch`` upatch of ``upatches/java-watch``, built from
        its shipped source, lists real JVMs through its serializer and
        decoder: one started before the load, which the load's scan
-       lists with its agents unknown, one started without options with
-       no agent, both of them with the agent once the load of a Java
-       upatch had them take it, one started with the agent that upatch
-       installed with that agent, and one started with a copy of that
-       jar outside the sealed directory with none. A read without
+       lists with its jars unknown, one started without options with
+       none, both of them with the jars of ``java-agent`` and a shield
+       once their loads had them take the agent, one started with the
+       option the loads wrote with both jars, and one started with a
+       copy of the agent's jar outside the sealed directory with none. A read without
        ``--peek`` removes no JVM from the list, and a JVM that exits
        leaves the list through ``tp_btf/sched_process_exit``.
    * - ``t3122-binaries-covered``
@@ -473,24 +481,37 @@ unit tests offline with the pinned Rust toolchain.
        args too; a target whose build ID changed is refused with
        ``binary_mismatch`` before any BPF load.
    * - ``t3124-java-attach``
-     - A load with ``--no-java-attach`` asks no JVM already running,
-       reports no ``java_attach`` and names the agent in the options
-       file, and ``unload`` refuses the option. Without it the load of
-       a Java upatch whose jar names an ``Agent-Class`` has
-       real JVMs already running load the agent: one of root's and one
-       of another user's are counted ``attached`` in the report, one
-       started with ``-XX:+DisableAttachMechanism`` is counted
-       ``unreached`` and keeps running, one started with ``-Xrs`` is not
-       signalled and keeps running, as does a process that is no JVM,
-       and no trigger file stays in ``/tmp``. A later load of the
-       payload counts the JVMs that took the agent ``present`` and asks
-       none again, and a load of another payload under the name names
-       them as running the earlier agent. A JVM started with options of
-       another version than ``1`` starts without the agent and says so,
-       and the install of one started with ``,x=y,z`` after the
-       property's value is handed ``x=y,z``.
-       The load of a jar without an ``Agent-Class`` reports no
-       ``java_attach`` and attaches to nothing.
+     - A load of ``java-agent`` with ``--no-java-attach`` asks no JVM
+       already running, reports no ``java_attach`` and names the agent in
+       the options file, and ``unload`` refuses the option. Without it
+       the load of a shield has real JVMs already running load the agent
+       again: one of root's and one of another user's are counted
+       ``attached`` in the report and install the shield, one started
+       with ``-XX:+DisableAttachMechanism`` is counted ``unreached`` and
+       keeps running, one started with ``-Xrs`` is not signalled and
+       keeps running, as does a process that is no JVM, and no trigger
+       file stays in ``/tmp``. An unload that brings the index back to
+       the digest the JVMs applied counts them ``present`` and asks none
+       again. The unload of the shield takes it out of the running JVMs,
+       a load of another payload under its name installs that one in
+       them, and a load of another release of ``java-agent`` after the
+       unload of the first replaces the agent in them, which takes the
+       shield out and installs it again. A JVM started with options of
+       another version than ``2`` starts without the agent and says so.
+   * - ``t3125-metrics-bridge``
+     - The ``metrics-bridge`` upatch of ``upatches/metrics-bridge``, built
+       from its shipped source, counts what a process that maps a file
+       named ``libjvm.so`` executable reports with a ``stat()`` of
+       ``/.shirudo-m/v2/<kind>/<nonce>/<name>/<n>``, under the nonce its
+       first report bound: a counter adds, a gauge keeps the last value,
+       and the data point names the cgroup of the process. A report
+       before the mapping, one from a forked child, one under another
+       nonce and a name or value the upatch does not allow are counted
+       as unauthorized, and a path that breaks a rule as rejected. After
+       a reload of the upatch the process binds its nonce again with its
+       next report. A read takes nothing away, ordinary lookups and near
+       misses of the prefix report nothing, and after the unload a report
+       counts nowhere.
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
@@ -1189,10 +1210,10 @@ unit tests offline with the pinned Rust toolchain.
        is not the one ``bpm tree append`` writes are refused before the
        node records anything, and the publisher's form is taken again.
    * - ``t7112-bpm-tree-java``
-     - A Java upatch through the tree: an ``add`` installs its jar and
-       names it in ``JAVA_TOOL_OPTIONS`` under a ``java_load``, a
-       ``delete`` takes the agent and the options out under a
-       ``java_unload``.
+     - A Java shield through the tree, with ``java-agent`` loaded: an
+       ``add`` installs its jar and names it in the index of shields
+       under a ``java_load``, a ``delete`` takes it out of the index
+       under a ``java_unload``.
    * - ``t7113-bpm-tree-pending-passed``
      - In ``functional/bpm-pending/``, a separate VM, on the tree
        ``t7108`` walks, from a signed copy of its first segment at the
@@ -1343,10 +1364,10 @@ unit tests offline with the pinned Rust toolchain.
        takes the node off with every upatch unloaded and ``status``
        ``ok``. The test prints how long the loads and the unloads took.
    * - ``t7125-bpm-package-java``
-     - A package with a Java upatch and real JVMs: an install that finds
-       the payload already loaded, as one retried after a stop, has a
-       JVM started since the load take the agent and leaves alone the
-       one that has it.
+     - A package with a Java shield, ``java-agent`` loaded and real JVMs:
+       an install that finds the payload already loaded, as one retried
+       after a stop, has a JVM started since the load install the shield
+       and leaves alone the one that runs it.
 
 ``otel`` (8)
 ~~~~~~~~~~~~
@@ -1425,12 +1446,14 @@ unit tests offline with the pinned Rust toolchain.
    * - ``t9105-delivery``
      - The operator package built and installed in an operator VM
        without a TPM, which publishes ``kernel-obs``, the Java agent
-       ``e2e-java`` it compiles and the precise CVE-2026-31431 mitigation
+       ``java-agent`` and the Java shield ``e2e-java`` it compiles and the
+       precise CVE-2026-31431 mitigation
        ``cve-2026-31431-alg-splice-block``, and verifies the evidence,
-       its ``java_load`` and the mitigation's load included; registry,
-       tree sync, load, export and attestation on the target, a JVM a
-       user manager starts picking up ``JAVA_TOOL_OPTIONS`` and running
-       the agent from its sealed jar, and the shipped CVE probe, which
+       the ``java_load`` of both and the mitigation's load included;
+       registry, tree sync, load, export and attestation on the target,
+       the index of shields naming ``e2e-java``, a JVM a user manager
+       starts picking up ``JAVA_TOOL_OPTIONS`` and running the agent from
+       its sealed jar, which installs the shield, and the shipped CVE probe, which
        reached the zero-copy splice into an AF_ALG socket before the
        sync, refused once the delivered mitigation is loaded
    * - ``t9106-policy-exec-graph``
@@ -1497,22 +1520,39 @@ unit tests offline with the pinned Rust toolchain.
    * - ``t9113-shield-rollout``
      - A shield rolled out and taken back, run by ``host.sh`` on
        x86-64, on a third fresh edge node and an empty registry:
-       ``put-shields`` and ``shields-put`` listing ``java-base64`` in
-       ``shield_catalog``, ``bpm tree append`` by reference and
-       ``--package-digest`` creating the tree, the node installing the
-       agent at seq 1, a JVM its user manager starts refusing
-       ``badDecoder.jar``'s input by the guard, then ``--op delete``, the
-       agent retired at seq 2 and a JVM started after it without the
-       guard, then ``java-pqc-tls`` the same way at seq 3 and 4: while
+       ``bpm tree append`` by reference and ``--package-digest``
+       creating the tree with ``java-agent``, the node installing it at
+       seq 1, ``put-shields`` and ``shields-put`` listing
+       ``java-base64`` in ``shield_catalog``, the node installing the
+       shield at seq 2 and naming it in the index, a JVM its user
+       manager starts refusing ``badDecoder.jar``'s input by the guard,
+       then ``--op delete``, the shield retired at seq 3 and a JVM
+       started after it without the guard, then ``java-pqc-tls`` the
+       same way at seq 4 and 5: while
        the node has it, a JVM client, pinned to ``SunJSSE`` or not, and
        a JVM server doing their TLS on BouncyCastle and completing a
        handshake only in TLS 1.3 with ``X25519MLKEM768``, refusing the
        ``X25519``, ``P-384`` and TLS 1.2 peers they take without it,
        and a JVM that ran at the load doing the same once the load
-       had it load the agent; after the delete a JVM started then
-       taking every peer on SunJSSE and the one that kept running
-       keeping the agent, with ``5 head`` and ``6 set`` of the node's
-       status at each step
+       had its agent apply the index, and with the ``metrics-bridge``
+       upatch loaded a JVM that asks seven times for a context pinned to
+       ``SunJSSE`` reporting seven pin rewrites, which ClickHouse
+       records for its cgroup; after the delete a JVM started then and
+       the one that kept running taking every peer on SunJSSE, with
+       ``5 head`` and ``6 set`` of the node's status at each step
+   * - ``t9127-java-shields``
+     - Every Java shield in one ``java-agent``, run by ``host.sh`` on
+       x86-64 after ``t9113``, on its node and tree: ``java-base64``,
+       ``java-pqc-tls`` and ``java-sql-inj`` appended at seq 6 to 8 and
+       loaded in one sync, a JVM its user manager starts and one that
+       ran before the sync both refusing ``badDecoder.jar``'s input by
+       the guard, on ``BCJSSE`` for a context pinned to ``SunJSSE`` too,
+       and blocking a JDBC statement with ``OR 1=1``; the delete of
+       ``java-sql-inj`` taking it alone out of both; ``java-agent``
+       replaced by a release of another payload, a delete and an add in
+       one sync, the running JVM swapping its agent and keeping the two
+       shields, with ``5 head`` and ``6 set`` of the node's status at
+       each step
    * - ``t9114-app-sandbox``
      - The ``app-sandbox`` upatch from its sources to a node and back,
        run by ``host.sh`` last, on a fourth fresh edge node and an empty
@@ -1674,9 +1714,11 @@ The unit suites in :src:`testing/unit/` cover 49 of the modules in
 ``upatch_usdt``, ``upatch_verify``, ``usdt`` and ``xdp``, and
 ``overflow`` the arithmetic of
 :src:`include/shirudo/overflow.h`. ``jar`` covers the
-checks of a Java agent's jar in :src:`util/jar.c`: stored and deflated manifests, a
+checks of a Java upatch's jar in :src:`util/jar.c`: stored and deflated manifests, a
 missing or empty ``Premain-Class``, one outside the main section, an
-``Agent-Class`` in the main section or only in an entry's, every
+``Agent-Class`` in the main section or only in an entry's, a
+``Shirudo-Shield-Class`` in the main section, and none for the agent's
+manifest, an empty one or one only in an entry's, every
 truncation and byte flip of a jar, and the ``Shirudo-Agent-Version`` of
 a jar: read whatever the case of its name, none for a jar that names it
 nowhere or outside the main section, and refused when it is empty,
@@ -1753,7 +1795,12 @@ a label that needs JSON escapes and a full list of long escaped labels.
 ``quote_check`` covers the rows of
 ``shirudo-quote-check`` in :src:`tools/quote-check/row.c`, on quotes a
 software P-384 key signs: every reject reason, the signer's qualified
-name, the empty PCR selection and the base64 of each field. The other
+name, the empty PCR selection and the base64 of each field.
+``metric_path`` covers the parser of a ``metrics-bridge`` report in
+:src:`upatches/metrics-bridge/metric_path.h`, which the BPF program
+compiles too: a counter with its nonce, name and value, and the refusal
+of a nonce cut short, a value of 19 digits and a slash after the value.
+The other
 modules are reached through the test helpers, the fuzz targets and the binaries
 the functional tests run.
 
@@ -1829,6 +1876,9 @@ output.
      - A kernel configuration and ``node.labels``
    * - ``kernel``
      - The kernel's ELF notes
+   * - ``metric-path``
+     - The path of a ``metrics-bridge`` report, its kind, nonce, name and
+       value
    * - ``oci-http``
      - Registry and token server responses
    * - ``oci-manifest``

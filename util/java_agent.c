@@ -16,6 +16,7 @@
 #include <shirudo/misc.h>
 #include <shirudo/string.h>
 
+#include "crypto.h"
 #include "hex.h"
 #include "io.h"
 #include "jar.h"
@@ -25,7 +26,8 @@
 #include "seal.h"
 #include "upatch.h"
 
-#define JAVA_OPTIONS_MAX	(64u * 1024u)
+/* What the agent reads of the index: a line for each of thousands of shields. */
+#define JAVA_INDEX_MAX		(1024u * 1024u)
 
 /*
  * A jar a JVM takes as an agent that does nothing, left in place of an
@@ -251,46 +253,65 @@ int java_agent_payload(const char *name,
 	return ret;
 }
 
-int java_agent_property(const char *name, const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
-			char *buf, size_t cap)
-{
-	char hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
-
-	hex_encode(payload, UPATCH_PAYLOAD_HASH_LEN, hex);
-	if (strsprintf(buf, cap, JAVA_AGENT_PROPERTY "%s=%s", name, hex) < 0)
-		return -ENAMETOOLONG;
-	return 0;
-}
-
-int java_tool_options(const char *const *names, const char *const *properties, size_t n,
+int java_index_format(const __u8 agent[UPATCH_PAYLOAD_HASH_LEN],
+		      const struct java_shield *shields, size_t n,
 		      char *out, size_t cap)
 {
-	size_t off = 0, i;
+	char hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
+	size_t off, i;
 	int w;
 
-	/* Appended, so that another environment.d file's options stay. */
-	w = strsprintf(out, cap,
-		       "JAVA_TOOL_OPTIONS=\"${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }");
+	hex_encode(agent, UPATCH_PAYLOAD_HASH_LEN, hex);
+	w = strsprintf(out, cap, "shirudo-java-index 1\nagent %s\n", hex);
 	if (w < 0)
 		return w;
 	off = (size_t)w;
 	for (i = 0; i < n; i++) {
-		w = strsprintf(out + off, cap - off, "%s-javaagent:%s/%s.jar", i ? " " : "",
-			       JAVA_DIR, names[i]);
-		if (w < 0)
-			return w;
-		off += (size_t)w;
-		if (!properties[i])
-			continue;
-		w = strsprintf(out + off, cap - off, "=%u:%s", JAR_AGENT_VERSION, properties[i]);
+		hex_encode(shields[i].payload, UPATCH_PAYLOAD_HASH_LEN, hex);
+		w = strsprintf(out + off, cap - off, "shield %s %s\n", shields[i].name, hex);
 		if (w < 0)
 			return w;
 		off += (size_t)w;
 	}
-	w = strsprintf(out + off, cap - off, "\"\n");
-	if (w < 0)
-		return w;
-	return (int)(off + (size_t)w);
+	return (int)off;
+}
+
+int java_tool_options(const char *index_digest, char *out, size_t cap)
+{
+	/* Appended, so that another environment.d file's options stay. */
+	return strsprintf(out, cap,
+			  "JAVA_TOOL_OPTIONS=\"${JAVA_TOOL_OPTIONS:+$JAVA_TOOL_OPTIONS }"
+			  "-javaagent:%s/%s.jar=%u:%s=%s\"\n",
+			  JAVA_DIR, JAVA_AGENT_NAME, JAR_AGENT_VERSION, JAVA_AGENTS_PROPERTY,
+			  index_digest);
+}
+
+static int digest_hex(const void *buf, size_t len, char hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1])
+{
+	__u8 digest[UPATCH_PAYLOAD_HASH_LEN];
+	int ret;
+
+	ret = sha256_buffer(buf, len, digest);
+	if (!ret)
+		hex_encode(digest, sizeof(digest), hex);
+	return ret;
+}
+
+int java_agents_property(char *buf, size_t cap)
+{
+	char hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
+	size_t len = 0;
+	char *index;
+	int ret;
+
+	ret = read_file(JAVA_INDEX_PATH, JAVA_INDEX_MAX, &index, &len);
+	if (ret)
+		return ret;
+	ret = digest_hex(index, len, hex);
+	xfree(index, len + 1);
+	if (!ret && strsprintf(buf, cap, JAVA_AGENTS_PROPERTY "=%s", hex) < 0)
+		ret = -ENAMETOOLONG;
+	return ret;
 }
 
 bool java_agent_loaded(const char *name)
@@ -385,45 +406,33 @@ int java_agents_unbacked(int (*cb)(const char *name, void *ctx), void *ctx)
 }
 
 struct java_agents {
-	char	**names;
-	/* Each agent's property, or NULL where its archive could not be read. */
-	char	**properties;
-	size_t	n;
-	size_t	cap;
+	char			**names;
+	/* Whether each jar's archive is a Java load, and its payload then. */
+	bool			*archived;
+	struct java_shield	*shields;
+	size_t			n;
+	size_t			cap;
 };
 
 static void agents_free(struct java_agents *a)
 {
 	size_t i;
 
-	for (i = 0; i < a->n; i++) {
+	for (i = 0; i < a->n; i++)
 		xstrfree(a->names[i]);
-		xstrfree(a->properties[i]);
-	}
 	xfree(a->names, a->cap * sizeof(*a->names));
-	xfree(a->properties, a->cap * sizeof(*a->properties));
+	xfree(a->archived, a->cap * sizeof(*a->archived));
+	xfree(a->shields, a->cap * sizeof(*a->shields));
 	a->names = NULL;
-	a->properties = NULL;
+	a->archived = NULL;
+	a->shields = NULL;
 	a->n = 0;
 }
 
-static int agent_property(const char *name, const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
-			  char **out)
-{
-	char property[JAVA_AGENT_PROPERTY_MAX];
-	int ret;
-
-	ret = java_agent_property(name, payload, property, sizeof(property));
-	if (ret)
-		return ret;
-	*out = xstrdup(property);
-	return *out ? 0 : -ENOMEM;
-}
-
 /*
- * The jar file kept and named in a while its archive is a Java load, or
- * while that cannot be told: a jar retired on a passing error would leave
- * a measured agent missing with nothing measuring its removal.
+ * The jar file kept while its archive is a Java load, or while that cannot
+ * be told: a jar retired on a passing error would leave a measured agent
+ * missing with nothing measuring its removal.
  */
 static int agent_sync_one(struct java_agents *a, const char *file)
 {
@@ -437,10 +446,9 @@ static int agent_sync_one(struct java_agents *a, const char *file)
 		return -ENOMEM;
 	ret = upatch_name_valid(name) ? archived_java(name, &u) : 0;
 	if (ret == 1) {
-		ret = agent_property(name, u.hdr.payload_sha256, &a->properties[a->n]);
+		a->archived[a->n] = true;
+		memcpy(a->shields[a->n].payload, u.hdr.payload_sha256, UPATCH_PAYLOAD_HASH_LEN);
 		upatch_close(&u);
-		if (!ret)
-			ret = 1;
 	}
 	if (ret) {
 		a->names[a->n++] = name;
@@ -461,37 +469,36 @@ static int agents_installed(struct java_agents *a, int *jar_err)
 	struct dirent **ents = NULL;
 	int n, i, err;
 
-	a->names = NULL;
-	a->properties = NULL;
-	a->cap = 0;
-	a->n = 0;
+	*a = (struct java_agents){};
 	*jar_err = 0;
 	n = scandir(JAVA_DIR, &ents, jar_select, alphasort);
 	if (n < 0)
 		return errno == ENOENT ? 0 : -errno;
 	a->cap = (size_t)n + 1;
 	a->names = xcalloc(a->cap, sizeof(*a->names));
-	a->properties = xcalloc(a->cap, sizeof(*a->properties));
+	a->archived = xcalloc(a->cap, sizeof(*a->archived));
+	a->shields = xcalloc(a->cap, sizeof(*a->shields));
 	for (i = 0; i < n; i++) {
-		err = a->names && a->properties ? agent_sync_one(a, ents[i]->d_name) : -ENOMEM;
+		err = a->names && a->archived && a->shields ?
+		      agent_sync_one(a, ents[i]->d_name) : -ENOMEM;
 		if (err && !*jar_err)
 			*jar_err = err;
 		libc_free(ents[i]);
 	}
 	libc_free(ents);
-	if (a->names && a->properties)
+	if (a->names && a->archived && a->shields)
 		return 0;
 	agents_free(a);
 	return -ENOMEM;
 }
 
-static bool options_current(const char *want, size_t len)
+static bool file_current(const char *path, const char *want, size_t len)
 {
 	size_t have_len = 0;
 	char *have;
 	bool same;
 
-	if (read_file(JAVA_ENV_PATH, JAVA_OPTIONS_MAX, &have, &have_len))
+	if (read_file(path, len + 1, &have, &have_len))
 		return false;
 	same = have_len == len && !memcmp(have, want, len);
 	xfree(have, have_len + 1);
@@ -506,30 +513,72 @@ static int env_dir_prepare(void)
 	return chmod(JAVA_ENV_DIR, 0755) ? -errno : 0;
 }
 
-static int write_options(const struct java_agents *a)
+static int remove_file(const char *path)
 {
-	char *buf;
-	int len, ret;
+	return unlink(path) && errno != ENOENT ? -errno : 0;
+}
 
-	if (!a->n) {
-		if (unlink(JAVA_ENV_PATH) && errno != ENOENT)
-			return -errno;
-		return 0;
+/* The shields of the index: every Java load archived but the agent's, in name order. */
+static size_t index_shields(struct java_agents *a, size_t agent)
+{
+	size_t i, n = 0;
+
+	for (i = 0; i < a->n; i++) {
+		if (i == agent || !a->archived[i])
+			continue;
+		a->shields[n].name = a->names[i];
+		if (n != i)
+			memcpy(a->shields[n].payload, a->shields[i].payload,
+			       UPATCH_PAYLOAD_HASH_LEN);
+		n++;
 	}
-	buf = xmalloc(JAVA_OPTIONS_MAX);
+	return n;
+}
+
+/* The index before the options: a JVM that starts in between applies the index there. */
+static int write_index_and_options(struct java_agents *a, size_t agent)
+{
+	char hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
+	__u8 agent_payload[UPATCH_PAYLOAD_HASH_LEN];
+	int len, ret;
+	size_t n;
+	char *buf;
+
+	buf = xmalloc(JAVA_INDEX_MAX);
 	if (!buf)
 		return -ENOMEM;
-	len = java_tool_options((const char *const *)a->names,
-				(const char *const *)a->properties, a->n, buf, JAVA_OPTIONS_MAX);
+	memcpy(agent_payload, a->shields[agent].payload, sizeof(agent_payload));
+	n = index_shields(a, agent);
+	len = java_index_format(agent_payload, a->shields, n, buf, JAVA_INDEX_MAX);
 	ret = min(len, 0);
-	if (!ret && !options_current(buf, (size_t)len)) {
+	if (!ret)
+		ret = digest_hex(buf, (size_t)len, hex);
+	if (!ret && !file_current(JAVA_INDEX_PATH, buf, (size_t)len))
+		ret = seal_write_file_mode(JAVA_INDEX_PATH, buf, (size_t)len, 0644);
+	if (!ret) {
+		len = java_tool_options(hex, buf, JAVA_INDEX_MAX);
+		ret = min(len, 0);
+	}
+	if (!ret && !file_current(JAVA_ENV_PATH, buf, (size_t)len)) {
 		ret = env_dir_prepare();
 		if (!ret)
-			ret = seal_write_file_mode(JAVA_ENV_PATH, buf,
-						   (size_t)len, 0644);
+			ret = seal_write_file_mode(JAVA_ENV_PATH, buf, (size_t)len, 0644);
 	}
-	xfree(buf, JAVA_OPTIONS_MAX);
+	xfree(buf, JAVA_INDEX_MAX);
 	return ret;
+}
+
+static int write_options(struct java_agents *a)
+{
+	size_t i;
+	int ret;
+
+	for (i = 0; i < a->n; i++) {
+		if (a->archived[i] && !strcmp(a->names[i], JAVA_AGENT_NAME))
+			return write_index_and_options(a, i);
+	}
+	ret = remove_file(JAVA_ENV_PATH);
+	return ret ? ret : remove_file(JAVA_INDEX_PATH);
 }
 
 int java_agents_sync(void)

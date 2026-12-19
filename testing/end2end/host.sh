@@ -13,11 +13,12 @@
 # t9111 runs against them, then t9121 against that edge node and a tree
 # service the test starts here. On x86-64, which the java-base64 shield
 # selects, a third fresh edge node takes theirs, the registry empty again,
-# and t9113 runs against it. A fourth fresh edge node and an empty
-# registry are for t9114, a fifth for t9122 and the tree service it
-# starts, a third pair of an edge node and node B for t9123, a fourth
-# pair for t9124, a fifth for t9125, a sixth for t9126, and on x86-64,
-# which tls-pqc-kex is written for, a sixth edge node for t9115.
+# and t9113 runs against it, then t9127 against the same node and tree.
+# A fourth fresh edge node and an empty registry are for t9114, a fifth
+# for t9122 and the tree service it starts, a third pair of an edge node
+# and node B for t9123, a fourth pair for t9124, a fifth for t9125, a
+# sixth for t9126, and on x86-64, which tls-pqc-kex is written for, a
+# sixth edge node for t9115.
 # The trees shard runs t9122 to t9125 with its own registry and nodes.
 
 set -eu
@@ -306,7 +307,8 @@ if [ $# -eq 1 ]; then
 	operator "$OPERATOR_SH" publish
 	operator cat "$OPERATOR_OUT/nonce" >"$W/nonce"
 	mkdir -p "$W/shield"
-	for jar in java-base64.jar java-pqc-tls.jar badDecoder.jar pqcTlsProbe.jar pqcTlsServer.jar; do
+	for jar in java-agent.jar java-agent-next.jar java-base64.jar java-pqc-tls.jar java-sql-inj.jar \
+		badDecoder.jar pqcTlsProbe.jar pqcTlsServer.jar javaShields.jar; do
 		operator cat "$OPERATOR_OUT/shield/$jar" >"$W/shield/$jar"
 	done
 	say "the keepalive backend of tools/backend loads the example tree"
@@ -461,6 +463,7 @@ node_clean b
 if [ "$(uname -m)" = x86_64 ]; then
 	lone_node -3 third
 	host_test t9113-shield-rollout
+	host_test t9127-java-shields
 	node_down edge ""
 	node_clean edge
 fi

@@ -2,14 +2,14 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# Build the Base64 guard agent jar, then the package into the current
+# Build the Base64 guard shield jar, then the package into the current
 # directory:
 #   upatches/java-base64/build.sh [--jar-only] <version> [bpm build options...]
 #
 # Needs a JDK of release 24 or newer for the Class-File API (javac and
-# jar on PATH). The agent carries GuardCheck in a nested guard-check.jar
-# that premain appends to the bootstrap loader, so java.util.Base64 can
-# call it; the whole agent is one signed Java upatch.
+# jar on PATH). The java-agent upatch runs the shield: the jar holds the
+# shield's classes alone, compiled against the shield API of
+# upatches/java-agent, which the agent provides at run time.
 
 set -eu
 
@@ -25,27 +25,15 @@ start=$PWD
 
 cd "$pkg"
 rm -rf target
-mkdir -p target/classes target/stage/com/shirudo/base64guard target/stage/com/shirudo/agent
-# The class that runs every agent from its entry points is compiled into the
-# jar, for release 8: a JVM takes it from the first agent jar that has it,
-# for agents that run on an older JVM than this one as well.
-javac --release 8 -Xlint:-options -d target/classes ../java-agent/src/com/shirudo/agent/v1/*.java
-javac --release 24 -cp target/classes -d target/classes src/com/shirudo/base64guard/*.java
-# GuardCheck rides alone in a nested jar for the bootstrap loader.
-jar cf target/guard-check.jar -C target/classes com/shirudo/base64guard/GuardCheck.class
-cp target/classes/com/shirudo/base64guard/Base64GuardAgent*.class \
-	target/stage/com/shirudo/base64guard/
-cp -r target/classes/com/shirudo/agent/v1 target/stage/com/shirudo/agent/
-cp target/guard-check.jar target/stage/com/shirudo/base64guard/guard-check.jar
+mkdir -p target/api target/classes
+javac --release 8 -Xlint:-options -d target/api ../java-agent/src/com/shirudo/agent/api/v1/*.java
+javac --release 24 -cp target/api -d target/classes src/com/shirudo/base64guard/*.java
 cat > target/MANIFEST.MF <<'MF'
 Manifest-Version: 1.0
-Premain-Class: com.shirudo.base64guard.Base64GuardAgent
-Agent-Class: com.shirudo.base64guard.Base64GuardAgent
-Main-Class: com.shirudo.base64guard.Base64GuardAgent
-Can-Retransform-Classes: true
-Shirudo-Agent-Version: 1
+Shirudo-Shield-Class: com.shirudo.base64guard.Base64Guard
+Shirudo-Agent-Version: 2
 MF
-jar cfm java-base64.jar target/MANIFEST.MF -C target/stage .
+jar cfm java-base64.jar target/MANIFEST.MF -C target/classes .
 
 [ "$jar_only" -eq 0 ] || exit 0
 cd "$start"

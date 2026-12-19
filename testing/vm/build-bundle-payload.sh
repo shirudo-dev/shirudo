@@ -1066,7 +1066,7 @@ PY
 	done
 }
 
-# A Java agent jar, a load and an unload of it, a BPF unload directive
+# A Java shield jar, a load and an unload of it, a BPF unload directive
 # that names its payload, and a load of it that a key the target does not
 # enroll signed.
 build_java_fixture()
@@ -1083,9 +1083,9 @@ import zipfile
 
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("META-INF/MANIFEST.MF",
-               "Manifest-Version: 1.0\nPremain-Class: shirudo.test.Agent\n"
-               "Shirudo-Agent-Version: 1\n\n")
-    z.writestr("shirudo/test/Agent.class", b"\xca\xfe\xba\xbe")
+               "Manifest-Version: 1.0\nShirudo-Shield-Class: shirudo.test.Shield\n"
+               "Shirudo-Agent-Version: 2\n\n")
+    z.writestr("shirudo/test/Shield.class", b"\xca\xfe\xba\xbe")
 PY
 	cp "$jar" "$out.jar"
 	"$builder" "$jar" -o "$out.upatch" --name shirudo-test-java \
@@ -1103,31 +1103,69 @@ PY
 		--cert "$FIXTURE_WORK/foreign/cert.der"
 }
 
-# The java-watch upatch of upatches/java-watch and its unload, and a Java
-# upatch of an agent that sets its property and does nothing else, whose
-# jar is also a JVM to watch.
-# idle_agent_jar JAR RELEASE: the agent of testing/fixtures/java-agent with
-# the class that runs every agent, as that release of it.
-idle_agent_jar()
+# java_load JAR NAME OUT: a load of JAR as the Java upatch NAME into
+# OUT.upatch and its unload into OUT.unload.upatch.
+java_load()
+{
+	local builder="$REPO_ROOT/tools/shirudo-build/shirudo-build"
+	local trusted="$FIXTURE_WORK/trusted"
+	local jar="$1" name="$2" out="$3"
+	local payload
+
+	"$builder" "$jar" -o "$out.upatch" --name "$name" \
+		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+	payload="$("$REPO_ROOT/shirudo" upatch info "$out.upatch" --json |
+		python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+	"$builder" --unload "$name" --java --payload-sha256 "$payload" \
+		-o "$out.unload.upatch" \
+		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+}
+
+# The agent of upatches/java-agent as the Java upatch java-agent, and a
+# later release of it that differs by an entry "release".
+build_java_agent_fixture()
+{
+	local work="$FIXTURE_WORK/java-agent"
+	local out="$TMP_DIR/fixtures"
+
+	rm -rf "$work"
+	mkdir -p "$work/next"
+	cp -r "$REPO_ROOT/upatches/java-agent/." "$work/src"
+	"$work/src/build.sh" --jar-only
+	cp "$work/src/java-agent.jar" "$out/java-agent.jar"
+	java_load "$out/java-agent.jar" java-agent "$out/java-agent"
+	cp "$work/src/java-agent.jar" "$work/java-agent-next.jar"
+	printf '2\n' >"$work/next/release"
+	jar --update --file "$work/java-agent-next.jar" -C "$work/next" release
+	java_load "$work/java-agent-next.jar" java-agent "$out/java-agent-next"
+}
+
+# idle_shield_jar JAR RELEASE: the shield of testing/fixtures/java-agent,
+# as that release of it, with the main class that sleeps.
+idle_shield_jar()
 {
 	local jar="$1" release="$2"
-	local work="$FIXTURE_WORK/idle-agent"
+	local work="$FIXTURE_WORK/idle-shield"
 
 	if [[ ! -d "$work/classes" ]]; then
-		mkdir -p "$work/classes"
-		javac --release 11 -d "$work/classes" \
-			"$REPO_ROOT"/testing/fixtures/java-agent/shirudo/test/*.java \
-			"$REPO_ROOT"/upatches/java-agent/src/com/shirudo/agent/v1/*.java
+		mkdir -p "$work/api" "$work/classes"
+		javac --release 8 -Xlint:-options -d "$work/api" \
+			"$REPO_ROOT"/upatches/java-agent/src/com/shirudo/agent/api/v1/*.java
+		javac --release 8 -Xlint:-options -cp "$work/api" -d "$work/classes" \
+			"$REPO_ROOT"/testing/fixtures/java-agent/shirudo/test/*.java
 	fi
-	printf '%s\n' 'Premain-Class: shirudo.test.Idle' \
-		'Agent-Class: shirudo.test.Idle' \
-		'Shirudo-Agent-Version: 1' >"$work/manifest"
+	printf '%s\n' 'Main-Class: shirudo.test.Sleep' \
+		'Shirudo-Shield-Class: shirudo.test.Idle' \
+		'Shirudo-Agent-Version: 2' >"$work/manifest"
 	mkdir -p "$work/$release"
 	printf '%s\n' "$release" >"$work/$release/release"
 	jar --create --file "$jar" --manifest "$work/manifest" \
 		-C "$work/classes" . -C "$work/$release" release
 }
 
+# The java-watch upatch of upatches/java-watch and its unload, and a Java
+# shield that does nothing, whose jar is also a JVM to watch, in two
+# releases.
 build_java_watch_fixture()
 {
 	local builder="$REPO_ROOT/tools/shirudo-build/shirudo-build"
@@ -1150,25 +1188,35 @@ build_java_watch_fixture()
 		-o "$out/java-watch.unload.upatch" \
 		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
 
-	idle_agent_jar "$out/idle-agent.jar" 1
-	"$builder" "$out/idle-agent.jar" -o "$out/$agent.upatch" --name "$agent" \
-		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
-	payload="$("$REPO_ROOT/shirudo" upatch info "$out/$agent.upatch" --json |
-		python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
-	"$builder" --unload "$agent" --java --payload-sha256 "$payload" \
-		-o "$out/$agent.unload.upatch" \
-		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
-
-	# The agent under the same name with another payload, as a later
+	idle_shield_jar "$out/idle-shield.jar" 1
+	java_load "$out/idle-shield.jar" "$agent" "$out/$agent"
+	java_load "$out/idle-shield.jar" "$agent-other" "$out/$agent-other"
+	# The shield under the same name with another payload, as a later
 	# release of it is.
-	idle_agent_jar "$FIXTURE_WORK/idle-agent-next.jar" 2
-	"$builder" "$FIXTURE_WORK/idle-agent-next.jar" -o "$out/$agent-next.upatch" \
-		--name "$agent" \
-		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
-	payload="$("$REPO_ROOT/shirudo" upatch info "$out/$agent-next.upatch" --json |
+	idle_shield_jar "$FIXTURE_WORK/idle-shield-next.jar" 2
+	java_load "$FIXTURE_WORK/idle-shield-next.jar" "$agent" "$out/$agent-next"
+}
+
+# The metrics-bridge upatch of upatches/metrics-bridge and its unload.
+build_metrics_bridge_fixture()
+{
+	local builder="$REPO_ROOT/tools/shirudo-build/shirudo-build"
+	local trusted="$FIXTURE_WORK/trusted"
+	local out="$TMP_DIR/fixtures"
+	local payload
+
+	(
+		cd "$REPO_ROOT"
+		"$builder" upatches/metrics-bridge/metrics-bridge.bpf.c \
+			-o "$out/metrics-bridge.upatch" --name metrics-bridge \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--extra-cflags "-I$REPO_ROOT/vendor/libbpf" \
+			--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+	)
+	payload="$("$REPO_ROOT/shirudo" upatch info "$out/metrics-bridge.upatch" --json |
 		python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
-	"$builder" --unload "$agent" --java --payload-sha256 "$payload" \
-		-o "$out/$agent-next.unload.upatch" \
+	"$builder" --unload metrics-bridge --payload-sha256 "$payload" \
+		-o "$out/metrics-bridge.unload.upatch" \
 		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
 }
 
@@ -1448,6 +1496,8 @@ queue_fixture build_alg_splice_block_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_copyfail_detector_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_java_fixture
 queue_fixture build_java_watch_fixture
+queue_fixture build_java_agent_fixture
+queue_fixture build_metrics_bridge_fixture
 wait_fixture_jobs
 
 basic_payload="$($REPO_ROOT/shirudo upatch info \

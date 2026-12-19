@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# t3014 -- Java agent upatches: shirudo build signs a .jar into a Java
-# load and its unload directive, offline (no kernel, no root), and the
-# reader refuses a header whose type the signed sections do not carry.
-# The jar is a zip that python3 writes; no JDK is needed.
+# t3014 -- Java upatches: shirudo build signs a .jar into a Java load and
+# its unload directive, offline (no kernel, no root), refuses a shield
+# that names no Shirudo-Shield-Class and a java-agent that names no
+# Premain-Class and Agent-Class, and the reader refuses a header whose
+# type the signed sections do not carry. The jar is a zip that python3
+# writes; no JDK is needed.
 
 cd "$(dirname "$0")/../.."
 . ./test-lib.sh
@@ -32,9 +34,9 @@ import zipfile
 
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("META-INF/MANIFEST.MF",
-               "Manifest-Version: 1.0\nPremain-Class: t3014.Agent\n"
-               "Shirudo-Agent-Version: 1\n\n")
-    z.writestr("t3014/Agent.class", b"\xca\xfe\xba\xbe")
+               "Manifest-Version: 1.0\nShirudo-Shield-Class: t3014.Shield\n"
+               "Shirudo-Agent-Version: 2\n\n")
+    z.writestr("t3014/Shield.class", b"\xca\xfe\xba\xbe")
 PY
 
 info() {
@@ -117,27 +119,47 @@ test_expect_success 'a file that is no jar is refused' '
 	test ! -e "$WORK/bad.upatch"
 '
 
-test_expect_success 'a jar without a Premain-Class is refused' '
+# manifest_jar <jar> <manifest line>...: a jar of the manifest alone
+manifest_jar() {
 	python3 -I -c "
 import sys, zipfile
+lines = [\"Manifest-Version: 1.0\"] + sys.argv[2:]
 with zipfile.ZipFile(sys.argv[1], \"w\", zipfile.ZIP_DEFLATED) as z:
-    z.writestr(\"META-INF/MANIFEST.MF\", \"Manifest-Version: 1.0\\nMain-Class: A\\n\")
-" "$WORK/lib.jar" &&
-	! "$SHB" "$WORK/lib.jar" --key "$WORK/k.pem" --cert "$WORK/c.der" \
-		-o "$WORK/lib.upatch" 2>"$WORK/lib.err" &&
-	grep -q "no Premain-Class" "$WORK/lib.err" &&
-	test ! -e "$WORK/lib.upatch"
-'
-
-# agent_jar <jar> <manifest line>...: a jar that names a Premain-Class
-agent_jar() {
-	python3 -I -c "
-import sys, zipfile
-lines = [\"Manifest-Version: 1.0\", \"Premain-Class: a.A\"] + sys.argv[2:]
-with zipfile.ZipFile(sys.argv[1], \"w\") as z:
     z.writestr(\"META-INF/MANIFEST.MF\", \"\\n\".join(lines) + \"\\n\\n\")
 " "$@"
 }
+
+# agent_jar <jar> <manifest line>...: a jar that names a Shirudo-Shield-Class
+agent_jar() {
+	jar=$1
+	shift
+	manifest_jar "$jar" "Shirudo-Shield-Class: a.S" "$@"
+}
+
+test_expect_success 'a jar without a Shirudo-Shield-Class is refused' '
+	manifest_jar "$WORK/lib.jar" "Main-Class: A" "Premain-Class: a.A" \
+		"Agent-Class: a.A" "Shirudo-Agent-Version: 2" &&
+	! "$SHB" "$WORK/lib.jar" --key "$WORK/k.pem" --cert "$WORK/c.der" \
+		-o "$WORK/lib.upatch" 2>"$WORK/lib.err" &&
+	grep -q "names no Shirudo-Shield-Class" "$WORK/lib.err" &&
+	test ! -e "$WORK/lib.upatch"
+'
+
+test_expect_success 'java-agent needs a Premain-Class and an Agent-Class' '
+	agent_jar "$WORK/shield.jar" "Shirudo-Agent-Version: 2" &&
+	manifest_jar "$WORK/premain.jar" "Premain-Class: a.A" "Shirudo-Agent-Version: 2" &&
+	manifest_jar "$WORK/both.jar" "Premain-Class: a.A" "Agent-Class: a.A" \
+		"Shirudo-Agent-Version: 2" &&
+	for j in shield premain; do
+		! "$SHB" "$WORK/$j.jar" --name java-agent --key "$WORK/k.pem" \
+			--cert "$WORK/c.der" -o "$WORK/$j.upatch" 2>"$WORK/$j.err" &&
+		grep -q "names no Premain-Class and Agent-Class" "$WORK/$j.err" &&
+		test ! -e "$WORK/$j.upatch" || return 1
+	done &&
+	"$SHB" "$WORK/both.jar" --name java-agent --key "$WORK/k.pem" \
+		--cert "$WORK/c.der" -o "$WORK/both.upatch" >/dev/null 2>&1 &&
+	test "$(info "$WORK/both.upatch" | field name)" = java-agent
+'
 
 test_expect_success 'a jar without a version that is a number is refused' '
 	agent_jar "$WORK/v0.jar" &&
@@ -152,12 +174,17 @@ test_expect_success 'a jar without a version that is a number is refused' '
 	test ! -e "$WORK/vx.upatch"
 '
 
-test_expect_success 'a jar of a later version is refused' '
-	agent_jar "$WORK/v2.jar" "Shirudo-Agent-Version: 2" &&
-	! "$SHB" "$WORK/v2.jar" --key "$WORK/k.pem" --cert "$WORK/c.der" \
-		-o "$WORK/v2.upatch" 2>"$WORK/v2.err" &&
-	grep -q "is of Shirudo-Agent-Version 2, this build signs version 1" "$WORK/v2.err" &&
-	test ! -e "$WORK/v2.upatch"
+test_expect_success 'a jar of another version is refused' '
+	agent_jar "$WORK/v1.jar" "Shirudo-Agent-Version: 1" &&
+	! "$SHB" "$WORK/v1.jar" --key "$WORK/k.pem" --cert "$WORK/c.der" \
+		-o "$WORK/v1.upatch" 2>"$WORK/v1.err" &&
+	grep -q "is of Shirudo-Agent-Version 1, this build signs version 2" "$WORK/v1.err" &&
+	test ! -e "$WORK/v1.upatch" &&
+	agent_jar "$WORK/v3.jar" "Shirudo-Agent-Version: 3" &&
+	! "$SHB" "$WORK/v3.jar" --key "$WORK/k.pem" --cert "$WORK/c.der" \
+		-o "$WORK/v3.upatch" 2>"$WORK/v3.err" &&
+	grep -q "is of Shirudo-Agent-Version 3, this build signs version 2" "$WORK/v3.err" &&
+	test ! -e "$WORK/v3.upatch"
 '
 
 test_expect_success 'a header relabelled BPF is refused' '
