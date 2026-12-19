@@ -187,6 +187,8 @@ public final class Installer implements Shield {
 		boolean attached = ctx.attached();
 		String mode = System.getProperty(MODE, "strict");
 
+		Metrics.use(ctx.metrics());
+
 		if (!mode.equals("prefer") && !mode.equals("strict"))
 			throw new IllegalArgumentException(MODE + " is " + mode + ", not prefer or strict");
 		if (Security.getProvider(LazyJsseProvider.NAME) != null)

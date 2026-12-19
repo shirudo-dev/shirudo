@@ -226,6 +226,40 @@ else
 	ok "a JVM whose required shield fails does not start"
 fi
 
-exec 3>&- 4>&- 5>&- 6>&-
+# JVM five runs under strace, which shows the stat() of each report the
+# agent and the shield send the metrics-bridge upatch.
+reports() {
+	grep -o '/\.shirudo-m/v2/c/[^/]*/[a-z.]*/1' "$work/five.trace" | grep "/$1/1\$" || true
+}
+
+if command -v strace >/dev/null; then
+	digest=$(index "guard:$payload_b")
+	mkfifo "$work/five.in"
+	strace -f -qq -e trace=%stat,%fstat -o "$work/five.trace" \
+		"${bin}java" -javaagent:"$run/java-agent.jar=2:shirudo.agent=$digest" \
+		-cp "$work/app" com.test.App <"$work/five.in" >"$work/five.out" 2>"$work/five.err" &
+	tracer=$!
+	pids="$pids $tracer"
+	exec 7>"$work/five.in"
+	ready five "$tracer" || die "JVM five did not start: $(cat "$work/five.err")"
+	five=$(pgrep -P "$tracer" java)
+	nonce=$(reports agent.enroll | sed 's|.*/c/\([^/]*\)/.*|\1|')
+	check "the agent reports agent.enroll with a nonce of 32 hex digits" \
+		"$(printf '%s\n' "$nonce" | grep -cx '[0-9a-f]\{32\}')" "1"
+	check "the shield reports under the agent's nonce" \
+		"$(reports upper.installed)" "/.shirudo-m/v2/c/$nonce/upper.installed/1"
+	(cd "$work/stage" && printf 'again\n' >marker)
+	"${bin}jar" cfm "$run/java-agent.jar.tmp" "$work/stage/META-INF/MANIFEST.MF" -C "$work/stage" .
+	mv "$run/java-agent.jar.tmp" "$run/java-agent.jar"
+	attach "$five" "$digest" && ok "an attach swaps the agent in the traced JVM" ||
+		fail "an attach swaps the agent in the traced JVM"
+	check "the implementation that follows reports under the same nonce" \
+		"$(reports agent.enroll | sort | uniq -c | sed 's/^ *//')" \
+		"2 /.shirudo-m/v2/c/$nonce/agent.enroll/1"
+else
+	printf 'skip - the reports, which need strace\n'
+fi
+
+exec 3>&- 4>&- 5>&- 6>&- 7>&-
 printf '%d passed, %d failed\n' "$pass" "$nfail"
 [ "$nfail" -eq 0 ] || exit 1

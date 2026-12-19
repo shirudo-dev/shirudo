@@ -9,11 +9,9 @@
 #
 # Needs a JDK 24 or newer (javac and jar on PATH) and the libraries that
 # libs.sha256 pins, in LIBS (target/libs by default): run fetch-libs.sh
-# first. PQCTLS_METRICS_KEY, 16 lowercase hexadecimal characters, is the
-# key of this shield at the metrics-bridge upatch, and without it the
-# shield reports no metrics. The jar runs on a JVM of release 8 or newer:
-# the rewrite with the Class-File API, under src24, is compiled for
-# release 24 and loaded only on a JVM that has it.
+# first. The jar runs on a JVM of release 8 or newer: the rewrite with the
+# Class-File API, under src24, is compiled for release 24 and loaded only
+# on a JVM that has it.
 
 set -eu
 
@@ -41,27 +39,14 @@ bcutil=$libs/bcutil-jdk18on-1.87.jar
 bctls=$libs/bctls-jdk18on-1.87.jar
 asm=$libs/asm-9.11.1.jar
 
-rm -rf target/api target/classes target/stage target/gen
+rm -rf target/api target/classes target/stage
 mkdir -p target/api target/classes/impl target/classes/shield target/stage/com/shirudo/pqctls/lib
-
-# The key of this shield at the metrics-bridge upatch goes into the build,
-# not into the source: the tree is public. Without one the shield reports
-# no metrics.
-key=${PQCTLS_METRICS_KEY:-}
-if [ -n "$key" ] && ! printf '%s\n' "$key" | grep -Eq '^[0-9a-f]{16}$'; then
-	echo "build: PQCTLS_METRICS_KEY is 16 characters of 0-9 and a-f" >&2
-	exit 1
-fi
-impl=src/com/shirudo/pqctls/impl
-mkdir -p target/gen/impl
-cp "$impl"/*.java target/gen/impl/
-sed "s/KEY = \"\"/KEY = \"$key\"/" "$impl/MetricsKey.java" > target/gen/impl/MetricsKey.java
 
 # The shield API java-agent gives its shields, to compile against: the
 # agent, not this jar, holds it at run time.
 javac --release 8 -Xlint:-options -d target/api ../java-agent/src/com/shirudo/agent/api/v1/*.java
 javac --release 8 -Xlint:-options -cp "target/api:$asm:$bcprov:$bcutil:$bctls" -d target/classes/impl \
-	target/gen/impl/*.java
+	src/com/shirudo/pqctls/impl/*.java
 javac --release 24 -cp target/api:target/classes/impl -d target/classes/impl src24/com/shirudo/pqctls/impl/*.java
 javac --release 8 -Xlint:-options -cp target/api -d target/classes/shield src/com/shirudo/pqctls/PqcTls.java
 

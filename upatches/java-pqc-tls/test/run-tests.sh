@@ -15,11 +15,8 @@
 # first. Needs keytool, nc, sha256sum and zip.
 #
 # One case per JDK checks the metrics the shield reports: it loads the
-# metrics-bridge upatch with a reporter for the prefix pqctls., builds a
-# copy of the shield with that reporter's key and with another key, and
-# reads the maps of the upatch after each run. It needs root on Linux
-# with bpftool, clang 23, jq and a JDK of release 24 or newer to build
-# the copies, and is skipped without them.
+# metrics-bridge upatch and reads its maps after each run. It needs root
+# on Linux with bpftool, clang 23 and jq, and is skipped without them.
 #
 #   JDKS     JAVA_HOME directories, space separated. Default: Homebrew's
 #            openjdk@21 and openjdk@25
@@ -228,26 +225,6 @@ jserve() {
 	done
 }
 
-# jdk_feature <jdk>: the feature release of a JDK, 8 for 1.8.
-jdk_feature() {
-	v=$("$1/bin/java" -version 2>&1 | sed -n '1s/.*"\(.*\)".*/\1/p')
-	case $v in
-	1.*) v=${v#1.} ;;
-	esac
-	printf '%s\n' "${v%%[!0-9]*}"
-}
-
-# build_jar <key> <dir> <jdk>: a copy of the shield with that key in
-# <dir>/java-pqc-tls, built with the JDK, which has to be of release 24 or
-# newer, against the shield API of java-agent beside it.
-build_jar() {
-	mkdir -p "$2/java-pqc-tls" "$2/java-agent"
-	cp -R "$pkg/src" "$pkg/src24" "$pkg/build.sh" "$pkg/libs.sha256" "$2/java-pqc-tls/"
-	cp -R "$root/upatches/java-agent/src" "$2/java-agent/"
-	(cd "$2/java-pqc-tls" && JAVA_HOME=$3 PATH="$3/bin:$PATH" LIBS=$libs PQCTLS_METRICS_KEY=$1 \
-		sh build.sh --jar-only) >"$work/build.log" 2>&1
-}
-
 # mval <name>: the value of the metric of that name in the metrics map of
 # the upatch, added over cgroups. mstat <index>: accepted 0, rejected 1,
 # dropped 2, unauthorized 3, added over CPUs.
@@ -261,37 +238,21 @@ mstat() {
 		'[.[] | select(.formatted.key == $i) | .formatted.values[].value] | add // 0'
 }
 
-# The upatch with one reporter, whose key the shield copy carries.
+# The upatch, which binds the nonce of each JVM's first report.
 if [ "$(uname -s)" != Linux ] || [ "$(id -u)" -ne 0 ]; then
 	printf 'skip metrics: needs root on Linux\n'
 elif ! command -v "$bpftool" >/dev/null || ! command -v "$clang" >/dev/null || ! command -v jq >/dev/null; then
 	printf 'skip metrics: needs bpftool, clang and jq\n'
 else
-	bjdk=
-	for jdk in $jdks; do
-		[ -n "$bjdk" ] || [ "$(jdk_feature "$jdk")" -lt 24 ] || bjdk=$jdk
-	done
-	if [ -z "$bjdk" ]; then
-		printf 'skip metrics: no JDK of release 24 or newer to build the shield copies\n'
-	else
-		mkey=$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')
-		wkey=$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')
-		mkdir "$work/reporters"
-		printf 'METRIC_REPORTER("%s", "pqctls.")\n' "$mkey" >"$work/reporters/metrics-bridge-reporters.h"
-		"$clang" -target bpf -mcpu=v4 -fno-jump-tables -O2 -g -Wno-missing-declarations \
-			-I"$work/reporters" -I"$root/vendor/linux" -I"$root/vendor/libbpf" -I"$root/bpf/lib" \
-			-c "$root/upatches/metrics-bridge/metrics-bridge.bpf.c" -o "$work/metrics-bridge.o" ||
-			die "cannot compile the metrics-bridge upatch"
-		mpins=/sys/fs/bpf/pqctls-test-$$
-		mkdir "$mpins-maps"
-		"$bpftool" prog loadall "$work/metrics-bridge.o" "$mpins" autoattach pinmaps "$mpins-maps" ||
-			die "cannot load the metrics-bridge upatch"
-		build_jar "$mkey" "$work/keyed" "$bjdk" || die "cannot build the shield copy: $(tail -3 "$work/build.log")"
-		build_jar "$wkey" "$work/wrong" "$bjdk" || die "cannot build the shield copy: $(tail -3 "$work/build.log")"
-		keyed=$(run "$work/keyed/run" "$work/keyed/java-pqc-tls/java-pqc-tls.jar")
-		wrong=$(run "$work/wrong/run" "$work/wrong/java-pqc-tls/java-pqc-tls.jar")
-		metrics=1
-	fi
+	"$clang" -target bpf -mcpu=v4 -fno-jump-tables -O2 -g -Wno-missing-declarations \
+		-I"$root/vendor/linux" -I"$root/vendor/libbpf" -I"$root/bpf/lib" \
+		-c "$root/upatches/metrics-bridge/metrics-bridge.bpf.c" -o "$work/metrics-bridge.o" ||
+		die "cannot compile the metrics-bridge upatch"
+	mpins=/sys/fs/bpf/pqctls-test-$$
+	mkdir "$mpins-maps"
+	"$bpftool" prog loadall "$work/metrics-bridge.o" "$mpins" autoattach pinmaps "$mpins-maps" ||
+		die "cannot load the metrics-bridge upatch"
+	metrics=1
 fi
 
 for jdk in $jdks; do
@@ -657,20 +618,22 @@ for jdk in $jdks; do
 
 	# 15. The metrics the shield reports to the metrics-bridge upatch.
 	[ "$metrics" -eq 1 ] || continue
-	kopts="-javaagent:$keyed"
+	kopts="-javaagent:$installed"
 	loaded=$(mval pqctls.agent_loaded)
 	bcl=$(mval pqctls.bc_loaded)
 	ctxs=$(mval pqctls.sslcontexts)
 	accepted=$(mstat 0)
+	unauthorized=$(mstat 3)
 	serve X25519MLKEM768:X25519 1
 	probe "$jdk" "$kopts -Dshirudo.pqctls.mode=strict" tls
 	reap
 	if [ "$rc" -eq 0 ] && [ $(($(mval pqctls.agent_loaded) - loaded)) -eq 1 ] &&
 	   [ $(($(mval pqctls.bc_loaded) - bcl)) -eq 1 ] && [ $(($(mval pqctls.sslcontexts) - ctxs)) -ge 1 ] &&
-	   [ "$(mval pqctls.mode_strict)" -eq 1 ] && [ $(($(mstat 0) - accepted)) -ge 3 ]; then
-		ok "metrics: the shield reports that it installed, loaded BouncyCastle and made a context, in strict mode"
+	   [ "$(mval pqctls.mode_strict)" -eq 1 ] && [ $(($(mstat 0) - accepted)) -ge 3 ] &&
+	   [ "$(mstat 3)" -eq "$unauthorized" ]; then
+		ok "metrics: the shield reports under the agent's nonce that it installed, loaded BouncyCastle and made a context, in strict mode"
 	else
-		bad "metrics, strict: rc=$rc loaded=$(($(mval pqctls.agent_loaded) - loaded)) bc=$(($(mval pqctls.bc_loaded) - bcl)) contexts=$(($(mval pqctls.sslcontexts) - ctxs)) strict=$(mval pqctls.mode_strict)"
+		bad "metrics, strict: rc=$rc loaded=$(($(mval pqctls.agent_loaded) - loaded)) bc=$(($(mval pqctls.bc_loaded) - bcl)) contexts=$(($(mval pqctls.sslcontexts) - ctxs)) strict=$(mval pqctls.mode_strict) unauthorized=$(($(mstat 3) - unauthorized))"
 	fi
 
 	loaded=$(mval pqctls.agent_loaded)
@@ -692,17 +655,6 @@ for jdk in $jdks; do
 		ok "metrics: a SunJSSE pin that the shield rewrites is counted"
 	else
 		bad "metrics, pin: rc=$rc rewrites=$(($(mval pqctls.pin_rewrites) - pins))"
-	fi
-
-	accepted=$(mstat 0)
-	unauthorized=$(mstat 3)
-	serve X25519MLKEM768:X25519 1
-	probe "$jdk" "-javaagent:$wrong" tls
-	reap
-	if [ "$rc" -eq 0 ] && [ "$(mstat 0)" -eq "$accepted" ] && [ $(($(mstat 3) - unauthorized)) -ge 3 ]; then
-		ok "metrics: a shield with a key that is not listed is counted as unauthorized"
-	else
-		bad "metrics, wrong key: rc=$rc accepted=$(($(mstat 0) - accepted)) unauthorized=$(($(mstat 3) - unauthorized))"
 	fi
 
 	accepted=$(mstat 0)

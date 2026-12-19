@@ -40,6 +40,7 @@ public final class Upper implements Shield {
 
 		MethodType type = MethodType.methodType(String.class, String.class);
 		MethodHandle impl = MethodHandles.lookup().findStatic(Upper.class, "rewrite", type);
+		ctx.metrics().count("upper.installed", 1);
 		int slot = ctx.hook("greet", impl, MethodHandles.identity(String.class));
 
 		ctx.transform("com/test/Greeter", new ClassFileTransformer() {

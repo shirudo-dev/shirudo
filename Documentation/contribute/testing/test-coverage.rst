@@ -488,17 +488,19 @@ signed config image.
        shield out and installs it again. A JVM started with options of
        another version than ``2`` starts without the agent and says so.
    * - ``t3125-metrics-bridge``
-     - The ``metrics-bridge`` upatch of ``upatches/metrics-bridge``, built from
-       its shipped source and two test reporters, counts what a
-       ``stat()`` of ``/.shirudo-m/v1/<kind>/<key>/<name>/<n>``
-       reports and returns it through its decoders: a counter adds, a
-       gauge keeps the last value, and the data point names the cgroup
-       of the reporter. A key that is not listed, or a name outside the
-       prefix of its key, is counted as unauthorized and kept nowhere.
-       A path that breaks a rule is counted as rejected, ordinary
-       lookups and near misses of the prefix report nothing, a name of
-       every length from 1 to 47 characters is accepted, a read takes
-       nothing away, and after the unload a report counts nowhere.
+     - The ``metrics-bridge`` upatch of ``upatches/metrics-bridge``, built
+       from its shipped source, counts what a process that maps a file
+       named ``libjvm.so`` executable reports with a ``stat()`` of
+       ``/.shirudo-m/v2/<kind>/<nonce>/<name>/<n>``, under the nonce its
+       first report bound: a counter adds, a gauge keeps the last value,
+       and the data point names the cgroup of the process. A report
+       before the mapping, one from a forked child, one under another
+       nonce and a name or value the upatch does not allow are counted
+       as unauthorized, and a path that breaks a rule as rejected. After
+       a reload of the upatch the process binds its nonce again with its
+       next report. A read takes nothing away, ordinary lookups and near
+       misses of the prefix report nothing, and after the unload a report
+       counts nowhere.
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
@@ -1777,7 +1779,12 @@ a label that needs JSON escapes and a full list of long escaped labels.
 ``quote_check`` covers the rows of
 ``shirudo-quote-check`` in :src:`tools/quote-check/row.c`, on quotes a
 software P-384 key signs: every reject reason, the signer's qualified
-name, the empty PCR selection and the base64 of each field. The other
+name, the empty PCR selection and the base64 of each field.
+``metric_path`` covers the parser of a ``metrics-bridge`` report in
+:src:`upatches/metrics-bridge/metric_path.h`, which the BPF program
+compiles too: a counter with its nonce, name and value, and the refusal
+of a nonce cut short, a value of 19 digits and a slash after the value.
+The other
 modules are reached through the test helpers, the fuzz targets and the binaries
 the functional tests run.
 
@@ -1853,6 +1860,9 @@ output.
      - A kernel configuration and ``node.labels``
    * - ``kernel``
      - The kernel's ELF notes
+   * - ``metric-path``
+     - The path of a ``metrics-bridge`` report, its kind, nonce, name and
+       value
    * - ``oci-http``
      - Registry and token server responses
    * - ``oci-manifest``

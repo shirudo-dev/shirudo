@@ -5,9 +5,6 @@
 /cscope.in.out
 /cscope.po.out
 
-# Keys of the reporters of the metrics-bridge upatch, never committed
-/upatches/metrics-bridge/metrics-bridge-reporters.h
-
 # Build artefacts
 /build/
 /shirudo
