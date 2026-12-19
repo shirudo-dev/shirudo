@@ -83,6 +83,9 @@ shirudo and shirudo-build
    * - ``RUSTUP_HOME``
      - ``shirudo-build`` looking for the pinned Rust compiler
      - Directory holding rustup toolchains. Uses ``$HOME/.rustup`` when unset or empty.
+   * - ``BPF_KERNEL_TYPES``
+     - Rust sources built through the experimental CO-RE driver
+     - Path to generated Rust kernel declarations when the source includes them.
    * - ``PATH``
      - ``shirudo`` looking up ``shirudo-build``; ``shirudo-build``
        running ``veritysetup``; the generator scripts

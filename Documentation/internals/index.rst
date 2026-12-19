@@ -26,5 +26,6 @@ against and where they stop.
    upatch-trees
    config-images
    kernel-interfaces
+   rust-bpf-contract
    kernel-patches
    design-decisions

@@ -90,6 +90,20 @@ with:
 shirudo bpm info data app-sandbox-<version>.bee upatches/app-sandbox.upatch
 ```
 
+## The Rust build
+
+`app-sandbox.bpf.rs` holds the same programs in Rust, with the same
+`sandbox_policy` layout, so `sandbox.toml` and `gen_policy.py` serve
+both. `Beefile.rust` builds it into a package of the same name:
+
+```sh
+shirudo bpm build upatches/app-sandbox --file upatches/app-sandbox/Beefile.rust \
+	--experimental-rust-core --version 1.0.0 --keys-dir <keys>
+```
+
+The policies of `Beefile.rust` must stay those of `Beefile`, which
+`gen_policy.py` reads at the build.
+
 ## Build and publish
 
 Build in a directory that holds shirudo's BPF headers and a `vmlinux.h`
@@ -139,6 +153,7 @@ the image's file system to an archive, and `demo/apache.sh` unpacks it
 on a target and runs Apache from it in a chroot, with `/usr/sbin/apache2`
 a hard link to its binary. `Documentation/start/guides/system-hardening.rst`
 walks through it.
+The C and the Rust package behave the same there.
 
 ## Limits
 

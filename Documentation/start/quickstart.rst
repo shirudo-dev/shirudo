@@ -336,37 +336,69 @@ VM enrolled its certificate. You sign with that key on the host.
 2. Look at the upatch you are going to sign,
    :src:`testing/fixtures/basic.bpf.c`:
 
-   .. code-block:: c
+   .. tabs::
 
-      // SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
-      #include "vmlinux.h"
-      #include <bpf/bpf_helpers.h>
-      #include <bpf/bpf_tracing.h>
+      .. tab:: C
 
-      char _license[] SEC("license") = "Dual BSD/GPL";
+         .. code-block:: c
 
-      SEC("fentry/do_nanosleep")
-      int BPF_PROG(shirudo_test_basic)
-      {
-              return 0;
-      }
+            // SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+            #include "vmlinux.h"
+            #include <bpf/bpf_helpers.h>
+            #include <bpf/bpf_tracing.h>
+
+            char _license[] SEC("license") = "Dual BSD/GPL";
+
+            SEC("fentry/do_nanosleep")
+            int BPF_PROG(shirudo_test_basic)
+            {
+                    return 0;
+            }
+
+      .. tab:: Rust
+
+         :src:`testing/fixtures/basic.bpf.rs`:
+
+         .. literalinclude:: /../testing/fixtures/basic.bpf.rs
+            :language: rust
+
+   Rust support is experimental and requires the pinned Rust toolchain and
+   the ``shirudo-rust-bpf-<version>`` sysroot package.
 
    It attaches to the kernel function ``do_nanosleep()`` and only
    returns 0, which makes it a safe first load.
 
 3. Build and sign it:
 
-   .. code-block:: console
+   .. tabs::
 
-      operator$ shirudo build testing/fixtures/basic.bpf.c --keys-dir "$KEYS" --vmlinux vendor/linux/vmlinux.h -o basic.upatch
-      build: wrote basic.upatch, upatch basic, 1 program, 0 maps, 0 decoders, 124 loader instructions
+      .. tab:: C
 
-   The helper compiles the program with clang against the kernel types in
-   ``vendor/linux/vmlinux.h``, turns the object into a loader program that
-   performs the load on the target, and signs the loader and its data with
-   your key. The upatch takes its name, ``basic``, from the file name.
-   The sizes and the digests on this page depend on your toolchain and on
-   the path of the source, so yours differ.
+         .. code-block:: console
+
+            operator$ shirudo build testing/fixtures/basic.bpf.c --keys-dir "$KEYS" --vmlinux vendor/linux/vmlinux.h -o basic.upatch
+            build: wrote basic.upatch, upatch basic, 1 program, 0 maps, 0 decoders, 124 loader instructions
+
+         The helper compiles the program with clang against the kernel types in
+         ``vendor/linux/vmlinux.h``, turns the object into a loader program that
+         performs the load on the target, and signs the loader and its data with
+         your key. The upatch takes its name, ``basic``, from the file name.
+         The sizes and the digests on this page depend on your toolchain and on
+         the path of the source, so yours differ.
+
+      .. tab:: Rust
+
+         .. guide-check: skip
+
+         .. code-block:: console
+
+            operator$ cargo +$(make -s rust-version) build --offline --locked --release --manifest-path vendor/bpf-rs/bpf-build/Cargo.toml && \
+               rm -f tools/shirudo-build/compile.o && \
+               make shirudo-build \
+                 SHIRUDO_BPF_BUILD_PATH="$PWD/vendor/bpf-rs/target/release/bpf-build" \
+                 SHIRUDO_BPF_SOURCE_PATH="$PWD/vendor/bpf-rs/bpf-progs/src/lib.rs" && \
+               SHIRUDO_BUILD="$PWD/tools/shirudo-build/shirudo-build" \
+               shirudo build testing/fixtures/basic.bpf.rs --experimental-rust-core --keys-dir "$KEYS" --vmlinux vendor/linux/vmlinux.h -o basic.upatch
 
 4. Inspect the artifact:
 

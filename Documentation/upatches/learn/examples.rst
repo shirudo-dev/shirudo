@@ -150,7 +150,8 @@ app-sandbox
      - ``app-sandbox``, from :src:`upatches/app-sandbox/Beefile`
    * - upatch
      - ``app-sandbox``, built from ``app-sandbox.bpf.c``: twelve ``lsm``
-       programs and no state
+       programs and no state; :src:`upatches/app-sandbox/Beefile.rust`
+       builds the same programs from ``app-sandbox.bpf.rs``
    * - Policy labels
      - one ``[[upatches.policy]]`` table per sandbox, ``apache`` and
        ``php-fpm``, each a bit and the executables that put a task in

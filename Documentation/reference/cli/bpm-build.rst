@@ -44,16 +44,13 @@ build
   ``$SHIRUDO_KEYS_DIR``, else ``/var/lib/shirudo/keys``.
 - ``vmlinux.h`` is ``--vmlinux``, else ``./vmlinux.h`` or
   ``./vendor/linux/vmlinux.h`` in the current directory, else the search
-  of :doc:`build` in the Beefile's directory. C sources use this header
-  now. For a Rust-only Beefile, ``bpm build`` checks that the path
-  resolves and prints a note that Rust members have yet to use the
-  header. A missing path fails the build. Rust sources will use the
-  header when the build supports Rust CO-RE. For a Beefile with neither
-  C nor Rust source, ``bpm build`` also checks the path and notes that no
-  member uses the header.
+  of :doc:`build` in the Beefile's directory. C sources and Rust sources
+  built with ``--experimental-rust-core`` use this header.
+  An explicit path is checked even when no member uses the header.
 - Rust sources use the compiler and sysroot lookup of :doc:`build`.
   ``--rust-sysroot <dir>`` overrides the sysroot and requires a
-  ``.bpf.rs`` source.
+  ``.bpf.rs`` source. ``--experimental-rust-core`` uses the CO-RE driver
+  for Rust members.
 - ``--rodata-input <name>=<path>`` replaces a ``.rodata`` input file of
   the Beefile. ``<name>`` is the file's base name up to the first dot
   (``watch`` for ``watch.list``). It is repeatable, once per name.
