@@ -1587,8 +1587,10 @@ unit tests offline with the pinned Rust toolchain.
        ``java-sql-inj`` taking it alone out of both; ``java-agent``
        replaced by a release of another payload, a delete and an add in
        one sync, the running JVM swapping its agent and keeping the two
-       shields, with ``5 head`` and ``6 set`` of the node's status at
-       each step
+       shields; ``java-sql-inj`` added again with
+       ``Shirudo-Shield-Affects: ..8``, which both JVMs skip while they
+       report the digest of the index that names it; with ``5 head`` and
+       ``6 set`` of the node's status at each step
    * - ``t9114-app-sandbox``
      - The ``app-sandbox`` upatch and its rules, the config upatch
        ``app-sandbox-policy``, from their sources to a node and back,

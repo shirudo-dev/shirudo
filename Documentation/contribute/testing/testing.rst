@@ -2019,7 +2019,8 @@ Every Java shield at once
 
 ``t9127`` loads ``java-base64``, ``java-pqc-tls`` and
 :src:`upatches/java-sql-inj/` into one ``java-agent`` and takes them out
-again, one by one and by an update of the agent. ``host.sh`` runs it
+again, one by one and by an update of the agent, then adds a shield for
+Java versions the JVMs do not run. ``host.sh`` runs it
 right after ``t9113``, on x86-64 alone, against the same node, tree and
 backend, from where ``t9113`` left them: ``java-agent`` loaded at seq 5
 and no shield in the index. Its output is
@@ -2056,7 +2057,13 @@ JVM applied. The test:
    jar and an index that names it with the two shields. A JVM started
    then runs both, and the JVM that kept running reports the digest of
    that index: its agent was swapped for the new one, which installed
-   the two shields again. ``seq 11 of 11`` and ``3 loaded``.
+   the two shields again. ``seq 11 of 11`` and ``3 loaded``;
+#. adds ``java-sql-inj`` again at seq 12, as 1.2.0, a copy of its jar
+   whose manifest says ``Shirudo-Shield-Affects: ..8``. The node indexes
+   it. A JVM started then and the JVM that kept running both run the
+   statement and report the digest of the index that names the shield,
+   and each user's journal has the agent's ``skipped:`` line for it
+   (:ref:`java-agents-affects`). ``seq 12 of 12`` and ``4 loaded``.
 
 .. _testing-sandbox:
 

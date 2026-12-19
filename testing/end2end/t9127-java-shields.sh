@@ -11,7 +11,11 @@
 # the statement the shield blocked, and keep the two other shields. The
 # operator then replaces java-agent with a release of another payload, a
 # delete and an add in one sync: the JVM that keeps running swaps the
-# agent for the new one, which installs the two shields again.
+# agent for the new one, which installs the two shields again. Last, the
+# operator adds java-sql-inj again in a release whose manifest says
+# Shirudo-Shield-Affects: ..8. Both JVMs run a later Java, so the agent
+# skips the shield there: the statement runs, and each JVM still reports
+# the digest of the index that names the shield.
 #
 # javaShields.jar reports each shield by what it does: the guard of
 # java-base64 refuses its Base64 input, java-pqc-tls puts BCJSSE first,
@@ -115,8 +119,8 @@ append() {
 	tree_ingest
 }
 
-# Stage the package of upatches/$1 with the jar $2 of E2E and a tree
-# entry, and publish it with put-shields. The packages are staged
+# Stage the package of upatches/$1 with the jar $2 and a tree entry, and
+# publish it with put-shields as version $3, or $VERSION. The packages are staged
 # without their build.sh, so that put-shields signs the jars the
 # operator VM built: the host needs no JDK. The [[files]] of a package,
 # such as the application java-sql-inj ships, are left out: the operator
@@ -126,11 +130,40 @@ publish() {
 	rm -rf "$W/pkg/$1" &&
 	mkdir -p "$W/pkg/$1" &&
 	sed "/^\[\[files\]\]/,\$d" "$REPO/upatches/$1/Beefile" >"$W/pkg/$1/Beefile" &&
-	cp "$E2E/shield/$2" "$W/pkg/$1/$1.jar" &&
+	cp "$2" "$W/pkg/$1/$1.jar" &&
 	{ grep -q '^\[upatches.tree\]' "$W/pkg/$1/Beefile" ||
 		printf "\n[upatches.tree]\nid = \"%s\"\n" "$1" >>"$W/pkg/$1/Beefile"; } &&
-	SHIRUDO=$S "$REPO/tools/put-shields" --version "$VERSION" --keys-dir "$KEYS" \
+	SHIRUDO=$S "$REPO/tools/put-shields" --version "${3:-$VERSION}" --keys-dir "$KEYS" \
 		--catalog "$W/catalog-$1.json" "$NAMESPACE" "$W/pkg/$1" >"$W/append-$1"
+}
+
+# A copy of the jar $1 in $2 whose manifest says Shirudo-Shield-Affects: $3.
+affects_jar() {
+	python3 -I - "$@" <<-'PY'
+	import sys, zipfile
+	src, dst, value = sys.argv[1:]
+	with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w") as zout:
+	    for info in zin.infolist():
+	        data = zin.read(info)
+	        if info.filename == "META-INF/MANIFEST.MF":
+	            eol = b"\r\n" if b"\r\n" in data else b"\n"
+	            at = data.index(eol) + len(eol)
+	            line = b"Shirudo-Shield-Affects: " + value.encode() + eol
+	            data = data[:at] + line + data[at:]
+	        zout.writestr(info, data)
+	PY
+}
+
+# Whether the journal of the user $1 has a line of the agent that skips
+# java-sql-inj, within 10 s: journald takes the JVM's stderr as it comes.
+skipped_in_journal() {
+	tries=0
+	until on edge "journalctl --no-pager -o cat _UID=\$(id -u $1)" |
+		grep -q "^shirudo agent: skipped: java-sql-inj: Java .* is outside its Shirudo-Shield-Affects \.\.8\$"; do
+		tries=$((tries + 1))
+		[ "$tries" -lt 10 ] || return 1
+		sleep 1
+	done
 }
 
 test_expect_success 'the node is at the second delete of t9113, java-agent loaded, no shield indexed' '
@@ -156,7 +189,7 @@ test_expect_success 'a JVM that keeps running starts, before the shields' '
 
 test_expect_success 'the operator publishes the three shields' '
 	for shield in $SHIELDS; do
-		publish "$shield" "$shield.jar" || return 1
+		publish "$shield" "$E2E/shield/$shield.jar" || return 1
 	done
 '
 
@@ -229,7 +262,7 @@ test_expect_success 'the operator replaces java-agent, a delete and an add befor
 	"$S" bpm tree append "$NAMESPACE/$JAVA_AGENT:1.0.0" --package-digest "sha256:$digest" "$TREE" \
 		--keys-dir "$KEYS" --tree-id "$TREE_ID" --op delete >&2 &&
 	tree_ingest &&
-	publish "$JAVA_AGENT" "$JAVA_AGENT-next.jar" &&
+	publish "$JAVA_AGENT" "$E2E/shield/$JAVA_AGENT-next.jar" &&
 	append "$JAVA_AGENT" &&
 	printf "%s\t10\tdelete\t%s\n%s\t11\tadd\t%s\n" "$TREE_ID" "$JAVA_AGENT" \
 		"$TREE_ID" "$JAVA_AGENT" >"$W/ops" &&
@@ -254,12 +287,47 @@ test_expect_success 'a JVM started after it runs the new agent and the two shiel
 # the new index, which only the new agent does.
 test_expect_success 'the JVM that keeps running swapped the agent, and runs the two shields' '
 	resident &&
-	expect "base64 pqc" "$(index_digest)" | diff -u - "$W/jvm" >&2 &&
-	on edge "sh $JVM/java_shields_jvm.sh resident-stop"
+	expect "base64 pqc" "$(index_digest)" | diff -u - "$W/jvm" >&2
 '
 
 test_expect_success 'the backend sees the node at the head of the tree, the new java-agent and two shields loaded' '
 	head_report 11 3
+'
+
+test_expect_success 'the operator adds java-sql-inj again, for Java 8 and older alone' '
+	affects_jar "$E2E/shield/java-sql-inj.jar" "$W/java-sql-inj-8.jar" "..8" &&
+	publish java-sql-inj "$W/java-sql-inj-8.jar" 1.2.0 &&
+	append java-sql-inj &&
+	printf "%s\t12\tadd\tjava-sql-inj\n" "$TREE_ID" >"$W/ops" &&
+	ch_cmp "SELECT tree_id, seq, op, id FROM shirudo.tree_ops FINAL
+		WHERE seq >= 12 ORDER BY seq" "$W/ops"
+'
+
+test_expect_success 'the node syncs it and names it in the index' '
+	sync_to 12 "1 2 3 4 5 6 7 8 9 10 11 12" &&
+	sha256sum "$W/java-sql-inj-8.jar" | cut -d " " -f 1 >"$W/jar" &&
+	test "$(on edge "sha256sum /run/shirudo-java/java-sql-inj.jar" | cut -d " " -f 1)" = \
+		"$(cat "$W/jar")" &&
+	indexed java-sql-inj && indexed java-base64 && indexed java-pqc-tls
+'
+
+# The digest of the index that names java-sql-inj: the agent skipped
+# the shield and set it all the same.
+test_expect_success 'a JVM started after it skips java-sql-inj and has the index' '
+	once &&
+	expect "base64 pqc" "$(index_digest)" | diff -u - "$W/jvm" >&2 &&
+	skipped_in_journal shirudo-e2e-guard
+'
+
+test_expect_success 'the JVM that keeps running skips it too, and has the index' '
+	resident &&
+	expect "base64 pqc" "$(index_digest)" | diff -u - "$W/jvm" >&2 &&
+	skipped_in_journal shirudo-e2e-shields &&
+	on edge "sh $JVM/java_shields_jvm.sh resident-stop"
+'
+
+test_expect_success 'the backend sees the node at the head of the tree, java-agent and three shields loaded' '
+	head_report 12 4
 '
 
 test_done
