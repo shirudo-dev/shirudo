@@ -57,7 +57,8 @@ final class Dispatcher implements ClassFileTransformer {
 
 	/*
 	 * A transformer that throws leaves the class as the shields before it
-	 * made it: a shield never stops a class from loading.
+	 * made it: a shield never stops a class from loading. Its shield
+	 * counts as failed from then on.
 	 */
 	@Override
 	public byte[] transform(ClassLoader loader, String className, Class<?> redefining,
@@ -76,6 +77,7 @@ final class Dispatcher implements ClassFileTransformer {
 			} catch (Throwable t) {
 				System.err.println("shirudo agent: " + e.owner.name() + " failed to transform "
 						   + className + ": " + t);
+				e.owner.transformFailed(className, t);
 			}
 		}
 		return current == bytes ? null : current;

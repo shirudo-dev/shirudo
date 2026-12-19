@@ -38,7 +38,12 @@ public interface Context {
 	 */
 	void transform(String className, ClassFileTransformer t);
 
-	/* Retransforms the classes given, through every shield that names them. */
+	/*
+	 * Retransforms the classes given, through every shield that names them.
+	 * Throws once a transformer of this shield has thrown, on these classes
+	 * or before: the class it threw on runs without the shield's change,
+	 * and the agent counts the shield as failed.
+	 */
 	void retransform(Class<?>... classes) throws Exception;
 
 	/*

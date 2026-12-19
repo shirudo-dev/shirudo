@@ -170,6 +170,13 @@ second, and the target keeps no record of it.
        payload it came from.
      - The agent applying an index that names it, at the start or from
        an attach.
+   * - Failed in a transform
+     - What an installed shield holds, but a class its transformer threw
+       on runs without the shield's change; no property for it, and no
+       ``shirudo.agent``.
+     - A transformer of the installed shield throwing, as its class
+       loads or is retransformed. The next attach takes the shield out
+       and installs it again.
    * - Taken out
      - The shield's hooks back to their fallbacks, its classes
        retransformed to their original bytes, no property for it.
@@ -436,7 +443,7 @@ the number the jars' manifests name, and the rest is the system property
 the agent sets once every shield of the index runs, with the index's
 digest as its value. The agent also sets ``shirudo.agent.<name>`` to the
 payload of each shield it installed, and clears it when it takes the
-shield out.
+shield out or a transformer of the shield throws.
 
 The property is how a load knows a JVM without keeping state about it:
 
@@ -454,9 +461,13 @@ The property is how a load knows a JVM without keeping state about it:
 
 A shield that fails to install leaves the others installed and the
 property unset, so the next load or unload asks the JVM again and the
-agent tries the shield again. The JVM's user can set the property
-without the agent. That keeps the shields out of that user's own JVM,
-which the user can do with the JVM's options as well.
+agent tries the shield again. A shield whose transformer throws later,
+on a class that loads after the install or that another shield
+retransforms, leaves that class without its change. The agent then
+clears the property, and the next attach takes the shield out and
+installs it again. The JVM's user can set the property without the
+agent. That keeps the shields out of that user's own JVM, which the user
+can do with the JVM's options as well.
 
 What a shield is
 ----------------

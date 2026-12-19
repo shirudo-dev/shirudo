@@ -39,7 +39,9 @@ SHA-256 of the index. Each shield installed sets the system property
 tells shirudo that the JVM runs what the target has loaded. A shield
 that fails to install leaves the others running and the digest unset,
 so the next attach tries it again; at JVM start it stops the JVM only
-when its manifest says `Shirudo-Shield-Required: true`.
+when its manifest says `Shirudo-Shield-Required: true`. A shield whose
+transformer throws later loses its property and the digest the same
+way, and the next attach installs it again.
 
 ## A shield
 

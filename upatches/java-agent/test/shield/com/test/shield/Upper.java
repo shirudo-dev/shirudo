@@ -4,6 +4,7 @@ package com.test.shield;
 
 import com.shirudo.agent.api.v1.Context;
 import com.shirudo.agent.api.v1.Shield;
+import java.io.File;
 import java.lang.classfile.ClassFile;
 import java.lang.classfile.CodeBuilder;
 import java.lang.classfile.CodeElement;
@@ -22,7 +23,8 @@ import java.security.ProtectionDomain;
 /*
  * A test shield: Greeter.greet() returns "shielded:" before what it
  * returned, through a ShirudoHooks slot. Installed under a name that
- * starts with "fails", it fails to install.
+ * starts with "fails", it fails to install. While the file the property
+ * test.break names exists, its transformer throws.
  */
 public final class Upper implements Shield {
 	private static final ClassDesc HOOKS = ClassDesc.of("com.shirudo.agent.hooks.v1.ShirudoHooks");
@@ -50,6 +52,10 @@ public final class Upper implements Shield {
 			@Override
 			public byte[] transform(ClassLoader loader, String name, Class<?> redefining,
 						ProtectionDomain domain, byte[] bytes) {
+				String flag = System.getProperty("test.break");
+
+				if (flag != null && new File(flag).exists())
+					throw new IllegalStateException("asked to break");
 				return rewrite(bytes, slot);
 			}
 		});

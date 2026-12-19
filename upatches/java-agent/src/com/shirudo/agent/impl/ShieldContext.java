@@ -21,6 +21,14 @@ final class ShieldContext implements Context {
 	private final boolean attached;
 	private final List<Integer> slots = new ArrayList<>();
 	private final Set<String> classNames = new HashSet<>();
+	/*
+	 * The first failure of a transformer of the shield. The class it threw
+	 * on runs without the shield's change, so the shield counts as failed
+	 * until the agent installs it again, with a new context.
+	 */
+	private volatile IllegalStateException transformFailure;
+	/* Whether the agent counts the shield as installed. */
+	private volatile boolean live;
 
 	ShieldContext(Agent agent, String name, boolean attached) {
 		this.agent = agent;
@@ -63,6 +71,36 @@ final class ShieldContext implements Context {
 	@Override
 	public void retransform(Class<?>... classes) throws Exception {
 		agent.inst.retransformClasses(classes);
+		checkTransforms();
+	}
+
+	/*
+	 * A transformer of the shield threw. Runs wherever a class loads or is
+	 * retransformed, so it takes no lock: Agent.apply() reads the failure
+	 * again after it sets the digest.
+	 */
+	void transformFailed(String className, Throwable t) {
+		if (transformFailure == null)
+			transformFailure = new IllegalStateException("failed to transform " + className + ": " + t, t);
+		if (live) {
+			System.clearProperty(Agent.PROPERTY + "." + name);
+			System.clearProperty(Agent.PROPERTY);
+		}
+	}
+
+	Throwable transformFailure() {
+		return transformFailure;
+	}
+
+	void checkTransforms() {
+		IllegalStateException f = transformFailure;
+
+		if (f != null)
+			throw new IllegalStateException(f.getMessage(), f.getCause());
+	}
+
+	void setLive(boolean on) {
+		live = on;
 	}
 
 	@Override

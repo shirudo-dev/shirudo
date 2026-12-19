@@ -70,7 +70,8 @@ class it needs in its jar.
        and no other class.
    * - ``retransform(classes...)``
      - Retransforms classes already loaded, through every shield that
-       names them.
+       names them. Throws once a transformer of the shield has thrown,
+       on these classes or before.
    * - ``instrumentation()``
      - The JVM's ``Instrumentation``, for what the other methods do not
        cover, such as a module to open.
@@ -117,6 +118,16 @@ also says:
 Then the JVM does not start, for a shield without which the application
 must not run. On an attach the failure is the JVM's answer, and the
 load counts the JVM as not reached.
+
+A transformer that throws leaves its class as the shields before it made
+it, and the agent prints ``shirudo agent: <name> failed to transform
+<class>: <exception>``. The shield then counts as failed. An
+``install()`` during which its transformer threw fails even when it
+returns, and every later ``retransform()`` of the shield throws. For a
+shield installed already, as when its class loads later or another
+shield retransforms it, the agent clears ``shirudo.agent`` and
+``shirudo.agent.<name>``, and the next attach takes the shield out and
+installs it again.
 
 The agent and ``ShirudoHooks`` are compiled for release 8, so they run
 in every JVM. A shield runs in every JVM the agent runs in too: compile
@@ -218,7 +229,8 @@ the shields expect of each other, and the rest the system property the
 agent sets once every shield of the index runs, with the SHA-256 of the
 index as its value. The agent also sets ``shirudo.agent.<name>`` to the
 payload of each shield it installed, and clears it when it takes the
-shield out. ``jcmd <pid> VM.system_properties`` shows them.
+shield out or a transformer of the shield throws.
+``jcmd <pid> VM.system_properties`` shows them.
 
 The agent's options must be of version 2: at the start of a JVM the
 agent prints ``shirudo agent: not started: ...`` for others and the JVM

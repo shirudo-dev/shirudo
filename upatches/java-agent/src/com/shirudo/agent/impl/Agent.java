@@ -76,7 +76,8 @@ public final class Agent {
 	 * the index names runs; otherwise what failed, for the stub to throw
 	 * where it must. A shield that fails to install leaves the others
 	 * installed, and leaves shirudo.agent unset so the next attach tries
-	 * it again.
+	 * it again. So does a shield whose transformer threw since it
+	 * installed, which goes out here and is installed again.
 	 */
 	public synchronized String apply(boolean attached, String digest) throws Exception {
 		Index index = Index.read(dir);
@@ -86,9 +87,10 @@ public final class Agent {
 		if (digest != null && !digest.equals(index.digest))
 			System.err.println("shirudo agent: the index changed since the attach; applying the one there now");
 		for (String name : new ArrayList<>(installed.keySet())) {
+			Installed s = installed.get(name);
 			String want = index.shields.get(name);
 
-			if (want == null || !want.equals(installed.get(name).payload))
+			if (want == null || !want.equals(s.payload) || s.ctx.transformFailure() != null)
 				uninstall(name);
 		}
 		for (Map.Entry<String, String> e : index.shields.entrySet()) {
@@ -105,10 +107,23 @@ public final class Agent {
 					required = why;
 			}
 		}
-		if (failed.isEmpty()) {
+		if (failed.isEmpty())
 			System.setProperty(PROPERTY, index.digest);
-			return null;
+		/*
+		 * After the digest: a transformer that throws once its shield is
+		 * live clears the properties itself, and one that threw before
+		 * shows here.
+		 */
+		for (Installed s : installed.values()) {
+			Throwable t = s.ctx.transformFailure();
+
+			if (t != null) {
+				System.clearProperty(PROPERTY + "." + s.ctx.name());
+				failed.add(s.ctx.name() + ": " + t.getMessage());
+			}
 		}
+		if (failed.isEmpty())
+			return null;
 		System.clearProperty(PROPERTY);
 		if (!attached)
 			return required;
@@ -143,20 +158,24 @@ public final class Agent {
 
 		try {
 			shield.install(ctx);
+			ctx.checkTransforms();
 		} catch (Throwable t) {
 			takeDown(name, shield, ctx);
 			throw t;
 		}
 		installed.put(name, new Installed(payload, shield, ctx));
 		System.setProperty(PROPERTY + "." + name, payload);
+		ctx.setLive(true);
 	}
 
 	private void uninstall(String name) {
 		Installed s = installed.remove(name);
 
 		System.clearProperty(PROPERTY + "." + name);
-		if (s != null)
-			takeDown(name, s.shield, s.ctx);
+		if (s == null)
+			return;
+		s.ctx.setLive(false);
+		takeDown(name, s.shield, s.ctx);
 	}
 
 	/* Every step runs, whatever the one before it threw. */

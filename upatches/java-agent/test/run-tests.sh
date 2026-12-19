@@ -228,6 +228,33 @@ else
 	ok "a JVM whose required shield fails does not start"
 fi
 
+# JVM six: the shield's transformer throws while $work/break exists.
+digest=$(index "guard:$payload_b")
+start six -Dtest.break="$work/break" -javaagent:"$run/java-agent.jar=2:shirudo.agent=$digest"
+six=$jvm_pid
+exec 8>"$work/six.in"
+ready six "$six" || die "JVM six did not start: $(cat "$work/six.err")"
+check "the agent sets the digest before the class loads" "$(ask six 8 'prop shirudo.agent')" "$digest"
+: >"$work/break"
+check "a class the shield fails to transform loads as it is" "$(ask six 8 greet)" "hello"
+check "the digest goes once a transform of a shield fails" "$(ask six 8 'prop shirudo.agent')" "null"
+check "the shield's property goes too" "$(ask six 8 'prop shirudo.agent.guard')" "null"
+if attach "$six" "$digest"; then
+	fail "an attach fails while the shield's retransform fails"
+else
+	ok "an attach fails while the shield's retransform fails"
+fi
+check "the install that follows fails on the transform" \
+	"$(grep -c 'not installed: guard: java.lang.IllegalStateException: failed to transform com/test/Greeter' "$work/six.err")" "1"
+rm "$work/break"
+if attach "$six" "$digest"; then
+	ok "the next attach installs the shield again"
+else
+	fail "the next attach installs the shield again"
+fi
+check "the shield runs again" "$(ask six 8 greet)" "shielded:hello"
+check "the digest is back" "$(ask six 8 'prop shirudo.agent')" "$digest"
+
 # JVM five runs under strace, which shows the stat() of each report the
 # agent and the shield send the metrics-bridge upatch.
 reports() {
@@ -262,6 +289,6 @@ else
 	printf 'skip - the reports, which need strace\n'
 fi
 
-exec 3>&- 4>&- 5>&- 6>&- 7>&-
+exec 3>&- 4>&- 5>&- 6>&- 7>&- 8>&-
 printf '%d passed, %d failed\n' "$pass" "$nfail"
 [ "$nfail" -eq 0 ] || exit 1
