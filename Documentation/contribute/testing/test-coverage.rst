@@ -1568,9 +1568,12 @@ unit tests offline with the pinned Rust toolchain.
        handshake only in TLS 1.3 with ``X25519MLKEM768``, refusing the
        ``X25519``, ``P-384`` and TLS 1.2 peers they take without it,
        and a JVM that ran at the load doing the same once the load
-       had its agent apply the index; after the delete a JVM started
-       then and the one that kept running taking every peer on SunJSSE,
-       with ``5 head`` and ``6 set`` of the node's status at each step
+       had its agent apply the index, and with the ``metrics-bridge``
+       upatch loaded a JVM that asks seven times for a context pinned to
+       ``SunJSSE`` reporting seven pin rewrites, which ClickHouse
+       records for its cgroup; after the delete a JVM started then and
+       the one that kept running taking every peer on SunJSSE, with
+       ``5 head`` and ``6 set`` of the node's status at each step
    * - ``t9127-java-shields``
      - Every Java shield in one ``java-agent``, run by ``host.sh`` on
        x86-64 after ``t9113``, on its node and tree: ``java-base64``,
