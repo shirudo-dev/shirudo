@@ -58,6 +58,9 @@ BPF_VMLINUX_H ?=
 BPF_VMLINUX_BTF ?= $(if $(wildcard artifacts/bpf-next-kernel-debs/vmlinux.btf),artifacts/bpf-next-kernel-debs/vmlinux.btf,/sys/kernel/btf/vmlinux)
 # Generated, never committed: the C rendering of the selected BTF.
 VMLINUX_H := vendor/linux/vmlinux.h
+# Header-only inputs use the pinned table; refresh it and vmlinux.h from
+# one BTF with tools/gen-vmlinux-h/refresh-lsm-hooks.sh.
+VMLINUX_LSM_HOOKS := build/vmlinux-lsm-hooks.txt
 VMLINUX_BTF_SOURCE := vendor/linux/.vmlinux-btf-source
 VMLINUX_BTF_SOURCE_CURRENT := $(shell cat $(VMLINUX_BTF_SOURCE) 2>/dev/null)
 VMLINUX_BTF_SOURCE_SELECTED := $(if $(BPF_VMLINUX_H),header:$(BPF_VMLINUX_H),$(BPF_VMLINUX_BTF))
@@ -474,13 +477,29 @@ $(VMLINUX_H): $(BPF_VMLINUX_H) $(VMLINUX_BTF_SOURCE_CHANGED)
 	@printf '  COPY    $@\n'
 	$(Q)mkdir -p $(dir $@)
 	$(Q)cp $< $@
+	$(Q)mkdir -p $(dir $(VMLINUX_LSM_HOOKS))
+	$(Q)cp vendor/bpf-rs/bpf-progs/src/lsm-hooks.txt $(VMLINUX_LSM_HOOKS)
 	$(Q)printf '%s\n' '$(VMLINUX_BTF_SOURCE_SELECTED)' > $(VMLINUX_BTF_SOURCE)
 else
 $(VMLINUX_H): $(VMLINUX_GEN) $(BPF_VMLINUX_BTF) $(VMLINUX_BTF_SOURCE_CHANGED)
 	@printf '  GEN     $@\n'
 	$(Q)mkdir -p $(dir $@)
-	$(Q)$< $(BPF_VMLINUX_BTF) > $@
+	$(Q)mkdir -p $(dir $(VMLINUX_LSM_HOOKS))
+	$(Q)$< $(BPF_VMLINUX_BTF) > $@.tmp
+	$(Q)$< --lsm-hooks $(BPF_VMLINUX_BTF) > $(VMLINUX_LSM_HOOKS).tmp
+	$(Q)mv $@.tmp $@
+	$(Q)mv $(VMLINUX_LSM_HOOKS).tmp $(VMLINUX_LSM_HOOKS)
 	$(Q)printf '%s\n' '$(VMLINUX_BTF_SOURCE_SELECTED)' > $(VMLINUX_BTF_SOURCE)
+endif
+
+ifneq ($(BPF_VMLINUX_H),)
+$(VMLINUX_LSM_HOOKS): $(VMLINUX_H) vendor/bpf-rs/bpf-progs/src/lsm-hooks.txt
+	$(Q)mkdir -p $(dir $@)
+	$(Q)cp vendor/bpf-rs/bpf-progs/src/lsm-hooks.txt $@
+else
+$(VMLINUX_LSM_HOOKS): $(VMLINUX_H) $(VMLINUX_GEN) $(BPF_VMLINUX_BTF)
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(VMLINUX_GEN) --lsm-hooks $(BPF_VMLINUX_BTF) > $@
 endif
 
 .PHONY: FORCE_VMLINUX_BTF
@@ -787,7 +806,7 @@ install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.se
 	$(Q)install -m 0644 systemd/90-shirudo-xdp-reconcile.rules \
 	    $(DESTDIR)$(udevrulesdir)/
 
-install-operator: install shirudo-build bpf-rs-driver quote-check $(VMLINUX_H) $(BPF_LIBBPF_HEADERS) $(BPF_LIB_HEADERS)
+install-operator: install shirudo-build bpf-rs-driver quote-check $(VMLINUX_H) $(VMLINUX_LSM_HOOKS) $(BPF_LIBBPF_HEADERS) $(BPF_LIB_HEADERS)
 	@printf '  INSTALL $(DESTDIR)$(libexecdir)/shirudo/shirudo-build\n'
 	$(Q)install -d $(DESTDIR)$(libexecdir)/shirudo
 	$(Q)install -m 0755 tools/shirudo-build/shirudo-build \
@@ -819,6 +838,8 @@ install-operator: install shirudo-build bpf-rs-driver quote-check $(VMLINUX_H) $
 	$(Q)install -d $(DESTDIR)$(sharedir)/shirudo
 	$(Q)install -m 0644 $(VMLINUX_H) \
 	    $(DESTDIR)$(sharedir)/shirudo/vmlinux.h
+	$(Q)install -m 0644 $(VMLINUX_LSM_HOOKS) \
+	    $(DESTDIR)$(sharedir)/shirudo/vmlinux-lsm-hooks.txt
 	@printf '  INSTALL $(DESTDIR)$(SHIRUDO_BPF_INCDIR)/bpf/\n'
 	$(Q)install -d $(DESTDIR)$(SHIRUDO_BPF_INCDIR)/bpf
 	$(Q)install -m 0644 $(BPF_LIBBPF_HEADERS) \
