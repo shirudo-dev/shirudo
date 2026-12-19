@@ -513,6 +513,27 @@ loaded Java agent follows them with the location ``java``, no maps and
 ``none`` for ``MISSED``. ``Loaded upatches (0):`` followed by
 ``none`` means nothing is loaded.
 
+Java shields
+~~~~~~~~~~~~
+
+Shown while a Java upatch is loaded.
+
+``Agent loaded``
+    ``yes`` when the ``java-agent`` upatch is loaded. JVMs run Java
+    shields only through it, so with ``no`` the shields are loaded and
+    sealed but no JVM runs them until ``java-agent`` is loaded.
+
+``Shields``
+    The Java shields loaded, ``none`` when ``java-agent`` is the only
+    Java upatch.
+
+``Index sha256``
+    The SHA-256 of ``/run/shirudo-java/index``, the list of shields the
+    agent runs. A JVM that runs every shield of it reports the same
+    value in its ``shirudo.agent`` system property, which
+    ``jcmd <pid> VM.system_properties`` prints. ``none`` while
+    ``java-agent`` is not loaded.
+
 TPM measurement
 ~~~~~~~~~~~~~~~
 

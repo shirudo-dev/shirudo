@@ -10,6 +10,7 @@
 # unload directive naming it is; its unload measures a java_unload, takes
 # it out of the index and leaves a jar that is an agent doing nothing,
 # and the unload of java-agent takes the index and the options out.
+# status says whether JVMs run the shields and which index they run.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -71,10 +72,25 @@ assert u and u[0][\"loaded\"] and u[0][\"payload_type\"] == \"java\", u
 "
 '
 
+java_status() {
+	"$SHIRUDO_BIN" status --json 2>/dev/null | python3 -c "
+import json, sys
+j = json.load(sys.stdin)[\"java_shields\"]
+print(j[\"agent_loaded\"], \" \".join(j[\"shields\"]), j[\"index_sha256\"])"
+}
+
 test_expect_success 'without java-agent no JVM is handed the shield' '
 	grep -q "no java-agent upatch is loaded; JVMs run no Java shield until it is" "$WORK/load.err" &&
 	[ ! -e "$ENV_FILE" ] &&
 	[ ! -e "$INDEX" ]
+'
+
+test_expect_success 'status says the shield runs in no JVM without java-agent' '
+	[ "$(java_status)" = "False $NAME None" ] &&
+	"$SHIRUDO_BIN" status >"$WORK/status.txt" 2>/dev/null &&
+	grep -qx "  Agent loaded:          no, JVMs run no Java shield until java-agent is loaded" "$WORK/status.txt" &&
+	grep -qx "  Shields:               $NAME" "$WORK/status.txt" &&
+	grep -qx "  Index sha256:          none" "$WORK/status.txt"
 '
 
 test_expect_success 'the load of java-agent names the agent with the digest of the index' '
@@ -125,6 +141,12 @@ test_expect_success 'status counts the loaded agent as measured and in place' '
 	u = [u for u in d["upatches_loaded"] if u["name"] == "$NAME"]
 	assert u and u[0]["location"] == "java" and u[0]["n_maps"] == 0, u
 	PY
+'
+
+test_expect_success 'status names the index the JVMs run once java-agent is loaded' '
+	[ "$(java_status)" = "True $NAME $(sha256sum "$INDEX" | cut -c1-64)" ] &&
+	"$SHIRUDO_BIN" status >"$WORK/status.txt" 2>/dev/null &&
+	grep -qx "  Agent loaded:          yes" "$WORK/status.txt"
 '
 
 test_expect_success 'a second load is refused as already_loaded' '

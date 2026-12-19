@@ -40,6 +40,7 @@
 #include "util/enroll.h"
 #include "util/help.h"
 #include "util/io.h"
+#include "util/jar.h"
 #include "util/java_agent.h"
 #include "util/json.h"
 #include "util/identity.h"
@@ -538,16 +539,19 @@ static const struct help status_help = {
 		      "  shirudo status --check",
 };
 
-struct java_rows {
+struct java_view {
 	struct upatch_table_row	*rows;
 	size_t			n;
+	bool			agent_loaded;
+	int			index_rc;
+	char			index_sha256[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
 };
 
 /* A Java agent has no pin: its jar's change time is when it was loaded. */
 static int java_row(const char *name,
 		    const __u8 payload[UPATCH_PAYLOAD_HASH_LEN], void *ctx)
 {
-	struct java_rows *j = ctx;
+	struct java_view *j = ctx;
 	struct upatch_table_row *r;
 	char path[PATH_MAX];
 	struct stat st;
@@ -565,7 +569,22 @@ static int java_row(const char *name,
 	if (!java_agent_path(name, path, sizeof(path)) && !stat(path, &st))
 		iso8601(st.st_ctim.tv_sec, r->loaded_at, sizeof(r->loaded_at));
 	r->age_sec = upatch_age_sec(r->loaded_at);
+	if (!strcmp(name, JAVA_AGENT_NAME))
+		j->agent_loaded = true;
 	return 0;
+}
+
+/* The digest of the index, which a JVM that runs it reports as shirudo.agent. */
+static void java_read_index(struct java_view *j)
+{
+	static const char prefix[] = JAVA_AGENTS_PROPERTY "=";
+	char property[JAVA_AGENTS_PROPERTY_MAX];
+
+	j->index_rc = java_agents_property(property, sizeof(property));
+	if (!j->index_rc &&
+	    strscpy(j->index_sha256, property + sizeof(prefix) - 1,
+		    sizeof(j->index_sha256)) < 0)
+		j->index_rc = -EINVAL;
 }
 
 static const char *roles_str(int is_target, int is_operator)
@@ -1388,7 +1407,7 @@ struct status_view {
 	struct status_keyring	dmv;
 	struct dirent		**ups;
 	int			n_ups;
-	struct java_rows	java;
+	struct java_view	java;
 	struct status_pins	pins;
 	struct asset_view	assets;
 	struct guard_counts	counts;
@@ -1852,6 +1871,7 @@ static void status_gather(struct status_view *v, bool include_system)
 		v->n_ups = 0;
 	if (java_agents_each_loaded(java_row, &v->java))
 		pr_warn("status: the Java agents could not all be read");
+	java_read_index(&v->java);
 	status_check_pins(&v->pins);
 	gather_assets(&v->assets);
 	v->counts.tamper_rc = tamper_read(&v->counts.tamper);
@@ -1989,6 +2009,24 @@ static void emit_upatches_json(struct json_emit *e,
 
 	upatch_table_emit_json(e, rows, n_rows);
 	xfree(rows, n_rows * sizeof(*rows));
+}
+
+static void emit_java_json(struct json_emit *e, const struct java_view *j)
+{
+	size_t i;
+
+	json_obj_open_key(e, "java_shields");
+	json_kv_bool(e, "agent_loaded", j->agent_loaded);
+	json_arr_open(e, "shields");
+	for (i = 0; i < j->n; i++)
+		if (strcmp(j->rows[i].name, JAVA_AGENT_NAME))
+			json_str(e, j->rows[i].name);
+	json_arr_close(e);
+	if (!j->index_rc)
+		json_kv_string(e, "index_sha256", j->index_sha256);
+	else
+		json_kv_null(e, "index_sha256");
+	json_obj_close(e);
 }
 
 static void emit_assets_json(struct json_emit *e,
@@ -2182,6 +2220,7 @@ static void status_emit_json(struct json_emit *e, const struct status_view *v,
 	keyring_emit_json(e, "bpf_keyring", &v->bpf, "primary");
 	keyring_emit_json(e, "dm_verity_keyring", &v->dmv, "config");
 	emit_upatches_json(e, v);
+	emit_java_json(e, &v->java);
 	emit_assets_json(e, &v->assets);
 	emit_guard_counts_json(e, &v->counts);
 	emit_config_json(e, v);
@@ -2491,6 +2530,31 @@ static void print_folded(const char *const *folded, size_t nf)
 	printf(" (--show-full)\n");
 }
 
+/* Shown only while a Java upatch is loaded. */
+static void print_java(const struct java_view *j)
+{
+	size_t i, shields = 0;
+
+	if (!j->n)
+		return;
+	printf("\nJava shields:\n");
+	printf("  %-22s %s\n", "Agent loaded:",
+	       j->agent_loaded ? "yes" :
+	       "no, JVMs run no Java shield until java-agent is loaded");
+	printf("  %-22s", "Shields:");
+	for (i = 0; i < j->n; i++)
+		if (strcmp(j->rows[i].name, JAVA_AGENT_NAME))
+			printf("%s %s", shields++ ? "," : "", j->rows[i].name);
+	printf("%s\n", shields ? "" : " none");
+	if (!j->index_rc)
+		printf("  %-22s %s\n", "Index sha256:", j->index_sha256);
+	else if (j->index_rc == -ENOENT)
+		printf("  %-22s %s\n", "Index sha256:", "none");
+	else
+		printf("  %-22s unreadable: %s\n", "Index sha256:",
+		       strerror(-j->index_rc));
+}
+
 static void status_print_text(const struct status_view *v,
 			      const struct status_args *a)
 {
@@ -2524,6 +2588,7 @@ static void status_print_text(const struct status_view *v,
 	upatch_table_print(rows, n_rows);
 	xfree(rows, n_rows * sizeof(*rows));
 	rows = NULL;
+	print_java(&v->java);
 	print_events(a->include_eventlog);
 	if (open.keyrings)
 		print_keyrings(v);

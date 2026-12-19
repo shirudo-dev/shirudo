@@ -99,6 +99,9 @@ determined, as noted.
      - One object per upatch pinned under
        ``/run/shirudo/bpffs/upatches``, then one per loaded Java agent,
        see `upatches_loaded`_.
+   * - ``java_shields``
+     - object
+     - Whether JVMs run the loaded Java shields, see `java_shields`_.
    * - ``assets``
      - object
      - Persistent state, see `assets`_.
@@ -514,6 +517,31 @@ upatches_loaded
    * - ``payload_sha256``
      - string or ``null``
      - The loaded payload's digest, as in the eventlog.
+
+java_shields
+------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 18 60
+
+   * - Field
+     - Type
+     - Value
+   * - ``agent_loaded``
+     - boolean
+     - Whether the ``java-agent`` upatch is loaded. Without it no JVM
+       runs a Java shield.
+   * - ``shields``
+     - array of string
+     - The names of the loaded Java upatches other than ``java-agent``,
+       in name order.
+   * - ``index_sha256``
+     - string or ``null``
+     - The SHA-256 of ``/run/shirudo-java/index``, the value a JVM that
+       runs every shield of the index sets ``shirudo.agent`` to.
+       ``null`` without an index, which is the case while ``java-agent``
+       is not loaded, or when the index cannot be read.
 
 assets
 ------
