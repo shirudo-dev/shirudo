@@ -33,10 +33,15 @@ the test ``upatch list`` and ``status`` take for loaded:
   ID, ``?`` when they cannot be read, or ``none`` for a upatch of
   serializers and maps alone, which attaches no program. A ``uprobe`` or
   ``uretprobe`` is named by its signed path and file offset,
-  ``uprobe/<path>+0x<offset>``.
+  ``uprobe/<path>+0x<offset>``. A config upatch, which attaches no program
+  either, has the slot it fills for its location,
+  ``config/<base>/<map>/<key>``, and ``none`` for its program ID.
 - ``Loaded at`` and ``Age``: the change time of the pin directory and the
   time since.
 - ``Payload sha256``: the digest recorded on the pin.
+- ``Config base``, ``Config map`` and ``Config key``: for a config
+  upatch alone, the binding recorded on its pin: the base upatch, its
+  outer map and the key of the slot.
 - ``Missed runs``: the runs of its programs the kernel skipped since the
   load, summed over every link of a kind that counts them; ``none`` for
   a upatch of no such kind, ``?`` when a link or program cannot be read.
@@ -72,15 +77,16 @@ Options
      - off
      - Print one JSON document: ``schema`` and ``upatch`` with ``name``,
        ``location`` and ``program_id`` (``null`` for a upatch that
-       attaches no program), ``loaded_at`` and ``age_sec`` (``null``
-       when unknown), ``payload_sha256``, ``missed_runs`` (the total, or
-       ``null`` when no program counts them or they cannot be read),
-       ``programs`` (one object per link, with its ``location``,
+       attaches no program, but for the location of a config upatch),
+       ``loaded_at`` and ``age_sec`` (``null`` when unknown),
+       ``payload_sha256``, ``config_base``, ``config_map`` and
+       ``config_key`` (``null`` but for a config upatch), ``missed_runs``
+       (the total, or ``null`` when no program counts them or they cannot
+       be read), ``programs`` (one object per link, with its ``location``,
        ``program_id`` and ``missed_runs``), ``source``, whether or not
-       ``--source`` is given, and ``maps``, one object per map as
-       ``upatch map --json`` prints it, with its entries, or with
-       ``name``, ``type``, ``max_entries`` and ``error`` when the read
-       fails.
+       ``--source`` is given, and ``maps``, one object per map as ``upatch
+       map --json`` prints it, with its entries, or with ``name``,
+       ``type``, ``max_entries`` and ``error`` when the read fails.
    * - ``--show-full``
      - none
      - off

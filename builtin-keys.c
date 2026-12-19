@@ -930,6 +930,19 @@ static int purge_signed_by(const __u8 *der, size_t der_sz, bool boot,
 		cert_free(&cert);
 		return ret;
 	}
+	/*
+	 * Configs leave their base's slots before the base goes: a purge
+	 * refuses a base that still holds a loaded config.
+	 */
+	ret = upatch_order_configs(UPATCHES_DIR, names, n, true,
+				   seal_open_read);
+	if (ret) {
+		for (i = 0; i < n; i++)
+			libc_free(names[i]);
+		libc_free(names);
+		cert_free(&cert);
+		return ret;
+	}
 	for (i = 0; i < n; i++) {
 		char name[UPATCH_NAME_MAX + 1];
 		int prc;

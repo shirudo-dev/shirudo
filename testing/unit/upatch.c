@@ -1,11 +1,20 @@
 // SPDX-License-Identifier: BSD-2-Clause
 /* Copyright (c) 2026 Authors of shirudo */
 
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
+#include <shirudo/string.h>
+
+#include "config_test.h"
+#include "io.h"
+#include "malloc.h"
 #include "unit.h"
 #include "upatch.h"
 
@@ -749,6 +758,139 @@ static void one_signature_keeps_its_sections_in_one_split(void)
 	upatch_close(&u);
 }
 
+static bool config_takes(const char *base, const char *map)
+{
+	struct upatch_config_binding b;
+	struct upatch_config c;
+
+	config_binding(&b, base, map);
+	return upatch_config_parse(&b, sizeof(b), &c);
+}
+
+static void config_binding_names_a_upatch_and_a_pinned_map(void)
+{
+	struct upatch_config_binding b;
+	struct upatch_config c;
+
+	config_binding(&b, "policy-base", "cfg_slots");
+	ASSERT_TRUE(upatch_config_parse(&b, sizeof(b), &c));
+	EXPECT_STREQ(c.base, "policy-base");
+	EXPECT_STREQ(c.map, "cfg_slots");
+	EXPECT_UEQ(c.key, 7);
+	EXPECT_FALSE(upatch_config_parse(&b, sizeof(b) - 1, &c));
+	b.version = cpu_to_le32(2);
+	EXPECT_FALSE(upatch_config_parse(&b, sizeof(b), &c));
+	EXPECT_FALSE(config_takes(".base", "cfg_slots"));
+	EXPECT_FALSE(config_takes("", "cfg_slots"));
+	EXPECT_FALSE(config_takes("base", ""));
+	EXPECT_FALSE(config_takes("base", "cfg.rodata"));
+	EXPECT_FALSE(config_takes("base", "cfg/slots"));
+	EXPECT_FALSE(config_takes("base", "obs_i_slots"));
+	EXPECT_FALSE(config_takes("base", "a_sixteen_chars_"));
+	EXPECT_TRUE(config_takes("base", "fifteen_chars_x"));
+}
+
+/* A section that breaks a rule leaves the upatch no signed section. */
+static bool config_opens_as_config(const struct config_fixture *f)
+{
+	struct upatch_config c;
+	struct upatch u;
+	bool ret;
+
+	if (upatch_open_memory(f, sizeof(*f), &u))
+		return false;
+	ret = upatch_signed_config(&u, &c) && upatch_signed_name(&u);
+	upatch_close(&u);
+	return ret;
+}
+
+static void config_section_names_its_own_map_and_no_program(void)
+{
+	struct config_fixture f;
+	struct upatch_config c;
+	struct upatch u;
+
+	config_load(&f);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	ASSERT_TRUE(upatch_signed_config(&u, &c));
+	EXPECT_STREQ(c.base, "base");
+	EXPECT_UEQ(c.map_idx, 0);
+	upatch_close(&u);
+	config_load(&f);
+	f.binding.map_idx = cpu_to_le32(1);
+	EXPECT_FALSE(config_opens_as_config(&f));
+	config_load(&f);
+	f.header.nr_progs = cpu_to_le32(1);
+	EXPECT_FALSE(config_opens_as_config(&f));
+	config_load(&f);
+	f.binding.map[0] = '.';
+	EXPECT_FALSE(config_opens_as_config(&f));
+	config_load(&f);
+	f.dir[1].len = cpu_to_le32(sizeof(f.binding) - 1);
+	EXPECT_FALSE(config_opens_as_config(&f));
+}
+
+static void write_archive(const char *name, const void *p, size_t len)
+{
+	int fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+
+	ASSERT_TRUE(fd >= 0);
+	ASSERT_EQ(write_complete(fd, p, len), 0);
+	ASSERT_EQ(close(fd), 0);
+}
+
+static int open_read(const char *path)
+{
+	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+
+	return fd < 0 ? -errno : fd;
+}
+
+static void expect_order(struct dirent **names, int n, const char *want)
+{
+	char got[64] = "";
+	size_t len = 0;
+
+	for (int i = 0; i < n; i++)
+		len += (size_t)strsprintf(got + len, sizeof(got) - len, "%c",
+					  names[i]->d_name[0]);
+	EXPECT_STREQ(got, want);
+}
+
+static void configs_go_last_to_load_and_first_to_unload(void)
+{
+	static const char *const files[] = {
+		"a.upatch", "b.upatch", "c.upatch", "d.upatch", "e.upatch",
+		"f.upatch",
+	};
+	static const char junk[512] = "not a upatch";
+	struct unit_tmpdir tmp;
+	struct dirent **names;
+	int n;
+
+	unit_tmpdir_enter(&tmp, "shirudo-unit-order");
+	config_write(AT_FDCWD, "a.upatch");
+	write_archive("b.upatch", junk, sizeof(junk));
+	config_write(AT_FDCWD, "c.upatch");
+	write_archive("d.upatch", junk, sizeof(junk));
+	/* Neither is followed nor waited on, so neither is a config. */
+	ASSERT_EQ(symlink("a.upatch", "e.upatch"), 0);
+	ASSERT_EQ(mkfifo("f.upatch", 0600), 0);
+	n = scandir(".", &names, upatch_select, alphasort);
+	ASSERT_EQ(n, 6);
+	ASSERT_EQ(upatch_order_configs(".", names, n, false, open_read), 0);
+	expect_order(names, n, "bdefac");
+	ASSERT_EQ(upatch_order_configs(".", names, n, true, open_read), 0);
+	expect_order(names, n, "acbdef");
+	EXPECT_EQ(upatch_order_configs(".", names, 0, true, open_read), 0);
+	for (int i = 0; i < n; i++)
+		libc_free(names[i]);
+	libc_free(names);
+	for (size_t i = 0; i < ARRAY_SIZE(files); i++)
+		EXPECT_EQ(unlink(files[i]), 0);
+	unit_tmpdir_leave(&tmp);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(prog_specs_take_the_signed_counts),
 	UNIT_CASE(prog_specs_refuse_another_header_count),
@@ -776,6 +918,9 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(java_header_needs_the_signed_type),
 	UNIT_CASE(java_header_carries_no_loader),
 	UNIT_CASE(one_signature_keeps_its_sections_in_one_split),
+	UNIT_CASE(config_binding_names_a_upatch_and_a_pinned_map),
+	UNIT_CASE(config_section_names_its_own_map_and_no_program),
+	UNIT_CASE(configs_go_last_to_load_and_first_to_unload),
 	{}
 };
 

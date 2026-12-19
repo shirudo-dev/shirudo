@@ -18,6 +18,7 @@
 #include <shirudo/string.h>
 
 #include "chain.h"
+#include "crypto.h"
 #include "hex.h"
 #include "java_agent.h"
 #include "keyring.h"
@@ -83,6 +84,12 @@ static int signer_enrolled(const struct trusted_set *set,
 	if (ret < 0)
 		return ret;
 	return ret ? 0 : -EKEYREJECTED;
+}
+
+int upatch_same_signer(const struct upatch *a, const struct upatch *b)
+{
+	return cms_same_signer(upatch_signature(a), a->hdr.signature_len,
+			       upatch_signature(b), b->hdr.signature_len);
 }
 
 static int java_signature_verify(const struct upatch *u)

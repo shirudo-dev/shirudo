@@ -45,11 +45,13 @@ payload in ``pin``, measures in ``tpm_extend`` and removes the pins in
    * - ``pin``
      - Load: refusing a name that is loaded. Unload: comparing the
        payload recorded on the pin directory, or the archive of a Java
-       upatch, with the directive's, and removing the pins or the jar.
+       upatch, with the directive's, refusing a base that config upatches
+       are loaded into, and removing the pins or the jar.
    * - ``target_verify``
      - Opening each ``uprobe``, ``uretprobe``, ``uprobe.multi``,
        ``uretprobe.multi`` and ``usdt`` target binary and comparing its
-       GNU build ID with the one the artifact records.
+       GNU build ID with the one the artifact records. For a config
+       upatch, checking its base, the base's outer map and the slot.
    * - ``signed_loader_load``
      - Creating, filling and freezing ``__loader.map`` and the
        ``BPF_PROG_LOAD`` of the signed loader, where the kernel verifies
@@ -70,7 +72,8 @@ payload in ``pin``, measures in ``tpm_extend`` and removes the pins in
      - Writing the argument specs of usdt programs into their spec map,
        attaching each program, checking the link against the attach
        metadata, pinning it in the private bpffs and recording the payload
-       on the pin directory.
+       on the pin directory. For a config upatch, pinning its map and
+       putting it into the slot of its base.
    * - ``persist``
      - Load only: copying the artifact to
        ``/var/lib/shirudo/upatches/<name>.upatch``.
@@ -217,6 +220,30 @@ Categories
        file and says which, with the build ID of the file and the one the
        upatch was built for.
      - Rebuild the upatch against the installed binary.
+   * - ``base_missing``
+     - ``target_verify``
+     - ``ENOENT``. The base upatch a config upatch names is not loaded,
+       or does not pin the outer map the config names. Nothing was
+       loaded. ``bpm tree sync`` records the operation as ``skipped:
+       base not loaded`` and continues when the tree skipped the base
+       for its attach target.
+     - Load the base first. A ``bpm`` install loads a package's configs
+       after its other upatches, and boot restore every config after
+       every other upatch.
+   * - ``base_mismatch``
+     - ``target_verify``, ``link_create``
+     - - The base was not signed by the config's key, or either
+         signature has more than one signer: ``EKEYREJECTED``.
+       - The base is a config upatch itself, or the outer map is not an
+         ``ARRAY_OF_MAPS`` with 4-byte keys: ``EMEDIUMTYPE``.
+       - The key lies past the end of the outer map: ``E2BIG``.
+       - Another config holds the slot: ``EEXIST``.
+       - In ``link_create``, the slot refused the config's map, whose
+         type, sizes or flags differ from the outer map's template:
+         ``EINVAL``. The load is undone.
+     - Sign the config with the base's key, or rebuild it for the base's
+       map, its key and its value layout. Unload the config that holds
+       the slot first.
    * - ``signature_rejected``
      - ``signed_loader_load``, ``java_verify``
      - ``EKEYREJECTED``. The kernel rejected the loader's signature, or
@@ -280,6 +307,15 @@ Categories
        Nothing was detached or removed.
      - Compare the ``Payload sha256`` of ``shirudo upatch get <name>``
        with the directive and build a directive for the loaded payload.
+   * - ``base_in_use``
+     - ``pin``
+     - ``EBUSY``. Config upatches are loaded into the base the directive
+       unloads; the message names one of them. Nothing was detached. A
+       key purge and a tree leave refuse such a base the same way.
+     - Unload the config upatches first. A ``bpm`` removal unloads a
+       package's configs before the rest, a key purge the configs
+       before the other upatches the key signed, and a tree leave the
+       configs before the other upatches of the tree.
    * - ``detach_failed``
      - ``pin``
      - The errno of the removal. The unload was measured, then removing the
@@ -699,7 +735,8 @@ and exits with 1 without a report. Its first fields are those of the
    * - ``module_skipped``
      - integer
      - ``add`` operations measured but not loaded because of
-       ``attach_target_missing``.
+       ``attach_target_missing``, or of ``base_missing`` for a config
+       upatch whose base was skipped so.
    * - ``tpm_available``
      - boolean
      - Whether the register is bound this boot.

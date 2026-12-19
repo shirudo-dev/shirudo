@@ -166,11 +166,11 @@ requests() {
 }
 
 # Append the package put-shields pushed to the tree, by the reference and
-# digest of the command it printed to $W/append, as an add or with $1 as
-# --op.
+# digest of the command it printed to $W/append, or to the file $2, as an
+# add or with $1 as --op.
 tree_append_pushed() {
 	read -r _shirudo _bpm _tree _append reference _option digest _rest \
-		<"$W/append" &&
+		<"${2:-$W/append}" &&
 	"$S" bpm tree append "$reference" --package-digest "$digest" "$TREE" \
 		--keys-dir "$KEYS" --tree-id "$TREE_ID" ${1:+--op "$1"} >&2
 }
@@ -205,15 +205,18 @@ print(state[\"last_seq\"], state[\"head_seq\"])" "$W/state.json")" = "$1 $1" &&
 # check the node's lines 5 and 6 of it: seq $1 of $1 at generation 2 * $1,
 # the head of the $1-th append of one operation each, which writes its
 # segment and then signs the head, $2 upatches loaded. The tree seals
-# no segment, so the node walks it from seq 0 and the backend verifies
-# its set from the node's whole history. Not its
-# health: a user manager tries bpf() as it starts, which shirudo refuses
-# and counts, and check 3 fails a node whose tamper counters rose.
+# no segment, so the node walks it from seq 0. Past the test build's
+# window of 7 operations the record starts past seq 0, and the backend
+# verifies it against the history node_ops_mv stored from the records
+# before, so each call stores this one before the status reads it. Not
+# its health: a user manager tries bpf() as it starts, which shirudo
+# refuses and counts, and check 3 fails a node whose tamper counters
+# rose.
 head_report() {
 	unit_ok edge shirudo-keepalive.service &&
 	ch_wait "SELECT last_seq FROM shirudo.keepalive_latest FINAL" "$1" &&
 	test "$(ch "SELECT count() FROM shirudo.rejected")" = 0 &&
-	refresh node_status_mv &&
+	refresh node_ops_mv node_status_mv &&
 	ch "SELECT line FROM shirudo.node_status ARRAY JOIN log AS line" >"$W/log" &&
 	grep -qx "5 head: pass, seq $1 of $1, generation $(($1 * 2))" "$W/log" &&
 	grep -qx "6 set: pass, $2 loaded" "$W/log"

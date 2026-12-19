@@ -363,8 +363,10 @@ bytes: a longer one, such as a long list of names, is cut and ends with
      - ``<n> files run without their upatch: <upatch> on <path>
        (<why>), ...``, with ``<why>`` one of ``replaced by a copy of
        the same build``, ``replaced by another build``, ``rewritten in
-       place``, ``no policy label``, ``not restored at boot: missing``
-       and ``not restored at boot: another build``
+       place``, ``no policy label``, ``not restored at boot: missing``,
+       ``not restored at boot: another build`` and ``not restored at
+       boot: base not loaded``, the last with the base's name for
+       ``<path>``
    * -
      - ``WARN``
      - ``file coverage not checked: <error>``, with ``<error>`` an
@@ -495,7 +497,8 @@ upatches_loaded
    * - ``location``
      - string or ``null``
      - The attach point, for example ``fentry/do_nanosleep``; ``java``
-       for a Java agent, ``null`` when it cannot be read.
+       for a Java agent, ``config/<base>/<map>/<key>`` for a config
+       upatch, the slot it fills, ``null`` when it cannot be read.
    * - ``n_maps``
      - integer
      - Maps pinned for the upatch.

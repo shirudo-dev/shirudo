@@ -72,8 +72,9 @@ For each package ``install`` and ``upgrade``:
    ``/var/lib/shirudo/bpm/packages/<name>/<version>``.
 #. Require the package's ``cert.der`` to hold the same public key as
    ``/var/lib/shirudo/keys/cert.der``.
-#. Load each ``upatches/*.upatch`` in name order, as ``upatch load``
-   does without its pre-flight, each load measured.
+#. Load each ``upatches/*.upatch`` in name order, config upatches after
+   the others, as ``upatch load`` does without its pre-flight, each load
+   measured.
 #. Record the package in ``/var/lib/shirudo/bpm/state.json``.
 
 Both open the package's directory and ``/var/lib/shirudo/bpm/staging``
@@ -109,13 +110,14 @@ each run, so a new version in a registered index reaches every target that
 runs the timer.
 
 ``uninstall <name>`` applies the package's shipped unload directives in
-reverse name order. BPM opens the directives from the installed version
-and reads each from the descriptor it checked. A load member without its
-directive stops uninstall. Cleanup removes load members before their
-directives, so an interrupted uninstall can finish on a retry. Successful
-uninstall removes the whole package directory, including archives and
-older versions left by upgrades. Uninstall refuses to cross mounts below
-the state root, as install and upgrade do.
+reverse name order, those of config upatches first. BPM opens the
+directives from the installed version and reads each from the descriptor
+it checked. A load member without its directive stops uninstall. Cleanup
+removes load members before their directives, so an interrupted
+uninstall can finish on a retry. Successful uninstall removes the whole
+package directory, including archives and older versions left by
+upgrades. Uninstall refuses to cross mounts below the state root, as
+install and upgrade do.
 
 ``list`` prints the installed packages under the heading ``Installed
 packages (<n>):`` as a table with the columns ``NAME``, ``VERSION`` and

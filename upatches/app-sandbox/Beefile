@@ -4,20 +4,10 @@ description = "Sandbox php2shell vulnerable applications: Block lateral movement
 license = "GPL-2.0 OR BSD-2-Clause"
 authors = ["Authors of shirudo"]
 
-[[files]]
-source = "sandbox.toml"
-
-[[files]]
-source = "gen_policy.py"
-
+# The programs, and the paths that put a task in each sandbox. The rules
+# come from the app-sandbox-policy package of policy/.
 [[upatches]]
 source = "app-sandbox.bpf.c"
-
-[[upatches.rodata]]
-symbol = "sandbox_policy"
-input = "sandbox.toml"
-generator = ["python3", "gen_policy.py"]
-update = ["python3", "gen_policy.py"]
 
 # One table per sandbox: sandbox.toml gives the rules of the tasks that
 # execute one of its paths.
@@ -31,6 +21,7 @@ id = "php-fpm"
 bit = 0x2
 paths = ["/usr/sbin/php-fpm*", "/usr/local/sbin/php-fpm"]
 
+# The advisories go with the rules, which a node loads only after these
+# programs.
 [upatches.tree]
 id = "app-sandbox"
-fixes = ["CVE-2026-109618", "CVE-2026-109619"]

@@ -28,6 +28,7 @@
 /* One load member or one directive of a version. */
 struct member {
 	char		name[NAME_MAX + 1];
+	bool		config;
 };
 
 /* The upatches directory of one version of a package, -1 when it has none. */
@@ -119,14 +120,20 @@ int bpm_install_member(const struct bpm_install *in, const char *name)
 	return seal_open_child(in->dir, name, O_RDONLY | O_NONBLOCK);
 }
 
+/* Name order, config upatches after the bases whose slots they fill. */
 static int member_compare(const void *left, const void *right)
 {
 	const struct member *a = left, *b = right;
 
+	if (a->config != b->config)
+		return a->config ? 1 : -1;
 	return strcmp(a->name, b->name);
 }
 
-/* The members of kind in the directory open as updir, in name order. */
+/*
+ * The members of kind in the directory open as updir, in name order with
+ * the config upatches last.
+ */
 static int list_members(int updir, enum bpm_upatch_member kind,
 			struct member *names, int *count)
 {
@@ -168,6 +175,7 @@ static int list_members(int updir, enum bpm_upatch_member kind,
 			ret = -ENAMETOOLONG;
 			break;
 		}
+		names[n].config = bpm_member_is_config(updir, entry->d_name);
 		n++;
 	}
 	closedir(dir);

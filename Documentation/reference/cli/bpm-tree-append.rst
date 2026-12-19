@@ -37,6 +37,12 @@ manifest sha256:<hex>, not <digest>`` when the tag names another
 manifest: a registry can point a tag at any package the key ever signed,
 an older one included. Either form without the other is a usage error.
 
+The operations follow the order of the entries in the Beefile, with
+those of config upatches after the others in an ``add`` and before them
+in a ``delete``: a target applies them in ``seq`` order, and refuses a
+config whose base is not loaded and the unload of a base whose config
+is (:doc:`/upatches/write/config-upatches`).
+
 The existing publication must pass the checks ``tree sync`` makes before
 it applies anything: the sequence numbers, the ``base`` keys and every
 operation's digest. Otherwise the append is refused with ``bpm tree

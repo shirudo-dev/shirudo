@@ -24,7 +24,8 @@
  *   signature_rejected, verifier_rejected, parser_rejected,
  *   payload_mismatch, already_loaded, already_unloaded, detach_failed,
  *   tpm_error, not_initialized, xdp_multibuf_unsupported,
- *   xdp_driver_refused, xdp_device_occupied, unknown.
+ *   xdp_driver_refused, xdp_device_occupied, base_missing,
+ *   base_mismatch, base_in_use, unknown.
  */
 /* The JVMs running at the load of a Java upatch, by what became of them. */
 struct java_attach_counts {

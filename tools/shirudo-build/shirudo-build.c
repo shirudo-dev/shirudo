@@ -52,6 +52,9 @@ enum build_opt {
 	BUILD_EMIT_ARTIFACTS,
 	BUILD_SYSROOT,
 	BUILD_UPROBE_FILE,
+	BUILD_CONFIG_BASE,
+	BUILD_CONFIG_MAP,
+	BUILD_CONFIG_KEY,
 };
 
 static const struct opt_spec build_opts[] = {
@@ -94,6 +97,14 @@ static const struct opt_spec build_opts[] = {
 	[BUILD_UPROBE_FILE] = { "--uprobe-file", 0, OPT_REPEAT,
 		"<path>=<file>", "read <file> for the uprobe binary <path>, "
 		"over --sysroot (repeatable)" },
+	[BUILD_CONFIG_BASE] = { "--config-base", 0, 0, "<upatch-name>",
+		"build a config upatch of an object without programs, whose "
+		".rodata goes into the map of this base upatch" },
+	[BUILD_CONFIG_MAP] = { "--config-map", 0, 0, "<map>",
+		"with --config-base, the base's outer map that takes the "
+		".rodata" },
+	[BUILD_CONFIG_KEY] = { "--config-key", 0, 0, "<n>",
+		"with --config-base, the key of the slot in that map" },
 };
 
 static const struct help_section build_sections[] = {
@@ -116,6 +127,9 @@ static const struct help build_help = {
 		      "  shirudo build basic.bpf.c --keys-dir <keys-dir> "
 		      "-o basic.upatch\n"
 		      "  shirudo build --bpf basic.bpf.o -o basic.upatch\n"
+		      "  shirudo build policy.bpf.c --keys-dir <keys-dir> "
+		      "--config-base <base-upatch> \\\n"
+		      "      --config-map <outer-map> --config-key 0\n"
 		      "  shirudo build uprobe.bpf.c --keys-dir <keys-dir> "
 		      "--sysroot <target-root>\n"
 		      "  shirudo build --unload basic --payload-sha256 "
@@ -206,6 +220,7 @@ static int build_upatch_main(int argc, const char **args,
 {
 	const char *pkey = SIGNING_KEY_PATH;
 	const char *payload_sha256_hex = NULL;
+	struct upatch_config config = {};
 	const char *cert = CERT_PATH;
 	const char *keys_dir_arg = NULL;
 	const char *keys_dir;
@@ -232,6 +247,8 @@ static int build_upatch_main(int argc, const char **args,
 	int pkey_explicit = 0;
 	int cert_explicit = 0;
 	struct opt_parser p;
+	bool is_config;
+	__u64 key;
 	int ret, opt;
 
 	OPT_INIT(&p, "build", build_opts, &build_help, argc, args, 1);
@@ -298,6 +315,24 @@ static int build_upatch_main(int argc, const char **args,
 				return 1;
 			}
 			break;
+		case BUILD_CONFIG_BASE:
+			if (strscpy(config.base, p.value,
+				    sizeof(config.base)) < 0) {
+				opt_usage(&p, "--config-base takes a upatch name");
+				return EXIT_USAGE;
+			}
+			break;
+		case BUILD_CONFIG_MAP:
+			if (strscpy(config.map, p.value, sizeof(config.map)) < 0) {
+				opt_usage(&p, "--config-map takes a map name of at most 15 characters");
+				return EXIT_USAGE;
+			}
+			break;
+		case BUILD_CONFIG_KEY:
+			if (opt_u64(&p, 0, UINT32_MAX, &key))
+				return EXIT_USAGE;
+			config.key = (__u32)key;
+			break;
 		case OPT_ARG:
 			if (input) {
 				opt_usage(&p, "unexpected argument '%s'",
@@ -318,6 +353,15 @@ static int build_upatch_main(int argc, const char **args,
 	}
 	if (!unload_name && !input) {
 		opt_usage(&p, "takes <input.bpf.c|.bpf.rs|.bpf.o|.jar> or --unload <upatch-name>");
+		return EXIT_USAGE;
+	}
+	is_config = opt_given(&p, BUILD_CONFIG_BASE);
+	if ((is_config || opt_given(&p, BUILD_CONFIG_MAP) ||
+	     opt_given(&p, BUILD_CONFIG_KEY)) &&
+	    (!is_config || !opt_given(&p, BUILD_CONFIG_MAP) ||
+	     !opt_given(&p, BUILD_CONFIG_KEY) || unload_name || bpf ||
+	     name_has_suffix(input, strlen(input), ".jar"))) {
+		opt_usage(&p, "--config-base, --config-map and --config-key go together, with a BPF input and without --bpf");
 		return EXIT_USAGE;
 	}
 	if (java && (!unload_name || !payload_sha256_hex)) {
@@ -526,7 +570,8 @@ static int build_upatch_main(int argc, const char **args,
 	} else {
 		usrc->one_upatch = true;
 		ret = build_package_load(bpf_o, src_path, output, name,
-					 NULL, 0, usrc, pkey, cert);
+					 NULL, 0, is_config ? &config : NULL,
+					 usrc, pkey, cert);
 	}
 
 out:

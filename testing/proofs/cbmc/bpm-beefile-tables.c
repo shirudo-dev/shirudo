@@ -5,8 +5,10 @@
  * build_parse_spec() of tools/shirudo-build/bpm-build.c from every count
  * of tables up to its limit: one more [[files]], [[upatches]], rodata or
  * policy table is counted below the limit and refused at it, and a
- * sub-table without its [[upatches]] or a target that is one of bpm
- * build's own members, or lies below one, is refused. LEN picks the case.
+ * sub-table without its [[upatches]], a second config table of one
+ * upatch, a config key given twice, or a target that is one of bpm
+ * build's own members, or lies below one, is refused. LEN picks the
+ * case.
  */
 
 /* As proof.h, before the system headers can include <ctype.h>. */
@@ -32,7 +34,8 @@
 
 enum {
 	FILES, UPATCHES, RODATA, POLICY, STRAY_RODATA, STRAY_POLICY,
-	STRAY_TREE, OWN_MEMBERS,
+	STRAY_TREE, STRAY_CONFIG, CONFIG_TWICE, BASE_TWICE, MAP_TWICE,
+	KEY_TWICE, OWN_MEMBERS,
 };
 
 static struct bpm_build_spec spec;
@@ -72,8 +75,22 @@ static void stray(char *body, int error)
 	__CPROVER_assert(build_parse_spec(&spec, body) == error &&
 			 !spec.n_upatches && !spec.upatches[0].n_rodata &&
 			 !spec.upatches[0].n_policies &&
-			 !spec.upatches[0].tree.present,
+			 !spec.upatches[0].tree.present &&
+			 !spec.upatches[0].config_present,
 			 "a sub-table without its upatch refused, nothing counted");
+}
+
+/*
+ * The reader stops at the line it refuses, so the value given first is
+ * the one left: a second value taken would replace it.
+ */
+static void config_key_twice(char *body, const char *kept)
+{
+	struct bpm_build_upatch *u = &spec.upatches[0];
+
+	__CPROVER_assert(build_parse_spec(&spec, body) == -EINVAL &&
+			 u->config_present && !strcmp(kept, "a"),
+			 "a config key given twice refused at the second");
 }
 
 /* The members bpm build writes itself, as the package format names them. */
@@ -103,6 +120,11 @@ void harness(void)
 	char stray_rodata[] = "[[upatches.rodata]]";
 	char stray_policy[] = "[[upatches.policy]]";
 	char stray_tree[] = "[upatches.tree]";
+	char stray_config[] = "[upatches.config]";
+	char config_twice[] = "[[upatches]]\n[upatches.config]\n[upatches.config]";
+	char base_twice[] = "[[upatches]]\n[upatches.config]\nbase = \"a\"\nbase = \"b\"";
+	char map_twice[] = "[[upatches]]\n[upatches.config]\nmap = \"a\"\nmap = \"b\"";
+	char key_twice[] = "[[upatches]]\n[upatches.config]\nkey = 1\nkey = 2";
 	struct bpm_build_upatch *u = &spec.upatches[0];
 	size_t n;
 
@@ -138,6 +160,24 @@ void harness(void)
 		break;
 	case STRAY_TREE:
 		stray(stray_tree, -EINVAL);
+		break;
+	case STRAY_CONFIG:
+		stray(stray_config, -EINVAL);
+		break;
+	case CONFIG_TWICE:
+		__CPROVER_assert(build_parse_spec(&spec, config_twice) == -EINVAL,
+				 "a second config table of one upatch refused");
+		break;
+	case BASE_TWICE:
+		config_key_twice(base_twice, u->config.base);
+		break;
+	case MAP_TWICE:
+		config_key_twice(map_twice, u->config.map);
+		break;
+	case KEY_TWICE:
+		__CPROVER_assert(build_parse_spec(&spec, key_twice) == -EINVAL &&
+				 u->config_key_set && u->config.key == 1,
+				 "a config key given twice refused at the second");
 		break;
 	default:
 		own_members_refused();

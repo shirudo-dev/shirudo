@@ -14,8 +14,11 @@
 #include <shirudo/types.h>
 #include <shirudo/upatch.h>
 
+struct upatch_config;
+
 struct upatch_pins {
 	bool	has_link;
+	bool	has_config;
 	__u32	nr_links;
 	__u32	first_link;
 	__u32	last_link;
@@ -48,6 +51,20 @@ int upatch_loaded_pins(const char *name);
  * looked at may hold a link, so it is never taken for none.
  */
 int upatch_pinned(const char *name);
+
+/*
+ * The binding a config upatch's pin directory records: 0, -ENODATA for
+ * a upatch that is no config, -ENOENT without a pin directory, -EINVAL
+ * for a record that does not parse.
+ */
+int upatch_pin_config(const char *name, struct upatch_config *out);
+
+/*
+ * The number of loaded config upatches whose binding names base, with
+ * the first one's name in first; -errno when the pin directories cannot
+ * be read.
+ */
+int upatch_configs_of(const char *base, char *first, size_t cap);
 
 /*
  * Calls cb for each link_<n> pin, in directory order, and stops at the

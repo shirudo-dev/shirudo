@@ -1,8 +1,12 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# The rules of each sandbox the Beefile declares as a policy. README.md
-# describes the keys.
+# The rules of the sandboxes of app-sandbox. README.md describes the keys.
+
+# The bit of each policy, as the Beefile of app-sandbox declares it.
+[policies]
+apache = 0x1
+php-fpm = 0x2
 
 [networks]
 localnet = [

@@ -441,15 +441,24 @@ Upgrade packages
       target# shirudo bpm upgrade
 
    ``bpm upgrade`` reads only the cached indexes. For each package it
-   runs the old version's unload directives in reverse name order and
-   then loads the new version's upatches. When a load fails, it unloads
-   what it loaded, tries to load the old version again and exits 1.
-   Packages it upgraded before the failure stay upgraded.
+   runs the old version's unload directives in reverse name order, those
+   of config upatches first, and then loads the new version's upatches.
+   When a load fails, it unloads what it loaded, tries to load the old
+   version again and exits 1. Packages it upgraded before the failure
+   stay upgraded.
 
 #. Check the versions with ``shirudo bpm list``.
 
 The repository timer runs both steps every minute, so you need them only
 to upgrade before the timer does.
+
+``bpm upgrade`` cannot upgrade a base upatch while a config upatch from
+another package fills its slot. The unload of the old base fails with
+``base_in_use``, ``bpm upgrade`` loads back what it unloaded and exits 1,
+and the packages it would take after the base are not upgraded either.
+The timer fails the same way every minute until you upgrade the base by
+hand, as :ref:`upgrade-a-base` describes: uninstall the config's
+package, run ``bpm upgrade`` and install the config's package again.
 
 Uninstall a package
 -------------------
@@ -536,7 +545,8 @@ publication:
   operation, so the next sync tries again.
 - An ``add`` whose attach target is in a kernel module that is not
   loaded is recorded as ``skipped: module not loaded``, and the cursor
-  moves past it.
+  moves past it. The ``add`` of a config upatch whose base was skipped
+  so is recorded as ``skipped: base not loaded``.
 - The target verifies tree publications against the BPF signers of the
   active config: the runtime image's primary certificate and the
   certificates the config vouches for, less the ones it revokes.

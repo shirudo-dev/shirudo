@@ -480,6 +480,22 @@ signed config image.
        property's value is handed ``x=y,z``.
        The load of a jar without an ``Agent-Class`` reports no
        ``java_attach`` and attaches to nothing.
+   * - ``t3125-config``
+     - A config upatch is refused before its base is loaded
+       (``base_missing``), then fills its slot of the base's outer map,
+       where the base's program reads its ``.rodata``. A second config
+       for the same slot, a config another key signed, a config for a
+       key past the end of the base's map and a config whose base is a
+       config are refused (``base_mismatch``), ``upatch get`` of a
+       config shows the slot as its location and its binding, in text
+       and JSON, ``upatch map`` and ``upatch map --all`` skip the base's
+       outer map, a config for another slot loads, and the
+       base's unload is refused while configs are loaded
+       (``base_in_use``). A config's unload puts zeros in its slot, so the
+       second config then loads. ``t5110`` covers the order of boot
+       restore, the ``upatch`` unit cases cover it and that of the key
+       purge, and the ``bpm_install`` and ``bpm_cleanup`` ones that of
+       ``bpm``.
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
@@ -694,7 +710,15 @@ signed config image.
        their archives are gone, the journal names each with its reason,
        and ``status`` lists both as not restored under
        ``BinariesCovered`` with the verdict ``degraded``; the unload
-       directive of one and a load of the other take their entries away
+       directive of one and a load of the other take their entries away.
+       A base upatch on the gone file and a config upatch of it: the
+       config is left out with its base and listed with the base's name,
+       until the unload directives of the two take their entries away
+   * - ``t5110-restore-configs``
+     - In ``functional/image-reboot/``, with ``t5106``. A base upatch
+       and a config upatch in its slot whose name sorts before the
+       base's: the next boot restores the config after its base, and the
+       base reads it again
 
 ``tamperproof`` (6)
 ~~~~~~~~~~~~~~~~~~~
@@ -1048,6 +1072,10 @@ signed config image.
        tree; ``bpm tree append`` extends the tree from sequence number 1
        and carries its ``accepts`` list into the segment and the head
        it signs.
+   * - ``t7014-bpm-tree-config-order``
+     - ``bpm tree append`` publishes the ``add`` of a config upatch after
+       its base and the ``delete`` before it, though the Beefile lists
+       the config first.
    * - ``t7015-bpm-tree-merge``
      - ``bpm tree create --merge-from`` publishes a merged tree whose
        first generation names its sources, each with a cursor at 0, a
@@ -1334,6 +1362,12 @@ signed config image.
        the payload already loaded, as one retried after a stop, has a
        JVM started since the load take the agent and leaves alone the
        one that has it.
+   * - ``t7127-bpm-tree-config-skipped``
+     - After ``t7117``. The node skips the ``add`` of a base upatch
+       whose uprobe target it lacks, and the ``add`` of that base's
+       config upatch after it: both get outcome 3, the config the
+       status ``skipped: base not loaded``, and the next sync has
+       nothing left to apply.
 
 ``otel`` (8)
 ~~~~~~~~~~~~
@@ -1501,20 +1535,32 @@ signed config image.
        keeping the agent, with ``5 head`` and ``6 set`` of the node's
        status at each step
    * - ``t9114-app-sandbox``
-     - The ``app-sandbox`` upatch from its sources to a node and back,
+     - The ``app-sandbox`` upatch and its rules, the config upatch
+       ``app-sandbox-policy``, from their sources to a node and back,
        run by ``host.sh`` last, on a fourth fresh edge node and an empty
-       registry: ``bpm build`` generating its rules with the Beefile's
-       ``[[upatches.rodata]]`` generator and refusing rules for a
-       sandbox without a ``[[upatches.policy]]`` table, ``put-shields``
-       and ``shields-put``, ``bpm tree append`` by reference and
-       ``--package-digest``, the node loading it at seq 1 and labeling
-       the sandbox's files, those a pattern of the Beefile matches and
-       not the target of a symbolic link it matches, a labeled program denied the executions,
-       connections, datagrams, raw socket and ``.php`` creations,
-       renames and writes its sandbox rules out and allowed the rest, an
-       unlabeled program allowed all of them, then ``--op delete`` and
-       the program unrestricted at seq 2, with ``5 head`` and ``6 set``
-       of the node's status at each step
+       registry: ``bpm build`` generating the rules with the
+       ``[[upatches.rodata]]`` generator and refusing a sandbox without
+       a bit in ``[policies]``, a bit the programs' Beefile does not
+       give that policy and a bit of another slot, ``put-shields`` of two packages and
+       ``shields-put``, ``bpm tree append`` by reference and
+       ``--package-digest``, the node loading the programs at seq 1 and
+       labeling the sandbox's files, those a pattern of the Beefile
+       matches and not the target of a symbolic link it matches, a
+       labeled program the programs alone did not restrict denied the
+       executions, connections, datagrams, raw socket and ``.php``
+       creations, renames and writes its sandbox rules out once the
+       rules fill the slot at seq 2, and allowed the rest, an
+       unlabeled program allowed all of them, other rules replacing them
+       at seq 4 without a load of the programs, the rules of a second
+       application in slot 1 restricting it at seq 5 while the first
+       keeps the rules of slot 0, a child the first starts as the second
+       held to the rules of both slots while the first keeps its own,
+       the child held to the first's rules alone once the second's are
+       deleted at seq 6 and to its own alone once they are added again
+       and the first's deleted at seq 8, which leaves the first
+       unrestricted, then the deletes of the second's rules and the
+       programs and both unrestricted at seq 10, with ``5 head`` and
+       ``6 set`` of the node's status at each step
    * - ``t9123-tree-merge``
      - A merged tree whose sources hold one upatch name with two
        payloads, run by ``host.sh`` after ``t9122`` on a third fresh

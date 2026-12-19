@@ -92,12 +92,42 @@ int bpm_pkg_remove_at(int parent, const char *name)
 struct package_directive {
 	char path[PATH_MAX];
 	int fd;
+	bool config;
 };
 
+bool bpm_member_is_config(int updir, const char *name)
+{
+	struct upatch_config config;
+	char pair[NAME_MAX + 1];
+	const char *load = name;
+	struct upatch u;
+	int fd;
+	bool ret;
+
+	if (bpm_upatch_member(name, strlen(name)) == BPM_UPATCH_UNLOAD) {
+		if (bpm_upatch_pair(name, strlen(name), pair, sizeof(pair)))
+			return false;
+		load = pair;
+	}
+	fd = seal_open_child(updir, load, O_RDONLY | O_NONBLOCK);
+	if (fd < 0)
+		return false;
+	ret = !upatch_open_fd(fd, &u);
+	close(fd);
+	if (!ret)
+		return false;
+	ret = upatch_signed_config(&u, &config);
+	upatch_close(&u);
+	return ret;
+}
+
+/* Reverse name order, the directives of config upatches first. */
 static int directive_compare_desc(const void *left, const void *right)
 {
 	const struct package_directive *a = left, *b = right;
 
+	if (a->config != b->config)
+		return a->config ? -1 : 1;
 	return strcmp(b->path, a->path);
 }
 
@@ -153,6 +183,7 @@ static int open_directives(DIR *dir, const char *version_path,
 		u->fd = seal_open_child(dirfd(dir), entry->d_name, O_RDONLY | O_NONBLOCK);
 		if (u->fd < 0)
 			return u->fd;
+		u->config = bpm_member_is_config(dirfd(dir), entry->d_name);
 		(*count)++;
 		if (fstat(u->fd, &st))
 			return -errno;

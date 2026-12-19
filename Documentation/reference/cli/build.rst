@@ -27,6 +27,8 @@ Usage
                  [--sysroot <dir>] [--uprobe-file <path>=<file>]...
                  [--rust-sysroot <dir>]
                  [--emit-artifacts] [--bpf]
+                 [--config-base <upatch-name> --config-map <map>
+                  --config-key <n>]
    shirudo build --unload <upatch-name> [-o <path>]
                  [--payload-sha256 <hex> [--java]]
                  [--keys-dir <dir>] [--key <signing_key.pem>] [--cert <cert.der>]
@@ -132,6 +134,10 @@ Building a upatch
    instructions and the loader's data, which hold the payload and the
    signed sections: the name, the attach metadata and any decoders (see
    :doc:`/reference/formats/upatch-format`).
+#. With ``--config-base``, it builds a config upatch: the object has no
+   programs and a ``.rodata``, and the signed ``UCFG`` section binds that
+   ``.rodata`` map to the slot ``--config-key`` of the base's pinned
+   outer map ``--config-map``. See `Building a config upatch`_.
 
 The helper prints ``build: wrote <output>, upatch <name>, <n> programs,
 <n> maps, <n> decoders, <n> loader instructions``, with ``unload
@@ -144,6 +150,29 @@ container after its header. For example, to wrap a precompiled object:
 .. code-block:: sh
 
    shirudo build --bpf basic.bpf.o -o basic.upatch
+
+Building a config upatch
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+A config upatch carries only values for another upatch, its base. The
+base declares an outer map, a ``BPF_MAP_TYPE_ARRAY_OF_MAPS`` with
+``__u32`` keys whose inner map is an array of one element with the value of the config's ``.rodata`` and the
+flags ``BPF_F_RDONLY_PROG | BPF_F_MMAPABLE``. The config is a ``.bpf.c``
+with ``const volatile`` globals and no programs:
+
+.. code-block:: c
+
+   const volatile struct policy_config config = { .mode = 7 };
+
+.. code-block:: console
+
+   operator$ shirudo build policy.bpf.c --keys-dir <keys-dir> --config-base <base-upatch> --config-map <outer-map> --config-key 0
+
+The helper refuses an object with a program or without ``.rodata``, a
+base named as the config itself, a ``--config-map`` that is no map name
+the base can pin, and a ``.rodata`` map past the 64th. The target loads
+the config only into a free slot of a loaded base that the same key
+signed (:doc:`/reference/cli/upatch-load`).
 
 Reading the binary of a uprobe
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -300,6 +329,20 @@ Options
        signature and takes none of ``--keys-dir``, ``--key``,
        ``--cert``, ``--sysroot`` and ``--uprobe-file``. See
        :doc:`/reference/formats/upatch-format`.
+   * - ``--config-base``
+     - ``<upatch-name>``
+     - none
+     - Build a config upatch for the base upatch ``<upatch-name>``. Takes
+       ``--config-map`` and ``--config-key`` with it, and a BPF input
+       without ``--bpf``.
+   * - ``--config-map``
+     - ``<map>``, at most 15 characters
+     - none
+     - The base's outer map that takes the config's ``.rodata``.
+   * - ``--config-key``
+     - ``<n>``, 0 to 4294967295
+     - none
+     - The key of the slot in that map.
    * - ``--unload``
      - ``<name>``
      - none
@@ -335,8 +378,10 @@ Exit status
        the ``--sysroot`` is no directory, a ``--uprobe-file`` names no
        regular file or a path no uprobe section probes, the binary of a
        uprobe cannot be read, the ``--bpf`` input does not produce a
-       relocatable BPF ELF object, or packaging or signing failed. Rust input
-       also fails if rustc or llc is missing or fails.
+       relocatable BPF ELF object, a config upatch's object has a
+       program, no ``.rodata`` or a base or map it cannot name, or
+       packaging or signing failed. Rust input also fails if rustc or llc
+       is missing or fails.
    * - 2
      - A usage error: an unknown option or one given twice, a value
        missing or empty, a second input, an input that is not
@@ -349,10 +394,12 @@ Exit status
        ``--uprobe-file`` with ``--unload`` or a ``.jar`` input. The
        ``--bpf`` option refuses ``.jar`` input, ``--unload``,
        ``--keys-dir``, ``--key``, ``--cert``, ``--sysroot`` and
-       ``--uprobe-file``. Also a usage error of
-       ``image sign-root``. ``--rust-sysroot`` requires a ``.bpf.rs`` input,
-       and ``--vmlinux`` and
-       ``--extra-cflags`` cannot be used with Rust input.
+       ``--uprobe-file``. ``--config-base``, ``--config-map`` and
+       ``--config-key`` are refused one without the others, with
+       ``--bpf``, ``--unload`` or a ``.jar`` input, and ``--config-key``
+       past 4294967295. Also a usage error of ``image sign-root``.
+       ``--rust-sysroot`` requires a ``.bpf.rs`` input, and ``--vmlinux``
+       and ``--extra-cflags`` cannot be used with Rust input.
    * - 127
      - ``shirudo`` cannot execute the helper.
 

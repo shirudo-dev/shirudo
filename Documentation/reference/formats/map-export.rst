@@ -39,7 +39,8 @@ One log record per map:
    * - Attribute ``shirudo.upatch.name``
      - The upatch name.
    * - Attribute ``shirudo.upatch.location``
-     - The upatch's attach point.
+     - The upatch's attach point, or for a config upatch the slot it
+       fills, ``config/<base>/<map>/<key>``.
    * - Attribute ``shirudo.map.name``
      - The map name.
    * - Attribute ``shirudo.map.type``

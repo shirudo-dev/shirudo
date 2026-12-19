@@ -204,12 +204,19 @@ shirudo build --unload <name> --keys-dir <keys> -o <name>.unload.upatch \
   in an unsigned `.upatch`. It also accepts a precompiled `.bpf.o`.
   Every command that reads a `.upatch` refuses these artifacts, and
   `upatch load` and `upatch info` say what the file is.
+- A config upatch carries only `.rodata` for a base upatch's outer map
+  of maps: `--config-base <base> --config-map <outer-map> --config-key
+  <n>`, or `[upatches.config]` in a Beefile.
+  `Documentation/upatches/write/config-upatches.rst` says how the base
+  declares the map and reads the slot, and why it must handle an empty
+  one.
 
 ## Build a package
 
 The Beefile (`reference/formats/beefile.rst`) names the package and its upatches,
-and optionally generated `.rodata` (`[[upatches.rodata]]`), tree
-metadata (`[upatches.tree]`) and extra files. A `README.md` beside it
+and optionally generated `.rodata` (`[[upatches.rodata]]`), a config
+binding (`[upatches.config]`), tree metadata (`[upatches.tree]`) and
+extra files. A `README.md` beside it
 is what `bpm info` prints.
 
 ```sh

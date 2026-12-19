@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+#
+# The sandbox t9114 puts the second application in, from slot 1: it
+# executes nothing but its own files and writes no .txt file, and is not
+# held to any network.
+
+[policies]
+second = 0x100
+
+[sandbox.second]
+exec = []
+
+[sandbox.second.deny]
+create = ["*.txt"]
+rename = ["*.txt"]
+write = ["*.txt"]

@@ -136,7 +136,8 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 	config-tree-kconfig config-tree-reloaded config-tree-outcomes \
 	config-tree-stopped config-tree-fetched config-tree-fixes \
 	config-tree-keepalive config-tree-unmatched config-tree-java-added \
-	config-tree-java-deleted config-tree-pinned config-tree-mispinned \
+	config-tree-java-deleted config-tree-config-skipped \
+	config-tree-pinned config-tree-mispinned \
 	config-tree-nameless config-tree-migrate-a config-tree-migrate-a2 \
 	config-tree-migrate-b config-tree-migrate-b-any \
 	config-tree-service-down config-tree-service-up \

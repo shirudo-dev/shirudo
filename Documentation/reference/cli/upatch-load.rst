@@ -66,6 +66,12 @@ Description
    (``parser_rejected``). For a uprobe or a usdt program it checks each
    target binary against its recorded build ID (``target_verify``
    phase).
+#. For a config upatch, one with a ``UCFG`` section, it checks that the
+   base the section names is loaded and pins the outer map the section
+   names (``base_missing``), and that the base was signed by the same
+   key and is no config itself, and the map is an array of maps with
+   4-byte keys that has the key and the slot free (``base_mismatch``),
+   also in the ``target_verify`` phase.
 #. It loads the loader with ``BPF_PROG_LOAD`` against the ``.bpf``
    keyring. The kernel checks the signature before the verifier runs
    (``signed_loader_load`` phase).
@@ -79,7 +85,10 @@ Description
    uprobe, the file each program probes in
    ``security.bpf.shirudo.probed`` and the signed path of the first
    ``uprobe`` or ``uretprobe`` program in
-   ``security.bpf.shirudo.uprobe`` (``link_create`` phase).
+   ``security.bpf.shirudo.uprobe`` (``link_create`` phase). A config
+   upatch attaches no program: its map goes in the ``config`` pin there,
+   its binding in ``security.bpf.shirudo.config``, and the map into the
+   slot of the base's outer map.
 #. It copies the artifact to ``/var/lib/shirudo/upatches/<name>.upatch``,
    the archive that ``init`` restores at boot (``persist`` phase).
 #. It extends the register with the ``upatch_load`` event for the name and
@@ -234,8 +243,8 @@ Exit status and failure categories
 ``signature_rejected``, ``signature_unsupported``, ``lsm_denied``,
 ``verifier_rejected``, ``attach_target_missing``, ``binary_mismatch``,
 ``attach_scope_mismatch``, ``xdp_multibuf_unsupported``,
-``xdp_driver_refused``, ``xdp_device_occupied``, ``tpm_error`` and
-``unknown``.
+``xdp_driver_refused``, ``xdp_device_occupied``, ``base_missing``,
+``base_mismatch``, ``tpm_error`` and ``unknown``.
 :doc:`/reference/failure-categories` gives the cause and the action for
 each. Handle ``tampered`` as an incident
 (:doc:`/operate/troubleshoot/incident-tampered`).

@@ -449,12 +449,15 @@ Packages, archives and Beefiles
    * - ``bpm-beefile-tables``
      - ``build_parse_spec()``, ``build_add_target()``
      - One table header after every count of its kind up to the limit;
-       ``[upatches.tree]`` and the sub-tables without a upatch; four
-       fixed targets
+       ``[upatches.tree]``, ``[upatches.config]`` and the sub-tables
+       without a upatch; two ``[upatches.config]`` of one upatch, and
+       ``base``, ``map`` or ``key`` twice in one; four fixed targets
      - ``[[files]]``, ``[[upatches]]``, ``[[upatches.rodata]]`` and
        ``[[upatches.policy]]`` are counted below 128, 128, 16 and 64 and
        refused there; a table without its upatch is refused and counted
-       nowhere; ``Beefile``, ``README.md``, ``cert.der`` and
+       nowhere; a second ``[upatches.config]`` is refused, and so is a
+       second ``base``, ``map`` or ``key`` in one, which keeps the
+       first; ``Beefile``, ``README.md``, ``cert.der`` and
        ``build-environment.json`` are no targets, nor is a path below
        one of them
 
@@ -845,10 +848,12 @@ Package tree
        not, with each artifact named by that snapshot or by the
        segment, and the snapshot served or not;
        every first failing call or none, the read of what is loaded
-       under an artifact's name among them, and a second run that
-       nothing fails.
-     - Unloads exactly what the tree loaded, in name order, each once,
-       and removes an archive the tree left without a load, before the
+       under an artifact's name among them; each artifact loaded as a
+       config upatch or not, a read that does not fail; and a second run
+       that nothing fails.
+     - Unloads exactly what the tree loaded, the configs first and each
+       part in name order, each once, and removes an archive the tree
+       left without a load, before the
        leave is measured; on a damaged artifact reads the tree again
        only where the state says, from the segment the node joined at,
        which the tag serves, and fetches no segment by digest, and the
@@ -1434,7 +1439,22 @@ upatch format, metadata and writers
        where the trailer begins, so that the signed trailer gives the
        length of the data, each section inside the data below the
        directory; none of a directory with a reserved word set or a tag
-       unknown or repeated; nothing kept on refusal
+       unknown or repeated; no ``CONFIG`` binding without a map; nothing
+       kept on refusal
+   * - ``upatch-config-binding``
+     - ``upatch_config_parse()``, ``config_section_valid()`` and the
+       ``UCFG`` rules of ``parse_signed_sections()``
+     - A binding of up to 576 bytes; a valid binding with any map index
+       for any header counts, beside a second section of 4 or 32 bytes
+       of each other tag
+     - A refused binding writes no output; an accepted one is 288 bytes with
+       its magic and version, a terminated base of upatch name
+       characters that is not empty and does not start with a dot, and a
+       terminated map name a upatch pins; a valid binding makes a valid
+       section exactly when its map index is below the map count and 64
+       in a upatch without programs, and is kept only then and without
+       policy labels, an unload digest, a payload type or a jar, and it
+       is the section the directory names
    * - ``upatch-signed-name``
      - The ``NAME`` and ``DECODERS`` sections of
        ``parse_signed_sections()``
@@ -2552,9 +2572,12 @@ upatch format, metadata and writers
        refused (:ref:`A9 <tm-a9>` of :doc:`/security/threat-model`);
        root changes only unlabeled archive files and brings files back;
        an archive file a boot removes without a record, for a revoked
-       key before the restore or for a uprobe target that is missing or
-       another build during it, goes in a separate step, at any time.
-       For ``replay_differs`` the idealized hash of
+       key before the restore, for a uprobe target that is missing or
+       another build during it, or for a config upatch whose base it left
+       out, goes in a separate step, at any time; a config upatch's slot
+       is one of its pins, and its refusals come before any write, but for
+       the slot's refusal of its map, which is undone as a failed attach
+       is. For ``replay_differs`` the idealized hash of
        ``register_injective``; for the undo pass, which reads the set
        only when this boot's records fold to the register's value, those
        records taken as the register's events. Left out: the boot in

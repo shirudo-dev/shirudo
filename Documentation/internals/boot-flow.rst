@@ -100,7 +100,8 @@ the switch to the root file system. It needs
    the config log, apply the config's revocations and mount it at
    ``/run/shirudo/config`` with ``ro,nodev,nosuid,noexec``.
 #. Restore the archived upatches from ``/var/lib/shirudo/upatches`` in
-   sorted order through the signed loader path. An entry without the
+   name order, config upatches after all the others so that each finds
+   its base loaded, through the signed loader path. An entry without the
    seal label, one that is not a valid artifact, or one whose load the
    eventlog does not record as still loaded, is ignored. ``init`` stops
    the restore at the first failure, and the upatches it restored before

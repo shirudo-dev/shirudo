@@ -477,9 +477,11 @@ static int cmd_upatch_info(int argc, const char **argv)
 {
 	char name[UPATCH_NAME_MAX + 1];	/* not NUL-term on disk */
 	const __u8 *unload_payload;
+	struct upatch_config config;
 	char file[PATH_MAX];
 	struct upatch u;
 	const char *path = NULL;
+	bool is_config;
 	struct opt_parser p;
 	int opt, err, ret = 1;
 	bool json = false;
@@ -526,6 +528,7 @@ static int cmd_upatch_info(int argc, const char **argv)
 	upatch_signed_attach(&u, &attach_len);
 	upatch_signed_jar(&u, &jar_len);
 	unload_payload = upatch_signed_unload_payload(&u);
+	is_config = upatch_signed_config(&u, &config);
 
 	if (json) {
 		struct json_emit e = { .max = JSON_MAX_BYTES };
@@ -564,6 +567,15 @@ static int cmd_upatch_info(int argc, const char **argv)
 			json_kv_string(&e, "unload_payload_sha256", payload_hex);
 		} else {
 			json_kv_null(&e, "unload_payload_sha256");
+		}
+		if (is_config) {
+			json_kv_string(&e, "config_base", config.base);
+			json_kv_string(&e, "config_map", config.map);
+			json_kv_u64(&e, "config_key", config.key);
+		} else {
+			json_kv_null(&e, "config_base");
+			json_kv_null(&e, "config_map");
+			json_kv_null(&e, "config_key");
 		}
 		json_arr_open(&e, "decoders");
 		for (__u32 j = 0; j < u.nr_decoders; j++) {
@@ -651,6 +663,11 @@ static int cmd_upatch_info(int argc, const char **argv)
 		printf("\n");
 	} else {
 		printf("  %-22s none\n", "Unload payload:");
+	}
+	if (is_config) {
+		printf("  %-22s %s\n", "Config base:", config.base);
+		printf("  %-22s %s\n", "Config map:", config.map);
+		printf("  %-22s %u\n", "Config key:", config.key);
 	}
 
 	print_decoders(&u);
@@ -2282,6 +2299,167 @@ err:
 	return ret;
 }
 
+/*
+ * The outer map of the base a config names, writable: -ENOENT when the
+ * base pins no such map, -EMEDIUMTYPE when it is no array of maps by a
+ * u32 key, -E2BIG when the array has no such key.
+ */
+static int config_base_map_open(const struct upatch_config *c)
+{
+	struct bpf_map_info info = {};
+	__u32 info_len = sizeof(info);
+	char pin[PATH_MAX];
+	int fd, ret = 0;
+
+	if (upatch_pin_path(pin, sizeof(pin), c->base, "maps", c->map, NULL))
+		return -ENAMETOOLONG;
+	fd = bpf_obj_get(pin);
+	if (fd < 0)
+		return -errno;
+	if (bpf_map_get_info_by_fd(fd, &info, &info_len))
+		ret = -errno;
+	else if (info.type != BPF_MAP_TYPE_ARRAY_OF_MAPS ||
+		 info.key_size != sizeof(__u32))
+		ret = -EMEDIUMTYPE;
+	else if (c->key >= info.max_entries)
+		ret = -E2BIG;
+	if (ret) {
+		close(fd);
+		return ret;
+	}
+	return fd;
+}
+
+/*
+ * lsm/bpf refuses BPF_MAP_DELETE_ELEM to every userspace caller, so an
+ * unload fills the slot with an empty map instead: one of the config's
+ * shape, all zeros and frozen, with this name and no BTF.
+ */
+#define CONFIG_EMPTY_MAP	"shirudo_empty"
+
+static int config_map_is_empty(__u32 id)
+{
+	static const struct bpf_get_fd_by_id_opts ro = {
+		.sz = sizeof(ro),
+		.open_flags = BPF_F_RDONLY,
+	};
+	struct bpf_map_info info = {};
+	__u32 info_len = sizeof(info);
+	int fd, ret;
+
+	fd = bpf_map_get_fd_by_id_opts(id, &ro);
+	if (fd < 0)
+		return -errno;
+	ret = bpf_map_get_info_by_fd(fd, &info, &info_len) ? -errno : 0;
+	close(fd);
+	if (ret)
+		return ret;
+	return !info.btf_id && !strcmp(info.name, CONFIG_EMPTY_MAP);
+}
+
+/* The id of the config's map in slot key of map_fd, 0 when it is empty. */
+static int config_slot_id(int map_fd, __u32 key, __u32 *id)
+{
+	int ret;
+
+	*id = 0;
+	if (bpf_map_lookup_elem(map_fd, &key, id))
+		return errno == ENOENT ? 0 : -errno;
+	ret = config_map_is_empty(*id);
+	if (ret < 0)
+		return ret;
+	if (ret)
+		*id = 0;
+	return 0;
+}
+
+/*
+ * Not bpf_map_create(): libbpf passes the name only once a probe has
+ * loaded a program, which lsm/bpf refuses, and the name is the mark.
+ */
+static int config_empty_map_create(const struct bpf_map_info *like)
+{
+	union bpf_attr attr = {};
+	int fd, ret;
+
+	attr.map_type = like->type;
+	attr.key_size = like->key_size;
+	attr.value_size = like->value_size;
+	attr.max_entries = like->max_entries;
+	attr.map_flags = like->map_flags;
+	attr.map_extra = like->map_extra;
+	strscpy_literal(attr.map_name, CONFIG_EMPTY_MAP);
+
+	fd = (int)syscall(__NR_bpf, BPF_MAP_CREATE, &attr, sizeof(attr));
+	if (fd < 0)
+		return -errno;
+	if (bpf_map_freeze(fd)) {
+		ret = -errno;
+		close(fd);
+		return ret;
+	}
+	return fd;
+}
+
+/* Put an empty map of the config's shape in place of the config's. */
+static int config_slot_empty(int map_fd, __u32 key,
+			     const struct bpf_map_info *config_map)
+{
+	int empty, ret = 0;
+
+	empty = config_empty_map_create(config_map);
+	if (empty < 0)
+		return empty;
+	if (bpf_map_update_elem(map_fd, &key, &empty, BPF_ANY))
+		ret = -errno;
+	close(empty);
+	return ret;
+}
+
+/*
+ * Empty the slot a config upatch filled, when it still holds the
+ * config's map: a load cut short before the fill leaves the slot to
+ * whatever another config put there. A base whose map is gone took its
+ * slots with it.
+ */
+static int config_slot_clear(const char *name)
+{
+	struct bpf_map_info info = {};
+	__u32 info_len = sizeof(info);
+	struct upatch_config c;
+	char pin[PATH_MAX];
+	int fd, ret;
+	__u32 id;
+
+	ret = upatch_pin_config(name, &c);
+	if (ret == -ENODATA || ret == -ENOENT)
+		return 0;
+	if (ret)
+		return ret;
+	if (upatch_pin_path(pin, sizeof(pin), name, CONFIG_PIN, NULL))
+		return -ENAMETOOLONG;
+	fd = bpf_obj_get(pin);
+	if (fd < 0)
+		return errno == ENOENT ? 0 : -errno;
+	ret = bpf_map_get_info_by_fd(fd, &info, &info_len) ? -errno : 0;
+	close(fd);
+	if (ret)
+		return ret;
+	fd = config_base_map_open(&c);
+	if (fd == -ENOENT || fd == -E2BIG)
+		return 0;
+	if (fd < 0)
+		return fd;
+	ret = config_slot_id(fd, c.key, &id);
+	if (!ret && id == info.id)
+		ret = config_slot_empty(fd, c.key, &info);
+	close(fd);
+	if (!ret && id == info.id)
+		pr_info("upatch: %s left slot %u of %s in %s", name, c.key,
+			c.map, c.base);
+	return ret;
+}
+
 static int remove_pin_dir(const char *name);
 
 /*
@@ -2585,6 +2763,9 @@ struct signed_load {
 	__u32			shared_policy_map_idx;
 	__u32			shared_socket_policy_map_idx;
 	__u32			retval;
+	bool			is_config;
+	struct upatch_config	config;
+	int			base_map_fd;	/* the config's base */
 };
 
 /*
@@ -3075,6 +3256,181 @@ static int upatch_attach(const struct signed_load *sl)
 	return 1;
 }
 
+static int purge_archive_open(const char *persisted, const char *name,
+			      struct upatch *u);
+
+/* 1 when the base archived its load with a signer of the config's. */
+static int config_base_signed_alike(const struct signed_load *sl)
+{
+	char path[PATH_MAX];
+	struct upatch base;
+	int ret;
+
+	if (strsprintf(path, sizeof(path), "%s/%s.upatch", UPATCHES_DIR,
+		       sl->config.base) < 0)
+		return -ENAMETOOLONG;
+	ret = purge_archive_open(path, sl->config.base, &base);
+	if (ret == UPATCH_PURGE_NO_ARCHIVE)
+		return -ENOENT;
+	if (ret)
+		return ret;
+	ret = upatch_same_signer(sl->u, &base);
+	upatch_close(&base);
+	return ret;
+}
+
+static int config_refuse(const struct signed_load *sl, const char *category,
+			 int err, const char *why)
+{
+	pr_err("upatch load: config %s cannot go into slot %u of %s in %s: %s",
+	       sl->upatch_name, sl->config.key, sl->config.map,
+	       sl->config.base, why);
+	rep_fail(sl->rep, "target_verify", category, err, why);
+	return 1;
+}
+
+/*
+ * Before the kernel sees the loader: a config goes only into a free slot
+ * of a loaded base that the config's signer signed too.
+ */
+static int config_prepare(struct signed_load *sl)
+{
+	const struct upatch_config *c = &sl->config;
+	struct upatch_config base_config;
+	__u32 id;
+	int ret;
+
+	sl->is_config = upatch_signed_config(sl->u, &sl->config);
+	if (!sl->is_config)
+		return 0;
+	ret = upatch_loaded_pins(c->base);
+	if (ret < 0)
+		return config_refuse(sl, "unknown", -ret,
+				     "the pins of the base cannot be read");
+	if (!ret)
+		return config_refuse(sl, "base_missing", ENOENT,
+				     "the base is not loaded");
+	ret = upatch_pin_config(c->base, &base_config);
+	if (!ret)
+		return config_refuse(sl, "base_mismatch", EMEDIUMTYPE,
+				     "the base is a config upatch");
+	if (ret != -ENODATA)
+		return config_refuse(sl, "unknown", -ret,
+				     "the binding of the base cannot be read");
+	ret = config_base_signed_alike(sl);
+	if (ret < 0)
+		return config_refuse(sl, "unknown", -ret,
+				     "the signers of the base cannot be read");
+	if (!ret)
+		return config_refuse(sl, "base_mismatch", EKEYREJECTED,
+				     "the base has another signer");
+	ret = config_base_map_open(c);
+	if (ret == -ENOENT)
+		return config_refuse(sl, "base_missing", ENOENT,
+				     "the base pins no such map");
+	if (ret == -EMEDIUMTYPE)
+		return config_refuse(sl, "base_mismatch", EMEDIUMTYPE,
+				     "the map is not an array of maps with 4-byte keys");
+	if (ret == -E2BIG)
+		return config_refuse(sl, "base_mismatch", E2BIG,
+				     "the key lies past the end of the map");
+	if (ret < 0)
+		return config_refuse(sl, "unknown", -ret,
+				     "the map cannot be opened");
+	sl->base_map_fd = ret;
+	ret = config_slot_id(sl->base_map_fd, c->key, &id);
+	if (ret)
+		return config_refuse(sl, "unknown", -ret,
+				     "the slot cannot be read");
+	if (id)
+		return config_refuse(sl, "base_mismatch", EEXIST,
+				     "another config holds the slot");
+	return 0;
+}
+
+/*
+ * The config's map is pinned and its binding recorded before the slot
+ * takes it, so that the undo pass and an unload find a filled slot by
+ * the pin directory.
+ */
+static int config_pin(const struct signed_load *sl, int map_fd)
+{
+	int grant __cleanup(pin_grant_close) = -1;
+	char dir[PATH_MAX], pin[PATH_MAX];
+	int ret;
+
+	ret = mkdir_if_absent(BPFFS_UPATCHES_DIR, 0700, NULL);
+	if (!ret && upatch_pin_path(dir, sizeof(dir), sl->upatch_name, NULL))
+		ret = -ENAMETOOLONG;
+	if (!ret)
+		ret = mkdir_if_absent(dir, 0700, NULL);
+	if (!ret) {
+		grant = pin_grant_open(sl->upatch_name);
+		if (grant < 0)
+			ret = grant;
+	}
+	if (!ret && path_join(pin, sizeof(pin), dir, CONFIG_PIN))
+		ret = -ENAMETOOLONG;
+	if (!ret && obj_pin(map_fd, pin))
+		ret = -errno;
+	if (ret) {
+		pr_err("upatch load: cannot pin the map of config %s: %s",
+		       sl->upatch_name, strerror(-ret));
+		return ret;
+	}
+	return set_pin_record(sl->upatch_name, XATTR_CONFIG,
+			      sl->u->signed_config,
+			      sizeof(struct upatch_config_binding),
+			      "config binding");
+}
+
+/* Takes out what a config load pinned before it failed. */
+static void config_attach_undo(const struct signed_load *sl)
+{
+	char dir[PATH_MAX];
+
+	if (!upatch_pin_path(dir, sizeof(dir), sl->upatch_name, NULL) &&
+	    path_exists(dir) && remove_pin_dir(sl->upatch_name))
+		pr_err("upatch: %s could not be undone; the next upatch command takes it out",
+		       sl->upatch_name);
+}
+
+static int config_attach(const struct signed_load *sl)
+{
+	const struct map_desc *md = (const void *)((const char *)sl->cx +
+		sizeof(struct loader_ctx) +
+		(size_t)sl->config.map_idx * sizeof(*md));
+	__u32 key = sl->config.key;
+	int ret;
+
+	if (md->map_fd <= 0) {
+		rep_fail(sl->rep, "link_create", "unknown", EBADF,
+			 "the loader made no map for the config");
+		return 1;
+	}
+	ret = config_pin(sl, md->map_fd);
+	if (ret) {
+		config_attach_undo(sl);
+		rep_fail(sl->rep, "link_create", "unknown", -ret,
+			 "the config's map could not be pinned");
+		return 1;
+	}
+	if (bpf_map_update_elem(sl->base_map_fd, &key, &md->map_fd, BPF_ANY)) {
+		ret = -errno;
+		config_attach_undo(sl);
+		pr_err("upatch load: config %s cannot fill slot %u of %s in %s: %s",
+		       sl->upatch_name, key, sl->config.map, sl->config.base,
+		       strerror(-ret));
+		rep_fail(sl->rep, "link_create",
+			 ret == -EINVAL ? "base_mismatch" : "unknown", -ret,
+			 "the slot did not take the config's map");
+		return 1;
+	}
+	pr_info("upatch load: config %s fills slot %u of %s in %s",
+		sl->upatch_name, key, sl->config.map, sl->config.base);
+	return 0;
+}
+
 static int signed_load_run(struct signed_load *sl)
 {
 	const struct upatch *u = sl->u;
@@ -3083,13 +3439,16 @@ static int signed_load_run(struct signed_load *sl)
 	if (refuse_unload_directive(sl) ||
 	    trust_anchor_keyring(&sl->keyring, &sl->serial, sl->rep) ||
 	    upatch_signed_name_check(sl) || upatch_payload_check(sl) ||
-	    upatch_attach_prepare(sl) || loader_map_prepare(sl) ||
-	    loader_prog_load(sl))
+	    upatch_attach_prepare(sl) ||
+	    (!sl->verify_only && config_prepare(sl)) ||
+	    loader_map_prepare(sl) || loader_prog_load(sl))
 		return 1;
 	if (sl->verify_only)
 		return 0;
 	if (loader_ctx_alloc(sl) || loader_ctx_bind_policy_maps(sl) ||
-	    loader_run(sl) || usdt_prepare(sl) || upatch_attach(sl))
+	    loader_run(sl) ||
+	    (sl->is_config ? config_attach(sl) :
+			     usdt_prepare(sl) || upatch_attach(sl)))
 		return 1;
 
 	pin_upatch_maps(sl->cx->maps, u->hdr.nr_maps, sl->shared_policy_map_idx,
@@ -3134,6 +3493,8 @@ static void signed_load_release(struct signed_load *sl)
 		close(sl->prog_fd);
 	if (sl->map_fd >= 0)
 		close(sl->map_fd);
+	if (sl->base_map_fd >= 0)
+		close(sl->base_map_fd);
 }
 
 static int java_verify(const struct upatch *u, const char *label,
@@ -3251,6 +3612,7 @@ static int upatch_apply(struct upatch *u, const char *label, bool verify_only,
 		.socket_policy_map_fd		= -1,
 		.shared_policy_map_idx		= UPATCH_MAPS_MAX,
 		.shared_socket_policy_map_idx	= UPATCH_MAPS_MAX,
+		.base_map_fd			= -1,
 	};
 	int ret;
 
@@ -3694,6 +4056,10 @@ static int remove_pin_dir(const char *name)
 	if (strsprintf(serializers_dir, sizeof(serializers_dir),
 		       "%s/serializers", dir) < 0)
 		return -ENAMETOOLONG;
+	/* The slot holds the config's map past its pin. */
+	ret = config_slot_clear(name);
+	if (ret)
+		return ret;
 	grant = pin_grant_open(name);
 	if (grant < 0)
 		return grant;
@@ -4157,9 +4523,12 @@ done:
 	/* Outside the register lock: a JVM may take its time to answer. */
 	if (java_attach)
 		java_attach_loaded(&u, name, args->no_java_attach, &rep);
-	if (ret == 1 && rep.category &&
-	    !strcmp(rep.category, "attach_target_missing"))
-		ret = UPATCH_INSTALL_TARGET_MISSING;
+	if (ret == 1 && rep.category) {
+		if (!strcmp(rep.category, "attach_target_missing"))
+			ret = UPATCH_INSTALL_TARGET_MISSING;
+		else if (!strcmp(rep.category, "base_missing"))
+			ret = UPATCH_INSTALL_BASE_MISSING;
+	}
 	upatch_close(&u);
 	xfree(buf, len + 1);
 	if (report)
@@ -4179,8 +4548,14 @@ static int cmd_upatch_load(int argc, const char **argv)
 	if (err)
 		return err == OPT_DONE ? 0 : err;
 	err = upatch_load(&args, -1);
-	/* Only the tree sync tells a missing target apart; 2 is a usage error. */
-	return err == UPATCH_INSTALL_TARGET_MISSING ? 1 : err;
+	/*
+	 * Only the tree sync tells a missing target or base apart; 2 is a
+	 * usage error.
+	 */
+	if (err == UPATCH_INSTALL_TARGET_MISSING ||
+	    err == UPATCH_INSTALL_BASE_MISSING)
+		return 1;
+	return err;
 }
 
 /*
@@ -4244,6 +4619,29 @@ static int java_unload_locked(const char *name,
 	rep->phase = "done";
 	rep->tpm_present = rep->chain_after[0] != '\0';
 	return 0;
+}
+
+/* A base goes after the config upatches whose slots its map holds. */
+static int base_in_use(const char *name, struct op_report *rep)
+{
+	char first[UPATCH_NAME_MAX];
+	int n;
+
+	n = upatch_configs_of(name, first, sizeof(first));
+	if (n < 0) {
+		pr_err("upatch unload: cannot tell which config upatches %s holds: %s; nothing detached",
+		       name, strerror(-n));
+		rep_fail(rep, "pin", "unknown", -n,
+			 "config upatches unreadable");
+		return 1;
+	}
+	if (!n)
+		return 0;
+	pr_err("upatch unload: %s holds %d loaded config upatch%s, %s among them; unload those first",
+	       name, n, n == 1 ? "" : "es", first);
+	rep_fail(rep, "pin", "base_in_use", EBUSY,
+		 "config upatches of this base are loaded");
+	return 1;
 }
 
 /* fd, when it is one, is the file to read; args->file then only names it. */
@@ -4370,6 +4768,9 @@ static int upatch_unload(const struct op_args *args, int fd)
 			goto done;
 		}
 	}
+
+	if (base_in_use(name, &rep))
+		goto done;
 
 	/*
 	 * An archive with no pins is one init could not restore, or one an
@@ -4602,6 +5003,22 @@ static int purge_remove_locked(const char *op, const char *name, __u32 type,
 	if (strsprintf(persisted, sizeof(persisted), "%s/%s.upatch",
 		       UPATCHES_DIR, name) < 0)
 		return -ENAMETOOLONG;
+	if (loaded && type != UPATCH_TYPE_JAVA) {
+		char first[UPATCH_NAME_MAX];
+		int n;
+
+		n = upatch_configs_of(name, first, sizeof(first));
+		if (n < 0) {
+			pr_err("upatch %s: cannot tell which config upatches %s holds: %s; nothing detached",
+			       op, name, strerror(-n));
+			return n;
+		}
+		if (n) {
+			pr_err("upatch %s: %s holds %d loaded config upatch%s, %s among them; nothing detached",
+			       op, name, n, n == 1 ? "" : "es", first);
+			return -EBUSY;
+		}
+	}
 	/* As for unload: the event first, then the detach it describes. */
 	if (loaded) {
 		ret = upatch_chain_event_locked(type, false, op, name,
@@ -5221,9 +5638,11 @@ static int cmd_upatch_map(int argc, const char **argv)
 struct upatch_get_ctx {
 	const char	*upatch;
 	__u32		prog_id;
-	char		location[160];
+	char		location[UPATCH_LOCATION_MAX];
 	char		loaded_at[32];
 	char		payload[65];
+	bool		is_config;
+	struct upatch_config config;	/* the slot a config fills */
 	int		missed_ret;	/* of upatch_each_link_misses() */
 	__u64		missed;		/* the sum over progs */
 	__u32		nr_counted;	/* progs that count missed runs */
@@ -5300,6 +5719,14 @@ static int upatch_get_collect(const char *want, struct upatch_get_ctx *c)
 		return ret;
 	upatch_loaded_at(want, c->loaded_at, sizeof(c->loaded_at));
 	upatch_payload_sha256(want, c->payload, sizeof(c->payload));
+	ret = upatch_pin_config(want, &c->config);
+	if (ret && ret != -ENODATA)
+		return ret;
+	c->is_config = !ret;
+	if (c->is_config &&
+	    upatch_resolve_location(NULL, want, c->location,
+				    sizeof(c->location)))
+		strscpy_literal(c->location, "?");
 
 	if (!c->prog_id)
 		return 0;
@@ -5459,7 +5886,8 @@ static void render_get_text(const struct upatch_get_ctx *c,
 	char age_s[16];
 
 	printf("%-22s %s\n", "Name:", c->upatch);
-	printf("%-22s %s\n", "Location:", c->prog_id ? c->location : "none");
+	printf("%-22s %s\n", "Location:",
+	       c->location[0] ? c->location : "none");
 	if (c->prog_id)
 		printf("%-22s %u\n", "Program ID:", c->prog_id);
 	else
@@ -5471,6 +5899,11 @@ static void render_get_text(const struct upatch_get_ctx *c,
 	printf("%-22s %s\n", "Age:", age_s);
 	printf("%-22s %s\n", "Payload sha256:",
 	       c->payload[0] ? c->payload : "?");
+	if (c->is_config) {
+		printf("%-22s %s\n", "Config base:", c->config.base);
+		printf("%-22s %s\n", "Config map:", c->config.map);
+		printf("%-22s %u\n", "Config key:", c->config.key);
+	}
 	if (c->missed_ret)
 		printf("%-22s ?\n", "Missed runs:");
 	else if (!c->nr_counted)
@@ -5531,13 +5964,14 @@ static int render_get_json(const struct upatch_get_ctx *c,
 	json_kv_int(&e, "schema", 1);
 	json_obj_open_key(&e, "upatch");
 	json_kv_string(&e, "name", c->upatch);
-	if (c->prog_id) {
+	if (c->location[0])
 		json_kv_string(&e, "location", c->location);
-		json_kv_int(&e, "program_id", c->prog_id);
-	} else {
+	else
 		json_kv_null(&e, "location");
+	if (c->prog_id)
+		json_kv_int(&e, "program_id", c->prog_id);
+	else
 		json_kv_null(&e, "program_id");
-	}
 	if (c->loaded_at[0])
 		json_kv_string(&e, "loaded_at", c->loaded_at);
 	else
@@ -5550,6 +5984,15 @@ static int render_get_json(const struct upatch_get_ctx *c,
 		json_kv_string(&e, "payload_sha256", c->payload);
 	else
 		json_kv_null(&e, "payload_sha256");
+	if (c->is_config) {
+		json_kv_string(&e, "config_base", c->config.base);
+		json_kv_string(&e, "config_map", c->config.map);
+		json_kv_u64(&e, "config_key", c->config.key);
+	} else {
+		json_kv_null(&e, "config_base");
+		json_kv_null(&e, "config_map");
+		json_kv_null(&e, "config_key");
+	}
 	emit_programs_json(&e, c);
 	json_obj_open_key(&e, "source");
 	emit_line_info_json(&e, c->ents, c->n_ents);

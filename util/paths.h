@@ -51,6 +51,8 @@
 #define BPFFS_DIR		RUN_DIR "/bpffs"
 #define XDP_PROG_PIN_PREFIX	"xdp_prog_"
 #define LINK_PIN_PREFIX		"link_"
+/* A config upatch's .rodata, which the slot in its base's map holds. */
+#define CONFIG_PIN		"config"
 /* The init record written from the initrd, until the root adopts it. */
 #define EVENTLOG_PENDING_PATH	RUN_DIR "/eventlog.pending"
 /* On a target with a config image these are the image's, opened from its root. */
@@ -165,6 +167,13 @@
  * descriptor the load attached through.
  */
 #define XATTR_UPROBE_PATH	"security.bpf.shirudo.uprobe"
+
+/*
+ * On a config upatch's pin directory: its signed binding, a struct
+ * upatch_config_binding, so that an unload empties the slot it filled
+ * and a base's unload finds the configs it holds.
+ */
+#define XATTR_CONFIG		"security.bpf.shirudo.config"
 
 /*
  * Boot restore's marks, kept until the next boot: a directory for each

@@ -2388,6 +2388,22 @@ static int tree_append_scratch(struct tree_append *ta)
 	return ta->op && ta->seen && ta->uploads ? 0 : -ENOMEM;
 }
 
+static int tree_append_group(struct tree_append *ta, bool configs)
+{
+	const struct bpm_build_upatch *u;
+	int ret;
+
+	for (size_t i = 0; i < ta->spec->n_upatches; i++) {
+		u = &ta->spec->upatches[i];
+		if (!tree_append_takes(ta, u) || u->config_present != configs)
+			continue;
+		ret = tree_append_entry(ta, u);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
 static int tree_append_operations(struct tree_append *ta)
 {
 	int ret;
@@ -2395,13 +2411,17 @@ static int tree_append_operations(struct tree_append *ta)
 	ret = tree_append_scratch(ta);
 	if (ret)
 		return ret;
-	for (size_t i = 0; i < ta->spec->n_upatches; i++) {
-		if (!tree_append_takes(ta, &ta->spec->upatches[i]))
-			continue;
-		ret = tree_append_entry(ta, &ta->spec->upatches[i]);
-		if (ret)
-			return ret;
-	}
+	/*
+	 * A target applies the operations in seq order and refuses a config
+	 * upatch whose base is not loaded and a base whose config is: the
+	 * configs are added after the package's other upatches and deleted
+	 * before them.
+	 */
+	ret = tree_append_group(ta, ta->unload);
+	if (!ret)
+		ret = tree_append_group(ta, !ta->unload);
+	if (ret)
+		return ret;
 	if (!ta->appended && ta->entry) {
 		publish_err("bpm tree append: %s has no [upatches.tree] entry %s",
 			    ta->package, ta->entry);

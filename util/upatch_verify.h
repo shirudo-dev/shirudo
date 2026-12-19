@@ -56,6 +56,13 @@ int upatch_archive_verify(const char *name,
 int upatch_links_complete(const char *name, const char *path);
 
 /*
+ * 1 when a and b name a signer with the same key, 0 when not, -EINVAL
+ * for a signature that does not parse. Does not verify the signatures;
+ * the kernel does.
+ */
+int upatch_same_signer(const struct upatch *a, const struct upatch *b);
+
+/*
  * As upatch_archive_verify(), with the signed attach metadata of every
  * program in *specs, which prog_specs_free() releases.
  */

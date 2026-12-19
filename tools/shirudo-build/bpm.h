@@ -86,6 +86,9 @@ struct bpm_build_upatch {
 	size_t n_rodata;
 	struct bpm_build_policy *policies;
 	size_t n_policies;
+	bool config_present;	/* [upatches.config] */
+	bool config_key_set;
+	struct upatch_config config;
 };
 
 struct bpm_build_spec {

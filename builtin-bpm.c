@@ -2011,11 +2011,53 @@ static int tree_status_clear(const char *id)
 	return unlink(path) && errno != ENOENT ? -errno : 0;
 }
 
-static int tree_status_update(const char *id, bool module_absent)
+/* Why the tree left upatch id not loaded, or NULL to clear it. */
+static int tree_status_update(const char *id, const char *skipped)
 {
-	if (!module_absent)
+	if (!skipped)
 		return tree_status_clear(id);
-	return tree_status_write(id, "skipped: module not loaded");
+	return tree_status_write(id, skipped);
+}
+
+/*
+ * Whether the config upatch of artifact names a base that this node
+ * skipped, which a tree status file records under the base's tree id,
+ * its upatch name.
+ */
+static bool tree_base_skipped(const char *artifact)
+{
+	struct upatch_config config;
+	char path[PATH_MAX];
+	struct upatch u;
+	bool config_ok;
+	int fd;
+
+	fd = seal_open_read(artifact);
+	if (fd < 0)
+		return false;
+	if (upatch_open_fd(fd, &u)) {
+		close(fd);
+		return false;
+	}
+	close(fd);
+	config_ok = upatch_signed_config(&u, &config);
+	upatch_close(&u);
+	return config_ok &&
+	       strsprintf(path, sizeof(path), "%s/%s", BPM_TREE_STATUS_DIR,
+			  config.base) >= 0 &&
+	       seal_owns(path);
+}
+
+/* Why the add of op went past as skipped: its base or its module. */
+static const char *tree_skip_reason(const struct tree_operation *op)
+{
+	char cache[PATH_MAX];
+	const char *layer;
+
+	if (!tree_artifact_path(&op->artifact, cache, sizeof(cache), &layer) &&
+	    tree_base_skipped(cache))
+		return "skipped: base not loaded";
+	return "skipped: module not loaded";
 }
 
 /*
@@ -2265,7 +2307,7 @@ static int tree_recover_pending(const struct tree_publication *pub,
 	hex_encode(next, sizeof(next), state->projection_root);
 	hex_encode(next, sizeof(next), state->projection_root_tpm);
 	*cursor = op->seq;
-	ret = tree_status_update(op->id, absent);
+	ret = tree_status_update(op->id, absent ? tree_skip_reason(op) : NULL);
 	if (!ret)
 		ret = tree_state_write(state);
 	if (ret)
@@ -2621,7 +2663,7 @@ static int tree_apply_operations(struct tree_sync *sync,
 		struct tree_operation *op = &pub->operations[i];
 		__u8 digest[32], next[32];
 		char artifact[PATH_MAX];
-		bool skipped_module = false;
+		const char *skipped = NULL;
 
 		if (op->seq <= (sync->joining ? st->join_cursor : st->last_seq))
 			continue;
@@ -2677,12 +2719,24 @@ static int tree_apply_operations(struct tree_sync *sync,
 			return -EINVAL;
 		if (ret == UPATCH_INSTALL_TARGET_MISSING &&
 		    !strcmp(op->op, "add")) {
-			skipped_module = true;
+			skipped = "skipped: module not loaded";
 			ret = 0;
 			sync->module_skipped++;
 			pr_warn("bpm tree sync: skipped %s: its module is not loaded",
 				op->id);
+		} else if (ret == UPATCH_INSTALL_BASE_MISSING &&
+			   !strcmp(op->op, "add") &&
+			   tree_base_skipped(artifact)) {
+			skipped = "skipped: base not loaded";
+			ret = 0;
+			sync->module_skipped++;
+			pr_warn("bpm tree sync: skipped %s: the tree skipped its base upatch",
+				op->id);
 		}
+		/* upatch load exits 1 where upatch_install() tells these apart. */
+		if (ret == UPATCH_INSTALL_TARGET_MISSING ||
+		    ret == UPATCH_INSTALL_BASE_MISSING)
+			ret = 1;
 		if (ret) {
 			tree_sync_report_error("upatch_install", op, ret);
 			return ret;
@@ -2706,7 +2760,7 @@ static int tree_apply_operations(struct tree_sync *sync,
 			return ret;
 		}
 		ret = tree_outcome_record(op->seq, digest,
-					  skipped_module ?
+					  skipped ?
 					  TREE_OUTCOME_MODULE_ABSENT :
 					  TREE_OUTCOME_APPLIED,
 					  next, sync->history_root,
@@ -2720,7 +2774,7 @@ static int tree_apply_operations(struct tree_sync *sync,
 		else
 			st->last_seq = op->seq;
 		sync->applied++;
-		ret = tree_status_update(op->id, skipped_module);
+		ret = tree_status_update(op->id, skipped);
 		if (ret) {
 			tree_sync_report_error("tree_status_write", op, ret);
 			return ret;
@@ -4489,18 +4543,37 @@ static int tree_leave_items_repaired(struct tree_leave_item **out,
 	return tree_leave_items(out, n_out, &damaged);
 }
 
+static bool tree_leave_item_is_config(const struct tree_leave_item *item)
+{
+	struct upatch_config config;
+
+	return item->type != UPATCH_TYPE_JAVA &&
+	       !upatch_pin_config(item->name, &config);
+}
+
 static int tree_leave_unload(void)
 {
+	bool config[MEASURED_MAX];
 	struct tree_leave_item *items;
 	size_t n, i;
-	int ret;
+	int pass, ret;
 
 	ret = tree_leave_items_repaired(&items, &n);
 	if (ret)
 		return ret;
-	for (i = 0; i < n && ret >= 0; i++)
-		ret = upatch_leave(items[i].name, items[i].type,
-				   items[i].payload);
+	/*
+	 * A base is refused while a config upatch of its is loaded: the
+	 * tree's configs leave first. Which items are configs is read
+	 * before either pass, as a config that left has no binding left.
+	 */
+	for (i = 0; i < n; i++)
+		config[i] = tree_leave_item_is_config(&items[i]);
+	for (pass = 0; pass < 2 && ret >= 0; pass++)
+		for (i = 0; i < n && ret >= 0; i++)
+			if (config[i] == !pass)
+				ret = upatch_leave(items[i].name,
+						   items[i].type,
+						   items[i].payload);
 	xfree(items, MEASURED_MAX * sizeof(*items));
 	return min(ret, 0);
 }

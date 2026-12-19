@@ -846,8 +846,9 @@ outcome as the operation's two bits of ``mask``.
    * - 3
      - ``11``
      - The selector matched, but an ``add``'s attach target was missing
-       (``attach_target_missing``): measured, not loaded, with
-       ``status/<id>``.
+       (``attach_target_missing``), or the ``add`` is of a config
+       upatch whose base the node skipped so (``base_missing``):
+       measured, not loaded, with ``status/<id>``.
      - no
      - yes
    * - none
@@ -992,7 +993,8 @@ Other files
      - Fetched artifacts, named by their layer digest.
    * - ``status/<id>``
      - ``skipped: module not loaded`` for an ``add`` whose attach target
-       was missing.
+       was missing, ``skipped: base not loaded`` for the ``add`` of a
+       config upatch whose base has a status file.
 
 Order of the writes
 ~~~~~~~~~~~~~~~~~~~

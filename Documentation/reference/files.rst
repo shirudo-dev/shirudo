@@ -201,7 +201,8 @@ the label as foreign. In the initrd, ``init`` binds
      - ``bpm tree sync``
      - ``0600``
      - ``skipped: module not loaded`` for an ``add`` operation whose
-       target is absent.
+       target is absent, ``skipped: base not loaded`` for the ``add`` of
+       a config upatch whose base the tree skipped.
    * - ``bpm/tree-leaving.json``
      - ``bpm tree sync``
      - ``0600``
@@ -479,6 +480,9 @@ written as ``~d``.
    * - ``maps/<map>``
      - The upatch's maps, less those whose name contains ``.`` or starts
        with ``obs_i_``.
+   * - ``config``
+     - The map a config upatch put into the slot of its base's outer
+       map, its ``.rodata``. A config upatch has no other pin.
 
 A upatch that boot restore left out, because its uprobe target was
 missing or another build, has an empty directory
@@ -541,11 +545,20 @@ Extended attributes
        because the kernel names the file of such a link
        ``/proc/self/fd/<n>``, the descriptor the load attached through.
        Guarded as the payload is (``PinXattr``).
+   * - ``security.bpf.shirudo.config``
+     - Each ``upatches/<bpffs-name>/`` directory of a config upatch.
+     - The 288 bytes of the signed ``UCFG`` section: the base, its outer
+       map and the key. Set after the ``config`` pin and before the slot
+       takes the map. ``upatch unload`` reads it to refuse a base that
+       configs are loaded into (``base_in_use``), and the removal of the
+       pins to empty the slot. Guarded as the payload is (``PinXattr``).
    * - ``security.bpf.shirudo.target``, ``security.bpf.shirudo.why``
      - Each ``unrestored/<bpffs-name>/`` directory in the private bpffs.
      - The path of the uprobe target boot restore left the upatch out
        for, and ``not restored at boot: missing`` or ``not restored at
-       boot: another build``. Set by ``init``, read by ``status`` for
+       boot: another build``; for a config upatch left out with its
+       base, the base's name and ``not restored at boot: base not
+       loaded``. Set by ``init``, read by ``status`` for
        ``BinariesCovered``, guarded the same way. A load of the upatch
        or its unload directive removes the second, and the directory
        stays until the next boot.

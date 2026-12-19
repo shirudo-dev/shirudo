@@ -62,6 +62,15 @@ struct upatch {
 	const __u8			*signed_type;	/* __le32 */
 	const __u8			*signed_jar;
 	__u32				signed_jar_len;
+	const __u8			*signed_config;	/* binding */
+};
+
+/* A struct upatch_config_binding in host order. */
+struct upatch_config {
+	__u32		map_idx;
+	__u32		key;
+	char		base[UPATCH_NAME_MAX];
+	char		map[UPATCH_CONFIG_MAP_MAX];
 };
 
 struct upatch_decoder_view {
@@ -145,6 +154,13 @@ const void *upatch_signed_policy_labels(const struct upatch *u,
 __u32 upatch_signed_type(const struct upatch *u);
 /* The agent .jar of a Java load, NULL where there is none. */
 const void *upatch_signed_jar(const struct upatch *u, __u32 *len);
+/* Whether u is a config upatch, with its binding in out when it is. */
+bool upatch_signed_config(const struct upatch *u, struct upatch_config *out);
+/*
+ * Decode a struct upatch_config_binding of len bytes: false unless it
+ * names a valid upatch and a map a upatch pins by its name.
+ */
+bool upatch_config_parse(const void *p, size_t len, struct upatch_config *out);
 
 /*
  * A upatch name: [A-Za-z0-9._-]+ not starting with '.', so nothing that
@@ -155,6 +171,18 @@ bool upatch_name_valid(const char *name);
 
 /* A scandir() filter for the archived .upatch files. */
 int upatch_select(const struct dirent *e);
+/*
+ * Reorder the n entries of the directory dir that upatch_select() took
+ * so that the config upatches come last, for loads to find their base,
+ * or first with configs_first, for unloads to free it; each group keeps
+ * the order it had. open_read opens an entry, as the reader of the
+ * archives does, without following a link or waiting on a FIFO; an
+ * entry it refuses or that is no regular upatch file counts as no
+ * config, for that reader to refuse. 0 or -ENOMEM.
+ */
+int upatch_order_configs(const char *dir, struct dirent **names, int n,
+			 bool configs_first,
+			 int (*open_read)(const char *path));
 
 struct prog_spec {
 	__u32 role;
@@ -269,6 +297,8 @@ int upatch_remove_fd(const char *path, int fd);
 
 /* A missing optional kprobe module permits tree projection advancement. */
 #define UPATCH_INSTALL_TARGET_MISSING	2
+/* A config upatch whose base is not loaded, which a tree skips with it. */
+#define UPATCH_INSTALL_BASE_MISSING	3
 
 struct cert;
 

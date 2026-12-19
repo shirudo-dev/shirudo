@@ -209,7 +209,17 @@ where the caller is the loader.
      - Links at ``upatches/<name>/link`` or ``link_<n>``, serializer
        programs at ``serializers/<map>``, the test-run program at
        ``test``, each XDP program at ``xdp_prog_<n>``, maps at
-       ``maps/<map>``, under ``/run/shirudo/bpffs``.
+       ``maps/<map>``, a config upatch's map at ``config``, under
+       ``/run/shirudo/bpffs``.
+   * - ``BPF_OBJ_GET``, ``BPF_MAP_LOOKUP_ELEM``
+     - For a config upatch, the base's outer map at
+       ``upatches/<base>/maps/<map>`` and the slot at its ``key``, which
+       must hold no map.
+   * - ``BPF_MAP_UPDATE_ELEM``
+     - For a config upatch, the base's outer map, ``key`` the slot,
+       ``value`` the config's map, ``flags`` ``BPF_ANY``. The kernel
+       refuses a map whose type, sizes or flags differ from the outer
+       map's template.
 
 The attach kinds are those of :doc:`/upatches/write/attach-kinds`,
 numbered as in the signed attach metadata. Every call is
@@ -294,7 +304,18 @@ the same call on the uprobe PMU, ``/sys/bus/event_source/devices/uprobe``,
 with ``config1`` the path ``/proc/self/fd/<n>`` of the target binary's
 checked descriptor and ``config2`` the recorded file offset.
 
-An unload directive makes the first four calls and no others.
+An unload directive makes the first four calls and no others. The
+unload of a config upatch then empties its slot, with
+``BPF_OBJ_GET`` and ``BPF_MAP_LOOKUP_ELEM`` as at the load, when the slot
+holds the map of the config's ``config`` pin, which
+``BPF_OBJ_GET_INFO_BY_FD`` names. ``lsm/bpf`` refuses
+``BPF_MAP_DELETE_ELEM``, so the unload creates an empty map with the
+type, sizes and flags of the config's, named ``shirudo_empty`` and
+without BTF (``BPF_MAP_CREATE``), freezes it (``BPF_MAP_FREEZE``) and
+puts it into the slot with ``BPF_MAP_UPDATE_ELEM`` and ``BPF_ANY``, the
+only flag an ``ARRAY_OF_MAPS`` takes. A load takes a slot that holds
+such a map, which ``BPF_MAP_GET_FD_BY_ID`` and
+``BPF_OBJ_GET_INFO_BY_FD`` recognize, as free.
 
 ``init`` loads ``bpf2`` and ``seal`` with libbpf (``BPF_BTF_LOAD``,
 ``BPF_MAP_CREATE``, ``BPF_PROG_LOAD`` of ``BPF_PROG_TYPE_LSM``), attaches

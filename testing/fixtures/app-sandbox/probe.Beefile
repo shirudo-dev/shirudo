@@ -1,17 +1,11 @@
 [package]
 name = "app-sandbox"
-description = "The app-sandbox upatch with the sandbox of the end-to-end test"
+description = "The programs of app-sandbox with the policies of the end-to-end test"
 license = "GPL-2.0 OR BSD-2-Clause"
 authors = ["Authors of shirudo"]
 
 [[upatches]]
 source = "app-sandbox.bpf.c"
-
-[[upatches.rodata]]
-symbol = "sandbox_policy"
-input = "sandbox.toml"
-generator = ["python3", "gen_policy.py"]
-update = ["python3", "gen_policy.py"]
 
 [[upatches.policy]]
 id = "probe"
@@ -22,6 +16,11 @@ paths = ["/tmp/shirudo-app-sandbox/app"]
 id = "probe-helpers"
 bit = 0x2
 paths = ["/tmp/shirudo-app-sandbox/helper*"]
+
+[[upatches.policy]]
+id = "second"
+bit = 0x100
+paths = ["/tmp/shirudo-app-sandbox/second"]
 
 [upatches.tree]
 id = "app-sandbox"
