@@ -33,9 +33,12 @@ public final class Upper implements Shield {
 		return "shielded:" + s;
 	}
 
+	private String name;
+
 	@Override
 	public void install(Context ctx) throws Exception {
-		if (ctx.name().startsWith("fails"))
+		name = ctx.name();
+		if (name.startsWith("fails"))
 			throw new IllegalStateException("asked to fail");
 
 		MethodType type = MethodType.methodType(String.class, String.class);
@@ -57,6 +60,7 @@ public final class Upper implements Shield {
 
 	@Override
 	public void uninstall() {
+		System.err.println("upper: uninstall " + name);
 	}
 
 	private static byte[] rewrite(byte[] bytes, int slot) {

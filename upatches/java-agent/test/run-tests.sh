@@ -211,6 +211,8 @@ ready three "$three" || die "JVM three did not start: $(cat "$work/three.err")"
 check "a JVM whose shield fails at the start still starts" "$(ask three 5 greet)" "shielded:hello"
 check "the digest stays unset while a shield fails" "$(ask three 5 'prop shirudo.agent')" "null"
 check "the failed shield has no property" "$(ask three 5 'prop shirudo.agent.fails')" "null"
+check "the failed shield's uninstall() runs after its install() threw" \
+	"$(grep -c 'upper: uninstall fails' "$work/three.err")" "1"
 
 # JVM four: a shield that asks for it stops a JVM it fails to start in.
 printf 'Manifest-Version: 1.0\nShirudo-Agent-Version: 2\nShirudo-Shield-Class: com.test.shield.Upper\nShirudo-Shield-Required: true\n' \

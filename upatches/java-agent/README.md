@@ -68,8 +68,10 @@ invokevirtual java/lang/invoke/MethodHandle.invokeExact(<descriptor>)
 internal name. On uninstall the agent puts the fallbacks back, drops
 the shield's transformers and retransforms the classes it named, so
 they run their original bytes again; `uninstall()` undoes what the
-shield did outside the `Context`. A retransform cannot add a field or a
-method, so a shield changes method bodies only.
+shield did outside the `Context`. An `install()` that throws is taken
+down the same way, so `uninstall()` must work wherever `install()`
+stopped. A retransform cannot add a field or a method, so a shield
+changes method bodies only.
 
 `Context.metrics()` reports a counter or a gauge to the `metrics-bridge`
 upatch with a `stat()` of `/.shirudo-m/v2/<kind>/<nonce>/<name>/<n>`.

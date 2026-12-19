@@ -39,6 +39,8 @@ public final class Base64Guard implements Shield {
     private static final MethodType CHECK = MethodType.methodType(void.class, byte[].class,
             int.class, int.class, boolean.class, boolean.class);
 
+    private boolean installed;
+
     private static CodeTransform prependGuard(int slot) {
         return new CodeTransform() {
             @Override
@@ -91,11 +93,13 @@ public final class Base64Guard implements Shield {
         });
         ctx.retransform(decoder);
         if (!transformed.get()) throw new IllegalStateException("decode0 was not transformed");
+        installed = true;
         System.err.println("Base64 guard installed on java.util.Base64$Decoder.decode0");
     }
 
     @Override
     public void uninstall() {
-        System.err.println("Base64 guard removed from java.util.Base64$Decoder.decode0");
+        if (installed)
+            System.err.println("Base64 guard removed from java.util.Base64$Decoder.decode0");
     }
 }

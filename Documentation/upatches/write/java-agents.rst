@@ -103,10 +103,12 @@ provider it registered, a thread it started, a transformer it added to
 the ``Instrumentation`` itself. A retransform cannot add a field or a
 method, so a shield changes method bodies only.
 
-A shield that throws from ``install()`` is taken down again and the
-others stay installed. At the start of a JVM the agent prints
-``shirudo agent: not installed: <name>: <exception>`` and the JVM
-starts without the shield, unless its manifest also says:
+A shield that throws from ``install()`` is taken down the same way, and
+the others stay installed. Its ``uninstall()`` runs then too, so it must
+undo what ``install()`` did before it threw, wherever that was. At the
+start of a JVM the agent prints ``shirudo agent: not installed: <name>:
+<exception>`` and the JVM starts without the shield, unless its manifest
+also says:
 
 .. code-block:: text
 

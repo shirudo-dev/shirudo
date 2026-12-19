@@ -14,6 +14,10 @@ package com.shirudo.agent.api.v1;
  * undoes the rest, what the shield did outside the Context: a provider it
  * registered, a thread it started, a transformer it added to the
  * Instrumentation itself.
+ *
+ * An install() that throws is taken down the same way, uninstall()
+ * included, to undo what it did before it threw: uninstall() must work
+ * wherever install() stopped.
  */
 public interface Shield {
 	void install(Context ctx) throws Exception;
