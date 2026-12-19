@@ -3,7 +3,7 @@
 
 [package]
 name = "java-base64"
-description = "A Java agent that blocks the OpenJDK x64 Base64 decoder tail-underflow (CVE-2026-114938)"
+description = "A Java shield that blocks the OpenJDK x64 Base64 decoder tail-underflow (CVE-2026-114938)"
 license = "BSD-2-Clause"
 authors = ["Authors of shirudo"]
 

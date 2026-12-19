@@ -1,33 +1,30 @@
 # java-base64
 
-The `java-base64` package installs the `java-base64` Java upatch: an
-agent that guards `java.util.Base64$Decoder.decode0` against the x64
+The `java-base64` package installs the `java-base64` Java upatch: a
+shield that guards `java.util.Base64$Decoder.decode0` against the x64
 AVX-512 tail-underflow of CVE-2026-114938. A crafted input whose length
 leaves a one-to-three byte tail with padding can drive the decoder's
-native AVX-512 stub to write past the destination array. The agent
+native AVX-512 stub to write past the destination array. The shield
 rejects that input shape before `decode0` writes, throwing
 `IllegalArgumentException` and logging a diagnostic that omits the input
 bytes, so a patched JVM is the durable fix and this is a mitigation in
 front of it.
 
 The guard is written with the JDK Class-File API alone, with no
-third-party dependency. `GuardCheck`, which the instrumented
-`java.base` code calls, rides in a nested `guard-check.jar` that the
-agent appends to the bootstrap loader when it installs, so the whole
-mitigation is one signed jar.
+third-party dependency. The `java-agent` upatch of `upatches/java-agent`
+runs it, and a target runs no Java shield without it. The instrumented
+`java.base` code calls `GuardCheck` through a `ShirudoHooks` slot,
+which the agent puts on the bootstrap class path once for every shield.
+When the target unloads the shield, the slot holds a no-op and the agent
+restores `decode0` in the running JVMs.
 
-The agent reaches a JVM two ways:
-
-- As a shirudo Java upatch it is applied with `-javaagent` at JVM start,
-  through the `JAVA_TOOL_OPTIONS` that
-  `/run/environment.d/shirudo.conf` sets (see
-  `Documentation/upatches/write/java-agents.rst`). It reaches only JVMs
-  that a systemd user manager starts after the upatch is loaded; root
-  can start a JVM without it. It is a mitigation inside the application,
-  not a boundary against root.
-- For a JVM that shirudo does not start, such as one in a container,
-  which never reads shirudo's `environment.d`, the same jar attaches to
-  a running process: `java -jar java-base64.jar <pid>`.
+The agent reaches the JVMs that a systemd user manager starts after it
+is loaded, through the `JAVA_TOOL_OPTIONS` that
+`/run/environment.d/shirudo.conf` sets, and the JVMs already running,
+which each load and unload has load the agent again (see
+`Documentation/upatches/write/java-agents.rst`). Root can start a JVM
+without it. It is a mitigation inside the application, not a boundary
+against root.
 
 ## Build
 
@@ -51,6 +48,7 @@ Shields view of `tools/xtop` lists `java-base64` as available, its
 that advisory, and `—` until an SBOM scan or the kernel's advisories know
 it. Appending it
 to a tree with `shirudo bpm tree append` moves it to the "in trees" tab.
+The tree needs `java-agent` too.
 
 ## Check that the guard is in a JVM
 
@@ -65,8 +63,8 @@ java -jar upatches/test/badDecoder.jar
 ```
 
 A test VM sees the checkout at `/workspace/shirudo`, so the jar built on
-the host runs there, in a JVM that a user manager starts after the
-upatch is loaded:
+the host runs there, in a JVM that a user manager starts after
+`java-agent` and the shield are loaded:
 
 ```sh
 java -jar /workspace/shirudo/upatches/test/badDecoder.jar

@@ -1491,22 +1491,23 @@ signed config image.
    * - ``t9113-shield-rollout``
      - A shield rolled out and taken back, run by ``host.sh`` on
        x86-64, on a third fresh edge node and an empty registry:
-       ``put-shields`` and ``shields-put`` listing ``java-base64`` in
-       ``shield_catalog``, ``bpm tree append`` by reference and
-       ``--package-digest`` creating the tree, the node installing the
-       agent at seq 1, a JVM its user manager starts refusing
-       ``badDecoder.jar``'s input by the guard, then ``--op delete``, the
-       agent retired at seq 2 and a JVM started after it without the
-       guard, then ``java-pqc-tls`` the same way at seq 3 and 4: while
+       ``bpm tree append`` by reference and ``--package-digest``
+       creating the tree with ``java-agent``, the node installing it at
+       seq 1, ``put-shields`` and ``shields-put`` listing
+       ``java-base64`` in ``shield_catalog``, the node installing the
+       shield at seq 2 and naming it in the index, a JVM its user
+       manager starts refusing ``badDecoder.jar``'s input by the guard,
+       then ``--op delete``, the shield retired at seq 3 and a JVM
+       started after it without the guard, then ``java-pqc-tls`` the
+       same way at seq 4 and 5: while
        the node has it, a JVM client, pinned to ``SunJSSE`` or not, and
        a JVM server doing their TLS on BouncyCastle and completing a
        handshake only in TLS 1.3 with ``X25519MLKEM768``, refusing the
        ``X25519``, ``P-384`` and TLS 1.2 peers they take without it,
        and a JVM that ran at the load doing the same once the load
-       had it load the agent; after the delete a JVM started then
-       taking every peer on SunJSSE and the one that kept running
-       keeping the agent, with ``5 head`` and ``6 set`` of the node's
-       status at each step
+       had its agent apply the index; after the delete a JVM started
+       then and the one that kept running taking every peer on SunJSSE,
+       with ``5 head`` and ``6 set`` of the node's status at each step
    * - ``t9114-app-sandbox``
      - The ``app-sandbox`` upatch from its sources to a node and back,
        run by ``host.sh`` last, on a fourth fresh edge node and an empty
