@@ -34,6 +34,7 @@ static const char manifest_name[] = "META-INF/MANIFEST.MF";
 static const char premain_attr[] = "Premain-Class:";
 static const char agent_attr[] = "Agent-Class:";
 static const char version_attr[] = "Shirudo-Agent-Version:";
+static const char shield_attr[] = "Shirudo-Shield-Class:";
 
 struct zip_entry {
 	__u16	method;
@@ -290,6 +291,11 @@ int jar_premain_class(const __u8 *jar, size_t len)
 int jar_agent_class(const __u8 *jar, size_t len)
 {
 	return jar_main_attr(jar, len, agent_attr);
+}
+
+int jar_shield_class(const __u8 *jar, size_t len)
+{
+	return jar_main_attr(jar, len, shield_attr);
 }
 
 int jar_agent_version(const __u8 *jar, size_t len, __u32 *version)

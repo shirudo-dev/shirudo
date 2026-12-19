@@ -2509,16 +2509,29 @@ static int check_agent_version(const char *path, const __u8 *buf, size_t len)
 }
 
 /*
- * Refused here, where the operator sees it: on the target a jar a JVM
- * does not take as an agent stops every JVM the options reach.
+ * Refused here, where the operator sees it, and again by the target: the
+ * jar of java-agent is the -javaagent of every JVM the options reach, and
+ * one a JVM does not take as an agent stops them all.
  */
-static int check_agent_jar(const char *path, const __u8 *buf, size_t len)
+static int check_agent_jar(const char *path, const char *upatch_name, const __u8 *buf,
+			   size_t len)
 {
-	int err = jar_premain_class(buf, len);
+	bool agent = !strcmp(upatch_name, JAVA_AGENT_NAME);
+	int err;
 
-	if (err == -ENOENT)
-		pr_err("%s: %s has no Premain-Class in its manifest: a JVM does not start with it as -javaagent",
-		       build_cmd, path);
+	if (agent) {
+		err = jar_premain_class(buf, len);
+		if (!err)
+			err = jar_agent_class(buf, len);
+	} else {
+		err = jar_shield_class(buf, len);
+	}
+	if (err == -ENOENT && agent)
+		pr_err("%s: %s names no Premain-Class and Agent-Class in its manifest: a JVM does not start with %s as -javaagent",
+		       build_cmd, path, JAVA_AGENT_NAME);
+	else if (err == -ENOENT)
+		pr_err("%s: %s names no Shirudo-Shield-Class in its manifest: the Java agent installs a shield from it, and only %s is the agent",
+		       build_cmd, path, JAVA_AGENT_NAME);
 	else if (err == -ENOTSUP)
 		pr_err("%s: a zip64 jar or a manifest neither stored nor deflated is not supported",
 		       path);
@@ -2546,7 +2559,7 @@ int build_package_java_load(const char *jar_path, const char *out_path,
 		pr_err("%s: read %s: %s", build_cmd, jar_path, strerror(-err));
 		return err;
 	}
-	err = check_agent_jar(jar_path, buf, len);
+	err = check_agent_jar(jar_path, upatch_name, buf, len);
 	if (err)
 		goto out;
 	jar = (struct signed_section){ UPATCH_SECTION_JAR, buf, (__u32)len };

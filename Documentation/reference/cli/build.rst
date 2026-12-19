@@ -202,12 +202,14 @@ Building a Java upatch
 ~~~~~~~~~~~~~~~~~~~~~~
 
 A ``.jar`` input is signed as it is, with no compiler. The helper refuses
-a file that is no zip archive, and a jar whose manifest names no
-``Premain-Class``: a JVM given such a jar as ``-javaagent`` does not
-start. It refuses a jar whose manifest does not say
-``Shirudo-Agent-Version: 1``, the version of what shirudo and an agent
-expect of each other that this ``build`` signs
-(:ref:`java-agents-property`). It also refuses a zip64 archive and a
+a file that is no zip archive. For the upatch ``java-agent`` it refuses
+a jar whose manifest names no ``Premain-Class`` and ``Agent-Class``: a
+JVM given such a jar as ``-javaagent`` does not start. For any other
+name it refuses a jar whose manifest names no ``Shirudo-Shield-Class``,
+from which the agent installs the shield. It refuses a jar whose
+manifest does not say ``Shirudo-Agent-Version: 2``, the version of what
+shirudo, the agent and the shields expect of each other that this
+``build`` signs (:ref:`java-agents-property`). It also refuses a zip64 archive and a
 manifest that is neither stored nor deflated. The jar and its signature must fit the 16 MiB a
 ``.upatch`` may have. The
 artifact carries no loader: its data holds the signed name, the payload

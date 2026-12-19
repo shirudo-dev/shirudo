@@ -465,10 +465,11 @@ static ssize_t listener_ask(struct attach *a, const struct jvm *j, int listener_
 }
 
 /*
- * Whether the JVM has the agent's property, and is reported for it: with
- * this load's value the agent runs in it, with another one an agent of an
- * earlier load does, which the JVM keeps until it restarts. A JVM that
- * does not answer, or without the property, is to be asked for the load.
+ * Whether the JVM has the agent's property with this load's value, and is
+ * reported for it: the agent runs in it and has applied what this load
+ * would hand it. A JVM with another value, without the property, or that
+ * does not answer is to be asked for the load: an agent that runs in it
+ * takes the options again.
  */
 static bool agent_runs(struct attach *a, const struct jvm *j, int listener_fd)
 {
@@ -483,10 +484,10 @@ static bool agent_runs(struct attach *a, const struct jvm *j, int listener_fd)
 		return false;
 	len = listener_ask(a, j, listener_fd, a->properties, a->properties_len, buf,
 			   PROPERTIES_MAX);
-	found = len >= 0 && !java_attach_property_parse(buf, (size_t)len, a->key, &val, &val_len);
+	found = len >= 0 && !java_attach_property_parse(buf, (size_t)len, a->key, &val, &val_len) &&
+		span_equals_str(val, val_len, a->value);
 	if (found)
-		report(a, j, span_equals_str(val, val_len, a->value) ?
-		       JAVA_ATTACH_RESULT_PRESENT : JAVA_ATTACH_RESULT_OLDER, 0);
+		report(a, j, JAVA_ATTACH_RESULT_PRESENT, 0);
 	xfree(buf, PROPERTIES_MAX);
 	return found;
 }

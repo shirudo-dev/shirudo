@@ -10,3 +10,6 @@ authors = ["Authors of shirudo"]
 [[upatches]]
 type = "java"
 source = "java-agent.jar"
+
+[upatches.tree]
+id = "java-agent"

@@ -1852,11 +1852,14 @@ driver; sessions do not prevent denial of service by dropping requests.
 T15 Installing an unsigned Java agent
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A Java upatch installs a jar that every JVM started with shirudo's
-options loads as an agent, with the JVM's privileges. Root who could
-install another jar there, change the installed one, or have a BPF
-artifact taken for a Java one, or the reverse, would run code the
-operator never signed under a name the register records as signed.
+The Java upatch ``java-agent`` installs the jar that every JVM started
+with shirudo's options loads as an agent, with the JVM's privileges, and
+that agent installs every other Java upatch, a shield, in the JVM from
+its jar and the index of shields shirudo writes beside the jars. Root
+who could install another jar or index there, change the installed
+ones, or have a BPF artifact taken for a Java one, or the reverse, would
+run code the operator never signed under a name the register records as
+signed.
 
 No kernel check covers a Java upatch: it has no loader. ``upatch load``
 and boot restore check its signature over the signed data in userspace
@@ -1870,7 +1873,11 @@ a key a later config drops without revoking it stays in the ring and
 still signs a BPF upatch, but no Java one. They also check its signed
 name, signed type and payload digest. The header's type is not signed,
 so the reader refuses a file whose type differs from the signed ``PTYP``
-section; a BPF artifact carries none and cannot be relabelled Java. A
+section; a BPF artifact carries none and cannot be relabelled Java.
+The jar of ``java-agent`` must name a ``Premain-Class`` and an
+``Agent-Class`` and any other jar a ``Shirudo-Shield-Class``, so a
+shield signed under the name ``java-agent`` is refused at the load
+rather than stopping every JVM the options reach. A
 Java artifact relabelled BPF is refused by that check too. The two
 signatures cover one byte stream under one key with no type in it,
 though: signed Java data split into a loader and data has a section
@@ -1879,9 +1886,13 @@ signed sections, and is then refused because it has no signed name,
 and its bytes are no loader the verifier accepts (:ref:`D10 <tm-d10>`).
 The jar is written sealed under ``/run/shirudo-java``, which ``init``
 makes and labels before anyone else can, outside the state root, which
-stays ``0700``. The seal refuses a write, rename, unlink or label change
-of the jar, and the removal of its directory, to every task without
-runtime authority. Boot restore writes the jar from the archive at each
+stays ``0700``, and so is the index, which names each shield with its
+payload digest and which the agent's options name by its SHA-256. The
+seal refuses a write, rename, unlink or label change of the jars and
+the index, and the removal of their directory, to every task without
+runtime authority. The agent reads the agent's jar and each shield's
+jar whole into memory before it defines a class from them, so a jar
+replaced later changes no class loaded already. Boot restore writes the jar from the archive at each
 boot, and a later run of ``init`` in the same boot refuses a jar that is
 missing or another rather than writing it again, which would hide that
 JVMs started without it. An unload or a purge leaves a jar in its place
@@ -1891,8 +1902,20 @@ name the jar starts. Its load and unload are measured as ``java_load``
 and ``java_unload`` events, which no BPF event can be read as, and
 ``status`` reports a measured agent whose jar is missing or another.
 
-A load also asks the JVMs already running to load the agent, through the
-attach listener of each (:ref:`java-agents-running`). The jar it names
+Inside a JVM the agent is trusted code with the JVM's privileges, and
+so is each shield. The agent appends ``ShirudoHooks`` to the bootstrap
+class path, from a ``hooks.jar`` it writes into a private temporary
+directory of the JVM's user and removes once the class is loaded; that
+user owns the JVM already and gains nothing by changing the file. Code
+a shield rewrites calls the shield through a slot of ``ShirudoHooks``,
+and a slot changes only with a capability the agent claims the first
+time it runs in the JVM and holds after, so application code that sees
+the class cannot put its own handle in a shield's slot. Application code
+can still undo what a shield does, as :ref:`R24 <tm-r24>` says.
+
+A load or an unload also asks the JVMs already running to load the agent
+again, through the attach listener of each
+(:ref:`java-agents-running`). The jar it names
 is the sealed one, by its path, and a JVM is asked only where that path
 names the same file. What a JVM is and answers belongs to its user, who
 may be the adversary: ``load`` reads the JVM's ``/proc`` entries through
@@ -1903,9 +1926,10 @@ is the JVM, and bounds the answer in size and time. It connects with the
 JVM's effective user and group while its real and saved IDs stay root's,
 so that user can neither signal nor trace it meanwhile. It signals only a
 process that handles ``SIGQUIT``, by a pidfd. It asks a JVM for the
-system property the agent sets and leaves out one that has it: the
-property is the JVM user's to set, who keeps the agent out of that
-user's own JVM with it, as with the JVM's options. Nothing a JVM answers
+system property the agent sets to the digest of the index it applied,
+and leaves out one that has this one: the property is the JVM user's to
+set, who keeps the shields out of that user's own JVM with it, as with
+the JVM's options. Nothing a JVM answers
 is measured or trusted, and none of it fails the load.
 
 .. rst-class:: facts
@@ -1913,11 +1937,12 @@ is measured or trusted, and none of it fails the load.
 :Adversary: :ref:`ADV-B <tm-adv-b>`, root on the target without the
    signing key
 :Enforced at: ``java_upatch_verify()`` and the reader's type check in
-   userspace; ``lsm.s/file_open`` and the seal's inode hooks for the jar
+   userspace; ``lsm.s/file_open`` and the seal's inode hooks for the jars
+   and the index
 :Refusal: ``signature_rejected`` or ``parser_rejected``; ``EACCES`` on
-   the jar
+   the jars and the index
 :Counters: ``SealWrite``, ``SealUnlink``, ``SealRename``, ``SealSetattr``,
-   ``SealXattr`` for the jar; none for a refused load
+   ``SealXattr`` for the jars and the index; none for a refused load
 :Tests: ``t3014``, ``t3114``, ``t3124``
 :Proofs: ``upatch-header``, ``upatch-signed-sections``, ``chain-events``,
    ``Shirudo.Events``, ``java-attach-reply``, ``java-attach-property``,
@@ -2040,8 +2065,9 @@ that it happened. The entries below explain them.
        the evidence.
    * - R24
      - :ref:`A Java agent reaches only the JVMs its options reach <tm-r24>`
-     - The ``java-watch`` upatch lists the running JVMs with the agent jars
-       each opened; without it, ``jcmd <pid> VM.command_line``.
+     - The ``java-watch`` upatch lists the running JVMs with the jars of
+       Java upatches each opened; without it, ``jcmd <pid>
+       VM.command_line`` and ``VM.system_properties``.
    * - R25
      - :ref:`ML-DSA-87 and SHA-2 as single points of failure <tm-r25>`
      - None.
@@ -2605,33 +2631,38 @@ R23 Policy labels follow the inode
 .. _tm-r24:
 
 R24 A Java agent reaches only the JVMs its options reach
-   The options that name the agents are
+   The options that name the agent are
    ``/run/environment.d/shirudo.conf``, which is not sealed, and which
    systemd's user managers read. Root can change or remove it, set
    ``JAVA_TOOL_OPTIONS`` for a JVM it starts, or start one without a
-   user manager. A JVM running when the agent loads takes it only through
-   its attach listener: the jar must name an ``Agent-Class``, the
-   operator must not have loaded it with ``--no-java-attach``, and a JVM
-   that does not see the jar, as in a container, one started with
-   ``-XX:+DisableAttachMechanism``, or with ``-Xrs`` on a JVM that opens
-   no listener at its start, and one that refuses the load keep the
-   agents they started with. An agent stays in a JVM until the JVM
-   restarts, past an unload, a purge and a load of another payload under
-   the name: the code of a revoked signer runs on in the JVMs that have
-   it. A process that handles
+   user manager. A JVM running when a Java upatch loads or unloads takes
+   the change only through its attach listener: ``java-agent`` must be
+   loaded, the operator must not have loaded the upatch with
+   ``--no-java-attach``, and a JVM that does not see the agent's jar, as
+   in a container, one started with ``-XX:+DisableAttachMechanism``, or
+   with ``-Xrs`` on a JVM that opens no listener at its start, and one
+   that refuses the load keep the shields they ran. Such a JVM keeps a
+   shield until it restarts, past an unload, a purge and a key
+   revocation: the code of a revoked signer runs on in the JVMs the
+   unload does not reach. The agent stays in every JVM that runs it,
+   with the shields it installed, past the unload of ``java-agent``. A
+   shield taken out of a JVM keeps what it did outside its ``Context``
+   that its ``uninstall()`` does not undo. A process that handles
    ``SIGQUIT`` when ``load`` reads its status and executes another
    program before the signal arrives is ended by it. A user manager reads the options when it starts: one
-   started before a load starts its JVMs without the agent until it
-   restarts, and another ``environment.d`` file can set
-   ``JAVA_TOOL_OPTIONS`` over shirudo's. An agent is Java code in the JVM it guards, which
+   started before the load of ``java-agent`` starts its JVMs without the
+   agent until it restarts, and another ``environment.d`` file can set
+   ``JAVA_TOOL_OPTIONS`` over shirudo's. A shield is Java code in the JVM it guards, which
    the application can undo. A Java upatch is therefore a mitigation in
    the applications that start with it, not a boundary against root,
    which only a BPF upatch is. Detection: the ``java-watch`` upatch of
    :src:`upatches/java-watch` lists the running JVMs with the sealed
-   agent jars each opened. It finds a JVM by the name of its
+   jars of Java upatches each opened. It finds a JVM by the name of its
    ``libjvm.so``, so a renamed copy runs unlisted, and lists a JVM that
-   started before it loaded without its agents, which that JVM opened
-   before it could see them. Without it, a JVM's ``-javaagent``
+   started before it loaded without its jars, which that JVM opened
+   before it could see them. The agent's property ``shirudo.agent``,
+   ``jcmd <pid> VM.system_properties``, names the index the JVM applied.
+   Without ``java-watch``, a JVM's ``-javaagent``
    arguments, ``jcmd <pid> VM.command_line``.
 
 .. _tm-r25:

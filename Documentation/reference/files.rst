@@ -303,27 +303,37 @@ carries ``/run`` from the initrd into the root file system.
    * - ``/run/shirudo-java/<name>.jar``
      - ``upatch load``, ``init``
      - seal, ``0644`` in a ``0755`` directory
-     - The agent jar of a loaded Java upatch, readable by every JVM.
+     - The jar of a loaded Java upatch, readable by every JVM: the
+       agent's for ``java-agent``, a shield's for any other name.
        ``init`` makes and labels the directory, and writes each jar from
        its archive at boot. An unload, a purge and every upatch command
        replace a jar whose archive is not a Java load with a placeholder
        jar whose agent changes no class, which stays until the next
        boot.
+   * - ``/run/shirudo-java/index``
+     - ``upatch load``, ``upatch unload``, ``init``
+     - seal, ``0644``
+     - The index of shields the Java agent reads, while ``java-agent``
+       is loaded: ``shirudo-java-index 1``, ``agent <payload>``, and
+       ``shield <name> <payload>`` for each other jar whose archive is a
+       Java load, in name order. Rewritten only when that changes it,
+       and removed with ``java-agent``. See
+       :ref:`java-agents-property`.
    * - ``/run/environment.d/shirudo.conf``
      - ``upatch load``, ``upatch unload``, ``init``
      - none, ``0644``
-     - A ``-javaagent`` for each jar in ``/run/shirudo-java`` whose
-       archive is a Java load, with a version and the agent's property,
-       ``1:shirudo.agent.<name>=<payload>``, as its options, in name
-       order, appended to ``JAVA_TOOL_OPTIONS``. Rewritten only when that changes it, and
-       removed when there is none. It lasts as long as the jars it names. Root can change it.
-       systemd's user managers read it; see
+     - While ``java-agent`` is loaded, one
+       ``-javaagent:/run/shirudo-java/java-agent.jar`` with the options
+       ``2:shirudo.agent=<digest>``, the SHA-256 of the index, appended
+       to ``JAVA_TOOL_OPTIONS``. Rewritten only when that changes it,
+       after the index, and removed with ``java-agent``. Root can change
+       it. systemd's user managers read it; see
        :doc:`/upatches/write/java-agents`.
    * - ``/tmp/.attach_pid<pid>`` in a JVM's root
-     - ``upatch load``
+     - ``upatch load``, ``upatch unload``
      - none, ``0600``, the JVM's user
      - What has a running JVM open its attach listener on ``SIGQUIT``,
-       created for each JVM the load of a Java upatch asks and removed
+       created for each JVM the load or unload of a Java upatch asks and removed
        when that JVM answered or the wait for it ended. ``<pid>`` is the
        JVM's process ID in its own PID namespace. One that is there
        already is left alone. See :ref:`java-agents-running`.

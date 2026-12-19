@@ -140,7 +140,8 @@ int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 	int want, stored, deflated;
 	size_t val_len;
 
-	if (!documented(jar_premain_class(data, size)))
+	if (!documented(jar_premain_class(data, size)) ||
+	    !documented(jar_shield_class(data, size)))
 		abort();
 	check_entry_bounds(data, size);
 

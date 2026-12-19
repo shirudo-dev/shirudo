@@ -233,20 +233,21 @@ static void jvm_with_the_property_is_not_asked_again(void)
 	EXPECT_EQ(left, FAKE_OK);
 }
 
-/* It runs the agent of an earlier load, and would run that one's agentmain again. */
-static void jvm_with_another_payload_is_not_asked(void)
+/* Its agent applied another index: it is asked to load again, and applies this one. */
+static void jvm_with_another_value_is_asked_again(void)
 {
 	const struct fake_jvm fake = {
 		.maps_libjvm	= true,
 		.handles_quit	= true,
 		.properties	= "0\nshirudo.agent.unit=0e\n",
+		.answer		= "0\nreturn code: 0\n",
 	};
 	struct seen seen;
 	int left;
 
 	seen = attach(&fake, &left);
 	ASSERT_EQ(seen.n, 1);
-	EXPECT_EQ(seen.ev.result, JAVA_ATTACH_RESULT_OLDER);
+	EXPECT_EQ(seen.ev.result, JAVA_ATTACH_RESULT_LOADED);
 	EXPECT_EQ(left, FAKE_OK);
 }
 
@@ -292,7 +293,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(process_that_is_no_jvm_is_left_alone),
 	UNIT_CASE(jvm_without_a_quit_handler_is_not_signalled),
 	UNIT_CASE(jvm_with_the_property_is_not_asked_again),
-	UNIT_CASE(jvm_with_another_payload_is_not_asked),
+	UNIT_CASE(jvm_with_another_value_is_asked_again),
 	UNIT_CASE(jvm_whose_properties_say_nothing_is_asked),
 	UNIT_CASE(jar_must_be_there_and_absolute),
 	{}

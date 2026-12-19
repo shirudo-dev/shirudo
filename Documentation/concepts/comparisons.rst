@@ -12,8 +12,8 @@ shirudo combines mechanisms that also exist on their own: signed BPF,
 the BPF LSM, kernel keyrings, dm-verity and TPM measurement. A upatch
 can target the kernel or userspace. In userspace, a BPF upatch
 attaches to a program's functions through uprobes, and a upatch for a
-language runtime works inside it, as a Java agent upatch does in the
-JVMs that load it (:doc:`/upatches/write/attach-kinds`,
+language runtime works inside it, as a Java upatch does in the JVMs
+that run the Java agent (:doc:`/upatches/write/attach-kinds`,
 :doc:`/upatches/write/java-agents`). Each of the
 approaches below solves part of the problem shirudo addresses: change
 what a running kernel does without a reboot, keep control of which code

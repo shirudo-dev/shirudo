@@ -100,19 +100,24 @@ in place of loading, running and attaching a loader: ``load`` checks its
 signature over the signed data against the certificates of the
 runtime that the ``.bpf`` keyring holds (``java_verify`` phase,
 ``signature_rejected``), its signed name, type and payload digest, and
-that its jar names no ``Shirudo-Agent-Version`` other than ``1``
-(``parser_rejected``), then writes its jar
-to ``/run/shirudo-java/<name>.jar`` (``java_install`` phase). It
-archives and extends as above, with the ``java_load`` event, then
-rewrites ``/run/environment.d/shirudo.conf``. A failure to write that
-file is a warning: the upatch is loaded and measured. Last, when the jar
-names an ``Agent-Class`` and ``--no-java-attach`` is not given, ``load``
-asks each JVM already running to load the agent through its attach
-listener (:ref:`java-agents-running`). It prints ``agent loaded into running JVM
-<pid>`` for each that did, ``JVM <pid> runs without the agent until it
-restarts`` with the reason for each that did not, and ``JVM <pid> runs
-an earlier agent of this name until it restarts`` for each that has the
-agent of another payload, which are warnings too.
+that its jar says ``Shirudo-Agent-Version: 2`` and is of the kind its
+name takes, a ``Premain-Class`` and an ``Agent-Class`` for
+``java-agent`` and a ``Shirudo-Shield-Class`` for any other name
+(``parser_rejected``), then writes its jar to
+``/run/shirudo-java/<name>.jar`` (``java_install`` phase). It archives
+and extends as above, with the ``java_load`` event. While ``java-agent``
+is loaded it then rewrites the index of shields
+``/run/shirudo-java/index`` and ``/run/environment.d/shirudo.conf``; a
+failure to write them is a warning, and the upatch is loaded and
+measured. A shield loaded without ``java-agent`` prints ``no java-agent
+upatch is loaded; JVMs run no Java shield until it is``. Last, while
+``java-agent`` is loaded and ``--no-java-attach`` is not given, ``load``
+asks each JVM already running to load the agent again through its
+attach listener, which applies the index (:ref:`java-agents-running`).
+It prints ``running JVM <pid> runs the Java shields loaded`` for each
+that did and ``JVM <pid> keeps the Java shields it ran until it
+restarts`` with the reason for each that did not, a warning, then how
+many JVMs fell in each count.
 
 When the copy to the archive or the register extend fails, ``load``
 removes the pins or the jar and the archive again, so that no upatch runs
@@ -165,10 +170,10 @@ Options
    * - ``--no-java-attach``
      - none
      - off
-     - Do not ask the JVMs already running to load the agent of a Java
-       upatch. The upatch is loaded and measured as without the option,
-       and a JVM that starts later takes the agent. No effect on a BPF
-       upatch.
+     - Do not ask the JVMs already running to load the Java agent again
+       after the load of a Java upatch. The upatch is loaded and measured
+       as without the option, and a JVM that starts later applies the
+       index of shields from its options. No effect on a BPF upatch.
 
 .. _upatch-report:
 
@@ -212,11 +217,12 @@ Report
      - ``nv_index`` and ``chain_after``, the register after the event, on
        success, ``null`` otherwise
    * - ``java_attach``
-     - only after the load of a Java upatch whose jar names an
-       ``Agent-Class``, without ``--no-java-attach``: ``attached``, the JVMs already running that
-       loaded the agent, ``present``, those that had the agent's
-       property with this payload before, and ``unreached``, those that
-       run without it or with the agent of an earlier payload
+     - only after the load of a Java upatch while ``java-agent`` is
+       loaded, without ``--no-java-attach``: ``attached``, the JVMs
+       already running that loaded the agent again and applied the
+       index, ``present``, those that had the agent's property with the
+       index's digest before, and ``unreached``, those that keep the
+       Java shields they ran
 
 Exit status and failure categories
 ----------------------------------

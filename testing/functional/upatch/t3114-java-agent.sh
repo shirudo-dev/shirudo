@@ -2,11 +2,14 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# t3114 -- a Java agent upatch: its load installs the jar sealed and
-# readable by any user, names it in JAVA_TOOL_OPTIONS and measures a
-# java_load; one signed by another key, or relabelled BPF, is refused, as
-# a BPF unload directive naming it is; its unload measures a java_unload,
-# takes the options out and leaves a jar that is an agent doing nothing.
+# t3114 -- a Java shield upatch: its load installs the jar sealed and
+# readable by any user and measures a java_load, and JVMs run it only once
+# java-agent is loaded too: then the sealed index names the agent and the
+# shield and JAVA_TOOL_OPTIONS names the agent with the index's digest.
+# One signed by another key, or relabelled BPF, is refused, as a BPF
+# unload directive naming it is; its unload measures a java_unload, takes
+# it out of the index and leaves a jar that is an agent doing nothing,
+# and the unload of java-agent takes the index and the options out.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -17,6 +20,9 @@ FIXTURES=${SHIRUDO_TEST_FIXTURES_DIR:?target fixture directory is not set}
 NAME=shirudo-test-java
 LOAD="$FIXTURES/$NAME.upatch"
 UNLOAD="$FIXTURES/$NAME.unload.upatch"
+AGENT_LOAD="$FIXTURES/java-agent.upatch"
+AGENT_UNLOAD="$FIXTURES/java-agent.unload.upatch"
+INDEX=/run/shirudo-java/index
 BPF_UNLOAD="$FIXTURES/$NAME.bpf-unload.upatch"
 FOREIGN="$FIXTURES/$NAME-foreign.upatch"
 JAR=/run/shirudo-java/$NAME.jar
@@ -24,12 +30,14 @@ ENV_FILE=/run/environment.d/shirudo.conf
 EVENTLOG=/var/lib/shirudo/eventlog
 WORK=$(mktemp -d)
 
-for f in "$LOAD" "$UNLOAD" "$BPF_UNLOAD" "$FOREIGN" "$FIXTURES/$NAME.jar"; do
+for f in "$LOAD" "$UNLOAD" "$BPF_UNLOAD" "$FOREIGN" "$FIXTURES/$NAME.jar" \
+	"$AGENT_LOAD" "$AGENT_UNLOAD"; do
 	[ -s "$f" ] || test_skip_all "missing fixture $f"
 done
 
 restore() {
 	"$SHIRUDO_BIN" upatch unload "$UNLOAD" >/dev/null 2>&1 || true
+	"$SHIRUDO_BIN" upatch unload "$AGENT_UNLOAD" >/dev/null 2>&1 || true
 	rm -rf "$WORK"
 }
 trap restore EXIT HUP INT TERM
@@ -41,6 +49,10 @@ r = json.loads(sys.stdin.read())
 print(r["type"], r.get("upatch", {}).get("name", ""))'
 }
 
+payload_of() {
+	"$SHIRUDO_BIN" upatch info "$1" --json | report_field payload_sha256
+}
+
 load_report() {
 	"$SHIRUDO_BIN" upatch load "$1" --report=- 2>/dev/null |
 		report_field category
@@ -48,7 +60,7 @@ load_report() {
 
 test_expect_success 'load installs the jar sealed and measures a java_load' '
 	( umask 077 &&
-	  "$SHIRUDO_BIN" upatch load "$LOAD" >/dev/null 2>&1 ) &&
+	  "$SHIRUDO_BIN" upatch load "$LOAD" >/dev/null 2>"$WORK/load.err" ) &&
 	cmp "$JAR" "$FIXTURES/$NAME.jar" &&
 	[ "$(stat -c %a "$JAR")" = 644 ] &&
 	[ "$(last_event)" = "java_load $NAME" ] &&
@@ -59,11 +71,29 @@ assert u and u[0][\"loaded\"] and u[0][\"payload_type\"] == \"java\", u
 "
 '
 
-test_expect_success 'JAVA_TOOL_OPTIONS names the agent and hands it its property' '
-	payload=$("$SHIRUDO_BIN" upatch info "$LOAD" --json | report_field payload_sha256) &&
-	grep -qxF "JAVA_TOOL_OPTIONS=\"\${JAVA_TOOL_OPTIONS:+\$JAVA_TOOL_OPTIONS }-javaagent:$JAR=1:shirudo.agent.$NAME=$payload\"" "$ENV_FILE" &&
+test_expect_success 'without java-agent no JVM is handed the shield' '
+	grep -q "no java-agent upatch is loaded; JVMs run no Java shield until it is" "$WORK/load.err" &&
+	[ ! -e "$ENV_FILE" ] &&
+	[ ! -e "$INDEX" ]
+'
+
+test_expect_success 'the load of java-agent names the agent with the digest of the index' '
+	( umask 077 &&
+	  "$SHIRUDO_BIN" upatch load "$AGENT_LOAD" >/dev/null 2>&1 ) &&
+	printf "shirudo-java-index 1\nagent %s\nshield %s %s\n" \
+		"$(payload_of "$AGENT_LOAD")" "$NAME" "$(payload_of "$LOAD")" >"$WORK/index" &&
+	cmp "$INDEX" "$WORK/index" &&
+	digest=$(sha256sum "$INDEX" | cut -c1-64) &&
+	grep -qxF "JAVA_TOOL_OPTIONS=\"\${JAVA_TOOL_OPTIONS:+\$JAVA_TOOL_OPTIONS }-javaagent:/run/shirudo-java/java-agent.jar=2:shirudo.agent=$digest\"" "$ENV_FILE" &&
+	[ "$(stat -c %a "$INDEX")" = 644 ] &&
 	[ "$(stat -c %a "$ENV_FILE")" = 644 ] &&
 	[ "$(stat -c %a /run/environment.d)" = 755 ]
+'
+
+test_expect_success 'root cannot change the sealed index' '
+	! sh -c "printf x >>\"$INDEX\"" 2>/dev/null &&
+	! rm -f "$INDEX" 2>/dev/null &&
+	cmp "$INDEX" "$WORK/index"
 '
 
 test_expect_success 'a user without privileges reads the jar' '
@@ -126,12 +156,14 @@ test_expect_success 'a BPF unload directive that names the agent is refused' '
 		payload_mismatch ] &&
 	cmp "$JAR" "$FIXTURES/$NAME.jar" &&
 	[ -e /var/lib/shirudo/upatches/$NAME.upatch ] &&
-	[ "$(last_event)" = "java_load $NAME" ]
+	[ "$(last_event)" = "java_load java-agent" ]
 '
 
-test_expect_success 'unload takes the agent and the options out and measures a java_unload' '
+test_expect_success 'unload takes the shield out of the index and measures a java_unload' '
 	"$SHIRUDO_BIN" upatch unload "$UNLOAD" >/dev/null 2>&1 &&
-	[ ! -e "$ENV_FILE" ] &&
+	printf "shirudo-java-index 1\nagent %s\n" "$(payload_of "$AGENT_LOAD")" >"$WORK/index" &&
+	cmp "$INDEX" "$WORK/index" &&
+	grep -qF "shirudo.agent=$(sha256sum "$INDEX" | cut -c1-64)\"" "$ENV_FILE" &&
 	[ ! -e /var/lib/shirudo/upatches/$NAME.upatch ] &&
 	[ "$(last_event)" = "java_unload $NAME" ]
 '
@@ -152,6 +184,13 @@ assert b\"Premain-Class: shirudo.Unloaded\" in z.read(\"META-INF/MANIFEST.MF\")
 import json, sys
 assert not [x for x in json.load(sys.stdin)[\"upatches\"] if x[\"name\"] == \"$NAME\"]
 "
+'
+
+test_expect_success 'the unload of java-agent takes the index and the options out' '
+	"$SHIRUDO_BIN" upatch unload "$AGENT_UNLOAD" >/dev/null 2>&1 &&
+	[ ! -e "$ENV_FILE" ] &&
+	[ ! -e "$INDEX" ] &&
+	[ "$(last_event)" = "java_unload java-agent" ]
 '
 
 test_done

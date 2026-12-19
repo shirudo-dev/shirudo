@@ -4,12 +4,14 @@
 #
 # t9105 -- the delivery path end to end. The operator VM built kernel-obs
 # into a package, pushed it to an OCI registry and appended it to a signed
-# upatch tree, then did the same with the Java agent e2e-java it compiled
-# and with the precise CVE-2026-31431 kernel-bugfix upatch, and an
+# upatch tree, then did the same with the Java agent java-agent and the
+# Java shield e2e-java it compiled and with the precise CVE-2026-31431
+# kernel-bugfix upatch, and an
 # OpenTelemetry Collector listens (end2end/host.sh). The target activates
 # the signed config that points at them, and the units it ships pull the
 # tree, verify and load every package, and export what it observes; a JVM
-# a user manager starts picks up the agent from the sealed jar; the
+# a user manager starts picks up the agent from the sealed jar, which
+# installs the shield; the
 # shipped CVE reproducer, which reached the zero-copy splice into an
 # AF_ALG socket before the sync, is refused once the delivered mitigation
 # is loaded; the TPM-signed evidence goes back to the operator, which
@@ -27,10 +29,12 @@ CVE=cve-2026-31431-alg-splice-block
 PIN_CVE=/run/shirudo/bpffs/upatches/$CVE/link
 PROBE=${SHIRUDO_TEST_FIXTURES_DIR:-}/cve-2026-31431-splice-probe.py
 OUT=/mnt/shirudo-out/end2end
-JAR=/run/shirudo-java/e2e-java.jar
+JAR=/run/shirudo-java/java-agent.jar
+SHIELD_JAR=/run/shirudo-java/e2e-java.jar
+INDEX=/run/shirudo-java/index
 # The options shirudo hands the agent, as a pattern: their version, the
-# agent's property and its payload.
-PROPERTY='1:shirudo\.agent\.e2e-java=[0-9a-f]\{64\}'
+# property and the digest of the index of shields.
+PROPERTY='2:shirudo\.agent=[0-9a-f]\{64\}'
 JAVA_USER=shirudo-e2e-java
 [ -s "$E2E/ca.pem" ] && [ -s "$E2E/nonce" ] ||
 	test_skip_all "no registry and collector: run make -C testing end2end"
@@ -129,13 +133,15 @@ fi
 
 test_expect_success 'the sync installs the Java agent and names it in JAVA_TOOL_OPTIONS' '
 	[ "$(stat -c %a "$JAR")" = 644 ] &&
+	[ "$(stat -c %a "$SHIELD_JAR")" = 644 ] &&
+	grep -qx "shield e2e-java [0-9a-f]\{64\}" "$INDEX" &&
 	grep -qx "JAVA_TOOL_OPTIONS=\"\${JAVA_TOOL_OPTIONS:+\$JAVA_TOOL_OPTIONS }-javaagent:$JAR=$PROPERTY\"" \
 		/run/environment.d/shirudo.conf
 '
 
 # environment.d reaches JVMs through a user manager, which reads it when
 # it starts: this one starts after the sync.
-test_expect_success 'a JVM a user manager starts loads the agent from the sealed jar' '
+test_expect_success 'a JVM a user manager starts runs the shield through the sealed agent' '
 	useradd --create-home --user-group "$JAVA_USER" &&
 	loginctl enable-linger "$JAVA_USER" &&
 	systemctl start "user@$(id -u "$JAVA_USER").service" &&
@@ -148,7 +154,7 @@ test_expect_success 'a JVM a user manager starts loads the agent from the sealed
 	cp "/home/$JAVA_USER/java-version.out" "$OUT/java-version.out" &&
 	grep -qx "Picked up JAVA_TOOL_OPTIONS: -javaagent:$JAR=$PROPERTY" \
 		"$OUT/java-version.out" &&
-	grep -qx "shirudo-e2e-agent: premain from $JAR" "$OUT/java-version.out"
+	grep -qx "shirudo-e2e-shield: e2e-java installed" "$OUT/java-version.out"
 '
 
 test_expect_success 'the map export unit ships what the package observed' '

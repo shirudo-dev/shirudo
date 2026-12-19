@@ -370,6 +370,28 @@ static void version_that_is_no_number_from_one_up_is_refused(void)
 	EXPECT_EQ(version, 7);
 }
 
+static int shield_of(const char *manifest)
+{
+	__u8 jar[512];
+
+	return jar_shield_class(jar, jar_of(manifest, jar, sizeof(jar)));
+}
+
+static void shield_jar_names_its_class(void)
+{
+	EXPECT_EQ(shield_of("Shirudo-Agent-Version: 2\r\nShirudo-Shield-Class: a.S\r\n\r\n"), 0);
+	EXPECT_EQ(shield_of("shirudo-shield-class: a.S\r\n"), 0);
+}
+
+/* The agent is no shield, and a class named for one entry names none for the jar. */
+static void jar_without_a_shield_class_is_no_shield(void)
+{
+	EXPECT_EQ(shield_of(AGENT "Shirudo-Agent-Version: 2\r\n\r\n"), -ENOENT);
+	EXPECT_EQ(shield_of("Shirudo-Shield-Class:\r\n"), -ENOENT);
+	EXPECT_EQ(shield_of(AGENT "\r\nName: a\r\nShirudo-Shield-Class: a.S\r\n"), -ENOENT);
+	EXPECT_EQ(jar_shield_class(no_manifest, sizeof(no_manifest)), -ENOENT);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(agent_jar_is_accepted_stored_or_deflated),
 	UNIT_CASE(jar_without_premain_is_no_agent),
@@ -382,6 +404,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(agent_jar_gives_its_version),
 	UNIT_CASE(jar_that_names_no_version_has_none),
 	UNIT_CASE(version_that_is_no_number_from_one_up_is_refused),
+	UNIT_CASE(shield_jar_names_its_class),
+	UNIT_CASE(jar_without_a_shield_class_is_no_shield),
 	{}
 };
 

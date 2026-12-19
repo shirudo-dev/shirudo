@@ -8,15 +8,17 @@
 How Java upatches and java-watch work
 =====================================
 
-A Java upatch puts a ``java.lang.instrument`` agent into the JVMs of a
-node, and the ``java-watch`` upatch lists the JVMs that run there with
-the agents each one opened. The first changes JVMs from userspace and
-the second observes them from the kernel, and neither depends on the
-other. This page gives the design: the lifecycle of a Java upatch from
-its jar to the JVMs it runs in and out of them again, each stage in
-detail, then what ``java-watch`` does and how the two views of a JVM
-differ. :doc:`/upatches/write/java-agents` is the page to write an agent
-from, and :doc:`examples` describes the ``java-watch`` package.
+Java upatches change the JVMs of a node from userspace, and the
+``java-watch`` upatch lists the JVMs that run there with the jars each
+one opened, from the kernel. Neither depends on the other. One Java
+upatch, ``java-agent``, is the ``java.lang.instrument`` agent every JVM
+runs; every other Java upatch is a shield, a module the agent installs
+in the JVM and takes out again. This page gives the design: the
+lifecycle of a shield from its jar to the JVMs it runs in and out of
+them again, each stage in detail, then what ``java-watch`` does and how
+the two views of a JVM differ. :doc:`/upatches/write/java-agents` is the
+page to write a shield from, and :doc:`examples` describes the
+``java-watch`` package.
 
 Lifecycle of a Java upatch
 --------------------------
@@ -25,27 +27,29 @@ Lifecycle of a Java upatch
 
    operator                  target                       JVMs
 
-   1 write the agent
+   1 write the shield
    2 shirudo build
        signed .upatch
    3 publish
        package or tree  -->  4 load
                                verify, install the jar,
                                measure java_load
-                             5 options file  ---------->  6 a JVM that starts
-                                                            premain
+                             5 index and options  ----->  6 a JVM that starts
+                                                            the agent's premain
                              7 attach  ---------------->  8 a JVM that runs
-                                                            agentmain
-                                                          9 the agent runs,
-                                                            its property is set
+                                                            the agent's agentmain
+                                                          9 the agent applies
+                                                            the index, sets
+                                                            its property
                              10 unload
                                measure java_unload,
-                               jar replaced, options
-                               without the agent          11 the agent stays
-                                                             until the JVM exits
+                               jar replaced, index
+                               without the shield,
+                               attach again  ---------->  11 the agent takes
+                                                             the shield out
                              12 boot
-                               init restores the jar
-                               and the options
+                               init restores the jars,
+                               the index and the options
 
 .. list-table::
    :header-rows: 1
@@ -56,14 +60,14 @@ Lifecycle of a Java upatch
      - What happens
    * - 1
      - Write
-     - The agent is a jar whose class a JVM runs. Its two entry points
-       call ``Runner``, and its manifest names ``Premain-Class``,
-       ``Agent-Class`` and ``Shirudo-Agent-Version: 1``
-       (`Class agents run through`_, `Agent version`_).
+     - A shield is a jar whose manifest names a ``Shirudo-Shield-Class``
+       and ``Shirudo-Agent-Version: 2``. Its class implements
+       ``com.shirudo.agent.api.v1.Shield`` (`What a shield is`_,
+       `Agent version`_).
    * - 2
      - Build
-     - ``shirudo build agent.jar`` checks the manifest and signs the jar
-       as it is into ``agent.upatch``; ``shirudo build --unload agent
+     - ``shirudo build shield.jar`` checks the manifest and signs the jar
+       as it is into ``shield.upatch``; ``shirudo build --unload shield
        --java --payload-sha256 <digest>`` signs the directive that
        unloads it. In a package a Beefile upatch with ``type = "java"``
        does both (`From a jar to a signed upatch`_).
@@ -74,14 +78,16 @@ Lifecycle of a Java upatch
    * - 4
      - Load
      - ``upatch load``, ``bpm install`` or ``bpm tree sync`` checks the
-       signature and the version, writes the jar sealed to
-       ``/run/shirudo-java/<name>.jar``, archives the upatch and
-       measures a ``java_load`` event. From here the upatch is loaded:
-       ``upatch list`` and ``status`` show it (`A load`_).
+       signature, the version and the kind of the jar, writes the jar
+       sealed to ``/run/shirudo-java/<name>.jar``, archives the upatch
+       and measures a ``java_load`` event. From here the upatch is
+       loaded: ``upatch list`` and ``status`` show it (`A load`_).
    * - 5
-     - Options
-     - The load rewrites ``/run/environment.d/shirudo.conf`` with one
-       ``-javaagent`` option for each loaded Java upatch
+     - Index and options
+     - While ``java-agent`` is loaded, the load rewrites the sealed
+       index ``/run/shirudo-java/index``, which names the agent and every
+       loaded shield, and ``/run/environment.d/shirudo.conf`` with one
+       ``-javaagent`` option for the agent and the index's digest
        (`At the start of the JVM`_).
    * - 6
      - Start
@@ -89,40 +95,40 @@ Lifecycle of a Java upatch
        options and calls the agent's ``premain`` before ``main``.
    * - 7
      - Attach
-     - Where the jar names an ``Agent-Class``, the load asks each JVM
-       that already runs to load the agent, through its attach listener,
-       unless ``upatch load`` was given ``--no-java-attach``
+     - While ``java-agent`` is loaded, the load asks each JVM that
+       already runs to load the agent again, through its attach
+       listener, unless ``upatch load`` was given ``--no-java-attach``
        (`While the JVM runs`_).
    * - 8
      - Take
      - Such a JVM calls the agent's ``agentmain``.
    * - 9
-     - Run
-     - ``Runner`` installs the agent and sets the system property
-       ``shirudo.agent.<name>`` to the upatch's payload digest. A later
-       load tells by it that the agent runs there (`Property an agent sets`_).
+     - Apply
+     - The agent reads the index, installs the shields it names that do
+       not run yet and takes out those it no longer names. Once every
+       shield runs it sets the system property ``shirudo.agent`` to the
+       index's digest, by which a later load tells that the JVM runs
+       what the target has loaded (`Property the agent sets`_).
    * - 10
      - Unload
      - ``upatch unload``, ``bpm uninstall`` or a tree ``delete``
        measures a ``java_unload`` event, replaces the jar with one whose
-       agent does nothing, removes the archive and takes the agent out
-       of the options. Another payload under the name, as a new
-       release of the agent, takes an unload first and then a load
-       (`How long an agent stays`_).
+       agent does nothing, removes the archive, rewrites the index and
+       the options without the shield and asks the running JVMs again.
    * - 11
-     - Stay
-     - No stage takes an agent out of a JVM. Each JVM keeps the agent it
-       has, and its property, until it exits.
+     - Take out
+     - The agent in each JVM it reaches uninstalls the shield and
+       restores the classes the shield changed (`How long a shield stays`_).
    * - 12
      - Boot
      - ``/run`` is empty after a reboot. ``init`` verifies each archived
-       Java upatch the eventlog records as loaded, and writes its jar
-       and the options before any JVM starts. No JVM runs yet, so it
-       attaches to nothing.
+       Java upatch the eventlog records as loaded, and writes its jar,
+       the index and the options before any JVM starts. No JVM runs
+       yet, so it attaches to nothing.
 
-The upatch and the agent have separate states. The target holds the
-first and measures every change of it. Each JVM holds the second, and
-the target keeps no record of it.
+The upatch and the shield in a JVM have separate states. The target
+holds the first and measures every change of it. Each JVM holds the
+second, and the target keeps no record of it.
 
 .. list-table:: A Java upatch on a target
    :header-rows: 1
@@ -136,16 +142,18 @@ the target keeps no record of it.
      - No load yet.
    * - Loaded
      - The sealed jar, the archived ``.upatch``, a ``java_load`` in the
-       register and the eventlog, the agent's option in the options
-       file.
+       register and the eventlog. A shield's line in the index, and the
+       agent's line and the option for ``java-agent``, while
+       ``java-agent`` is loaded.
      - A load, or ``init`` at boot.
    * - Unloaded
      - A sealed jar whose agent does nothing, until the next boot, and a
        ``java_unload`` in the register and the eventlog. No archive, no
-       option.
+       line in the index. The unload of ``java-agent`` removes the index
+       and the options.
      - An unload.
 
-.. list-table:: An agent in a JVM
+.. list-table:: A shield in a JVM
    :header-rows: 1
    :widths: 18 52 30
 
@@ -153,15 +161,20 @@ the target keeps no record of it.
      - What the JVM holds
      - Entered by
    * - Absent
-     - No class of the agent, no property.
-     - The JVM started without the option and no load reached it.
+     - No class of the shield, no property for it.
+     - The JVM runs no agent, or its agent applied an index without the
+       shield.
    * - Installed
-     - The agent's classes, what it installed, and the property with
-       the payload it came from.
-     - ``premain`` at the start, or ``agentmain`` from a load.
-   * - Gone
-     - Nothing.
-     - The JVM exited. Nothing else ends the installed state.
+     - The shield's classes in a class loader of its own, its hooks and
+       transformers, and the property ``shirudo.agent.<name>`` with the
+       payload it came from.
+     - The agent applying an index that names it, at the start or from
+       an attach.
+   * - Taken out
+     - The shield's hooks back to their fallbacks, its classes
+       retransformed to their original bytes, no property for it.
+     - The agent applying an index without it, or with another payload
+       under the name, which it then installs.
 
 A BPF and a Java upatch share one name space: a load is refused as
 ``already_loaded`` when a upatch of either kind is loaded under its
@@ -176,10 +189,13 @@ Parts
 
    * - Part
      - Role
-   * - The jar
-     - The agent. Its manifest names a ``Premain-Class``, an
-       ``Agent-Class`` where running JVMs are to take it, and
-       ``Shirudo-Agent-Version: 1``.
+   * - A shield's jar
+     - The shield. Its manifest names a ``Shirudo-Shield-Class`` and
+       ``Shirudo-Agent-Version: 2``.
+   * - :src:`upatches/java-agent`
+     - The ``java-agent`` package: the agent whose jar names
+       ``Premain-Class`` and ``Agent-Class``, ``ShirudoHooks``, and the
+       API ``com.shirudo.agent.api.v1`` shields compile against.
    * - ``shirudo build``, :src:`tools/shirudo-build/package.c`
      - Checks the manifest and signs the jar into a ``.upatch``, on the
        operator.
@@ -189,51 +205,49 @@ Parts
    * - ``upatch load`` and ``upatch unload``, :src:`builtin-upatch.c`
      - Verify, install, measure, and ask the running JVMs.
    * - :src:`util/java_agent.c`
-     - The sealed jar in ``/run/shirudo-java``, the jar an unload
-       leaves, and the options file.
+     - The sealed jars in ``/run/shirudo-java``, the jar an unload
+       leaves, the index and the options file.
    * - :src:`util/java_attach.c`, :src:`util/java_attach_wire.c`
      - The attach to the JVMs already running, and the text HotSpot's
        attach listener takes and answers.
    * - The agent's property
-     - ``shirudo.agent.<name>=<payload>``, which the agent sets in its
-       JVM.
-   * - :src:`upatches/java-agent`
-     - The class ``com.shirudo.agent.v1.Runner``, which every agent
-       compiles into its jar and calls from its ``premain`` and
-       ``agentmain``: it checks the version of the options, runs what
-       the agent installs and sets the property.
+     - ``shirudo.agent=<index digest>``, which the agent sets in its JVM
+       once every shield of the index runs.
    * - :src:`upatches/java-watch/java-watch.bpf.c`
      - The BPF programs that list JVMs and the sealed jars they opened.
 
 Nothing of this runs between commands. The target has no process that
-watches JVMs: a load asks the JVMs that run at that moment, the options
-file reaches those that start later, and ``java-watch`` is BPF programs
-on four kernel hooks.
+watches JVMs: a load or an unload asks the JVMs that run at that moment,
+the options file reaches those that start later, and ``java-watch`` is
+BPF programs on four kernel hooks.
 
 From a jar to a signed upatch
 -----------------------------
 
-``shirudo build agent.jar`` signs the jar as it is, with no compiler and
-no loader. Before it signs, it reads the manifest's main section and
+``shirudo build shield.jar`` signs the jar as it is, with no compiler
+and no loader. Before it signs, it reads the manifest's main section and
 refuses a jar that:
 
-- names no ``Premain-Class``, with which a JVM given the jar as
-  ``-javaagent`` does not start;
-- does not say ``Shirudo-Agent-Version: 1``.
+- is to be the upatch ``java-agent`` and names no ``Premain-Class`` and
+  ``Agent-Class``, with which a JVM given the jar as ``-javaagent`` does
+  not start;
+- is to be any other upatch and names no ``Shirudo-Shield-Class``, from
+  which the agent installs a shield;
+- does not say ``Shirudo-Agent-Version: 2``.
 
 It also refuses a file that is no zip archive, a zip64 archive, and a
-manifest that is neither stored nor deflated or larger than 1 MiB. On
-the target a jar a JVM does not take as an agent would stop every JVM
-the options reach, so the operator is the one to see it.
+manifest that is neither stored nor deflated or larger than 1 MiB. The
+target makes the same checks when it loads the upatch: the jar of
+``java-agent`` is the ``-javaagent`` of every JVM the options reach, and
+one a JVM does not take as an agent would stop them all.
 
 Agent version
 -------------
 
-One number says what shirudo and an agent expect of each other: which
-class of the jar a JVM runs, the options shirudo hands the agent, and
-the property the agent leaves. Version 1 is a plain agent: its class is
-the jar's ``Premain-Class``, and its ``Agent-Class`` where running JVMs
-are to take it. The number is ``JAR_AGENT_VERSION`` of
+One number says what shirudo, the agent and the shields expect of each
+other: the options shirudo hands the agent, the index it writes, the
+property the agent sets, and the manifest attribute that names a
+shield's class. The number is ``JAR_AGENT_VERSION`` of
 :src:`util/jar.h`, and it appears in three places:
 
 .. list-table::
@@ -242,58 +256,58 @@ are to take it. The number is ``JAR_AGENT_VERSION`` of
 
    * - Place
      - Who checks it
-   * - ``Shirudo-Agent-Version: 1`` in the manifest's main section
+   * - ``Shirudo-Agent-Version: 2`` in the manifest's main section
      - ``shirudo build`` refuses a jar that names none, another one, or
-       one that is no number. The target refuses a jar that names
-       another one or no number, when it loads, verifies or restores the
-       upatch, in the ``java_verify`` phase as ``parser_rejected``. It
-       takes a jar that names none, which was signed before there was a
-       version.
-   * - ``1:`` at the start of the agent's options
-     - ``Runner`` refuses options that start with anything else.
-   * - ``v1`` in the package of ``Runner``
-     - Nobody. It keeps a jar of a later version from running this
-       class.
+       one that is no number. The target refuses the same jars when it
+       loads, verifies or restores the upatch, in the ``java_verify``
+       phase as ``parser_rejected``. The agent refuses to install a
+       shield whose jar names another one.
+   * - ``2:`` at the start of the agent's options
+     - The agent refuses options that start with anything else.
+   * - ``v1`` in the package of ``ShirudoHooks`` and of the API
+     - Nobody. A class on the bootstrap class path stays there for the
+       life of the JVM, so an incompatible one takes another package.
 
 In the manifest the number is decimal, from 1 to 2\ :sup:`32` - 1, on
 one line, without a leading zero. A value continued on a second line is
 refused: a JVM joins the lines and would read another number than the
 one on the attribute's line.
 
-A change to any of the three things the version stands for takes the
-next number. A jar whose agent a running JVM can take out again, with a
-class of shirudo's as its ``Premain-Class``, would be such a change.
-``build`` of this version signs no such jar, and a target of this
-version refuses one instead of installing it as a plain agent.
-
 A load
 ------
 
 .. code-block:: text
 
-   shirudo upatch load agent.upatch
+   shirudo upatch load shield.upatch
     |- java_apply()
     |   |- java_verify()           the signature, against the .bpf keyring
-    |   |- java_version_taken()    no version, or version 1
+    |   |- java_version_taken()    version 2
+    |   |- java_kind_taken()       the agent, or a shield
     |   \- java_agent_install()    /run/shirudo-java/<name>.jar, sealed
     |- the archive, and java_load in the measurement register
-    |- java_agents_sync()          /run/environment.d/shirudo.conf
-    \- java_attach_loaded()        the JVMs that run, after the register
+    |- java_agents_sync()          /run/shirudo-java/index and
+    |                              /run/environment.d/shirudo.conf
+    \- java_shields_attach()       the JVMs that run, after the register
                                    lock is dropped
 
 A BPF upatch has the signature check, the archive and the measurement as
 well. Here the signature is checked in userspace, against the
 certificates the ``.bpf`` keyring holds, because a jar has no loader for
-the kernel to verify. The
-seal label on the jar keeps it as signed: no task without shirudo's
-runtime authority can write, rename or remove it
-(:doc:`/internals/seal`).
+the kernel to verify. The seal label on the jar and on the index keeps
+them as written: no task without shirudo's runtime authority can write,
+rename or remove them (:doc:`/internals/seal`).
 
 The steps up to the measurement decide whether the load succeeds. A
-failure to write the options file is a warning: the upatch is loaded and
-measured, and JVMs that start do not see the agent. The attach fails no
-load either. What a JVM answers is no state of the target's, so nothing
-of it is measured, and a JVM that is not reached is a warning.
+failure to write the index or the options file is a warning: the upatch
+is loaded and measured, and JVMs that start do not see the change. The
+attach fails no load either. What a JVM answers is no state of the
+target's, so nothing of it is measured, and a JVM that is not reached is
+a warning.
+
+A shield loaded while ``java-agent`` is not is installed on the target
+all the same, and the load says so: ``no java-agent upatch is loaded;
+JVMs run no Java shield until it is``. The load of ``java-agent`` then
+writes an index that names it.
 
 ``bpm install`` and ``bpm tree sync`` load through the same path and ask
 the JVMs the same way. Such a load that finds its payload already loaded,
@@ -302,36 +316,47 @@ still asks the JVMs, because the stop can have come after the
 measurement and before the attach. ``upatch load`` refuses the same
 payload as ``already_loaded``, like any other.
 
-How an agent enters a JVM
--------------------------
+How the agent enters a JVM
+--------------------------
 
 At the start of the JVM
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-The options file sets ``JAVA_TOOL_OPTIONS`` with one option for each
-loaded Java upatch:
+While ``java-agent`` is loaded, shirudo writes the index and then the
+options file, which sets ``JAVA_TOOL_OPTIONS`` with one option:
 
 .. code-block:: text
 
-   -javaagent:/run/shirudo-java/<name>.jar=1:shirudo.agent.<name>=<payload>
+   -javaagent:/run/shirudo-java/java-agent.jar=2:shirudo.agent=<digest>
 
-shirudo writes the file and reads it nowhere. systemd's user managers
-read ``environment.d`` when they start and pass the variable to what
-they start, and a JVM reads it when it starts and calls the agent's
+``<digest>`` is the SHA-256 of the index, in lowercase hex. The index
+is text, its shields in name order:
+
+.. code-block:: text
+
+   shirudo-java-index 1
+   agent <payload of java-agent>
+   shield <name> <payload>
+
+shirudo writes the options file and reads it nowhere. systemd's user
+managers read ``environment.d`` when they start and pass the variable to
+what they start, and a JVM reads it when it starts and calls the agent's
 ``premain`` before ``main``. A JVM that a system service, a container or
-a login without a user manager starts does not see the options.
+a login without a user manager starts does not see the options. Each
+file is rewritten only when its content changes, the index first, so
+that a JVM that starts in between applies the index there.
 
 While the JVM runs
 ~~~~~~~~~~~~~~~~~~
 
-A JVM that runs when the upatch loads has read its options already. When
-the jar names an ``Agent-Class`` and the load was not given
-``--no-java-attach``, the load goes to each of them through HotSpot's
-attach listener, as ``jcmd`` does:
+A JVM that runs when a Java upatch loads or unloads has read its options
+already. While ``java-agent`` is loaded and the load was not given
+``--no-java-attach``, the load or the unload goes to each of them
+through HotSpot's attach listener, as ``jcmd`` does:
 
 .. code-block:: text
 
-   upatch load                              JVM
+   upatch load or unload                    JVM
    java_attach_running()
     |- /proc: every process that maps libjvm.so
     |- jvm_prepare()
@@ -346,20 +371,19 @@ attach listener, as ``jcmd`` does:
         |- agent_runs()
         |   "properties"
         |                                   every system property
-        |   has it, this payload:  present
-        |   has it, another one:   left alone
+        |   has this digest:  present
         \- agent_load()
-            "load instrument false <jar>=1:<property>"
-                                            agentmain(), the property
+            "load instrument false <jar>=2:shirudo.agent=<digest>"
+                                            agentmain(), the index
+                                            applied, the property
             "0"
 
 The load takes 64 of the processes ``/proc`` lists at a time and prepares
 the JVMs among them, so that their listeners start while it waits, up to
 five seconds for a batch with a JVM whose listener is not there yet. It
-waits up to
-30 seconds for an answer, and reads at most 4096 bytes of an answer and
-256 KiB of the properties. It removes the file it created in the JVM's
-``/tmp``.
+waits up to 30 seconds for an answer, and reads at most 4096 bytes of an
+answer and 256 KiB of the properties. It removes the file it created in
+the JVM's ``/tmp``.
 
 The JVM and everything it answers belong to the JVM's user, who may be
 the adversary, so the load takes the answer as untrusted input
@@ -379,165 +403,141 @@ Each JVM ends in one of three counts, which the report has as
    * - Count
      - The JVM
    * - ``attached``
-     - Ran the agent's ``agentmain``, which returned: ``agent loaded
-       into running JVM <pid>``.
+     - Ran the agent's ``agentmain``, which applied the index and
+       returned: ``running JVM <pid> runs the Java shields loaded``.
    * - ``present``
-     - Has the property with this payload. Nothing is printed.
+     - Has the property with this digest. Nothing is printed.
    * - ``unreached``
-     - ``JVM <pid> runs without the agent until it restarts``, with the
-       reason: it does not see the jar under its path, as in a
-       container; it starts no attach listener, as with
+     - ``JVM <pid> keeps the Java shields it ran until it restarts``,
+       with the reason: it does not see the agent's jar under its path,
+       as in a container; it starts no attach listener, as with
        ``-XX:+DisableAttachMechanism``, or handles no ``SIGQUIT``, as
        with ``-Xrs`` on a JVM that opens no listener at its start; it
-       refused the load, as with ``-XX:-EnableDynamicAgentLoading``; its
-       ``agentmain`` threw; or a step failed. Or ``JVM <pid> runs an
-       earlier agent of this name until it restarts``, for one that has
-       the property with another payload.
+       refused the load, as with ``-XX:-EnableDynamicAgentLoading``; the
+       agent failed in it, as when a shield did not install; or a step
+       failed.
 
-A jar without an ``Agent-Class`` is attached to nothing, and its report
-has no ``java_attach``.
+The load then prints how many JVMs fell in each count.
 
-With ``--no-java-attach``, ``upatch load`` asks no running JVM either,
-and its report has no ``java_attach``. The upatch is loaded and measured
-all the same, and a JVM that starts later takes the agent from its
-options. An operator can so bring an agent that may refuse legitimate
-use to one service after another, as each restarts. ``bpm install``,
-``bpm upgrade`` and ``bpm tree sync`` have no such option.
+With ``--no-java-attach``, ``upatch load`` asks no running JVM, and its
+report has no ``java_attach``. The upatch is loaded and measured all the
+same, and a JVM that starts later applies the index from its options. An
+operator can so bring a shield that may refuse legitimate use to one
+service after another, as each restarts. ``upatch unload``, ``bpm
+install``, ``bpm upgrade`` and ``bpm tree sync`` have no such option.
+Without ``java-agent`` loaded, no load or unload asks a JVM, and its
+report has no ``java_attach`` either.
 
-Property an agent sets
-----------------------
+Property the agent sets
+-----------------------
 
-Both ways hand the agent the same options. ``1`` is the agent version,
-the number the jar's manifest names, and the rest is the system property
-the agent sets once it is installed. One number stands for the jar, its
-options and its property.
+Both ways hand the agent the same options. ``2`` is the agent version,
+the number the jars' manifests name, and the rest is the system property
+the agent sets once every shield of the index runs, with the index's
+digest as its value. The agent also sets ``shirudo.agent.<name>`` to the
+payload of each shield it installed, and clears it when it takes the
+shield out.
 
-The property is how a load knows a JVM without keeping state about it.
-The value is the upatch's payload digest, so the load tells three cases
-apart:
+The property is how a load knows a JVM without keeping state about it:
 
 .. list-table::
    :header-rows: 1
    :widths: 34 66
 
-   * - The JVM's property
+   * - The JVM's ``shirudo.agent``
      - What the load does
-   * - Absent
-     - Asks the JVM to load the agent: ``attached``, or ``unreached``
-       with the reason.
-   * - This payload
-     - Nothing. The agent runs there: ``present``.
-   * - Another payload
-     - Nothing. The JVM runs the agent of an earlier load and is named
-       in a warning: ``unreached``.
+   * - This digest
+     - Nothing. The JVM runs what the index names: ``present``.
+   * - Absent, or another digest
+     - Asks the JVM to load the agent again, which applies the index as
+       it is now: ``attached``, or ``unreached`` with the reason.
 
-The JVM's user can set the property without the agent. That keeps the
-agent out of that user's own JVM, which the user can do with the JVM's
-options as well.
+A shield that fails to install leaves the others installed and the
+property unset, so the next load or unload asks the JVM again and the
+agent tries the shield again. The JVM's user can set the property
+without the agent. That keeps the shields out of that user's own JVM,
+which the user can do with the JVM's options as well.
 
-Class agents run through
-------------------------
-
-The agents do not check the version or set the property themselves.
-Each calls ``com.shirudo.agent.v1.Runner`` from its two entry points and
-hands it what the agent installs:
-
-.. code-block:: java
-
-   public static void premain(String options, Instrumentation inst) throws Exception {
-       Runner.premain("my-agent", options, rest -> install(inst));
-   }
-
-   public static void agentmain(String options, Instrumentation inst) throws Exception {
-       Runner.agentmain(options, rest -> install(inst));
-   }
+What a shield is
+----------------
 
 .. list-table::
    :header-rows: 1
-   :widths: 30 35 35
+   :widths: 30 70
 
-   * - Options
-     - ``Runner.premain()``
-     - ``Runner.agentmain()``
-   * - ``1:<key>=<value>``
-     - Runs the install, then sets the property.
-     - Runs the install, then sets the property.
-   * - ``1:<key>=<value>,<rest>``
-     - The same, and hands the install ``<rest>``.
-     - The same, and hands the install ``<rest>``.
-   * - Another version, or no ``<key>=``
-     - Prints ``<name>: options are not of Shirudo-Agent-Version 1:
-       <options>`` and returns. The JVM starts without the agent.
-     - Throws. The JVM answers that the agent failed, and the load
-       counts it ``unreached``.
-   * - None, as from a ``-javaagent`` written by hand
-     - Runs the install and sets nothing.
-     - Runs the install and sets nothing.
-   * - The install throws
-     - Prints ``<name>: not installed: <exception>`` and returns. The
-       JVM starts without the agent. No property.
-     - The exception passes through to the JVM's answer. No property.
+   * - Part of the agent
+     - Role
+   * - The stub, ``com.shirudo.agent.Stub``
+     - The jar's ``Premain-Class`` and ``Agent-Class``. A JVM keeps the
+       first copy of a class on its system class path, so the stub never
+       changes. It checks the options, reads the agent's jar from disk
+       and runs the implementation from it in a class loader of its own,
+       and runs a new one, after the old one took its shields out, when
+       an attach finds the jar replaced.
+   * - ``com.shirudo.agent.hooks.v1.ShirudoHooks``
+     - A class in a ``hooks.jar`` nested in the agent's jar, which the
+       stub appends to the bootstrap class path once per JVM. Code a
+       shield rewrites, ``java.base`` code among it, calls the shield
+       through a slot of it. A slot holds the shield's ``MethodHandle``
+       while the shield is installed and a fallback after. Changing a
+       slot takes a capability the stub claims once, the first time it
+       runs in the JVM.
+   * - The implementation, ``com.shirudo.agent.impl``
+     - Reads the index, loads each shield from its jar next to the index
+       in a class loader whose parent is its own, installs and takes out
+       shields, and sets the properties. One class file transformer
+       hands each class only to the shields that named it.
+   * - The API, ``com.shirudo.agent.api.v1``
+     - ``Shield``, which a shield's class implements, and ``Context``,
+       through which it hooks and transforms. A shield sees the API and
+       ``java.*``, never the application's classes nor another shield's.
 
-``premain`` and ``agentmain`` differ in the third and the last row
-because an exception from ``premain`` ends the JVM, and a JVM that does
-not start is worse than one that starts without the agent. The options
-reach every JVM a user manager starts, so an agent that cannot install
-in one of them must not stop it.
+The bootstrap class loader takes a jar file, not bytes: the stub writes
+``hooks.jar`` into a private temporary directory of the JVM's user,
+appends it and removes it once the class is loaded.
 
-``<rest>`` is what follows the first ``,`` of the value, and the install
-gets ``null`` where there is no ``,`` or no text after it. shirudo writes
-nothing there, so every install gets ``null``. The argument is in version 1 already
-because the class is shared, as the next paragraph says, and cannot get
-a method later.
+At the start of a JVM, a shield that fails to install is printed as
+``shirudo agent: not installed: <name>: <exception>`` and the JVM starts
+without it, unless the shield's manifest says
+``Shirudo-Shield-Required: true``: then the JVM does not start. An
+attach that a shield fails in answers that the agent failed, and the
+load counts the JVM ``unreached``. Options of another version print
+``shirudo agent: not started: ...`` at the start, and the JVM starts
+without the agent. :doc:`/upatches/write/java-agents` gives the API.
 
-The class is one source file, :src:`upatches/java-agent`, written for
-Java 8 and without dependencies. It is no jar of its own and nothing of
-it is installed on a target: each agent's build compiles it into the
-agent's jar, :src:`upatches/java-base64/build.sh` with ``javac``,
-:src:`upatches/java-sql-inj/agent/pom.xml` as a second source
-directory. The jars of a JVM's agents share one class path, and the JVM
-takes a class from the first jar that has it, for every agent. The
-package carries the version for that reason: every copy named ``v1`` is
-the same class, and a jar of a later version brings one under another
-name.
-
-Both builds compile the class for release 8, apart from the agent, which
-they compile for the release it needs. A JVM of release 17 that starts
-with two agents written for release 8 reads the class from the first
-jar. If that copy were compiled for release 24, the JVM would end with
-an ``UnsupportedClassVersionError`` before either agent ran.
-
-How long an agent stays
+How long a shield stays
 -----------------------
-
-An agent leaves a JVM when the JVM exits, and at no other time. A JVM
-never gives up a class it loaded, and shirudo asks no agent to undo what
-it installed.
 
 .. code-block:: text
 
-   upatch unload agent.unload.upatch
+   upatch unload shield.unload.upatch
     |- java_unload in the measurement register
     |- the jar replaced by one whose premain does nothing, sealed
     |- the archive removed
-    \- the options file without the agent
+    |- the index and the options file without the shield
+    \- java_shields_attach()       the JVMs that run
 
-The JVMs that have the agent keep it and its property. The jar stays in
-place, until the next boot, because a user manager started before the
-unload still names it and a JVM does not start when a ``-javaagent`` jar
-is missing. Its one class, ``shirudo.Unloaded``, has a ``premain`` that
-returns.
+Each JVM the unload reaches applies the index without the shield: the
+agent sets the shield's hook slots back to their fallbacks, calls its
+``uninstall()``, drops its transformers and retransforms the classes it
+named to their original bytes. A JVM the unload does not reach keeps the
+shield until it restarts. The jar stays in place, until the next boot.
+Its one class, ``shirudo.Unloaded``, has a ``premain`` that returns.
 
-A load of another payload under the same name, as a new release of an
-agent is, does not replace the agent in a JVM that has the earlier one.
-An attach would run the ``agentmain`` of the class the JVM already
-loaded, whatever the jar holds by then. After such a load a node has
-JVMs with the earlier agent, JVMs that took the later one from the
-attach, and JVMs that start with the later one. The property's value
-tells them apart.
+A load of another payload under the same name, as a new release of a
+shield is, takes an unload first and then a load. Each asks the JVMs,
+and each JVM it reaches takes the earlier shield out and installs the
+later one.
 
-At boot ``init`` writes the jars and the options of the archived Java
-upatches before any JVM starts, and attaches to nothing.
+The unload of ``java-agent`` removes the index and the options and asks
+no JVM. The JVMs that run keep the agent and the shields it installed
+until they restart, and a later load of ``java-agent``, of the same or
+another release, reaches them again: an attach that finds the agent's
+jar replaced has the stub take every shield out, start the
+implementation of the new jar and apply the index with it.
+
+At boot ``init`` writes the jars, the index and the options of the
+archived Java upatches before any JVM starts, and attaches to nothing.
 
 What java-watch does
 --------------------
@@ -548,12 +548,13 @@ list in the kernel. It:
 
 - lists every JVM that runs on the node, with its process ID, user,
   cgroup, mount namespace and the ``libjvm.so`` it mapped;
-- records, for each JVM, the sealed agent jars it opened, up to four;
+- records, for each JVM, the sealed jars of Java upatches it opened, up
+  to four: the agent's and those of the shields the agent installed;
 - finds the JVMs that already run when it is loaded;
 - drops a JVM from the list when its process exits or executes another
   program;
-- counts the JVMs known to have no agent, those whose agents it cannot
-  know, and those it could not list;
+- counts the JVMs known to have opened no such jar, those whose jars it
+  cannot know, and those it could not list;
 - hands the whole list to ``shirudo upatch map java-watch jvms`` and to
   the map export, each time they read.
 
@@ -563,25 +564,26 @@ LSM programs return the result they were given.
 What counts
 ~~~~~~~~~~~
 
-A JVM is a process that maps a file named ``libjvm.so`` executable. An
-agent is a file ``<name>.jar`` in a directory named ``shirudo-java``
+A JVM is a process that maps a file named ``libjvm.so`` executable. A
+jar that counts, which the list calls an agent, is a file
+``<name>.jar`` in a directory named ``shirudo-java``
 that carries shirudo's seal label, opened by a thread of that JVM. Only
 a task with runtime authority can set the label, so a copy of the jar
 elsewhere, or a jar root puts into a directory of that name, does not
 count. The directory is matched by its name, so the jar seen through a
 bind mount in a container counts.
 
-A JVM with at least one such agent is ``patched``, which says that the
-JVM opened the jar. A JVM opens it to load the agent, at its start or
-from an attach, and in three cases the open installs nothing:
+A JVM with at least one such jar is ``patched``, which says that the
+JVM opened the jar. A JVM opens the agent's jar to load the agent, at
+its start or from an attach, and the agent reads each shield's jar to
+install it. In three cases the open installs nothing:
 
-- the agent's ``agentmain`` throws, after which the JVM runs on and the
-  load counts it ``unreached``;
-- ``Runner.premain()`` finds options of another version and returns;
+- the shield fails to install, after which the JVM runs on without it;
+- the stub finds options of another version and returns;
 - code in the JVM opens the jar, which every user can read, without
   loading it.
 
-The agent's property is what tells an installed agent from an opened
+The agent's properties are what tell an installed shield from an opened
 jar.
 
 Programs
@@ -603,7 +605,7 @@ Programs
      - A process maps ``libjvm.so`` executable: it takes a slot.
    * - ``jw_file_open``
      - ``lsm.s/file_open``
-     - A JVM opens a sealed agent jar: the slot records it.
+     - A JVM opens a sealed jar: the slot records it.
    * - ``jw_exec``
      - ``lsm/bprm_committed_creds``
      - The process executes another program: its slot is freed.
@@ -641,8 +643,9 @@ or an exec frees it into the next generation, and the serializer drops
 a record that changed while it read.
 
 A JVM that ``java-watch`` found running when it was itself loaded opened
-its ``-javaagent`` jars before any hook could see them. Its agents are
-not known, and it is ``patched`` only once it opens an agent. After a
+its ``-javaagent`` jar and the shields' jars before any hook could see
+them. Its jars are not known, and it is ``patched`` only once it opens
+one. After a
 reboot ``init`` restores ``java-watch`` before any JVM starts, so this
 is a gap of the first load only.
 
@@ -704,9 +707,10 @@ Where the two meet
 ~~~~~~~~~~~~~~~~~~
 
 ``java-watch`` knows nothing of Java upatches, and a load knows nothing
-of ``java-watch``. They meet at one point: a JVM opens the jar to load
-the agent, whether it starts with the option or takes the agent from an
-attach, and that open is what ``jw_file_open`` records. The ``unpatched``
+of ``java-watch``. They meet at one point: a JVM opens the agent's jar
+to load the agent, and the agent opens each shield's jar to install it,
+whether the JVM starts with the option or takes the agent from an
+attach, and those opens are what ``jw_file_open`` records. The ``unpatched``
 JVMs are the ones a Java upatch did not reach: started before the load
 and not reached by the attach, started by something that is no user
 manager, running in a container that does not see the jar, or started
@@ -724,13 +728,14 @@ Two views of one JVM
    :widths: 24 38 38
 
    * -
-     - The agent's property
+     - The agent's properties
      - ``java-watch``
    * - Who writes it
      - The agent, in its JVM
      - BPF programs, in the kernel
    * - What it says
-     - The agent of this payload was installed
+     - Every shield of this index runs, and each shield of this payload
+       was installed
      - The JVM opened a sealed jar of this name
    * - Who reads it
      - ``upatch load``, through the attach listener
@@ -745,26 +750,30 @@ Two views of one JVM
      - A JVM started before ``java-watch`` loaded, a JVM whose
        ``libjvm.so`` has another name
 
-The jar an unload leaves is sealed and has the agent's name. A JVM that
-starts with it, from a user manager older than the unload, is listed
-with that agent although its ``premain`` did nothing, and has no
-property.
+The jar an unload leaves is sealed and has the upatch's name. A JVM
+that opens it, as one that starts with the agent's option from a user
+manager older than the unload of ``java-agent``, is listed with it
+although its ``premain`` did nothing, and has no property.
 
 Where it stops
 --------------
 
-- An agent does what Java code in the JVM can do, and the application
+- A shield does what Java code in the JVM can do, and the application
   can undo it. It is a mitigation inside the application, not a boundary
   the kernel enforces (:ref:`R24 <tm-r24>` in :doc:`/security/threat-model`).
-- An agent stays in the JVMs that have it past an unload, a purge and a
-  key revocation, until each JVM restarts.
-- A load reaches a running JVM only where the jar names an
-  ``Agent-Class``, the JVM sees the jar under its path, has an attach
-  listener and allows a dynamic agent load, and not at all when
-  ``upatch load`` is given ``--no-java-attach``.
-- Nothing replaces or removes an agent in a running JVM. A jar whose
-  agent can be taken out again is another form of jar, with another
-  ``Shirudo-Agent-Version``.
+- A shield stays in a JVM that an unload, a purge or a key revocation
+  does not reach, until the JVM restarts. The agent stays in every JVM
+  that runs it, past the unload of ``java-agent``, until the JVM
+  restarts.
+- A load or an unload reaches a running JVM only while ``java-agent`` is
+  loaded, where the JVM sees the agent's jar under its path, has an
+  attach listener and allows a dynamic agent load, and a load not at all
+  when ``upatch load`` is given ``--no-java-attach``.
+- A retransform cannot add a field or a method, so taking a shield out
+  restores the classes it changed only because a shield changes method
+  bodies alone. What a shield did outside its ``Context`` is undone by
+  its own ``uninstall()``, and a shield that leaks a thread or a
+  provider there keeps it in the JVM until the JVM restarts.
 - ``java-watch`` lists a JVM by the file name of its ``libjvm.so`` and
   an agent by an opened sealed jar. An opened jar says neither that the
   agent was installed nor that it still guards what it patched.

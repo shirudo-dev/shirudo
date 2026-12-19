@@ -34,9 +34,9 @@ static bool request_is_load_of_jar(const char *req, size_t len, const char *jar)
 	static const char head[] = "1\0load\0instrument\0false";
 	size_t jar_len = strlen(jar);
 
-	return len == sizeof(head) + jar_len + sizeof("=1:" PROPERTY) &&
+	return len == sizeof(head) + jar_len + sizeof("=2:" PROPERTY) &&
 	       !memcmp(req, head, sizeof(head)) && !memcmp(req + sizeof(head), jar, jar_len) &&
-	       !memcmp(req + sizeof(head) + jar_len, "=1:" PROPERTY, sizeof("=1:" PROPERTY));
+	       !memcmp(req + sizeof(head) + jar_len, "=2:" PROPERTY, sizeof("=2:" PROPERTY));
 }
 
 static bool request_is_properties(const char *req, size_t len)

@@ -2,7 +2,8 @@
 /*
  * Copyright (c) 2026 Authors of shirudo
  *
- * The manifest attributes of a jar that make it a Java agent.
+ * The manifest attributes of a jar that make it the Java agent or a shield
+ * the agent runs.
  */
 
 #ifndef SHIRUDO_UTIL_JAR_H
@@ -14,12 +15,16 @@
 #include <shirudo/types.h>
 
 /*
- * What shirudo and a Java agent expect of each other: the agent's class is
- * the one the manifest names for a JVM to run, it takes the options
- * shirudo hands it, which start with this version, and it sets the system
- * property they name once it is installed.
+ * What shirudo, the Java agent and the shields expect of each other: the
+ * agent takes the options shirudo hands it, which start with this
+ * version, reads the index of shields shirudo writes and sets the system
+ * property the options name once it runs them; a shield names the class
+ * the agent installs it with.
  */
-#define JAR_AGENT_VERSION	1u
+#define JAR_AGENT_VERSION	2u
+
+/* The Java upatch that is the agent; every other Java upatch is a shield it runs. */
+#define JAVA_AGENT_NAME		"java-agent"
 
 /**
  * jar_premain_class() - tell whether a jar's manifest names a Premain-Class
@@ -46,6 +51,17 @@ int jar_premain_class(const __u8 *jar, size_t len) __must_check;
  * Return: 0 when the manifest names one, or the errors of jar_premain_class().
  */
 int jar_agent_class(const __u8 *jar, size_t len) __must_check;
+
+/**
+ * jar_shield_class() - tell whether a jar's manifest names a Shirudo-Shield-Class
+ * @jar: the jar's bytes
+ * @len: their number
+ *
+ * The Java agent installs a shield from the class its manifest names.
+ *
+ * Return: 0 when the manifest names one, or the errors of jar_premain_class().
+ */
+int jar_shield_class(const __u8 *jar, size_t len) __must_check;
 
 /**
  * jar_agent_version() - read the Shirudo-Agent-Version of a jar's manifest

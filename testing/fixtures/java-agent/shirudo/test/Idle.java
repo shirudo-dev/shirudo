@@ -3,36 +3,39 @@
 
 package shirudo.test;
 
-import com.shirudo.agent.v1.Runner;
+import com.shirudo.agent.api.v1.Context;
+import com.shirudo.agent.api.v1.Shield;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 
 /*
- * The agent and the main class of the test's jar. The main class sleeps ten
- * minutes: a JVM to watch and to attach to. The agent changes nothing: it
- * says on stderr which release of the jar it is, the text of the jar's entry
- * "release", and the options Runner hands its install, if any, and has
- * Runner set the property shirudo hands it.
+ * A shield that changes nothing: it says on stderr which release of the
+ * jar it is, the text of the jar's entry "release", when the agent
+ * installs it and when it uninstalls it.
  */
-public final class Idle {
-	private Idle() {
+public final class Idle implements Shield {
+	private String release;
+
+	private static String release() throws Exception {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		byte[] buf = new byte[64];
+		int n;
+
+		try (InputStream in = Idle.class.getResourceAsStream("/release")) {
+			while ((n = in.read(buf)) > 0)
+				out.write(buf, 0, n);
+		}
+		return out.toString("UTF-8").trim();
 	}
 
-	private static void install(String options) throws Exception {
-		String release = new String(Idle.class.getResourceAsStream("/release").readAllBytes()).trim();
-
-		System.err.println("idle agent " + release + " installed");
-		if (options != null)
-			System.err.println("idle agent " + release + " options " + options);
+	@Override
+	public void install(Context ctx) throws Exception {
+		release = release();
+		System.err.println("idle shield " + release + " installed");
 	}
 
-	public static void premain(String options) throws Exception {
-		Runner.premain("idle agent", options, Idle::install);
-	}
-
-	public static void agentmain(String options) throws Exception {
-		Runner.agentmain(options, Idle::install);
-	}
-
-	public static void main(String[] args) throws Exception {
-		Thread.sleep(600000);
+	@Override
+	public void uninstall() {
+		System.err.println("idle shield " + release + " uninstalled");
 	}
 }

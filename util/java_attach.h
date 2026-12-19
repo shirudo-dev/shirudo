@@ -20,8 +20,6 @@ enum java_attach_result {
 	JAVA_ATTACH_RESULT_LOADED,
 	/* The JVM has the agent's property with this load's value: the agent runs in it. */
 	JAVA_ATTACH_RESULT_PRESENT,
-	/* It has the property with another value: an agent of an earlier load runs in it. */
-	JAVA_ATTACH_RESULT_OLDER,
 	/* The jar's path names another file, or none, where the JVM runs. */
 	JAVA_ATTACH_RESULT_JAR_UNSEEN,
 	/* No handler for SIGQUIT, or no listener socket in time after one. */
