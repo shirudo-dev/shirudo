@@ -16,7 +16,11 @@ The jar holds three parts:
   never changes. It reads the agent jar from disk and runs the
   implementation from it in a class loader of its own, and runs a new
   one when an attach finds the jar replaced: a load of a new
-  `java-agent` reaches the JVMs that run the old one.
+  `java-agent` reaches the JVMs that run the old one. A thread of the
+  stub reads the file `apply` next to the jar every second, and runs the
+  agent with each new index digest it finds there as an attach with that
+  digest would: a JVM takes a new index this way even where it refuses
+  an attach, as one started with `-XX:-EnableDynamicAgentLoading` does.
 - `hooks.jar`, holding `com.shirudo.agent.hooks.v1.ShirudoHooks` alone,
   which the stub appends to the bootstrap class path once per JVM. Code
   a shield rewrites, `java.base` code among it, calls the shield
@@ -42,7 +46,9 @@ that fails to install leaves the others running and the digest unset,
 so the next attach tries it again; at JVM start it stops the JVM only
 when its manifest says `Shirudo-Shield-Required: true`. A shield whose
 transformer throws later loses its property and the digest the same
-way, and the next attach installs it again.
+way, and the next attach installs it again. The stub sets
+`shirudo.watch` to the digest in `apply` it ran with last, whatever
+came of it, or to `none` while there was no file.
 
 ## A shield
 

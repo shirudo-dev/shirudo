@@ -331,6 +331,87 @@ check "the agent says it cannot read them" \
 check "the skipped shield stays out" "$(ask seven 9 'prop shirudo.agent.old')" "null"
 check "the digest names that index" "$(ask seven 9 'prop shirudo.agent')" "$digest"
 
+# Writes a digest to apply, as a new file, as shirudo does.
+announce() {
+	printf '%s\n' "$1" >"$run/apply.tmp"
+	mv "$run/apply.tmp" "$run/apply"
+}
+
+# Property <key> of JVM <tag> once it is <want>, or what it is after about six seconds.
+prop_becomes() {
+	i=0
+	while :; do
+		got=$(ask "$1" "$2" "prop $3")
+		[ "$got" != "$4" ] && [ "$i" -lt 30 ] || break
+		i=$((i + 1))
+		sleep 0.2
+	done
+	printf '%s\n' "$got"
+}
+
+# JVM eight starts with the agent and refuses an agent loaded later, so
+# the watch of apply is how it takes another index. JVM four, which did
+# not start, leaves its descriptor.
+exec 6>&-
+digest=$(index)
+start eight -XX:-EnableDynamicAgentLoading -javaagent:"$run/java-agent.jar=2:shirudo.agent=$digest"
+eight=$jvm_pid
+exec 6>"$work/eight.in"
+ready eight "$eight" || die "JVM eight did not start: $(cat "$work/eight.err")"
+check "the watch has run with no digest while there is no apply" \
+	"$(ask eight 6 'prop shirudo.watch')" "none"
+digest=$(index "guard:$payload_b")
+if attach "$eight" "$digest"; then
+	fail "the JVM refuses an attach"
+else
+	ok "the JVM refuses an attach"
+fi
+announce "$digest"
+check "the watch applies the index whose digest apply holds" \
+	"$(prop_becomes eight 6 shirudo.agent "$digest")" "$digest"
+check "the shield runs after the watch applied the index" "$(ask eight 6 greet)" "shielded:hello"
+check "the watch says which digest it ran with" \
+	"$(prop_becomes eight 6 shirudo.watch "$digest")" "$digest"
+
+# An index that changes while apply does not, as after a load with
+# --no-java-attach, does not reach the JVM until the next digest.
+digest=$(index)
+sleep 2.5
+check "an index apply does not name stays out" \
+	"$(ask eight 6 'prop shirudo.agent.guard')" "$payload_b"
+announce "$digest"
+check "the next digest takes the shield out" \
+	"$(prop_becomes eight 6 shirudo.agent "$digest")" "$digest"
+check "the class is back as it was after the watch" "$(ask eight 6 greet)" "hello"
+
+digest=$(index "fails:$payload_b" "guard:$payload_b")
+announce "$digest"
+check "the watch runs with a digest whose shield fails" \
+	"$(prop_becomes eight 6 shirudo.watch "$digest")" "$digest"
+check "the digest stays unset after the watch while a shield fails" \
+	"$(ask eight 6 'prop shirudo.agent')" "null"
+check "the shield that installed runs" "$(ask eight 6 greet)" "shielded:hello"
+check "the watch says the index was not applied" \
+	"$(grep -c "^shirudo agent: index $digest not applied: " "$work/eight.err")" "1"
+
+announce junk
+check "the watch passes over apply that holds no digest" \
+	"$(prop_becomes eight 6 shirudo.watch junk)" "junk"
+check "the watch says apply holds no digest" \
+	"$(grep -cxF "shirudo agent: $run/apply holds no index digest" "$work/eight.err")" "1"
+
+# A new agent jar: the watch has the stub start its implementation.
+(cd "$work/stage" && printf 'watched\n' >marker)
+"${bin}jar" cfm "$run/java-agent.jar.tmp" "$work/stage/META-INF/MANIFEST.MF" -C "$work/stage" .
+mv "$run/java-agent.jar.tmp" "$run/java-agent.jar"
+digest=$(index "upper:$payload_b")
+announce "$digest"
+check "the watch applies the next index after one that holds no digest" \
+	"$(prop_becomes eight 6 shirudo.agent "$digest")" "$digest"
+check "the watch starts the implementation of a new agent jar" \
+	"$(grep -c 'shirudo agent: started' "$work/eight.err")" "2"
+check "the shield runs under it" "$(ask eight 6 greet)" "shielded:hello"
+
 # JVM five runs under strace, which shows the stat() of each report the
 # agent and the shield send the metrics-bridge upatch.
 reports() {

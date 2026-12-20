@@ -224,10 +224,12 @@ Parts
    * - :src:`upatches/java-watch/java-watch.bpf.c`
      - The BPF programs that list JVMs and the sealed jars they opened.
 
-Nothing of this runs between commands. The target has no process that
-watches JVMs: a load or an unload asks the JVMs that run at that moment,
-the options file reaches those that start later, and ``java-watch`` is
-BPF programs on four kernel hooks.
+Nothing of shirudo runs between commands. The target has no process
+that watches JVMs: a load or an unload asks the JVMs that run at that
+moment, the options file reaches those that start later, and
+``java-watch`` is BPF programs on four kernel hooks. In each JVM that
+runs the agent, a thread of the agent's stub reads ``apply`` next to
+the jar every second.
 
 From a jar to a signed upatch
 -----------------------------
@@ -489,7 +491,10 @@ What a shield is
        changes. It checks the options, reads the agent's jar from disk
        and runs the implementation from it in a class loader of its own,
        and runs a new one, after the old one took its shields out, when
-       an attach finds the jar replaced.
+       an attach finds the jar replaced. A thread of the stub reads the
+       file ``apply`` next to the jar every second and, when it holds
+       another index digest, runs the agent with that digest as an
+       attach would.
    * - ``com.shirudo.agent.hooks.v1.ShirudoHooks``
      - A class in a ``hooks.jar`` nested in the agent's jar, which the
        stub appends to the bootstrap class path once per JVM. Code a

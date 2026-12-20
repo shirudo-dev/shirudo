@@ -137,7 +137,7 @@ those.
 
 :src:`upatches/java-agent/test` has a shield that rewrites a method
 through a hook, and a test that installs and takes it out in running
-JVMs.
+JVMs, by an attach and through ``apply``.
 
 .. _java-agents-affects:
 
@@ -277,8 +277,12 @@ the shields expect of each other, and the rest the system property the
 agent sets once every shield of the index runs or was skipped for the
 JVM's Java version, with the SHA-256 of the index as its value. The agent also sets ``shirudo.agent.<name>`` to the
 payload of each shield it installed, and clears it when it takes the
-shield out or a transformer of the shield throws.
-``jcmd <pid> VM.system_properties`` shows them.
+shield out or a transformer of the shield throws. The stub reads the
+file ``apply`` next to the jar every second and runs the agent with
+each new digest it finds there, as an attach with
+``2:shirudo.agent=<digest>`` would. It sets ``shirudo.watch`` to the
+digest it ran with last, whatever came of it, or to ``none`` while
+there was no file. ``jcmd <pid> VM.system_properties`` shows them.
 
 The agent's options must be of version 2: at the start of a JVM the
 agent prints ``shirudo agent: not started: ...`` for others and the JVM
