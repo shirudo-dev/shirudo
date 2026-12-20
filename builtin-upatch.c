@@ -4324,6 +4324,12 @@ static void jvm_attached(const struct java_attach_event *ev, void *ctx)
 		pr_audit("upatch %s: running JVM %d runs the Java shields loaded", a->op, ev->pid);
 		return;
 	}
+	if (ev->result == JAVA_ATTACH_RESULT_APPLIED) {
+		a->counts.applied++;
+		pr_audit("upatch %s: running JVM %d applied the Java shields loaded",
+			 a->op, ev->pid);
+		return;
+	}
 	a->counts.unreached++;
 	switch (ev->result) {
 	case JAVA_ATTACH_RESULT_JAR_UNSEEN:
@@ -4347,12 +4353,31 @@ static void jvm_attached(const struct java_attach_event *ev, void *ctx)
 }
 
 /*
+ * The index's digest written to the file the agent in each running JVM
+ * reads every second, and the property that agent sets to the digest it
+ * took. NULL when the file is not written: no agent then applies the
+ * index by itself, and the load waits for none.
+ */
+static const char *java_index_announced(const char *op, const char *name)
+{
+	int ret = java_index_announce();
+
+	if (!ret)
+		return JAVA_AGENTS_WATCH_PROPERTY;
+	pr_warn("upatch %s: %s: cannot write %s: %s; the running JVMs take the Java shields only from an attach",
+		op, name, JAVA_APPLY_PATH, strerror(-ret));
+	return NULL;
+}
+
+/*
  * A JVM that starts reads the index of shields through the agent's
- * -javaagent option. The JVMs already running are asked to load the agent
- * again, which then applies the index as it is now: what a Java load or
- * unload changed reaches them. A JVM whose agent applied this index is
- * left alone. The load or unload is measured and stands whatever they
- * answer: what a JVM answers is no state of the target's.
+ * -javaagent option. The agent in a JVM already running applies the
+ * index once the file it watches names it, and the JVMs whose agent does
+ * not, in time or at all, are asked to load the agent again, which then
+ * applies the index as it is now: what a Java load or unload changed
+ * reaches them. A JVM whose agent applied this index is left alone. The
+ * load or unload is measured and stands whatever they answer: what a JVM
+ * answers is no state of the target's.
  */
 static void java_shields_attach(const char *op, const char *name, bool no_java_attach,
 				struct op_report *rep)
@@ -4360,6 +4385,7 @@ static void java_shields_attach(const char *op, const char *name, bool no_java_a
 	struct jvms_attached a = { .op = op };
 	char property[JAVA_AGENTS_PROPERTY_MAX];
 	char path[PATH_MAX];
+	const char *watch;
 	int ret;
 
 	if (!java_agent_loaded(JAVA_AGENT_NAME)) {
@@ -4376,14 +4402,17 @@ static void java_shields_attach(const char *op, const char *name, bool no_java_a
 	ret = java_agent_path(JAVA_AGENT_NAME, path, sizeof(path));
 	if (!ret)
 		ret = java_agents_property(property, sizeof(property));
-	if (!ret)
-		ret = java_attach_running(path, property, jvm_attached, &a);
+	if (!ret) {
+		watch = java_index_announced(op, name);
+		ret = java_attach_running(path, property, watch, jvm_attached, &a);
+	}
 	if (ret)
 		pr_warn("upatch %s: %s: cannot ask the running JVMs to apply the Java shields: %s",
 			op, name, strerror(-ret));
-	if (a.counts.attached || a.counts.present || a.counts.unreached)
-		pr_info("upatch %s: %s: %zu running JVMs took the Java shields, %zu had them, %zu not reached",
-			op, name, a.counts.attached, a.counts.present, a.counts.unreached);
+	if (a.counts.attached || a.counts.applied || a.counts.present || a.counts.unreached)
+		pr_info("upatch %s: %s: %zu running JVMs applied the Java shields, %zu took them from an attach, %zu had them, %zu not reached",
+			op, name, a.counts.applied, a.counts.attached, a.counts.present,
+			a.counts.unreached);
 	rep->java_attach = &rep->java_attach_counts;
 	*rep->java_attach = a.counts;
 }

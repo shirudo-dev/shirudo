@@ -2,6 +2,7 @@
 /* Copyright (c) 2026 Authors of shirudo */
 
 #include <limits.h>
+#include <poll.h>
 #include <signal.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -15,6 +16,8 @@
 #include "java-attach-jvm.h"
 
 #define REQUEST_NULS	5
+/* A fake JVM leaves once no request came for this long. */
+#define FAKE_IDLE_MS	1000
 
 static void no_handler(int sig)
 {
@@ -46,31 +49,51 @@ static bool request_is_properties(const char *req, size_t len)
 	return len == sizeof(want) && !memcmp(req, want, len);
 }
 
-/* One client's request read and answered, as HotSpot's listener does: its length. */
-static size_t client_serve(int sock, char *req, size_t cap, const char *answer)
+/* One client's request, as HotSpot's listener reads it: its length. */
+static size_t request_read(int client, char *req, size_t cap)
 {
 	size_t len = 0, nuls = 0;
-	int client;
 
-	client = accept(sock, NULL, NULL);
-	while (client >= 0 && nuls < REQUEST_NULS && len < cap) {
+	while (nuls < REQUEST_NULS && len < cap) {
 		if (read(client, req + len, 1) != 1)
 			break;
 		nuls += !req[len++];
 	}
-	if (client < 0 || write(client, answer, strlen(answer)) != (ssize_t)strlen(answer))
-		len = 0;
-	close(client);
 	return len;
 }
 
-/* The properties to the first client, and the load's answer to a second one. */
+static bool client_comes(int sock)
+{
+	struct pollfd p = { .fd = sock, .events = POLLIN };
+
+	return poll(&p, 1, FAKE_IDLE_MS) == 1;
+}
+
+/*
+ * What the JVM answers a request: its properties, the first time and
+ * after, or the load's answer, after which it serves no more. NULL for a
+ * request it must not get.
+ */
+static const char *answer_for(const struct fake_jvm *fake, const char *jar, const char *req,
+			      size_t len, size_t asked, bool *loaded)
+{
+	if (request_is_properties(req, len))
+		return asked && fake->properties_later ? fake->properties_later : fake->properties;
+	if (!asked || !fake->answer || !request_is_load_of_jar(req, len, jar))
+		return NULL;
+	*loaded = true;
+	return fake->answer;
+}
+
+/* Requests answered until a load, or until none comes for FAKE_IDLE_MS. */
 static int listener_serve(const struct fake_jvm *fake, const char *jar)
 {
 	struct sockaddr_un addr = { .sun_family = AF_UNIX };
 	char trigger[64], req[512];
-	int sock, ret = FAKE_OK;
-	size_t len;
+	int sock, client, ret = FAKE_OK;
+	bool loaded = false;
+	const char *answer;
+	size_t asked = 0;
 
 	if (strsprintf(trigger, sizeof(trigger), "/tmp/.attach_pid%d", getpid()) < 0 ||
 	    strsprintf(addr.sun_path, sizeof(addr.sun_path), "/tmp/.java_pid%d", getpid()) < 0 ||
@@ -79,14 +102,18 @@ static int listener_serve(const struct fake_jvm *fake, const char *jar)
 	sock = socket(AF_UNIX, SOCK_STREAM, 0);
 	if (sock < 0 || bind(sock, (struct sockaddr *)&addr, sizeof(addr)) || listen(sock, 1))
 		return FAKE_FAILED;
-	len = client_serve(sock, req, sizeof(req), fake->properties);
-	if (!request_is_properties(req, len))
-		ret = FAKE_BAD_REQUEST;
-	if (!ret && fake->answer) {
-		len = client_serve(sock, req, sizeof(req), fake->answer);
-		if (!request_is_load_of_jar(req, len, jar))
+	while (!ret && !loaded && client_comes(sock)) {
+		client = accept(sock, NULL, NULL);
+		if (client < 0)
+			break;
+		answer = answer_for(fake, jar, req, request_read(client, req, sizeof(req)),
+				    asked++, &loaded);
+		if (!answer || write(client, answer, strlen(answer)) != (ssize_t)strlen(answer))
 			ret = FAKE_BAD_REQUEST;
+		close(client);
 	}
+	if (!ret && !asked)
+		ret = FAKE_BAD_REQUEST;
 	unlink(addr.sun_path);
 	return ret;
 }
@@ -118,17 +145,21 @@ static __noreturn void fake_jvm_run(const struct fake_jvm *fake, int ready,
 	_exit(listener_serve(fake, jar));
 }
 
-/* Ready fd, jar, libjvm fd (-1 to omit), SIGQUIT handler flag, properties, load reply. */
+/*
+ * Ready fd, jar, libjvm fd (-1 to omit), SIGQUIT handler flag, properties,
+ * properties after the first request (empty for the same), load reply.
+ */
 int main(int argc, char **argv)
 {
 	__s64 ready, libjvm_fd;
 	struct fake_jvm fake = {};
 
-	if (argc != 7 || parse_s64(argv[1], strlen(argv[1]), 0, INT_MAX, &ready) ||
+	if (argc != 8 || parse_s64(argv[1], strlen(argv[1]), 0, INT_MAX, &ready) ||
 	    parse_s64(argv[3], strlen(argv[3]), -1, INT_MAX, &libjvm_fd))
 		return FAKE_FAILED;
 	fake.handles_quit = !strcmp(argv[4], "1");
 	fake.properties = argv[5];
-	fake.answer = *argv[6] ? argv[6] : NULL;
+	fake.properties_later = *argv[6] ? argv[6] : NULL;
+	fake.answer = *argv[7] ? argv[7] : NULL;
 	fake_jvm_run(&fake, (int)ready, argv[2], (int)libjvm_fd);
 }

@@ -319,6 +319,15 @@ carries ``/run`` from the initrd into the root file system.
        Java load, in name order. Rewritten only when that changes it,
        and removed with ``java-agent``. See
        :ref:`java-agents-property`.
+   * - ``/run/shirudo-java/apply``
+     - ``upatch load``, ``upatch unload``
+     - seal, ``0644``
+     - The SHA-256 of the index and a newline, written after the index
+       by a Java load without ``--no-java-attach`` and by a Java unload,
+       while ``java-agent`` is loaded. The agent in each running JVM
+       reads it every second and applies the index when it changes.
+       Rewritten only when that changes it, and removed with
+       ``java-agent``. See :ref:`java-agents-running`.
    * - ``/run/environment.d/shirudo.conf``
      - ``upatch load``, ``upatch unload``, ``init``
      - none, ``0644``

@@ -112,12 +112,17 @@ failure to write them is a warning, and the upatch is loaded and
 measured. A shield loaded without ``java-agent`` prints ``no java-agent
 upatch is loaded; JVMs run no Java shield until it is``. Last, while
 ``java-agent`` is loaded and ``--no-java-attach`` is not given, ``load``
-asks each JVM already running to load the agent again through its
-attach listener, which applies the index (:ref:`java-agents-running`).
-It prints ``running JVM <pid> runs the Java shields loaded`` for each
-that did and ``JVM <pid> keeps the Java shields it ran until it
-restarts`` with the reason for each that did not, a warning, then how
-many JVMs fell in each count.
+writes the index's digest to ``/run/shirudo-java/apply``, from which
+the agent in each JVM already running applies the index, and asks each
+other JVM to load the agent again through its attach listener, which
+applies it as well (:ref:`java-agents-running`). It prints ``running
+JVM <pid> applied the Java shields loaded`` for each whose agent applied
+the index from the file while ``load`` waited, ``running JVM <pid> runs
+the Java shields loaded`` for each that did on an attach and ``JVM <pid> keeps the Java
+shields it ran until it restarts`` with the reason for each that did
+not, a warning, then how many JVMs fell in each count. When it cannot
+write the file it says so, a warning, and asks every JVM through its
+attach listener.
 
 When the copy to the archive or the register extend fails, ``load``
 removes the pins or the jar and the archive again, so that no upatch runs
@@ -220,9 +225,11 @@ Report
      - only after the load of a Java upatch while ``java-agent`` is
        loaded, without ``--no-java-attach``: ``attached``, the JVMs
        already running that loaded the agent again and applied the
-       index, ``present``, those that had the agent's property with the
-       index's digest before, and ``unreached``, those that keep the
-       Java shields they ran
+       index, ``applied``, those whose agent applied it from
+       ``/run/shirudo-java/apply`` while ``load`` waited, ``present``,
+       those that had the agent's property with the index's digest when
+       ``load`` first asked, and
+       ``unreached``, those that keep the Java shields they ran
 
 Exit status and failure categories
 ----------------------------------

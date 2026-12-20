@@ -30,6 +30,7 @@
 /* The JVMs running at the load of a Java upatch, by what became of them. */
 struct java_attach_counts {
 	size_t	attached;	/* took the agent now */
+	size_t	applied;	/* its agent took it by itself while the load waited */
 	size_t	present;	/* had it already */
 	size_t	unreached;	/* run without it */
 };

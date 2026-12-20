@@ -85,6 +85,13 @@ int java_agents_unbacked(int (*cb)(const char *name, void *ctx), void *ctx);
 #define JAVA_AGENTS_PROPERTY_MAX \
 	(sizeof(JAVA_AGENTS_PROPERTY "=") + 2 * UPATCH_PAYLOAD_HASH_LEN)
 
+/*
+ * The system property the agent sets to the digest in JAVA_APPLY_PATH it
+ * ran with last, whatever came of it: while it is another digest, the
+ * agent has yet to read the one there.
+ */
+#define JAVA_AGENTS_WATCH_PROPERTY	"shirudo.watch"
+
 struct java_shield {
 	const char	*name;
 	__u8		payload[UPATCH_PAYLOAD_HASH_LEN];
@@ -129,11 +136,21 @@ int java_tool_options(const char *index_digest, char *out, size_t cap) __must_ch
 int java_agents_property(char *buf, size_t cap) __must_check;
 
 /*
+ * The digest of the index installed now written to JAVA_APPLY_PATH.
+ * The agent in each JVM that runs reads the file every second and
+ * applies the index when the digest there changes, as an attach would
+ * have it do. Rewritten only when that changes it. 0, -ENOENT without an
+ * index, or another -errno.
+ */
+int __must_check java_index_announce(void);
+
+/*
  * The jars, the index and the options brought in line with the archive:
  * a jar whose archive is not a Java load is replaced with the
  * placeholder. While the agent is loaded, the index names every other
  * Java upatch loaded and the options name the agent with the index's
- * digest; without it neither file is there. Each file is rewritten only
+ * digest; without it neither file is there, nor JAVA_APPLY_PATH, which
+ * this leaves alone while the agent is loaded. Each file is rewritten only
  * when that changes it. A jar whose archive cannot be read is kept, and
  * left out of the index. 0, or the first -errno, the rest still done;
  * the index and the options are left alone when the jar directory cannot

@@ -492,14 +492,20 @@ unit tests offline with the pinned Rust toolchain.
        with ``-XX:+DisableAttachMechanism`` is counted ``unreached`` and
        keeps running, one started with ``-Xrs`` is not signalled and
        keeps running, as does a process that is no JVM, and no trigger
-       file stays in ``/tmp``. An unload that brings the index back to
+       file stays in ``/tmp``. The load writes the index's digest to
+       ``/run/shirudo-java/apply``, from which a JVM started with the
+       agent and ``-XX:-EnableDynamicAgentLoading`` installs the shield
+       without an attach. An unload that brings the index back to
        the digest the JVMs applied counts them ``present`` and asks none
-       again. The unload of the shield takes it out of the running JVMs,
-       a load of another payload under its name installs that one in
-       them, and a load of another release of ``java-agent`` after the
-       unload of the first replaces the agent in them, which takes the
-       shield out and installs it again. A JVM started with options of
-       another version than ``2`` starts without the agent and says so.
+       again. Once every JVM runs the agent, the unload of the shield
+       takes it out of them, a load of another payload under its name
+       installs that one in them, and a load of another release of
+       ``java-agent`` after the unload of the first, which removes
+       ``apply``, replaces the agent in them, which takes the shield out
+       and installs it again, each from ``apply`` with no JVM counted
+       ``attached`` and no further dynamic load warning. A JVM started
+       with options of another version than ``2`` starts without the
+       agent and says so.
    * - ``t3125-config``
      - A config upatch is refused before its base is loaded
        (``base_missing``), then fills its slot of the base's outer map,

@@ -38,6 +38,7 @@
  */
 #define JAVA_DIR		"/run/shirudo-java"
 #define JAVA_INDEX_PATH		JAVA_DIR "/index"
+#define JAVA_APPLY_PATH		JAVA_DIR "/apply"
 #define JAVA_ENV_DIR		"/run/environment.d"
 #define JAVA_ENV_PATH		JAVA_ENV_DIR "/shirudo.conf"
 #define LOCKS_DIR		VAR_LIB "/locks"

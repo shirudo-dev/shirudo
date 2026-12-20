@@ -410,7 +410,8 @@ maps stay empty or its counters stay at 0.
       * - A JVM that does not run a Java shield
         - A JVM starts with the agent only from a user manager that
           started after the load of ``java-agent``, and a JVM that runs
-          takes a shield only through its attach listener, while
+          takes a shield only from ``/run/shirudo-java/apply``, where it
+          runs the agent, or through its attach listener, while
           ``java-agent`` is loaded. :doc:`/upatches/write/java-agents`
           lists what else keeps a shield from a JVM.
 

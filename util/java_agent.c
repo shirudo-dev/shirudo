@@ -297,9 +297,8 @@ static int digest_hex(const void *buf, size_t len, char hex[2 * UPATCH_PAYLOAD_H
 	return ret;
 }
 
-int java_agents_property(char *buf, size_t cap)
+static int index_digest(char hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1])
 {
-	char hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
 	size_t len = 0;
 	char *index;
 	int ret;
@@ -309,6 +308,15 @@ int java_agents_property(char *buf, size_t cap)
 		return ret;
 	ret = digest_hex(index, len, hex);
 	xfree(index, len + 1);
+	return ret;
+}
+
+int java_agents_property(char *buf, size_t cap)
+{
+	char hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
+	int ret;
+
+	ret = index_digest(hex);
 	if (!ret && strsprintf(buf, cap, JAVA_AGENTS_PROPERTY "=%s", hex) < 0)
 		ret = -ENAMETOOLONG;
 	return ret;
@@ -505,6 +513,22 @@ static bool file_current(const char *path, const char *want, size_t len)
 	return same;
 }
 
+int java_index_announce(void)
+{
+	char line[2 * UPATCH_PAYLOAD_HASH_LEN + 2];
+	const size_t len = sizeof(line) - 1;
+	int ret;
+
+	ret = index_digest(line);
+	if (ret)
+		return ret;
+	line[len - 1] = '\n';
+	line[len] = '\0';
+	if (file_current(JAVA_APPLY_PATH, line, len))
+		return 0;
+	return seal_write_file_mode(JAVA_APPLY_PATH, line, len, 0644);
+}
+
 /* User managers read the directory as their user, whoever made it. */
 static int env_dir_prepare(void)
 {
@@ -578,7 +602,9 @@ static int write_options(struct java_agents *a)
 			return write_index_and_options(a, i);
 	}
 	ret = remove_file(JAVA_ENV_PATH);
-	return ret ? ret : remove_file(JAVA_INDEX_PATH);
+	if (!ret)
+		ret = remove_file(JAVA_INDEX_PATH);
+	return ret ? ret : remove_file(JAVA_APPLY_PATH);
 }
 
 int java_agents_sync(void)

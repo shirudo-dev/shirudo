@@ -222,9 +222,11 @@ package, or a ``bpm tree sync`` that takes its ``add``:
    with one option (:ref:`java-agents-property`), appended to the
    ``JAVA_TOOL_OPTIONS`` that ``environment.d`` files sorting before it
    set;
-#. while ``java-agent`` is loaded, asks each JVM that already runs to
-   load the agent again (see :ref:`java-agents-running`), unless
-   ``upatch load`` was given ``--no-java-attach``.
+#. while ``java-agent`` is loaded, unless ``upatch load`` was given
+   ``--no-java-attach``, writes the index's digest to the sealed
+   ``/run/shirudo-java/apply``, which the agent in each JVM that already
+   runs it reads, and asks each other JVM to load the agent again (see
+   :ref:`java-agents-running`).
 
 Without ``java-agent`` loaded the shield is loaded and measured all the
 same, no JVM runs it, and the load says so. The load of ``java-agent``
@@ -235,7 +237,8 @@ measures a ``java_unload`` event, replaces the jar with a placeholder
 jar whose ``premain`` is empty, removes the archive, rewrites the index
 and the options without the shield and asks the running JVMs again, so
 that the agent takes the shield out of them. The unload of
-``java-agent`` removes the index and the options and asks no JVM.
+``java-agent`` removes the index, ``apply`` and the options and asks no
+JVM.
 
 At boot ``init`` verifies each archived Java upatch the eventlog
 records as loaded and writes its jar, the index and the options, which
@@ -303,12 +306,19 @@ JVMs already running
 --------------------
 
 A ``-javaagent`` option is read when a JVM starts. For the JVMs that run
-when a Java upatch loads or unloads, shirudo uses the attach mechanism
-of the HotSpot JVM, the one ``jcmd`` and ``jstack`` use: the JVM opens a
-socket, its attach listener, and loads the agent a client names there,
-then runs the ``agentmain`` of the jar's ``Agent-Class``. shirudo does
-this in its own process, after the upatch is archived and measured, and
-runs no other program for it. A package install or a tree add that
+when a Java upatch loads or unloads, shirudo writes the digest of the
+index to ``/run/shirudo-java/apply``, sealed like the index, after the
+upatch is archived and measured. The agent's stub reads the file every
+second in each JVM that runs the agent, from a thread it starts the
+first time it runs there, and applies the index when the digest
+changes. To a JVM that runs no agent, shirudo brings it with the attach
+mechanism of the HotSpot JVM, the one ``jcmd`` and ``jstack`` use: the
+JVM opens a socket, its attach listener, and loads the agent a client
+names there, then runs the ``agentmain`` of the jar's ``Agent-Class``.
+shirudo does this in its own process and runs no other program for it.
+Java 21 and later print a warning on the JVM's standard error at every
+such load, so a JVM whose agent applies the index from ``apply`` is not
+asked. A package install or a tree add that
 finds the payload already loaded, as one retried after a stop, asks the
 JVMs again: those that run the index are left alone, and one the first
 attempt did not get to takes it.
@@ -329,12 +339,19 @@ it is for ``java-watch``. For each one shirudo:
    takes;
 #. asks it for the JVM's system properties. A JVM whose
    ``shirudo.agent`` is the digest of the index runs what the index
-   names and is left alone;
+   names and is left alone. One whose ``shirudo.watch`` holds another
+   digest runs the agent's thread, which has yet to read ``apply``: the
+   JVMs of a batch get ten seconds to set ``shirudo.agent`` to the
+   digest, and shirudo asks for their properties every 200 milliseconds
+   meanwhile;
 #. connects again and asks every other JVM to load the agent's jar,
-   with ``2:shirudo.agent=<digest>`` as its options. The agent runs
-   again in a JVM that has it, reads the index, installs the shields it
-   names that do not run, takes out those it no longer names, and runs
-   the implementation of a replaced agent jar in place of the old one;
+   with ``2:shirudo.agent=<digest>`` as its options: one without the
+   agent, one whose thread did not apply the index in ten seconds, and
+   one whose thread took the digest without setting ``shirudo.agent``
+   to it, so that the answer says why. The agent runs again in a JVM
+   that has it, reads the index, installs the shields it names that do
+   not run, takes out those it no longer names, and runs the
+   implementation of a replaced agent jar in place of the old one;
 #. reads the JVM's answer, which comes once ``agentmain`` returned, for
    up to 30 seconds, and removes the file it created.
 
@@ -345,9 +362,11 @@ starts and is asked there; an older one is not reached. It names the
 process by a descriptor, not by its ID, so the signal cannot reach a
 process that took the ID over.
 
-shirudo prints ``running JVM <pid> runs the Java shields loaded`` for
-each JVM that applied the index, a warning for each it did not reach,
-and the three counts. The report has them as ``java_attach``
+shirudo prints ``running JVM <pid> applied the Java shields loaded`` for
+each JVM whose agent applied the index from ``apply`` while it waited,
+``running JVM <pid> runs the Java shields loaded`` for each that applied
+it on an attach, a warning for each it did not reach, and the four
+counts. The report has them as ``java_attach``
 (:ref:`upatch-report`). A JVM that is not reached does not fail the load
 or the unload: the upatch is loaded or unloaded and measured, and that
 JVM keeps the shields it ran until it restarts. These JVMs are not
@@ -357,14 +376,14 @@ reached:
 - one started with ``-XX:+DisableAttachMechanism``, which prints its
   threads on ``SIGQUIT`` and opens no listener, and one started with
   ``-Xrs`` that opened no listener at its start, which gets no signal;
-- one that refuses the load. Java 21 and later print a warning when an
-  agent is loaded this way, and a JVM started with
-  ``-XX:-EnableDynamicAgentLoading`` refuses it;
+- one that refuses the load, as a JVM started without the agent and
+  with ``-XX:-EnableDynamicAgentLoading`` does;
 - one where the agent failed, as when a shield did not install.
 
 A JVM that runs the agent and opens no listener, as one started with it
-and with ``-XX:+DisableAttachMechanism``, cannot be asked for its
-properties and is counted as not reached.
+and with ``-XX:+DisableAttachMechanism``, applies the index from
+``apply`` all the same, but cannot be asked for its properties and is
+counted as not reached.
 
 To bring a shield to one service after another instead of to every
 running JVM at once, load the upatch with ``--no-java-attach``:
@@ -373,8 +392,9 @@ running JVM at once, load the upatch with ``--no-java-attach``:
 
    target# shirudo upatch load --no-java-attach shield.upatch
 
-``load`` then asks no JVM, prints that the running ones keep the Java
-shields they run, and its report has no ``java_attach``. Each service
+``load`` then neither writes ``apply`` nor asks a JVM, prints that the
+running ones keep the Java shields they run, and its report has no
+``java_attach``. Each service
 takes the shield when it restarts. Only ``upatch load`` has the option:
 ``upatch unload``, ``bpm install``, ``bpm upgrade`` and a tree sync ask
 the running JVMs.
@@ -384,19 +404,22 @@ target's, and the JVM's user writes it. shirudo treats the answer as
 untrusted input, reads at most 4096 bytes of it, 256 KiB of the
 properties, and prints its text only cut and sanitized. The JVM's user
 can set the property without the agent, which keeps the shields out of
-that user's own JVM, as its options do. Boot restore attaches to
-nothing, as it runs before any JVM starts.
+that user's own JVM, as its options do, and set ``shirudo.watch`` to
+hold the load ten seconds longer for each batch with that JVM. Boot
+restore writes no ``apply`` and attaches to nothing, as it runs before
+any JVM starts.
 
 The agent stays in a JVM until the JVM restarts, past the unload of
 ``java-agent``: a JVM never gives up a class it loaded. The shields it
-installed stay with it. A later load of ``java-agent`` reaches such a
-JVM again, and the stub there runs the new release.
+installed stay with it, and so does the stub's thread, which waits for
+the next digest in ``apply``. A later load of ``java-agent`` reaches
+such a JVM again, and the stub there runs the new release.
 
 What reaches a JVM
 ------------------
 
-The seal keeps the jars and the index as written: no task without
-runtime authority can write, rename or remove them. The options file is
+The seal keeps the jars, the index and ``apply`` as written: no task
+without runtime authority can write, rename or remove them. The options file is
 not sealed, and what reads it is outside shirudo:
 
 - systemd's user managers read ``environment.d`` and pass the options
@@ -404,9 +427,9 @@ not sealed, and what reads it is outside shirudo:
   no user manager starts does not see them; such a JVM needs the same
   ``-javaagent`` in its own unit or command line.
 - A JVM reads ``JAVA_TOOL_OPTIONS`` when it starts. One already running
-  takes a change only through its attach listener
-  (:ref:`java-agents-running`); any other keeps the shields it started
-  with until it restarts.
+  takes a change only from ``apply``, when it runs the agent, or through
+  its attach listener (:ref:`java-agents-running`); any other keeps the
+  shields it started with until it restarts.
 - A user manager reads ``environment.d`` when it starts. One started
   before the load of ``java-agent`` does not name the agent in the JVMs
   it starts, and one started before its unload still names it. A JVM

@@ -4,7 +4,8 @@
  *
  * The HotSpot attach of a Java agent to the JVMs already running: find
  * them in /proc, have each start its attach listener, and ask it to load
- * the jar. A JVM and everything it answers belong to its user.
+ * the jar, unless the agent in it applies the value by itself. A JVM and
+ * everything it answers belong to its user.
  */
 
 #include <dirent.h>
@@ -39,6 +40,9 @@
 #define LISTENER_POLL_MS	50
 /* The answer comes once agentmain returns, which may transform classes. */
 #define REPLY_WAIT_SEC		30
+/* An agent that applies a value by itself reads it each second, then installs shields. */
+#define WATCH_WAIT_MS		10000
+#define WATCH_POLL_MS		200
 /* A JVM's system properties take a few kilobytes; the agent's is looked for in this much. */
 #define PROPERTIES_MAX		(256u * 1024u)
 #define PROPERTIES_REQUEST_MAX	32
@@ -58,6 +62,8 @@ struct attach {
 	/* The property an agent sets in its JVM, and the value this one sets. */
 	char		*key;
 	const char	*value;
+	/* The property an agent that applies values by itself sets to the one it took. */
+	const char	*watch;
 	java_attach_cb	cb;
 	void		*ctx;
 	/* Set once this process could not take back its credentials. */
@@ -71,6 +77,8 @@ struct jvm {
 	int			rootfd;
 	struct java_proc_status	st;
 	bool			waiting;
+	/* Its agent has yet to apply the value by itself. */
+	bool			watching;
 	bool			trigger_made;
 };
 
@@ -464,32 +472,50 @@ static ssize_t listener_ask(struct attach *a, const struct jvm *j, int listener_
 	return len;
 }
 
+enum agent_state {
+	/* To be asked for the load: an agent that runs in the JVM takes the options again. */
+	AGENT_ASK,
+	/* The agent runs in the JVM and has applied what this load would hand it. */
+	AGENT_RUNS,
+	/* The agent applies values by itself and has yet to take this one. */
+	AGENT_WATCHES,
+};
+
 /*
- * Whether the JVM has the agent's property with this load's value, and is
- * reported for it: the agent runs in it and has applied what this load
- * would hand it. A JVM with another value, without the property, or that
- * does not answer is to be asked for the load: an agent that runs in it
- * takes the options again.
+ * A JVM whose watch property has this value, and not the agent's, has an
+ * agent that took the value and failed in it: the load asks it, and its
+ * answer says why.
  */
-static bool agent_runs(struct attach *a, const struct jvm *j, int listener_fd)
+static enum agent_state properties_state(const struct attach *a, const char *buf, size_t len)
 {
 	const char *val;
 	size_t val_len;
-	bool found;
+
+	if (!java_attach_property_parse(buf, len, a->key, &val, &val_len) &&
+	    span_equals_str(val, val_len, a->value))
+		return AGENT_RUNS;
+	if (a->watch && !java_attach_property_parse(buf, len, a->watch, &val, &val_len) &&
+	    !span_equals_str(val, val_len, a->value))
+		return AGENT_WATCHES;
+	return AGENT_ASK;
+}
+
+/* A JVM that does not answer, or whose answer says nothing, is to be asked. */
+static enum agent_state agent_state(struct attach *a, const struct jvm *j, int listener_fd)
+{
+	enum agent_state state = AGENT_ASK;
 	ssize_t len;
 	char *buf;
 
 	buf = xmalloc(PROPERTIES_MAX);
 	if (!buf)
-		return false;
+		return AGENT_ASK;
 	len = listener_ask(a, j, listener_fd, a->properties, a->properties_len, buf,
 			   PROPERTIES_MAX);
-	found = len >= 0 && !java_attach_property_parse(buf, (size_t)len, a->key, &val, &val_len) &&
-		span_equals_str(val, val_len, a->value);
-	if (found)
-		report(a, j, JAVA_ATTACH_RESULT_PRESENT, 0);
+	if (len >= 0)
+		state = properties_state(a, buf, (size_t)len);
 	xfree(buf, PROPERTIES_MAX);
-	return found;
+	return state;
 }
 
 static const enum java_attach_result reply_result[] = {
@@ -521,15 +547,27 @@ static int agent_load(struct attach *a, const struct jvm *j, int listener_fd)
 	return 0;
 }
 
-static void jvm_attach(struct attach *a, const struct jvm *j, int listener_fd)
+static void jvm_load(struct attach *a, const struct jvm *j, int listener_fd)
 {
-	int ret;
+	int ret = agent_load(a, j, listener_fd);
 
-	if (agent_runs(a, j, listener_fd) || a->fatal)
-		return;
-	ret = agent_load(a, j, listener_fd);
 	if (ret)
 		report_error(a, j, ret);
+}
+
+/* A JVM whose agent applies the value by itself is left to watches_wait(). */
+static void jvm_attach(struct attach *a, struct jvm *j, int listener_fd)
+{
+	enum agent_state state = agent_state(a, j, listener_fd);
+
+	if (a->fatal)
+		return;
+	if (state == AGENT_RUNS)
+		report(a, j, JAVA_ATTACH_RESULT_PRESENT, 0);
+	else if (state == AGENT_WATCHES)
+		j->watching = true;
+	else
+		jvm_load(a, j, listener_fd);
 }
 
 /* The JVMs whose listener is there are asked; how many still wait. */
@@ -584,6 +622,65 @@ static void attach_waiting(struct attach *a, struct jvm *jvms, size_t n)
 	}
 }
 
+static void watch_check(struct attach *a, struct jvm *j, bool expired)
+{
+	enum agent_state state;
+	int fd;
+
+	fd = listener_open(j);
+	if (fd < 0) {
+		j->watching = false;
+		if (process_alive(j->pidfd))
+			report(a, j, JAVA_ATTACH_RESULT_NO_LISTENER, 0);
+		return;
+	}
+	state = agent_state(a, j, fd);
+	if (a->fatal) {
+		close(fd);
+		return;
+	}
+	if (state == AGENT_RUNS) {
+		j->watching = false;
+		report(a, j, JAVA_ATTACH_RESULT_APPLIED, 0);
+	} else if (state != AGENT_WATCHES || expired) {
+		j->watching = false;
+		jvm_load(a, j, fd);
+	}
+	close(fd);
+}
+
+static size_t watches_count(const struct jvm *jvms, size_t n)
+{
+	size_t watching = 0, i;
+
+	for (i = 0; i < n; i++)
+		watching += jvms[i].watching;
+	return watching;
+}
+
+/*
+ * Every agent that applies the value by itself reads it within a second
+ * of its writing, so one wait covers the batch. A JVM whose agent has not
+ * set the property by its end is asked for the load: its agent has not
+ * read the value, or failed in it and says why in its answer.
+ */
+static void watches_wait(struct attach *a, struct jvm *jvms, size_t n)
+{
+	const struct timespec pause = { .tv_nsec = WATCH_POLL_MS * NSEC_PER_MSEC };
+	__s64 deadline = now_ms() + WATCH_WAIT_MS;
+	bool expired;
+	size_t i;
+
+	while (watches_count(jvms, n) && !a->fatal) {
+		nanosleep(&pause, NULL);
+		expired = now_ms() >= deadline;
+		for (i = 0; i < n && !a->fatal; i++) {
+			if (jvms[i].watching)
+				watch_check(a, &jvms[i], expired);
+		}
+	}
+}
+
 static void attach_batch(struct attach *a, const pid_t *pids, size_t n)
 {
 	struct jvm jvms[ATTACH_BATCH];
@@ -592,6 +689,7 @@ static void attach_batch(struct attach *a, const pid_t *pids, size_t n)
 	for (i = 0; i < n; i++)
 		jvm_prepare(a, &jvms[i], pids[i]);
 	attach_waiting(a, jvms, n);
+	watches_wait(a, jvms, n);
 	for (i = 0; i < n; i++)
 		jvm_close(&jvms[i]);
 }
@@ -628,9 +726,9 @@ static int attach_requests(struct attach *a, const char *jar_path, const char *p
 }
 
 int java_attach_pids(const pid_t *pids, size_t n, const char *jar_path, const char *property,
-		     java_attach_cb cb, void *ctx)
+		     const char *watch, java_attach_cb cb, void *ctx)
 {
-	struct attach a = { .jar_path = jar_path, .cb = cb, .ctx = ctx };
+	struct attach a = { .jar_path = jar_path, .watch = watch, .cb = cb, .ctx = ctx };
 	size_t done, batch;
 	int ret;
 
@@ -687,8 +785,8 @@ static int running_pids(pid_t **pids, size_t *n, size_t *cap)
 	return ret;
 }
 
-int java_attach_running(const char *jar_path, const char *property, java_attach_cb cb,
-			void *ctx)
+int java_attach_running(const char *jar_path, const char *property, const char *watch,
+			java_attach_cb cb, void *ctx)
 {
 	size_t n = 0, cap = 0;
 	pid_t *pids = NULL;
@@ -696,7 +794,7 @@ int java_attach_running(const char *jar_path, const char *property, java_attach_
 
 	ret = running_pids(&pids, &n, &cap);
 	if (!ret)
-		ret = java_attach_pids(pids, n, jar_path, property, cb, ctx);
+		ret = java_attach_pids(pids, n, jar_path, property, watch, cb, ctx);
 	xfree(pids, cap * sizeof(*pids));
 	return ret;
 }

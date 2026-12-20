@@ -3,17 +3,20 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # t3124 -- a load with --no-java-attach asks no JVM already running, and an
-# unload refuses the option. Without it a Java load or unload has the JVMs
-# already running load java-agent again, which applies the index of
-# shields as it is then: one of root's and one of another user's take the
-# shield a load adds, one started without the attach mechanism is
-# reported as not reached and keeps running, one that handles no SIGQUIT
-# is not signalled and keeps running, as does a process that is no JVM,
-# and no trigger file is left in /tmp. A JVM whose agent applied the index
-# there is not asked again. An unload takes the shield out of the JVMs,
-# a load of another payload of it installs that one in them, and a load
-# of another release of java-agent replaces the agent in them. A JVM
-# started with options of another version starts without the agent.
+# unload refuses the option. Without it a Java load or unload writes the
+# index's digest to /run/shirudo-java/apply and has the JVMs already
+# running load java-agent again, which applies the index of shields as it
+# is then: one of root's and one of another user's take the shield a load
+# adds, one started without the attach mechanism is reported as not
+# reached and keeps running, one that handles no SIGQUIT is not signalled
+# and keeps running, as does a process that is no JVM, and no trigger file
+# is left in /tmp. A JVM started with the agent and without dynamic agent
+# loads takes the shield from apply. A JVM whose agent applied the index
+# there is not asked again. Once a JVM runs the agent, an unload takes the
+# shield out of it, a load of another payload of it installs that one in
+# it, and a load of another release of java-agent replaces the agent in
+# it, each through apply and without an attach. A JVM started with
+# options of another version starts without the agent.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -114,6 +117,26 @@ count() {
 	grep -cxF "$1" "$WORK/$2.log" || true
 }
 
+# taken <report>: how many JVMs run the index after the load, by an attach or not.
+taken() {
+	printf '%s\n' "$(($(attach_count "$1" attached) + $(attach_count "$1" applied) +
+		$(attach_count "$1" present)))"
+}
+
+index_digest() {
+	sha256sum /run/shirudo-java/index | cut -d' ' -f1
+}
+
+# The digest in apply is the index's.
+announced() {
+	[ "$(cat /run/shirudo-java/apply)" = "$(index_digest)" ]
+}
+
+# dynamic <var>: how many times JVM <var> printed that it loaded an agent dynamically.
+dynamic() {
+	grep -c "A Java agent has been loaded dynamically" "$WORK/$1.log" || true
+}
+
 idle_jvm ROOT java
 idle_jvm OTHER setpriv --reuid=65534 --regid=65534 --clear-groups java
 idle_jvm DISABLED java -XX:+DisableAttachMechanism
@@ -146,6 +169,17 @@ assert r[\"result\"] == \"ok\" and \"java_attach\" not in r, r
 	! grep -q "shirudo agent" "$WORK/OTHER.log"
 '
 
+# A JVM started with the agent that refuses an agent loaded later, as a
+# later JDK release is to by default, takes a change only from apply.
+idle_jvm NODYN java -XX:-EnableDynamicAgentLoading \
+	"-javaagent:$SEALED=2:shirudo.agent=$(index_digest)"
+
+test_expect_success 'a JVM starts with the agent before the shield loads' '
+	eventually grep -qx "shirudo agent: started from /run/shirudo-java" "$WORK/NODYN.log" &&
+	eventually catches_quit "$NODYN" &&
+	[ ! -e /run/shirudo-java/apply ]
+'
+
 test_expect_success 'an unload takes no --no-java-attach' '
 	{ "$SHIRUDO_BIN" upatch unload --no-java-attach \
 		"$FIXTURES/java-agent.unload.upatch" 2>"$WORK/usage.err"; test $? -eq 2; } &&
@@ -161,7 +195,16 @@ test_expect_success 'the load of a shield reports the JVMs it reached and the on
 	grep -q "running JVM $OTHER runs the Java shields loaded\$" "$WORK/load.err" &&
 	grep -q "JVM $DISABLED keeps the Java shields it ran until it restarts" "$WORK/load.err" &&
 	[ "$(count "idle shield 1 installed" ROOT)" = 1 ] &&
-	[ "$(count "idle shield 1 installed" OTHER)" = 1 ]
+	[ "$(count "idle shield 1 installed" OTHER)" = 1 ] &&
+	announced
+'
+
+# The JVM's agent may have applied the index before the load asked it.
+test_expect_success 'the JVM that refuses a dynamic load takes the shield from apply' '
+	[ "$(taken "$WORK/report.json")" -ge 3 ] &&
+	! grep -q "JVM $NODYN keeps" "$WORK/load.err" &&
+	[ "$(count "idle shield 1 installed" NODYN)" = 1 ] &&
+	[ "$(dynamic NODYN)" = 0 ]
 '
 
 # A JVM started with -Xrs has no handler for SIGQUIT, which would end it.
@@ -181,31 +224,43 @@ test_expect_success 'no trigger file stays in /tmp' '
 
 # The load with --no-java-attach reaches no JVM, and the unload brings the
 # index back to the one the JVMs applied.
+# The load with --no-java-attach reaches no JVM and leaves apply as it
+# was, and the unload brings the index back to the one the JVMs applied.
 test_expect_success 'a JVM whose agent applied the index is not asked again' '
 	"$SHIRUDO_BIN" upatch load "$FIXTURES/$OTHER_SHIELD.upatch" --no-java-attach \
 		>/dev/null 2>&1 &&
+	! announced &&
+	sleep 3 &&
 	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$OTHER_SHIELD.unload.upatch" \
 		--report="$WORK/again.json" >/dev/null 2>"$WORK/again.err" &&
-	[ "$(attach_count "$WORK/again.json" present)" -ge 2 ] &&
+	[ "$(attach_count "$WORK/again.json" present)" -ge 3 ] &&
 	[ "$(attach_count "$WORK/again.json" attached)" = 0 ] &&
-	! grep -q "runs the Java shields loaded" "$WORK/again.err" &&
-	[ "$(count "idle shield 1 installed" ROOT)" = 1 ]
+	[ "$(attach_count "$WORK/again.json" applied)" = 0 ] &&
+	! grep -q "running JVM" "$WORK/again.err" &&
+	[ "$(count "idle shield 1 installed" ROOT)" = 1 ] &&
+	[ "$(count "idle shield 1 installed" NODYN)" = 1 ]
 '
 
+# Every JVM that runs the agent applies the index from apply: none is
+# asked to load the agent again.
 test_expect_success 'an unload takes the shield out of the running JVMs' '
 	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$SHIELD.unload.upatch" \
 		--report="$WORK/unload.json" >/dev/null 2>&1 &&
-	[ "$(attach_count "$WORK/unload.json" attached)" -ge 2 ] &&
+	[ "$(attach_count "$WORK/unload.json" attached)" = 0 ] &&
+	[ "$(taken "$WORK/unload.json")" -ge 3 ] &&
 	[ "$(count "idle shield 1 uninstalled" ROOT)" = 1 ] &&
-	[ "$(count "idle shield 1 uninstalled" OTHER)" = 1 ]
+	[ "$(count "idle shield 1 uninstalled" OTHER)" = 1 ] &&
+	[ "$(count "idle shield 1 uninstalled" NODYN)" = 1 ]
 '
 
 test_expect_success 'a load of another payload of the shield installs it in the running JVMs' '
 	"$SHIRUDO_BIN" upatch load "$FIXTURES/$SHIELD-next.upatch" \
 		--report="$WORK/next.json" >/dev/null 2>&1 &&
-	[ "$(attach_count "$WORK/next.json" attached)" -ge 2 ] &&
+	[ "$(attach_count "$WORK/next.json" attached)" = 0 ] &&
+	[ "$(taken "$WORK/next.json")" -ge 3 ] &&
 	[ "$(count "idle shield 2 installed" ROOT)" = 1 ] &&
 	[ "$(count "idle shield 2 installed" OTHER)" = 1 ] &&
+	[ "$(count "idle shield 2 installed" NODYN)" = 1 ] &&
 	alive "$ROOT" &&
 	alive "$OTHER"
 '
@@ -215,14 +270,25 @@ test_expect_success 'a load of another payload of the shield installs it in the 
 test_expect_success 'another release of java-agent replaces the agent in the running JVMs' '
 	"$SHIRUDO_BIN" upatch unload "$FIXTURES/java-agent.unload.upatch" >/dev/null 2>&1 &&
 	[ ! -e /run/environment.d/shirudo.conf ] &&
+	[ ! -e /run/shirudo-java/apply ] &&
 	[ "$(count "idle shield 2 uninstalled" ROOT)" = 0 ] &&
 	"$SHIRUDO_BIN" upatch load "$FIXTURES/java-agent-next.upatch" \
 		--report="$WORK/agent.json" >/dev/null 2>&1 &&
-	[ "$(attach_count "$WORK/agent.json" attached)" -ge 2 ] &&
+	[ "$(attach_count "$WORK/agent.json" attached)" = 0 ] &&
+	[ "$(taken "$WORK/agent.json")" -ge 3 ] &&
+	announced &&
 	[ "$(grep -c "^shirudo agent: started from /run/shirudo-java\$" "$WORK/ROOT.log")" = 2 ] &&
+	[ "$(grep -c "^shirudo agent: started from /run/shirudo-java\$" "$WORK/NODYN.log")" = 2 ] &&
 	[ "$(count "idle shield 2 uninstalled" ROOT)" = 1 ] &&
 	[ "$(count "idle shield 2 installed" ROOT)" = 2 ] &&
 	alive "$ROOT"
+'
+
+# Only the first load, which had the JVM take the agent, loaded it dynamically.
+test_expect_success 'a JVM that runs the agent takes no dynamic load after its first' '
+	[ "$(dynamic ROOT)" = 1 ] &&
+	[ "$(dynamic OTHER)" = 1 ] &&
+	[ "$(dynamic NODYN)" = 0 ]
 '
 
 # The options start with their version. An agent handed one it does not

@@ -27,8 +27,9 @@ enum {
 struct fake_jvm {
 	bool		maps_libjvm;
 	bool		handles_quit;
-	/* What it answers a request for its properties. */
+	/* What it answers the first request for its properties, and those after it. */
 	const char	*properties;
+	const char	*properties_later;
 	/* What it answers a load, or NULL for a JVM that must not be asked. */
 	const char	*answer;
 };

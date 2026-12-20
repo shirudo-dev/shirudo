@@ -149,8 +149,8 @@ second, and the target keeps no record of it.
    * - Unloaded
      - A sealed jar whose agent does nothing, until the next boot, and a
        ``java_unload`` in the register and the eventlog. No archive, no
-       line in the index. The unload of ``java-agent`` removes the index
-       and the options.
+       line in the index. The unload of ``java-agent`` removes the
+       index, ``apply`` and the options.
      - An unload.
 
 .. list-table:: A shield in a JVM
@@ -361,12 +361,18 @@ While the JVM runs
 
 A JVM that runs when a Java upatch loads or unloads has read its options
 already. While ``java-agent`` is loaded and the load was not given
-``--no-java-attach``, the load or the unload goes to each of them
-through HotSpot's attach listener, as ``jcmd`` does:
+``--no-java-attach``, the load or the unload writes the index's digest
+to ``/run/shirudo-java/apply``, sealed like the index, and then goes to
+each JVM through HotSpot's attach listener, as ``jcmd`` does:
 
 .. code-block:: text
 
    upatch load or unload                    JVM
+   java_index_announce()
+    \- <digest> to /run/shirudo-java/apply
+                                            the agent's thread reads
+                                            apply, applies the index,
+                                            sets the properties
    java_attach_running()
     |- /proc: every process that maps libjvm.so
     |- jvm_prepare()
@@ -377,23 +383,40 @@ through HotSpot's attach listener, as ``jcmd`` does:
     |   \- SIGQUIT, by a pidfd, only to a
     |      process that handles it
     |                                       opens /tmp/.java_pid<pid>
-    \- jvm_attach()
-        |- agent_runs()
-        |   "properties"
-        |                                   every system property
-        |   has this digest:  present
-        \- agent_load()
+    |- jvm_attach()
+    |   |- agent_state()
+    |   |   "properties"
+    |   |                                   every system property
+    |   |   shirudo.agent has this digest:  present
+    |   |   shirudo.watch has another:      watched
+    |   \- jvm_load(), when neither
+    \- watches_wait()
+        |- "properties" every 200 ms
+        |   shirudo.agent has this digest:  applied
+        \- jvm_load(), after ten seconds or once
+           shirudo.watch has the digest and
+           shirudo.agent another
             "load instrument false <jar>=2:shirudo.agent=<digest>"
                                             agentmain(), the index
                                             applied, the property
             "0"
 
+The agent in a JVM that runs it applies the index by itself, so the load
+asks the JVM to load the agent again only when the agent does not, in
+ten seconds or at all. Every dynamic load of an agent has the JVM print
+a warning on its standard error, and a JVM that refuses dynamic loads,
+as one started with ``-XX:-EnableDynamicAgentLoading``, takes a change
+only from ``apply``. Under the watch's property the agent says which
+digest it took last: one that took the load's and failed in it is asked
+at once, so that the answer names the reason.
+
 The load takes 64 of the processes ``/proc`` lists at a time and prepares
 the JVMs among them, so that their listeners start while it waits, up to
 five seconds for a batch with a JVM whose listener is not there yet. It
-waits up to 30 seconds for an answer, and reads at most 4096 bytes of an
-answer and 256 KiB of the properties. It removes the file it created in
-the JVM's ``/tmp``.
+waits up to ten seconds for the agents of a batch to apply the index, up
+to 30 seconds for an answer, and reads at most 4096 bytes of an answer
+and 256 KiB of the properties. It removes the file it created in the
+JVM's ``/tmp``.
 
 The JVM and everything it answers belong to the JVM's user, who may be
 the adversary, so the load takes the answer as untrusted input
@@ -403,7 +426,7 @@ for a socket of the JVM's user, and connects with the effective user
 and group of the JVM while its real and saved IDs stay root's, so that
 user can neither signal nor trace it meanwhile.
 
-Each JVM ends in one of three counts, which the report has as
+Each JVM ends in one of four counts, which the report has as
 ``java_attach``:
 
 .. list-table::
@@ -415,8 +438,12 @@ Each JVM ends in one of three counts, which the report has as
    * - ``attached``
      - Ran the agent's ``agentmain``, which applied the index and
        returned: ``running JVM <pid> runs the Java shields loaded``.
+   * - ``applied``
+     - Its agent applied the index from ``apply`` while the load waited:
+       ``running JVM <pid> applied the Java shields loaded``.
    * - ``present``
-     - Has the property with this digest. Nothing is printed.
+     - Has the property with this digest when the load first asks, as
+       one whose agent read ``apply`` sooner does. Nothing is printed.
    * - ``unreached``
      - ``JVM <pid> keeps the Java shields it ran until it restarts``,
        with the reason: it does not see the agent's jar under its path,
@@ -429,8 +456,8 @@ Each JVM ends in one of three counts, which the report has as
 
 The load then prints how many JVMs fell in each count.
 
-With ``--no-java-attach``, ``upatch load`` asks no running JVM, and its
-report has no ``java_attach``. The upatch is loaded and measured all the
+With ``--no-java-attach``, ``upatch load`` neither writes ``apply`` nor
+asks a running JVM, and its report has no ``java_attach``. The upatch is loaded and measured all the
 same, and a JVM that starts later applies the index from its options. An
 operator can so bring a shield that may refuse legitimate use to one
 service after another, as each restarts. ``upatch unload``, ``bpm
@@ -550,12 +577,13 @@ shield is, takes an unload first and then a load. Each asks the JVMs,
 and each JVM it reaches takes the earlier shield out and installs the
 later one.
 
-The unload of ``java-agent`` removes the index and the options and asks
-no JVM. The JVMs that run keep the agent and the shields it installed
-until they restart, and a later load of ``java-agent``, of the same or
-another release, reaches them again: an attach that finds the agent's
-jar replaced has the stub take every shield out, start the
-implementation of the new jar and apply the index with it.
+The unload of ``java-agent`` removes the index, ``apply`` and the
+options and asks no JVM. The JVMs that run keep the agent and the
+shields it installed until they restart, and a later load of
+``java-agent``, of the same or another release, reaches them again. The
+stub, run by its thread for the digest ``apply`` holds or by an attach,
+finds the agent's jar replaced, takes every shield out, starts the
+implementation of the new jar and applies the index with it.
 
 At boot ``init`` writes the jars, the index and the options of the
 archived Java upatches before any JVM starts, and attaches to nothing.
@@ -787,9 +815,11 @@ Where it stops
   that runs it, past the unload of ``java-agent``, until the JVM
   restarts.
 - A load or an unload reaches a running JVM only while ``java-agent`` is
-  loaded, where the JVM sees the agent's jar under its path, has an
-  attach listener and allows a dynamic agent load, and a load not at all
-  when ``upatch load`` is given ``--no-java-attach``.
+  loaded, and a load not at all when ``upatch load`` is given
+  ``--no-java-attach``. A JVM whose agent runs takes it from ``apply``;
+  one without the agent takes it only where it sees the agent's jar
+  under its path, has an attach listener and allows a dynamic agent
+  load.
 - A retransform cannot add a field or a method, so taking a shield out
   restores the classes it changed only because a shield changes method
   bodies alone. What a shield did outside its ``Context`` is undone by

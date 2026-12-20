@@ -14,6 +14,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <shirudo/string.h>
@@ -22,7 +23,13 @@
 #include "util/java_attach.h"
 #include "unit.h"
 
+#define WATCH		"shirudo.watch.unit"
 #define NO_PROPERTY	"0\n#Fri Nov 27 10:31:34 UTC 2026\nuser.dir=/\n"
+/* An agent that applies values by itself and has yet to take this one. */
+#define WATCHING	"0\nuser.dir=/\n" WATCH "=0e\n"
+#define APPLIED		"0\n" PROPERTY "\n" WATCH "=0f\n"
+/* One that took it and failed in it. */
+#define FAILED		"0\n" WATCH "=0f\n"
 
 #define DIR_TEMPLATE	"/tmp/shirudo-unit-java-attach-XXXXXX"
 
@@ -74,7 +81,8 @@ static pid_t fake_jvm_start(const struct fake_jvm *fake)
 		close(ready[0]);
 		execl(JAVA_ATTACH_JVM, JAVA_ATTACH_JVM, ready_fd, jar, libjvm_fd,
 		      fake->handles_quit ? "1" : "0",
-		      fake->properties ?: "", fake->answer ?: "", (char *)NULL);
+		      fake->properties ?: "", fake->properties_later ?: "", fake->answer ?: "",
+		      (char *)NULL);
 		perror(JAVA_ATTACH_JVM);
 		_exit(FAKE_FAILED);
 	}
@@ -123,7 +131,7 @@ static void see(const struct java_attach_event *ev, void *ctx)
 	seen->ev = *ev;
 }
 
-static struct seen attach(const struct fake_jvm *fake, int *left)
+static struct seen attach_watching(const struct fake_jvm *fake, const char *watch, int *left)
 {
 	struct seen seen = {};
 	bool answered;
@@ -131,13 +139,26 @@ static struct seen attach(const struct fake_jvm *fake, int *left)
 
 	make_files();
 	pid = fake_jvm_start(fake);
-	EXPECT_EQ(java_attach_pids(&pid, 1, jar, PROPERTY, see, &seen), 0);
+	EXPECT_EQ(java_attach_pids(&pid, 1, jar, PROPERTY, watch, see, &seen), 0);
 	answered = seen.n && seen.ev.result != JAVA_ATTACH_RESULT_NO_LISTENER;
 	*left = fake_jvm_end(pid, answered);
 	remove_files();
 	if (seen.n)
 		EXPECT_EQ(seen.ev.pid, pid);
 	return seen;
+}
+
+static struct seen attach(const struct fake_jvm *fake, int *left)
+{
+	return attach_watching(fake, WATCH, left);
+}
+
+static __s64 now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (__s64)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 static void jvm_loads_the_agent(void)
@@ -274,14 +295,92 @@ static void jvm_whose_properties_say_nothing_is_asked(void)
 	EXPECT_EQ(left, FAKE_OK);
 }
 
+static void agent_that_applies_the_value_by_itself_is_not_asked(void)
+{
+	const struct fake_jvm fake = {
+		.maps_libjvm		= true,
+		.handles_quit		= true,
+		.properties		= WATCHING,
+		.properties_later	= APPLIED,
+	};
+	struct seen seen;
+	int left;
+
+	seen = attach(&fake, &left);
+	ASSERT_EQ(seen.n, 1);
+	EXPECT_EQ(seen.ev.result, JAVA_ATTACH_RESULT_APPLIED);
+	EXPECT_EQ(left, FAKE_OK);
+}
+
+/* Its answer says why. */
+static void agent_that_failed_in_the_value_is_asked_at_once(void)
+{
+	const struct fake_jvm fake = {
+		.maps_libjvm	= true,
+		.handles_quit	= true,
+		.properties	= FAILED,
+		.answer		= "0\nreturn code: -1\n",
+	};
+	struct seen seen;
+	__s64 start;
+	int left;
+
+	start = now_ms();
+	seen = attach(&fake, &left);
+	ASSERT_EQ(seen.n, 1);
+	EXPECT_EQ(seen.ev.result, JAVA_ATTACH_RESULT_AGENT_FAILED);
+	EXPECT_EQ(left, FAKE_OK);
+	EXPECT_LT(now_ms() - start, 5000);
+}
+
+static void agent_that_does_not_apply_the_value_in_time_is_asked(void)
+{
+	const struct fake_jvm fake = {
+		.maps_libjvm	= true,
+		.handles_quit	= true,
+		.properties	= WATCHING,
+		.answer		= "0\nreturn code: 0\n",
+	};
+	struct seen seen;
+	__s64 start;
+	int left;
+
+	start = now_ms();
+	seen = attach(&fake, &left);
+	ASSERT_EQ(seen.n, 1);
+	EXPECT_EQ(seen.ev.result, JAVA_ATTACH_RESULT_LOADED);
+	EXPECT_EQ(left, FAKE_OK);
+	EXPECT_GT(now_ms() - start, 9000);
+}
+
+static void without_a_watch_property_no_agent_is_waited_for(void)
+{
+	const struct fake_jvm fake = {
+		.maps_libjvm	= true,
+		.handles_quit	= true,
+		.properties	= WATCHING,
+		.answer		= "0\nreturn code: 0\n",
+	};
+	struct seen seen;
+	__s64 start;
+	int left;
+
+	start = now_ms();
+	seen = attach_watching(&fake, NULL, &left);
+	ASSERT_EQ(seen.n, 1);
+	EXPECT_EQ(seen.ev.result, JAVA_ATTACH_RESULT_LOADED);
+	EXPECT_EQ(left, FAKE_OK);
+	EXPECT_LT(now_ms() - start, 5000);
+}
+
 static void jar_must_be_there_and_absolute(void)
 {
 	struct seen seen = {};
 	pid_t pid = getpid();
 
-	EXPECT_EQ(java_attach_pids(&pid, 1, "/nonexistent/agent.jar", PROPERTY, see, &seen),
+	EXPECT_EQ(java_attach_pids(&pid, 1, "/nonexistent/agent.jar", PROPERTY, WATCH, see, &seen),
 		  -ENOENT);
-	EXPECT_EQ(java_attach_pids(&pid, 1, "agent.jar", PROPERTY, see, &seen), -EINVAL);
+	EXPECT_EQ(java_attach_pids(&pid, 1, "agent.jar", PROPERTY, WATCH, see, &seen), -EINVAL);
 
 	EXPECT_EQ(seen.n, 0);
 }
@@ -295,6 +394,10 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(jvm_with_the_property_is_not_asked_again),
 	UNIT_CASE(jvm_with_another_value_is_asked_again),
 	UNIT_CASE(jvm_whose_properties_say_nothing_is_asked),
+	UNIT_CASE(agent_that_applies_the_value_by_itself_is_not_asked),
+	UNIT_CASE(agent_that_failed_in_the_value_is_asked_at_once),
+	UNIT_CASE(agent_that_does_not_apply_the_value_in_time_is_asked),
+	UNIT_CASE(without_a_watch_property_no_agent_is_waited_for),
 	UNIT_CASE(jar_must_be_there_and_absolute),
 	{}
 };
