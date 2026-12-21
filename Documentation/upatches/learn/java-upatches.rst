@@ -839,6 +839,14 @@ Where it stops
   does not reach, until the JVM restarts. The agent stays in every JVM
   that runs it, past the unload of ``java-agent``, until the JVM
   restarts.
+- The index holds at most 1 MiB: 3196 shields at the longest names,
+  255 bytes. A target loads at most 4096 upatches, and the index holds
+  4095 shields whose names average 183 bytes or less, so the index
+  fills first only with longer names. A load that would pass it is
+  measured and stands, but the index and the options of
+  ``/run/environment.d`` keep what they named before and the load prints
+  ``cannot update /run/environment.d/shirudo.conf``: no JVM, running or
+  started after, takes the shield.
 - A load or an unload reaches a running JVM only while ``java-agent`` is
   loaded, and a load not at all when ``upatch load`` is given
   ``--no-java-attach``. A JVM whose agent runs takes it from ``apply``;

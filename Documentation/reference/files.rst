@@ -317,7 +317,9 @@ carries ``/run`` from the initrd into the root file system.
        is loaded: ``shirudo-java-index 1``, ``agent <payload>``, and
        ``shield <name> <payload>`` for each other jar whose archive is a
        Java load, in name order. Rewritten only when that changes it,
-       and removed with ``java-agent``. See
+       and removed with ``java-agent``. At most 1 MiB: a ``shield`` line
+       takes 73 bytes and the name, so at the longest names, 255
+       bytes, it holds 3196 shields. See
        :ref:`java-agents-property`.
    * - ``/run/shirudo-java/apply``
      - ``upatch load``, ``upatch unload``
