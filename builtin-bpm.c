@@ -2048,16 +2048,20 @@ static bool tree_base_skipped(const char *artifact)
 	       seal_owns(path);
 }
 
-/* Why the add of op went past as skipped: its base or its module. */
-static const char *tree_skip_reason(const struct tree_operation *op)
+/* Why the add of op went past as skipped, its base or its module. */
+static int tree_skip_reason(const struct tree_operation *op,
+			    const char **reason)
 {
 	char cache[PATH_MAX];
 	const char *layer;
+	int ret;
 
-	if (!tree_artifact_path(&op->artifact, cache, sizeof(cache), &layer) &&
-	    tree_base_skipped(cache))
-		return "skipped: base not loaded";
-	return "skipped: module not loaded";
+	ret = tree_artifact_path(&op->artifact, cache, sizeof(cache), &layer);
+	if (ret)
+		return ret;
+	*reason = tree_base_skipped(cache) ? "skipped: base not loaded" :
+					     "skipped: module not loaded";
+	return 0;
 }
 
 /*
@@ -2227,7 +2231,8 @@ static int tree_recover_pending(const struct tree_publication *pub,
 	struct tree_pending pending;
 	const struct tree_operation *op = NULL;
 	__u8 digest[32], previous[32], next[32], replay[32];
-	bool applied = false, event_present = false, absent;
+	bool applied = false, event_present = false;
+	const char *skipped = NULL;
 	int ret;
 
 	ret = tree_pending_read(&pending);
@@ -2291,23 +2296,26 @@ static int tree_recover_pending(const struct tree_publication *pub,
 				   history_root, joining);
 	if (ret)
 		return ret;
-	absent = false;
 	if (!strcmp(op->op, "add")) {
 		ret = upatch_loaded_pins(op->id);
 		if (ret < 0)
 			return ret;
-		absent = !ret && !java_agent_loaded(op->id);
+		if (!ret && !java_agent_loaded(op->id)) {
+			ret = tree_skip_reason(op, &skipped);
+			if (ret)
+				return ret;
+		}
 	}
 	ret = tree_outcome_record(op->seq, digest,
-				  absent ? TREE_OUTCOME_MODULE_ABSENT :
-					   TREE_OUTCOME_APPLIED,
+				  skipped ? TREE_OUTCOME_MODULE_ABSENT :
+					    TREE_OUTCOME_APPLIED,
 				  next, history_root, joining);
 	if (ret)
 		return ret;
 	hex_encode(next, sizeof(next), state->projection_root);
 	hex_encode(next, sizeof(next), state->projection_root_tpm);
 	*cursor = op->seq;
-	ret = tree_status_update(op->id, absent ? tree_skip_reason(op) : NULL);
+	ret = tree_status_update(op->id, skipped);
 	if (!ret)
 		ret = tree_state_write(state);
 	if (ret)
