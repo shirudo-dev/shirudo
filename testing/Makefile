@@ -15,6 +15,8 @@ else
 endif
 export Q V
 export TEST_FILTER
+# How many of the bundle's hundred Java shields t3127 loads, 8 unless set.
+export TEST_JAVA_SHIELDS
 
 # make tests at the top exports the install paths, and dracut takes the
 # prefix it finds in the environment for the initrd a test VM boots.
@@ -294,9 +296,8 @@ family-list = $(shell cd $(ROOT)/testing/functional && \
 	awk -F/ '{ print substr($$2, 2, 1), $$1 }' | sort -u | cut -d' ' -f2)
 FAMILIES := $(call family-list,[0-9])
 # A family that runs only when it is named, functional/<family>: bpm-limit
-# loads every upatch a target of the bundle holds, one TPM extend each, and
-# upatch-java-many loads and unloads a hundred Java shields, one each.
-NAMED_FAMILIES := bpm-limit upatch-java-many
+# loads every upatch a target of the bundle holds, one TPM extend each.
+NAMED_FAMILIES := bpm-limit
 CI_BPM_FAMILIES := $(filter-out $(NAMED_FAMILIES),$(filter bpm bpm-%,$(FAMILIES)))
 VM_SUITES := $(call family-list,1) end2end
 # The host runs the end-to-end VM's target tests over SSH, where it can act
@@ -477,6 +478,7 @@ help:
 	  '  make -C testing end2end' \
 	  '  make -C testing backend                 the SQL tests of tools/backend' \
 	  '  TEST_FILTER=<regex> selects test filenames (empty runs everything).' \
+	  '  TEST_JAVA_SHIELDS=<1-100> sets how many Java shields t3127 loads (8).' \
 	  '  VM=0 leaves out the tests that boot a VM, which need root;' \
 	  '  make -j boots several at once.' \
 	  '  BACKEND=0 leaves out the backend tests, which need docker or podman.' \

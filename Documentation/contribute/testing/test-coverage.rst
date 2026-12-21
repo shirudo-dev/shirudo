@@ -536,9 +536,10 @@ unit tests offline with the pinned Rust toolchain.
        next report. A read takes nothing away, ordinary lookups and near
        misses of the prefix report nothing, and after the unload a report
        counts nowhere.
-   * - ``t3127-java-shields-100``
-     - In ``functional/upatch-java-many/``, a separate VM, run only when
-       the family is named. A hundred Java shields load one at a time
+   * - ``t3127-java-shields-many``
+     - In ``functional/upatch-java-many/``, a separate VM.
+       ``TEST_JAVA_SHIELDS`` Java shields, 8 unless set and at most the
+       bundle's 100, load one at a time
        into ``java-agent`` while two JVMs run, one the first load has
        take the agent and one started with it and
        ``-XX:-EnableDynamicAgentLoading``, and each JVM installs every

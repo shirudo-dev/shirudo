@@ -1873,6 +1873,7 @@ if [[ "$VM_SUITE" == upatch && -n "${TEST_VM_RUST_OBJECTS:-}" ]]; then
 	printf '      export SHIRUDO_TEST_RUST_UPATCHES=1\n' >>"$USER_DATA"
 fi
 printf '      export TEST_FILTER=%q\n' "${TEST_FILTER:-}" >>"$USER_DATA"
+printf '      export TEST_JAVA_SHIELDS=%q\n' "${TEST_JAVA_SHIELDS:-}" >>"$USER_DATA"
 printf '      export TEST_VM_NODE_ROLE=%q\n' "$NODE_ROLE" >>"$USER_DATA"
 printf '      export TEST_VM_SKIP_SEAL=%q\n' "$SKIP_SEAL" >>"$USER_DATA"
 printf '      export TEST_VM_INITRD=%q\n' "$VM_INITRD" >>"$USER_DATA"

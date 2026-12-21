@@ -2,15 +2,17 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# t3127 -- a hundred Java shields in one java-agent. With two JVMs
-# running, one that the first load has take the agent and one started
-# with it and without dynamic agent loads, the shields load one at a time
-# and each JVM installs every one; a JVM started after the loads installs
-# all of them at its start; then the shields unload one at a time and
-# each JVM takes every one out. The test prints how long the loads, the
-# start and the unloads took, and keeps the time of each load and unload
-# in t3127-times.txt under SHIRUDO_TEST_RESULTS. In a VM of its own, and
-# only when the family is named: each load and unload is one TPM extend.
+# t3127 -- many Java shields in one java-agent, TEST_JAVA_SHIELDS of the
+# bundle's hundred, 8 unless set. With two JVMs running, one that the
+# first load has take the agent and one started with it and without
+# dynamic agent loads, the shields load one at a time and each JVM
+# installs every one; a JVM started after the loads installs all of them
+# at its start; then the shields unload one at a time and each JVM takes
+# every one out. The test prints how long the loads, the start and the
+# unloads took, and keeps the time of each load and unload in
+# t3127-times.txt under SHIRUDO_TEST_RESULTS. In a VM of its own: each
+# load and unload is one TPM extend, about 2.7 s in the test VM, so the
+# default of 8 takes under a minute and the hundred about nine.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -25,14 +27,20 @@ SEALED=/run/shirudo-java/java-agent.jar
 TIMES="${SHIRUDO_TEST_RESULTS:-/tmp}/t3127-times.txt"
 WORK=$(mktemp -d)
 JAR="$WORK/idle-shield.jar"
-N=100
+N=${TEST_JAVA_SHIELDS:-8}
 PIDS=
+
+case $N in
+''|*[!0-9]*) test_skip_all "TEST_JAVA_SHIELDS is not a number: $N" ;;
+esac
+[ "$N" -ge 1 ] && [ "$N" -le 100 ] ||
+	test_skip_all "TEST_JAVA_SHIELDS is $N; the bundle has 1 to 100 shields"
 
 for f in "$FIXTURES/java-agent.upatch" "$FIXTURES/java-agent.unload.upatch" \
 	"$FIXTURES/idle-shield.jar"; do
 	[ -s "$f" ] || test_skip_all "missing fixture $f"
 done
-for n in $(seq -w 1 $N); do
+for n in $(seq -f %03g 1 $N); do
 	for f in "$MANY/$PREFIX-$n.upatch" "$MANY/$PREFIX-$n.unload.upatch"; do
 		[ -s "$f" ] || test_skip_all "missing fixture $f"
 	done
@@ -45,7 +53,7 @@ restore() {
 	for pid in $PIDS; do
 		kill -9 "$pid" 2>/dev/null || true
 	done
-	for n in $(seq -w 1 $N); do
+	for n in $(seq -f %03g 1 $N); do
 		"$SHIRUDO_BIN" upatch unload "$MANY/$PREFIX-$n.unload.upatch" \
 			>/dev/null 2>&1 || true
 	done
@@ -94,7 +102,7 @@ now_ms() {
 	echo $(($(date +%s%N) / 1000000))
 }
 
-# shields <var> <installed|uninstalled>: how many of the hundred shields
+# shields <var> <installed|uninstalled>: how many of the N shields
 # JVM <var> said it installed or took out.
 shields() {
 	grep -cE "^idle shield many-[0-9]{3} $2\$" "$WORK/$1.log" || true
@@ -114,15 +122,17 @@ timed() {
 }
 
 # summary <file>: the count, the total and the spread of its times, and
-# the mean of the first and the last ten.
+# the mean of the first and the last ten, or of each half when there are
+# fewer than twenty.
 summary() {
 	python3 -c '
 import statistics, sys
 ms = [int(l.split()[1]) for l in open(sys.argv[1])]
+k = max(1, min(10, len(ms) // 2))
 print("%d took %.1f s: min %d ms, median %d ms, max %d ms, "
-      "first ten %d ms, last ten %d ms on average" % (
+      "first %d %d ms, last %d %d ms on average" % (
       len(ms), sum(ms) / 1000, min(ms), statistics.median(ms), max(ms),
-      statistics.mean(ms[:10]), statistics.mean(ms[-10:])))' "$1"
+      k, statistics.mean(ms[:k]), k, statistics.mean(ms[-k:])))' "$1"
 }
 
 idle_jvm ROOT java
@@ -142,8 +152,8 @@ test_expect_success 'a JVM starts with the agent' '
 	eventually catches_quit "$NODYN"
 '
 
-test_expect_success 'a hundred shields load one at a time' '
-	for n in $(seq -w 1 $N); do
+test_expect_success 'the shields load one at a time' '
+	for n in $(seq -f %03g 1 $N); do
 		timed load "$MANY/$PREFIX-$n.upatch" || return 1
 	done &&
 	[ "$(grep -c "^shield " /run/shirudo-java/index)" = $N ]
@@ -167,8 +177,8 @@ test_expect_success 'a JVM started after the loads installs every shield at its 
 [ ! -s "$WORK/start" ] ||
 	echo "# a JVM started with $N shields within $(cat "$WORK/start") ms"
 
-test_expect_success 'the hundred shields unload one at a time' '
-	for n in $(seq -w 1 $N); do
+test_expect_success 'the shields unload one at a time' '
+	for n in $(seq -f %03g 1 $N); do
 		timed unload "$MANY/$PREFIX-$n.unload.upatch" || return 1
 	done &&
 	[ "$(grep -c "^shield " /run/shirudo-java/index)" = 0 ]

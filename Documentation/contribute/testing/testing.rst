@@ -321,10 +321,8 @@ A shell test is named ``t<F><K><NN>-<what>.sh``:
        serializers, signed policy labels, load, unload and ``upatch get``;
        ``upatch-many`` boots a separate VM for the eighty upatches
        ``t3108`` loads, which CI boots beside ``upatch``'s, and
-       ``upatch-java-many`` one for the hundred Java shields ``t3127``
-       loads and unloads, which ``make -C testing
-       functional/upatch-java-many`` runs and no other goal or CI shard
-       does
+       ``upatch-java-many`` one for the Java shields ``t3127`` loads and
+       unloads, as many as ``TEST_JAVA_SHIELDS`` says
    * - 4
      - ``functional/tpm/``
      - TPM structures, the measurement register, the eventlog,
@@ -2249,6 +2247,15 @@ An empty filter selects everything; invalid expressions fail with status
 2. ``-t`` overrides ``TEST_FILTER``. For unit tests, the filter selects
 suite executable names. Filtering preserves order and does not add
 prerequisite scripts or skip the normal build and VM setup.
+
+``TEST_JAVA_SHIELDS`` sets how many of the bundle's 100 Java shields
+``t3127`` loads and unloads, 8 unless set, which takes under a minute in
+CI. Each load and unload is a TPM extend, about 2.7 s in the test VM, so
+a run of all 100 takes about nine minutes:
+
+.. code-block:: console
+
+   $ make -C testing functional/upatch-java-many TEST_JAVA_SHIELDS=100
 
 .. _testing-backend:
 

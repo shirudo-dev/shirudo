@@ -80,8 +80,8 @@ make -C "$REPO_ROOT/testing" -j"$jobs" test-helpers
 # 4 operations back from a cursor past 0 and 6 from 0. t7110 reaches past
 # the keepalive window, which the target lowers to the last 7 operations.
 # t7123 fills the target, which holds 104 upatches in place of 4096: room
-# for t3127's java-agent and hundred shields, more than any other family
-# loads, and few enough to load in minutes.
+# for t3127's java-agent and up to a hundred shields, more than any other
+# family loads, and few enough to load in minutes.
 upatch_limit=104
 tree_limits="-DTREE_MAX_WALK_OPS=4 -DTREE_MAX_JOIN_OPS=6 -DKEEPALIVE_WINDOW_OPS=7"
 tree_limits="$tree_limits -DMEASURED_MAX=$upatch_limit"

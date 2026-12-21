@@ -326,6 +326,7 @@ write_target_test_env()
 		printf 'export SHIRUDO_TEST_SUITE_FAILURES_FILE=%q\n' \
 			/mnt/shirudo-out/failed-suites
 		printf 'export TEST_FILTER=%q\n' "${TEST_FILTER:-}"
+		printf 'export TEST_JAVA_SHIELDS=%q\n' "${TEST_JAVA_SHIELDS:-}"
 	} >/etc/shirudo-test-vm.env
 	# The units have the variable from the kernel command line; a
 	# session over SSH takes it from here.
