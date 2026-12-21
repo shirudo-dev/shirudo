@@ -3055,6 +3055,28 @@ U20 The keepalive reports only the last 512 tree operations
       ``shirudo attest`` when its set matters: the register measures
       every upatch it loaded. See :doc:`/operate/run/attest`.
 
+.. _tm-u21:
+
+U21 Two readings of an archived Java upatch can disagree
+   :Affects: The index of shields (``/run/shirudo-java/index``) and the
+      jars under ``/run/shirudo-java/``.
+   :Consequence: The index is written from the header of each archive
+      alone, as a shield's jar can be megabytes, and the jars and the
+      agent's payload from the whole archive. Each reading takes an
+      archive it cannot parse for no Java load, but only the whole
+      archive is checked past its header: an archive too large, or one
+      whose header parses and whose body does not, is a Java load to the
+      index and none to the jars. The index then names a shield whose
+      jar the target does not install. No proof or test shows that the
+      two agree on every archive. The archives are sealed and only a
+      load that verified them writes them, so it takes a damaged file,
+      not root alone.
+   :Status: Code-path reading, not reproduced.
+   :Meanwhile: Nothing to do on a target whose archives only shirudo
+      wrote; a target that reports a shield in the index without its
+      jar under ``/run/shirudo-java/`` has a damaged archive, which an
+      unload and a load of that upatch replace.
+
 Deferred mitigations
 --------------------
 
