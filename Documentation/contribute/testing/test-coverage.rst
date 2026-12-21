@@ -1448,6 +1448,12 @@ unit tests offline with the pinned Rust toolchain.
        and 4. A JVM that started without the agent is asked once after
        the snapshot and once after the segment, and takes the agent and
        the three shields.
+   * - ``t7131-bpm-tree-java-segments``
+     - After ``t7130``, with a JVM started with the agent. A segment
+       that adds and deletes one shield asks the JVM once, which never
+       installs it. A sync that walks two segments asks it twice: a
+       shield the first adds and the second deletes is installed and
+       taken out again, and the other changes of both reach it.
 
 ``otel`` (8)
 ~~~~~~~~~~~~

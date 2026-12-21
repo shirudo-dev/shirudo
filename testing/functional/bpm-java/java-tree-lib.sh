@@ -99,6 +99,17 @@ idle_jvm() {
 	JVM_PIDS="$JVM_PIDS $!"
 }
 
+# agent_jvm <var>: as idle_jvm, a JVM started with the option a JVM on
+# the node gets, which runs the agent with the index as it is now.
+agent_jvm() {
+	env -u JAVA_TOOL_OPTIONS -u JDK_JAVA_OPTIONS \
+		java "-javaagent:/run/shirudo-java/java-agent.jar=2:shirudo.agent=$(sha256sum "$INDEX" | cut -d" " -f1)" \
+		-cp "$SHIRUDO_TEST_FIXTURES_DIR/idle-shield.jar" shirudo.test.Sleep \
+		>"$WORK/$1.log" 2>&1 &
+	eval "$1=$!"
+	JVM_PIDS="$JVM_PIDS $!"
+}
+
 eventually() {
 	i=0
 	while [ $i -lt 120 ]; do
