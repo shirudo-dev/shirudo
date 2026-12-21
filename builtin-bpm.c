@@ -2024,28 +2024,33 @@ static int tree_status_update(const char *id, const char *skipped)
  * skipped, which a tree status file records under the base's tree id,
  * its upatch name.
  */
-static bool tree_base_skipped(const char *artifact)
+static int tree_base_skipped(const char *artifact)
 {
 	struct upatch_config config;
 	char path[PATH_MAX];
 	struct upatch u;
 	bool config_ok;
-	int fd;
+	int fd, ret;
 
 	fd = seal_open_read(artifact);
 	if (fd < 0)
-		return false;
-	if (upatch_open_fd(fd, &u)) {
-		close(fd);
-		return false;
-	}
+		return fd;
+	ret = upatch_open_fd(fd, &u);
 	close(fd);
+	if (ret)
+		return ret;
 	config_ok = upatch_signed_config(&u, &config);
 	upatch_close(&u);
-	return config_ok &&
-	       strsprintf(path, sizeof(path), "%s/%s", BPM_TREE_STATUS_DIR,
-			  config.base) >= 0 &&
-	       seal_owns(path);
+	if (!config_ok)
+		return 0;
+	if (strsprintf(path, sizeof(path), "%s/%s", BPM_TREE_STATUS_DIR,
+		       config.base) < 0)
+		return -ENAMETOOLONG;
+	fd = seal_open_read(path);
+	if (fd < 0)
+		return fd == -ENOENT ? 0 : fd;
+	close(fd);
+	return 1;
 }
 
 /* Why the add of op went past as skipped, its base or its module. */
@@ -2059,8 +2064,10 @@ static int tree_skip_reason(const struct tree_operation *op,
 	ret = tree_artifact_path(&op->artifact, cache, sizeof(cache), &layer);
 	if (ret)
 		return ret;
-	*reason = tree_base_skipped(cache) ? "skipped: base not loaded" :
-					     "skipped: module not loaded";
+	ret = tree_base_skipped(cache);
+	if (ret < 0)
+		return ret;
+	*reason = ret ? "skipped: base not loaded" : "skipped: module not loaded";
 	return 0;
 }
 
@@ -2733,13 +2740,18 @@ static int tree_apply_operations(struct tree_sync *sync,
 			pr_warn("bpm tree sync: skipped %s: its module is not loaded",
 				op->id);
 		} else if (ret == UPATCH_INSTALL_BASE_MISSING &&
-			   !strcmp(op->op, "add") &&
-			   tree_base_skipped(artifact)) {
-			skipped = "skipped: base not loaded";
-			ret = 0;
-			sync->module_skipped++;
-			pr_warn("bpm tree sync: skipped %s: the tree skipped its base upatch",
-				op->id);
+			   !strcmp(op->op, "add")) {
+			int base = tree_base_skipped(artifact);
+
+			if (base < 0) {
+				ret = base;
+			} else if (base) {
+				skipped = "skipped: base not loaded";
+				ret = 0;
+				sync->module_skipped++;
+				pr_warn("bpm tree sync: skipped %s: the tree skipped its base upatch",
+					op->id);
+			}
 		}
 		/* upatch load exits 1 where upatch_install() tells these apart. */
 		if (ret == UPATCH_INSTALL_TARGET_MISSING ||

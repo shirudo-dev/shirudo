@@ -900,7 +900,9 @@ about each phase.
      - An interrupted operation above the cursor is not one the
        publication holds, or the snapshot during a join (``ERANGE``), or cannot be reconciled with the
        tree eventlog, or its ``outcomes`` lines or state cannot be
-       written. One at or below the cursor is removed, whatever the
+       written. A skipped add also stops here if its cached artifact
+       cannot be read or its base's status file cannot be checked.
+       One at or below the cursor is removed, whatever the
        publication holds.
    * - ``selector_evaluate``
      - The selector cannot be evaluated: the node labels or the kernel

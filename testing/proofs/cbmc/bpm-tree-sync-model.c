@@ -279,12 +279,12 @@ static void digest_of(const char *s, __u8 out[32])
 /* The stubs. */
 
 /*
- * A path sync formats names a status file or a cached artifact, never
- * pending.json, and no write of the model depends on which.
+ * Distinguish the base's status file from the cached artifact when sync
+ * opens them to find why an add was skipped.
  */
 int strsprintf(char *buf, size_t size, const char *fmt, ...)
 {
-	buf[0] = 'p';
+	buf[0] = !strcmp(fmt, "%s/%s") ? 's' : 'p';
 	buf[1] = '\0';
 	return 1;
 }
@@ -815,7 +815,7 @@ void upatch_close(struct upatch *u)
 {
 }
 
-/* Whether the base of the config being installed has a status file. */
+/* Whether the base of the config being installed or recovered was skipped. */
 static bool base_skipped;
 
 /*
@@ -845,24 +845,23 @@ int upatch_install(const char *path)
 
 int seal_open_read(const char *path)
 {
-	return 3;
+	if (fail_here())
+		return -EIO;
+	return path[0] == 's' && !base_skipped ? -ENOENT : 3;
 }
 
 int upatch_open_fd(int fd, struct upatch *out)
 {
-	return 0;
+	return fail_here() ? -EIO : 0;
 }
 
 bool upatch_signed_config(const struct upatch *u, struct upatch_config *out)
 {
+	bool config;
+
 	out->base[0] = 'b';
 	out->base[1] = '\0';
-	return true;
-}
-
-bool seal_owns(const char *path)
-{
-	return base_skipped;
+	return base_skipped || config;
 }
 
 int upatch_remove(const char *path)
@@ -963,8 +962,13 @@ int seal_write_file(const char *path, const void *data, size_t len,
 {
 	if (fail_here())
 		return -EIO;
-	if (status_due)
+	if (status_due) {
+		__CPROVER_assert(!strcmp(data, base_skipped ?
+					 "skipped: base not loaded" :
+					 "skipped: module not loaded"),
+				 "status records why the add was skipped");
 		status_written = true;
+	}
 	return 0;
 }
 
@@ -1535,7 +1539,7 @@ static void any_publication(void)
  */
 static void any_node(void)
 {
-	bool state_there, pending_there, op_measured, loaded;
+	bool state_there, pending_there, op_measured, loaded, skipped;
 	__s64 generation, last_seq, seq, head_seq, base_seq;
 	char tree, manifest, id, digest;
 	int replay;
@@ -1544,6 +1548,7 @@ static void any_node(void)
 	have_pending = pending_there;
 	measured = op_measured;
 	pins_loaded = loaded;
+	base_skipped = skipped;
 	disk_state.tree_id[0] = state_there ? tree : '\0';
 	disk_state.manifest_digest[0] = state_there ? manifest : '\0';
 	disk_state.generation = state_there ? generation : 0;

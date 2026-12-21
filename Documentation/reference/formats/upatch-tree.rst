@@ -1028,7 +1028,9 @@ The next sync does this with what a stopped one left:
   commit: outcome 2 for each operation between ``last_seq`` and the
   pending one, which that sync passed over, then the pending
   operation's, 3 when it is an ``add`` whose upatch is not loaded, with
-  its ``status/<id>``, and 1 otherwise.
+  its ``status/<id>``, and 1 otherwise. If recovery cannot read the
+  cached artifact or check for its base's status file, it keeps
+  ``pending.json`` and the cursor for the next sync.
 
 A join writes the lines of a snapshot's operations in the same order,
 with ``join_cursor`` in place of ``last_seq``. An operation of the
