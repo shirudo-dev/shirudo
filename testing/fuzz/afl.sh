@@ -40,11 +40,14 @@ trap 'rm -rf "$work"' EXIT
 
 # What afl-fuzz queued goes into the corpus libFuzzer keeps, named by its
 # content as libFuzzer names inputs; the next libFuzzer run merges it.
+# afl-fuzz leaves its queue and crashes readable by their owner alone, and
+# CI saves them as another user than the VM's root, so install copies them
+# readable.
 keep() {
 	for f in "$2"/default/queue/id:*; do
 		[ -f "$f" ] || continue
 		sum=$(sha1sum <"$f")
-		cp "$f" "$FUZZ_CORPUS/$1/${sum%% *}"
+		install -m 0644 "$f" "$FUZZ_CORPUS/$1/${sum%% *}"
 	done
 }
 
@@ -65,7 +68,7 @@ run() {
 	for f in "$out"/default/crashes/id:*; do
 		[ -f "$f" ] || continue
 		n=$((n + 1))
-		cp "$f" "crash-afl-$1-$n"
+		install -m 0644 "$f" "crash-afl-$1-$n"
 	done
 	[ "$n" -eq 0 ] || status=1
 	if [ "$status" -eq 0 ] && [ -n "${FUZZ_CORPUS:-}" ]; then
