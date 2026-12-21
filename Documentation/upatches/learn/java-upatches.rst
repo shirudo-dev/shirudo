@@ -409,7 +409,8 @@ Java shields asks each JVM once, not a hundred times. It asks them even
 when its operations leave the index as it was before, as an ``add`` and
 a ``delete`` of the same shield do: a JVM that started during the sync
 read the index as it was then, and its agent applies only a digest in
-``apply`` that changes.
+``apply`` that changes. A sync that leaves its tree goes to them once
+after the Java upatches the leave unloads, in the same way.
 
 The agent in a JVM that runs it applies the index by itself, so the load
 asks the JVM to load the agent again only when the agent does not, in

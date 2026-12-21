@@ -5237,6 +5237,12 @@ int upatch_leave(const char *name, __u32 type,
 		ret = purge_remove_locked("leave", name, type, payload, loaded,
 					  "tree_leave");
 	eventlog_unlock(lock);
+	/* As after an unload: the shield leaves the running JVMs. */
+	if (ret == 1 && type == UPATCH_TYPE_JAVA) {
+		struct op_report rep = {};
+
+		java_shields_attach("leave", name, false, &rep);
+	}
 	return ret;
 }
 

@@ -41,6 +41,9 @@ that an earlier sync recorded, as step 1 says, and otherwise exits with
    state and records the tree named as the one it follows, with nothing
    applied, as "Leaving a tree" in :doc:`/reference/formats/upatch-tree`
    has it. It stays on its tree when it cannot join the tree named.
+   While ``java-agent`` is loaded, it asks the running JVMs once after
+   the Java upatches it unloads, also when an unload failed, and prints
+   ``upatch tree leave: <n> Java upatches:`` before the counts of JVMs.
 
    With a tree service, it first sends the name of the target's
    attestation key and the token of its tenant, which

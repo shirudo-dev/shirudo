@@ -139,7 +139,7 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 	config-tree-java-deleted config-tree-config-skipped \
 	config-tree-pinned config-tree-mispinned \
 	config-tree-nameless config-tree-migrate-a config-tree-migrate-a2 \
-	config-tree-migrate-b config-tree-migrate-b-any \
+	config-tree-migrate-b config-tree-migrate-b-any config-tree-java-tree \
 	config-tree-service-down config-tree-service-up \
 	config-tree-service-reference \
 	config-tree-service-outside config-tree-oci-ca \
@@ -202,6 +202,8 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 		config-tree-migrate-a2) reference=updated tree_id=shirudo-test-tree ;;
 		config-tree-migrate-b) reference=stable tree_id=shirudo-test-move ;;
 		config-tree-migrate-b-any) reference=stable ;;
+		# t7128 has a node join the tree of two Java shields.
+		config-tree-java-tree) reference=stable tree_id=shirudo-test-java-tree ;;
 		# t7120 follows the tree bpm tree create published beside
 		# the segment tree.
 		config-tree-empty) reference=empty tree_id=shirudo-test-empty ;;
@@ -244,6 +246,9 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 		esac
 		[ "${name#config-tree-migrate-b}" = "$name" ] ||
 			sed -i "s|/shirudo/upatch-tree\$|/shirudo/upatch-tree-move|" \
+				"$root/etc/shirudo/bpm/upatch-tree.conf"
+		[ "$name" != config-tree-java-tree ] ||
+			sed -i "s|/shirudo/upatch-tree\$|/shirudo/upatch-tree-java|" \
 				"$root/etc/shirudo/bpm/upatch-tree.conf"
 		[ -z "$tree_id" ] ||
 			printf 'tree_id = %s\n' "$tree_id" \

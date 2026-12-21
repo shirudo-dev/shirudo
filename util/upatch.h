@@ -353,7 +353,8 @@ int upatch_purge_check(const char *name);
  * failure, as when what the name holds cannot be read. What this boot's
  * records do not cover is undone first, as a load and an unload do it,
  * so that a leave stopped between an unload's event and its detach does
- * not measure that unload twice.
+ * not measure that unload twice. A Java upatch it unloads leaves the
+ * running JVMs as after an unload, or at upatch_java_flush().
  */
 int upatch_leave(const char *name, __u32 type,
 		 const __u8 payload[UPATCH_PAYLOAD_HASH_LEN]);

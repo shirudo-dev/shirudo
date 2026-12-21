@@ -4604,12 +4604,15 @@ static int tree_leave_unload(void)
 	 */
 	for (i = 0; i < n; i++)
 		config[i] = tree_leave_item_is_config(&items[i]);
+	/* The running JVMs are asked once, after the unloads made. */
+	upatch_java_defer();
 	for (pass = 0; pass < 2 && ret >= 0; pass++)
 		for (i = 0; i < n && ret >= 0; i++)
 			if (config[i] == !pass)
 				ret = upatch_leave(items[i].name,
 						   items[i].type,
 						   items[i].payload);
+	upatch_java_flush("tree leave");
 	xfree(items, MEASURED_MAX * sizeof(*items));
 	return min(ret, 0);
 }

@@ -1422,6 +1422,12 @@ unit tests offline with the pinned Rust toolchain.
        config upatch after it: both get outcome 3, the config the
        status ``skipped: base not loaded``, and the next sync has
        nothing left to apply.
+   * - ``t7128-bpm-tree-leave-java``
+     - After ``t7127``. With ``java-agent`` loaded and a JVM running, the
+       node joins a tree of two Java shields, then leaves it for another
+       tree: the leave unloads both under ``java_unload`` with the
+       reason ``tree_leave`` and asks the JVM once, which applies the
+       index without them.
 
 ``otel`` (8)
 ~~~~~~~~~~~~

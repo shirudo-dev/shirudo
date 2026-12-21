@@ -326,7 +326,10 @@ build_tree_test_registry()
 		"$java_payload" "$java_unload_payload" \
 		"$TMP_DIR/fixtures/shirudo-test-config-absent.upatch" \
 		"$TMP_DIR/fixtures/shirudo-test-config-absent-a.upatch" \
-		"$config_absent_payload" "$config_absent_a_payload" <<'PY'
+		"$config_absent_payload" "$config_absent_a_payload" \
+		"$TMP_DIR/fixtures/shirudo-test-java-watch.upatch" \
+		"$TMP_DIR/fixtures/shirudo-test-java-watch-other.upatch" \
+		"$java_watch_payload" "$java_watch_other_payload" <<'PY'
 import hashlib
 import json
 import pathlib
@@ -341,6 +344,8 @@ java_path, java_unload_path = map(pathlib.Path, sys.argv[14:16])
 java_payload, java_unload_payload = sys.argv[16:18]
 config_absent_path, config_absent_a_path = map(pathlib.Path, sys.argv[18:20])
 config_absent_payload, config_absent_a_payload = sys.argv[20:22]
+shield_path, shield_other_path = map(pathlib.Path, sys.argv[22:24])
+shield_payload, shield_other_payload = sys.argv[24:26]
 
 def digest(body):
     return "sha256:" + hashlib.sha256(body).hexdigest()
@@ -524,12 +529,35 @@ accepting = {
 }
 payloads.with_name(payloads.name + "-move-accepting.json") \
     .write_bytes(json.dumps(accepting, separators=(",", ":")).encode())
+
+# A third tree of two Java shields, which t7128 has a node join and then
+# leave for the second one.
+shield_artifact = artifact("shirudo/tree-java-shield", shield_path,
+                           "shirudo-test-java-watch.upatch", shield_payload)
+shield_other_artifact = artifact("shirudo/tree-java-shield-other",
+                                 shield_other_path,
+                                 "shirudo-test-java-watch-other.upatch",
+                                 shield_other_payload)
+shields = {
+    "schema": 1,
+    "tree_id": "shirudo-test-java-tree",
+    "generation": 1,
+    "base": {"seq": 0},
+    "operations": [
+        operation(1, "shirudo-test-java-watch", this_node, shield_artifact),
+        operation(2, "shirudo-test-java-watch-other", this_node,
+                  shield_other_artifact),
+    ],
+    "head": {"seq": 2},
+}
+payloads.with_name(payloads.name + "-java-tree-stable.json") \
+    .write_bytes(json.dumps(shields, separators=(",", ":")).encode())
 PY
 
 	for reference in stable updated deleted restored kconfig reloaded \
 			 outcomes stopped fetched fixes keepalive unmatched \
 			 java-added java-deleted config-skipped move-stable \
-			 move-accepting; do
+			 move-accepting java-tree-stable; do
 		openssl cms -sign -binary -md sha512 \
 			-in "$payloads-$reference.json" \
 			-signer "$FIXTURE_WORK/trusted/cert.der" \
@@ -559,13 +587,16 @@ empty_config = b"{}"
 for reference in ("stable", "updated", "deleted", "restored", "kconfig",
                   "reloaded", "outcomes", "stopped", "fetched", "fixes",
                   "keepalive", "unmatched", "java-added", "java-deleted",
-                  "config-skipped", "move-stable", "move-accepting"):
-    # The second tree has a repository of its own.
+                  "config-skipped", "move-stable", "move-accepting",
+                  "java-tree-stable"):
+    # The second and the third tree have a repository each.
     repo = registry / "shirudo" / "upatch-tree"
     tag = reference
-    if reference.startswith("move-"):
-        repo = registry / "shirudo" / "upatch-tree-move"
-        tag = reference[len("move-"):]
+    for prefix, name in (("move-", "upatch-tree-move"),
+                         ("java-tree-", "upatch-tree-java")):
+        if reference.startswith(prefix):
+            repo = registry / "shirudo" / name
+            tag = reference[len(prefix):]
     write(repo / "blobs" / digest(empty_config), empty_config)
     stem = payloads.name + "-" + reference
     payload = payloads.with_name(stem + ".json").read_bytes()
@@ -1775,6 +1806,12 @@ java_payload="$($REPO_ROOT/shirudo upatch info \
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
 java_unload_payload="$($REPO_ROOT/shirudo upatch info \
 	"$TMP_DIR/fixtures/shirudo-test-java.unload.upatch" --json |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+java_watch_payload="$($REPO_ROOT/shirudo upatch info \
+	"$TMP_DIR/fixtures/shirudo-test-java-watch.upatch" --json |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+java_watch_other_payload="$($REPO_ROOT/shirudo upatch info \
+	"$TMP_DIR/fixtures/shirudo-test-java-watch-other.upatch" --json |
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
 build_tree_test_registry
 build_tree_segments_registry
