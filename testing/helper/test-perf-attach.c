@@ -76,62 +76,34 @@ out:
 	return off;
 }
 
-static int find_prog(const char *want, __u32 *id_out)
+static int open_prog(const char *arg)
 {
-	union bpf_attr attr;
-	__u32 id = 0;
+	union bpf_attr attr = {};
+	__u64 id;
 
-	for (;;) {
-		struct bpf_prog_info info;
-		int fd;
-
-		memset(&attr, 0, sizeof(attr));
-		attr.start_id = id;
-		if (bpf(BPF_PROG_GET_NEXT_ID, &attr))
-			return -1;
-		id = attr.next_id;
-		memset(&attr, 0, sizeof(attr));
-		attr.prog_id = id;
-		fd = (int)bpf(BPF_PROG_GET_FD_BY_ID, &attr);
-		if (fd < 0)
-			continue;
-		memset(&info, 0, sizeof(info));
-		memset(&attr, 0, sizeof(attr));
-		attr.info.bpf_fd = (__u32)fd;
-		attr.info.info_len = sizeof(info);
-		attr.info.info = (__u64)(size_t)&info;
-		if (!bpf(BPF_OBJ_GET_INFO_BY_FD, &attr) &&
-		    info.type == BPF_PROG_TYPE_KPROBE &&
-		    (!want || !strcmp(info.name, want))) {
-			*id_out = id;
-			return fd;
-		}
-		close(fd);
+	if (parse_u64(arg, strlen(arg), UINT_MAX, &id) || !id) {
+		fprintf(stderr, "invalid BPF program ID\n");
+		return -1;
 	}
+	attr.prog_id = (__u32)id;
+	return (int)bpf(BPF_PROG_GET_FD_BY_ID, &attr);
 }
 
-static int link_kprobe_multi(const char *want)
+static int link_kprobe_multi(int prog_fd)
 {
 	const char *sym = "vfs_read";
 	union bpf_attr attr = {};
-	__u32 id = 0;
-	int prog_fd, link_fd;
+	int link_fd;
 
-	prog_fd = find_prog(want, &id);
-	if (prog_fd < 0) {
-		fprintf(stderr, "no loaded kprobe-type program\n");
-		return 2;
-	}
 	attr.link_create.prog_fd = (__u32)prog_fd;
 	attr.link_create.attach_type = BPF_TRACE_KPROBE_MULTI;
 	attr.link_create.kprobe_multi.syms = (__u64)(size_t)&sym;
 	attr.link_create.kprobe_multi.cnt = 1;
 	link_fd = (int)bpf(BPF_LINK_CREATE, &attr);
-	if (link_fd >= 0) {
-		printf("attached prog_id=%u\n", id);
-		return 0;
-	}
-	printf("errno=%d\n", errno);
+	if (link_fd >= 0)
+		printf("attached\n");
+	else
+		printf("errno=%d\n", errno);
 	return 0;
 }
 
@@ -139,13 +111,21 @@ int main(int argc, char **argv)
 {
 	struct perf_event_attr pe;
 	char self[4096];
-	__u32 id = 0;
 	ssize_t n;
 	long off;
 	int type, prog_fd, perf_fd;
 
-	if (argc == 3 && !strcmp(argv[1], "--kprobe-multi"))
-		return link_kprobe_multi(argv[2]);
+	if (argc != 2 && (argc != 3 || strcmp(argv[1], "--kprobe-multi"))) {
+		fprintf(stderr, "usage: %s [--kprobe-multi] <program-id>\n", argv[0]);
+		return 2;
+	}
+	prog_fd = open_prog(argv[argc - 1]);
+	if (prog_fd < 0) {
+		fprintf(stderr, "cannot open BPF program ID %s\n", argv[argc - 1]);
+		return 2;
+	}
+	if (argc == 3)
+		return link_kprobe_multi(prog_fd);
 	type = uprobe_type();
 	if (type < 0) {
 		fprintf(stderr, "no uprobe PMU\n");
@@ -162,11 +142,6 @@ int main(int argc, char **argv)
 		fprintf(stderr, "no executable segment in %s\n", self);
 		return 2;
 	}
-	prog_fd = find_prog(argc > 1 ? argv[1] : NULL, &id);
-	if (prog_fd < 0) {
-		fprintf(stderr, "no loaded kprobe-type program\n");
-		return 2;
-	}
 	memset(&pe, 0, sizeof(pe));
 	pe.size = sizeof(pe);
 	pe.type = (__u32)type;
@@ -179,7 +154,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 	if (ioctl(perf_fd, PERF_EVENT_IOC_SET_BPF, prog_fd) == 0) {
-		printf("attached prog_id=%u\n", id);
+		printf("attached\n");
 		return 0;
 	}
 	printf("errno=%d\n", errno);

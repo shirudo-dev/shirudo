@@ -53,13 +53,18 @@ print(json.load(sys.stdin)["tamper_attempts"]["counters"][sys.argv[1]])
 ' "$1"
 }
 
+prog_id() {
+	"$SHIRUDO_BIN" upatch get "$1" --json | report_field upatch.program_id
+}
+
 cp "$TARGET" "$RUNTIME"
 "$SHIRUDO_BIN" upatch load "$LOAD" >/dev/null 2>&1 ||
 	test_skip_all "kernel does not support this uprobe.multi load"
 
 test_expect_success 'root cannot bind the loaded program to a perf event of its own' '
 	before=$(counter PerfAttach) &&
-	[ "$(./$H probe)" = "errno=13" ] &&
+	id=$(prog_id "$NAME") &&
+	[ "$(./$H "$id")" = "errno=13" ] &&
 	[ "$(counter PerfAttach)" -gt "$before" ] &&
 	[ -e "$PIN" ]
 '
@@ -71,7 +76,8 @@ test_expect_success 'the kprobe multi upatch loads' '
 
 test_expect_success 'root cannot create a kprobe multi link for a loaded program' '
 	before=$(counter ProgAttach) &&
-	[ "$(./$H --kprobe-multi km_entry)" = "errno=13" ] &&
+	id=$(prog_id "$KM_NAME") &&
+	[ "$(./$H --kprobe-multi "$id")" = "errno=13" ] &&
 	[ "$(counter ProgAttach)" -gt "$before" ] &&
 	[ -e "$KM_DIR/link_0" ]
 '
