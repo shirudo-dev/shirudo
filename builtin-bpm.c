@@ -2811,8 +2811,8 @@ static int tree_apply_each(struct tree_sync *sync,
 
 /*
  * The running JVMs are asked once for the Java loads and unloads of the
- * sync, those of a sync that stops among them too: what was applied
- * stands.
+ * segment or snapshot, those of a sync that stops among them too: what
+ * was applied stands. A walk asks them once per segment.
  */
 static int tree_apply_operations(struct tree_sync *sync,
 				 struct tree_publication *pub)

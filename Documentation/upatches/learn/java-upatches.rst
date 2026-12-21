@@ -403,14 +403,22 @@ each JVM through HotSpot's attach listener, as ``jcmd`` does:
             "0"
 
 ``bpm tree sync`` leaves the JVMs alone during each Java load and unload
-of the sync and goes to them once after its last operation, also when
-an operation fails, for the index as it then stands. A sync of a hundred
-Java shields asks each JVM once, not a hundred times. It asks them even
-when its operations leave the index as it was before, as an ``add`` and
-a ``delete`` of the same shield do: a JVM that started during the sync
-read the index as it was then, and its agent applies only a digest in
-``apply`` that changes. A sync that leaves its tree goes to them once
-after the Java upatches the leave unloads, in the same way.
+of a segment and goes to them once after the segment's last operation,
+also when an operation fails, for the index as it then stands. The
+snapshot a join starts from counts as one segment. A segment of a
+hundred Java shields asks each JVM once, not a hundred times; a walk
+over three segments asks it three times. It asks them even when the
+segment's operations leave the index as it was before, as an ``add`` and
+a ``delete`` of the same shield do: a JVM that started during the
+segment read the index as it was then, and its agent applies only a
+digest in ``apply`` that changes.
+
+So an ``add`` and a ``delete`` of one shield cancel out in the running
+JVMs only within one segment. With the ``add`` in one segment and the
+``delete`` in a later one, the JVMs install the shield after the first
+and take it out after the second, also within one sync. A sync that
+leaves its tree goes to them once after the Java upatches the leave
+unloads, in the same way.
 
 The agent in a JVM that runs it applies the index by itself, so the load
 asks the JVM to load the agent again only when the agent does not, in
