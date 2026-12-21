@@ -272,6 +272,11 @@ counter.
        without authority, which could have the kernel stop it with
        ``SIGXFSZ`` or ``SIGXCPU``
      - ``EPERM``
+   * - ``ObjInfo``
+     - BPF object info requested by a task without runtime authority
+     - ``lsm/bpf``: ``BPF_OBJ_GET_INFO_BY_FD``, including metadata
+       queries and translated or JIT instruction dumps
+     - ``EACCES``
 
 Unless the row says every caller, a task with runtime authority is
 not refused and moves no counter.
@@ -359,8 +364,8 @@ in ``counters``, so a collector's keys stay the same from one record to
 the next. The value is ``null`` before ``init`` has pinned the map.
 
 The keepalive, ``shirudo status --otel``, carries every counter in the
-``tamper`` list of its body, zeros included and in the order of this
-page, and the TPM quotes the body. The list is ``null``, and bit 3 of
+``tamper`` list of its body, zeros included and in enum order as defined in
+:src:`bpf/lib/tamper.h`, and the TPM quotes the body. The list is ``null``, and bit 3 of
 the body's ``flags`` set, when the counters cannot be read.
 
 What a non-zero counter means

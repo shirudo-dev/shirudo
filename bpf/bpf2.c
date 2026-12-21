@@ -93,6 +93,9 @@ int BPF_PROG(shirudo_lsm_bpf, int cmd, union bpf_attr *attr,
 	case BPF_LINK_GET_FD_BY_ID:
 		return shirudo_self_or_deny(TAMPER_OBJ_GET);
 
+	case BPF_OBJ_GET_INFO_BY_FD:
+		return shirudo_self_or_deny(TAMPER_OBJ_INFO);
+
 	/*
 	 * Read-only / observability cmds. BPF_OBJ_UNPIN does not exist as a
 	 * bpf() cmd; VFS unlink removes pins and shirudo's lsm/inode_unlink
@@ -101,7 +104,6 @@ int BPF_PROG(shirudo_lsm_bpf, int cmd, union bpf_attr *attr,
 	case BPF_MAP_LOOKUP_ELEM:
 	case BPF_MAP_GET_NEXT_KEY:
 	case BPF_MAP_LOOKUP_BATCH:
-	case BPF_OBJ_GET_INFO_BY_FD:
 	case BPF_PROG_QUERY:
 	case BPF_PROG_GET_NEXT_ID:
 	case BPF_MAP_GET_NEXT_ID:

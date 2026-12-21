@@ -192,8 +192,11 @@ Descriptors and pins
     listable. ``BPF_PROG_GET_FD_BY_ID`` stays allowed for types other than
     XDP. ``lsm/bpf_prog`` keeps XDP descriptors to runtime authority,
     since netlink can attach them without passing through ``bpf()``.
-    ``BPF_BTF_GET_FD_BY_ID`` stays allowed. Root without authority cannot read
-    shirudo's maps or hold one of its links open by pin or by id.
+    ``BPF_BTF_GET_FD_BY_ID`` stays allowed. ``BPF_OBJ_GET_INFO_BY_FD``
+    requires runtime authority for metadata and instruction dumps, even
+    when the caller already holds an object descriptor. Root without
+    authority cannot read shirudo's maps or hold one of its links open by
+    pin or by id.
     ``lsm/file_ioctl`` refuses ``PERF_EVENT_IOC_SET_BPF``, which binds a
     program to a perf event without a ``bpf()`` command, to the same
     tasks.
@@ -360,14 +363,14 @@ Hooks in bpf2
        ``BPF_PROG_TYPE_SYSCALL``, or without a signature size, to every
        caller. Map create, update and freeze, test run, link create, raw
        tracepoint open, object pin, object get, map and link fd by id,
-       to a task without authority. Every unclassified command to every
-       caller. Allows every call with ``kernel`` true and the read-only
-       commands: map lookups, ``GET_NEXT_ID``, ``PROG_GET_FD_BY_ID``,
-       ``BTF_GET_FD_BY_ID``, ``OBJ_GET_INFO_BY_FD``, ``PROG_QUERY``,
+       and object info by fd to a task without authority. Every
+       unclassified command to every caller. Allows every call with ``kernel`` true
+       and the read-only commands: map lookups, ``GET_NEXT_ID``, ``PROG_GET_FD_BY_ID``,
+       ``BTF_GET_FD_BY_ID``, ``PROG_QUERY``,
        ``TASK_FD_QUERY``.
      - ``EACCES``: ``LoadNotLoader``, ``LoadUnsigned``,
        ``MapCreate``, ``MapWrite``, ``ProgRun``, ``ProgAttach``,
-       ``ObjPin``, ``ObjGet``, ``BpfCommand``.
+       ``ObjPin``, ``ObjGet``, ``ObjInfo``, ``BpfCommand``.
      - Closed: unclassified commands are refused.
    * - ``lsm/bpf_prog_load``
      - A userspace load the kernel did not verify, verified against
