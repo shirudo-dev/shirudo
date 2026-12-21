@@ -274,6 +274,16 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 			sed -i "s|127.0.0.1:5443/shirudo/upatch-tree|127.0.0.1:$segments_port/shirudo/$reference|" \
 				"$root/etc/shirudo/bpm/upatch-tree.conf" ;;
 		esac
+		# t7133 upgrades a Java package from the source jsrc of the
+		# segment registry, whose index the fixture key signs.
+		if [ "$name" = config-tree-java-seg ]; then
+			mkdir -p "$root/etc/shirudo/bpm/keys" \
+				"$root/etc/shirudo/bpm/registries.d" &&
+			cp "$keys_dir/cert.der" "$root/etc/shirudo/bpm/keys/jsrc.der" &&
+			printf '%s\n' "endpoint = oci://127.0.0.1:$segments_port" \
+				"key_file = /etc/shirudo/bpm/keys/jsrc.der" \
+				>"$root/etc/shirudo/bpm/registries.d/jsrc.conf" || exit 1
+		fi
 		;;
 	config-otel)
 		cp "$templates/otel.conf" "$root/etc/shirudo/shirudo.conf"

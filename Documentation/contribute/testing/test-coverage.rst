@@ -1462,6 +1462,15 @@ unit tests offline with the pinned Rust toolchain.
        through the snapshot at seq 8 and applies the segment after it,
        asking the JVM once after each; the shield the snapshot holds and
        the segment deletes is installed and taken out again.
+   * - ``t7133-bpm-upgrade-java``
+     - After ``t7132``, with a JVM started with the agent. The source
+       ``jsrc``, which ``config-tree-java-seg`` names, lists
+       ``shirudo-test-jup`` 1.0.0 and then 2.0.0, each a different
+       shield. ``bpm install`` has the JVM take 1.0.0; ``bpm upgrade``
+       unloads it and loads 2.0.0, one ``java_unload`` and one
+       ``java_load``, and the JVM takes the one out and the other in. A
+       second ``bpm upgrade`` finds nothing newer, and ``bpm
+       uninstall`` takes 2.0.0 out of the JVM.
 
 ``otel`` (8)
 ~~~~~~~~~~~~

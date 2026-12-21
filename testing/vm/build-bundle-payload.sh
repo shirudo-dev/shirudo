@@ -636,11 +636,12 @@ keep_publication()
 	cp "$segment" "$1/manifests/s$2"
 }
 
-# java_package <work> <name> <jar>: the package <work>/<name>-1.0.0.bee of
-# the Java upatch <name>, the jar <jar>, which every node selects.
+# java_package <work> <name> <jar> [<version>]: the package
+# <work>/<name>-<version>.bee, 1.0.0 by default, of the Java upatch <name>,
+# the jar <jar>, which every node selects.
 java_package()
 {
-	local work="$1" name="$2" jar="$3"
+	local work="$1" name="$2" jar="$3" version="${4:-1.0.0}"
 
 	mkdir -p "$work/$name" &&
 	cp "$jar" "$work/$name/$name.jar" &&
@@ -661,7 +662,7 @@ java_package()
 	(
 		cd "$work"
 		SHIRUDO_BUILD="$REPO_ROOT/tools/shirudo-build/shirudo-build" \
-			"$REPO_ROOT/shirudo" bpm build "$work/$name" --version 1.0.0 \
+			"$REPO_ROOT/shirudo" bpm build "$work/$name" --version "$version" \
 			--keys-dir "$FIXTURE_WORK/trusted" >/dev/null
 	)
 }
@@ -696,6 +697,11 @@ java_package()
 #
 # java-empty, a tree bpm tree create published without operations, which
 # t7132 has the node leave java-seg for.
+#
+# The package shirudo-test-jup in the package source jsrc, for t7133:
+# release 1.0.0 is the shield many-017 and 2.0.0 the shield many-018,
+# each pushed with the index bpm push signs, kept as i1 and i2 in
+# jsrc/bpm-index. config-tree-java-seg names the source.
 build_java_trees()
 {
 	local work="$1/java-trees" port="$2" many="$FIXTURE_WORK/java-many"
@@ -747,7 +753,19 @@ build_java_trees()
 	"$@" create "oci://127.0.0.1:$port/shirudo/java-empty" \
 		--keys-dir "$FIXTURE_WORK/trusted" \
 		--tree-id shirudo-test-java-empty >/dev/null || return 1
-	keep_publication "$registry/shirudo/java-empty" 1
+	keep_publication "$registry/shirudo/java-empty" 1 || return 1
+
+	# The command ends in "bpm tree"; push is "bpm push".
+	for k in 1 2; do
+		java_package "$work" shirudo-test-jup "$many/01$((6 + k)).jar" \
+			"$k.0.0" &&
+		"${@:1:$#-1}" push "$work/shirudo-test-jup-$k.0.0.bee" \
+			"oci://127.0.0.1:$port/jsrc/shirudo-test-jup" \
+			--keys-dir "$FIXTURE_WORK/trusted" \
+			$([ "$k" = 2 ] || echo --new-index) >/dev/null &&
+		cp "$registry/jsrc/bpm-index/manifests/stable" \
+			"$registry/jsrc/bpm-index/manifests/i$k" || return 1
+	done
 }
 
 # build_tree_limit <work> <port> <builder> <bpm tree command...>: one
