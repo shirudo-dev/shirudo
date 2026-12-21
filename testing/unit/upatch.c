@@ -7,6 +7,7 @@
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -682,6 +683,53 @@ static void java_header_needs_the_signed_type(void)
 	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -ENOEXEC);
 }
 
+static int memfd_holding(const void *data, size_t len)
+{
+	int fd = memfd_create("upatch", MFD_CLOEXEC);
+
+	if (fd >= 0 && write(fd, data, len) != (ssize_t)len) {
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
+static void header_reads_without_the_sections(void)
+{
+	struct upatch_host_header h;
+	struct java_fixture f;
+	struct upatch u;
+	int fd;
+
+	java_load(&f, UPATCH_TYPE_JAVA);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	fd = memfd_holding(&f, sizeof(f));
+	ASSERT_TRUE(fd >= 0);
+	ASSERT_EQ(upatch_read_header(fd, &h), 0);
+	EXPECT_TRUE(!memcmp(&h, &u.hdr, sizeof(h)));
+	close(fd);
+	upatch_close(&u);
+}
+
+static void header_read_refuses_a_short_or_bad_header(void)
+{
+	struct upatch_host_header h;
+	struct java_fixture f;
+	int fd;
+
+	java_load(&f, UPATCH_TYPE_JAVA);
+	fd = memfd_holding(&f, UPATCH_HEADER_SIZE - 1);
+	ASSERT_TRUE(fd >= 0);
+	EXPECT_EQ(upatch_read_header(fd, &h), -EINVAL);
+	close(fd);
+	f.header.reserved1 = cpu_to_le32(1);
+	fd = memfd_holding(&f, sizeof(f));
+	ASSERT_TRUE(fd >= 0);
+	EXPECT_EQ(upatch_read_header(fd, &h), -EINVAL);
+	EXPECT_UEQ(h.magic, 0);
+	close(fd);
+}
+
 static void java_header_carries_no_loader(void)
 {
 	struct java_fixture f;
@@ -917,6 +965,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(java_load_opens_with_its_jar),
 	UNIT_CASE(java_header_needs_the_signed_type),
 	UNIT_CASE(java_header_carries_no_loader),
+	UNIT_CASE(header_reads_without_the_sections),
+	UNIT_CASE(header_read_refuses_a_short_or_bad_header),
 	UNIT_CASE(one_signature_keeps_its_sections_in_one_split),
 	UNIT_CASE(config_binding_names_a_upatch_and_a_pinned_map),
 	UNIT_CASE(config_section_names_its_own_map_and_no_program),

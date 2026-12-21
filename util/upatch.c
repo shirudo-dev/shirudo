@@ -485,10 +485,27 @@ int upatch_open_memory(const void *data, size_t size,
  * the file after mmap(), so the bytes parsed here, the ones handed to the
  * kernel and the ones acted on after its signature check could differ.
  */
+/* The first size bytes of fd: 0, -EIO when it ends before them, or -errno. */
+static int read_prefix(int fd, __u8 *buf, size_t size)
+{
+	size_t off;
+
+	for (off = 0; off < size; ) {
+		ssize_t n = pread(fd, buf + off, size - off, (off_t)off);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			return n < 0 ? -errno : -EIO;
+		off += (size_t)n;
+	}
+	return 0;
+}
+
 int upatch_open_fd(int fd, struct upatch *out)
 {
 	struct stat st;
-	size_t size, off;
+	size_t size;
 	__u8 *buf;
 	int ret;
 
@@ -505,17 +522,9 @@ int upatch_open_fd(int fd, struct upatch *out)
 	buf = xmalloc(size);
 	if (!buf)
 		return -ENOMEM;
-	for (off = 0; off < size; ) {
-		ssize_t n = pread(fd, buf + off, size - off, (off_t)off);
-
-		if (n < 0 && errno == EINTR)
-			continue;
-		if (n <= 0) {
-			ret = n < 0 ? -errno : -EIO;
-			goto err;
-		}
-		off += (size_t)n;
-	}
+	ret = read_prefix(fd, buf, size);
+	if (ret)
+		goto err;
 	ret = upatch_parse(buf, size, out);
 	if (ret)
 		goto err;
@@ -523,6 +532,21 @@ int upatch_open_fd(int fd, struct upatch *out)
 	return 0;
 err:
 	xfree(buf, size);
+	return ret;
+}
+
+int upatch_read_header(int fd, struct upatch_host_header *out)
+{
+	__u8 buf[UPATCH_HEADER_SIZE];
+	int ret;
+
+	memset(out, 0, sizeof(*out));
+	ret = read_prefix(fd, buf, sizeof(buf));
+	if (ret)
+		return ret == -EIO ? -EINVAL : ret;
+	ret = parse_header(buf, sizeof(buf), out);
+	if (ret)
+		memset(out, 0, sizeof(*out));
 	return ret;
 }
 
