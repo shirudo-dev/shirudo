@@ -294,8 +294,9 @@ family-list = $(shell cd $(ROOT)/testing/functional && \
 	awk -F/ '{ print substr($$2, 2, 1), $$1 }' | sort -u | cut -d' ' -f2)
 FAMILIES := $(call family-list,[0-9])
 # A family that runs only when it is named, functional/<family>: bpm-limit
-# loads every upatch a target of the bundle holds, one TPM extend each.
-NAMED_FAMILIES := bpm-limit
+# loads every upatch a target of the bundle holds, one TPM extend each, and
+# upatch-java-many loads and unloads a hundred Java shields, one each.
+NAMED_FAMILIES := bpm-limit upatch-java-many
 CI_BPM_FAMILIES := $(filter-out $(NAMED_FAMILIES),$(filter bpm bpm-%,$(FAMILIES)))
 VM_SUITES := $(call family-list,1) end2end
 # The host runs the end-to-end VM's target tests over SSH, where it can act

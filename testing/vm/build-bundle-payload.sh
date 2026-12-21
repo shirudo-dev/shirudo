@@ -79,9 +79,10 @@ make -C "$REPO_ROOT/testing" -j"$jobs" test-helpers
 # t7108 reaches the tree walk limits: the guest runs a target that walks
 # 4 operations back from a cursor past 0 and 6 from 0. t7110 reaches past
 # the keepalive window, which the target lowers to the last 7 operations.
-# t7123 fills the target, which holds 96 upatches in place of 4096: more
-# than any other family loads, and few enough to load in minutes.
-upatch_limit=96
+# t7123 fills the target, which holds 104 upatches in place of 4096: room
+# for t3127's java-agent and hundred shields, more than any other family
+# loads, and few enough to load in minutes.
+upatch_limit=104
 tree_limits="-DTREE_MAX_WALK_OPS=4 -DTREE_MAX_JOIN_OPS=6 -DKEEPALIVE_WINDOW_OPS=7"
 tree_limits="$tree_limits -DMEASURED_MAX=$upatch_limit"
 make -C "$REPO_ROOT" -j"$jobs" TREE_LIMIT_CFLAGS="$tree_limits" \
@@ -1274,6 +1275,34 @@ build_java_watch_fixture()
 	java_load "$FIXTURE_WORK/idle-shield-next.jar" "$agent" "$out/$agent-next"
 }
 
+# A hundred Java shields, shirudo-test-java-many-001 to -100, and their
+# unloads under fixtures/java-many: each the shield of
+# testing/fixtures/java-agent, whose release says its number.
+build_java_many_fixture()
+{
+	local work="$FIXTURE_WORK/java-many"
+	local out="$TMP_DIR/fixtures/java-many"
+	local i n
+
+	rm -rf "$work"
+	mkdir -p "$work/api" "$work/classes" "$out"
+	javac --release 8 -Xlint:-options -d "$work/api" \
+		"$REPO_ROOT"/upatches/java-agent/src/com/shirudo/agent/api/v1/*.java
+	javac --release 8 -Xlint:-options -cp "$work/api" -d "$work/classes" \
+		"$REPO_ROOT"/testing/fixtures/java-agent/shirudo/test/*.java
+	printf '%s\n' 'Shirudo-Shield-Class: shirudo.test.Idle' \
+		'Shirudo-Agent-Version: 2' >"$work/manifest"
+	for i in $(seq 1 100); do
+		n=$(printf '%03d' "$i")
+		mkdir -p "$work/$n"
+		printf 'many-%s\n' "$n" >"$work/$n/release"
+		jar --create --file "$work/$n.jar" --manifest "$work/manifest" \
+			-C "$work/classes" . -C "$work/$n" release
+		java_load "$work/$n.jar" "shirudo-test-java-many-$n" \
+			"$out/shirudo-test-java-many-$n"
+	done
+}
+
 # The metrics-bridge upatch of upatches/metrics-bridge and its unload.
 build_metrics_bridge_fixture()
 {
@@ -1576,6 +1605,7 @@ queue_fixture build_java_watch_fixture
 queue_fixture build_config_fixtures
 queue_fixture build_java_agent_fixture
 queue_fixture build_metrics_bridge_fixture
+queue_fixture build_java_many_fixture
 wait_fixture_jobs
 
 basic_payload="$($REPO_ROOT/shirudo upatch info \

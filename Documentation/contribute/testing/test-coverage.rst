@@ -536,6 +536,18 @@ unit tests offline with the pinned Rust toolchain.
        next report. A read takes nothing away, ordinary lookups and near
        misses of the prefix report nothing, and after the unload a report
        counts nowhere.
+   * - ``t3127-java-shields-100``
+     - In ``functional/upatch-java-many/``, a separate VM, run only when
+       the family is named. A hundred Java shields load one at a time
+       into ``java-agent`` while two JVMs run, one the first load has
+       take the agent and one started with it and
+       ``-XX:-EnableDynamicAgentLoading``, and each JVM installs every
+       shield; a JVM started after the loads installs all of them at
+       its start, and ``status`` is ``ok``. The shields then unload one
+       at a time and every JVM takes each one out. The test prints how
+       long the loads, the start and the unloads took, and keeps the
+       time of each load and unload in ``t3127-times.txt`` beside its
+       log.
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
@@ -1392,8 +1404,8 @@ unit tests offline with the pinned Rust toolchain.
    * - ``t7123-bpm-tree-limit``
      - In ``functional/bpm-limit/``, a separate VM, run only when the
        family is named. The test build lowers the upatches a target
-       holds from 4096 to 96, and the tree adds 97. A node that follows
-       it loads 96; the sync stops at the last add under
+       holds from 4096 to 104, and the tree adds 105. A node that follows
+       it loads 104; the sync stops at the last add under
        ``upatch_install``, again on the next run with nothing changed,
        and a load by hand reports ``upatches_full``. An unload makes
        room for the add, and a signed config that names another tree

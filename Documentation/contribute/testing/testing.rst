@@ -315,11 +315,16 @@ A shell test is named ``t<F><K><NN>-<what>.sh``:
      - ``functional/signing/``
      - Keys, signatures, vouching, revocation and the trusted set
    * - 3
-     - ``functional/upatch/``, ``functional/upatch-many/``
+     - ``functional/upatch/``, ``functional/upatch-many/``,
+       ``functional/upatch-java-many/``
      - The ``.upatch`` container, attach metadata, decoders,
        serializers, signed policy labels, load, unload and ``upatch get``;
        ``upatch-many`` boots a separate VM for the eighty upatches
-       ``t3108`` loads, which CI boots beside ``upatch``'s
+       ``t3108`` loads, which CI boots beside ``upatch``'s, and
+       ``upatch-java-many`` one for the hundred Java shields ``t3127``
+       loads and unloads, which ``make -C testing
+       functional/upatch-java-many`` runs and no other goal or CI shard
+       does
    * - 4
      - ``functional/tpm/``
      - TPM structures, the measurement register, the eventlog,
