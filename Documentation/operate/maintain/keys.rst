@@ -239,7 +239,10 @@ new directory.
 
 A signed config revokes a BPF signing key while the target runs. It adds
 one only at a boot, with a vouch from a key already in the set, and never
-adds a config verification certificate.
+adds a config verification certificate. The revocation unloads every
+upatch the key signed, and the running JVMs take out the Java shields
+among them while ``java-agent`` is loaded
+(:doc:`/upatches/learn/java-upatches`).
 
 What can change when
 --------------------

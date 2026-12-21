@@ -317,9 +317,11 @@ void upatch_java_flush(const char *op);
  * upatch_java_flush(), for the loads and unloads pending, or with always
  * for the index as it stands though none is: a caller that is about to
  * remove java-agent asks them while its agent can still be told. What
- * follows stays deferred.
+ * follows stays deferred. upatch_java_drop() ends the deferral and asks
+ * nothing, for a caller that runs before any JVM, as at boot.
  */
 void upatch_java_ask(const char *op, bool always);
+void upatch_java_drop(void);
 
 /* A missing optional kprobe module permits tree projection advancement. */
 #define UPATCH_INSTALL_TARGET_MISSING	2
@@ -336,7 +338,8 @@ struct cert;
  * name has none, UPATCH_PURGE_NO_SIGNER when it stays because no signer
  * can be read from it and nothing runs under its name, -errno on
  * failure. An -ENOENT is a failure like any other: the register lock or
- * a pin was not there.
+ * a pin was not there. A Java upatch it unloads leaves the running JVMs
+ * as after an unload, or at upatch_java_flush().
  */
 #define UPATCH_PURGE_OTHER_SIGNER	2
 #define UPATCH_PURGE_NO_ARCHIVE		3

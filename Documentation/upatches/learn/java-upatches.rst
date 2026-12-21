@@ -422,7 +422,9 @@ unloads, in the same way. When the tree loaded ``java-agent``, the leave
 unloads it last and goes to the JVMs just before, as a JVM is told
 nothing once ``java-agent`` has gone; a leave that a stopped sync left
 and the next sync finishes goes to them there too, though it has no
-shield left to unload.
+shield left to unload. A signed config that revokes a key purges the
+Java upatches it signed the same way: once after the purges, before
+``java-agent`` when the key signed it too.
 
 The agent in a JVM that runs it applies the index by itself, so the load
 asks the JVM to load the agent again only when the agent does not, in

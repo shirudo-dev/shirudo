@@ -1,22 +1,67 @@
 #!/bin/sh
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
+#
+# t5104 -- a signed config that revokes the boot signer purges what it
+# signed, a BPF upatch, an XDP upatch and a Java shield, and leaves
+# java-agent, which the primary signed. A JVM that runs through the
+# revocation takes the shield out.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
 target_guard
 : "${SHIRUDO_TEST_KEY_FIXTURES:?signed key fixtures are required}"
+: "${SHIRUDO_TEST_FIXTURES_DIR:?target fixture directory is not set}"
+command -v java >/dev/null 2>&1 || test_skip_all "no java"
 work=${SHIRUDO_TEST_REVOKE_RESULTS:-$(mktemp -d)}
 mkdir -p "$work"
-export SHIRUDO_BIN SHIRUDO_TEST_KEY_FIXTURES
+export SHIRUDO_BIN SHIRUDO_TEST_KEY_FIXTURES SHIRUDO_TEST_FIXTURES_DIR
+JVM=
+
+cleanup() {
+	[ -z "$JVM" ] || kill -9 "$JVM" 2>/dev/null || :
+	"$SHIRUDO_BIN" upatch unload "$SHIRUDO_TEST_FIXTURES_DIR/java-agent.unload.upatch" \
+		>/dev/null 2>&1 || :
+}
+trap cleanup EXIT
+
+# The JVM said the line <line>, within 60 s.
+jvm_said_line() {
+	i=0
+	until grep -qx "$1" "$work/jvm.log"; do
+		i=$((i + 1))
+		[ $i -lt 120 ] || return 1
+		sleep 0.5
+	done
+}
+
+# The JVM said "idle shield many-020 <word>".
+jvm_said() {
+	jvm_said_line "idle shield many-020 $1"
+}
 
 test_expect_success 'signed revocation fixture retains the primary and names the boot signer' '
 	python3 functional/image/t5104-verity-revocation.py initial "$work"
 '
+
+# A JVM without the agent's options, which the loads attach to.
+env -u JAVA_TOOL_OPTIONS -u JDK_JAVA_OPTIONS java \
+	-cp "$SHIRUDO_TEST_FIXTURES_DIR/idle-shield.jar" shirudo.test.Sleep \
+	>"$work/jvm.log" 2>&1 &
+JVM=$!
+
 test_expect_success 'boot signer loads a pinned upatch with verified NV evidence' '
+	jvm_said_line ready &&
 	python3 functional/image/t5104-verity-revocation.py load "$work"
+'
+test_expect_success 'a JVM that runs takes the Java shield the boot signer signed' '
+	jvm_said installed
 '
 test_expect_success 'signed CONFIG revocation unlinks its signer and purges its measured upatch' '
 	python3 functional/image/t5104-verity-revocation.py revoke "$work"
+'
+test_expect_success 'the JVM takes the revoked Java shield out' '
+	jvm_said uninstalled ||
+	{ cat "$work/jvm.log" >&2; false; }
 '
 test_done

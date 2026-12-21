@@ -5,6 +5,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import subprocess
@@ -23,6 +24,14 @@ XDP_NAME = "shirudo-test-revoked-xdp"
 XDP_UPATCH = signer.FIXTURES / (XDP_NAME + ".upatch")
 XDP_PIN = PIN.parent / XDP_NAME
 XDP_ARCHIVE = ARCHIVE.parent / (XDP_NAME + ".upatch")
+# A Java shield the boot signer signed, and java-agent, which the primary
+# signed and the revocation leaves loaded: the shield leaves the JVM that
+# t5104-verity-revocation.sh runs.
+JAVA_NAME = "shirudo-test-revoked-java"
+JAVA_UPATCH = signer.FIXTURES / (JAVA_NAME + ".upatch")
+JAVA_ARCHIVE = ARCHIVE.parent / (JAVA_NAME + ".upatch")
+AGENT_UPATCH = Path(os.environ.get("SHIRUDO_TEST_FIXTURES_DIR", "")) / "java-agent.upatch"
+AGENT_ARCHIVE = ARCHIVE.parent / "java-agent.upatch"
 
 
 def snapshot(label, expected):
@@ -58,19 +67,22 @@ def revocation_extensions(before, after):
         if event["type"] == "key_revoke":
             digest = bytes.fromhex(event["digest"])
         else:
-            require(event["type"] == "upatch_unload",
+            require(event["type"] in ("upatch_unload", "java_unload"),
                     f"unexpected event during signer revocation: {event}")
+            tag = (b"shirudo-unload\0" if event["type"] == "upatch_unload"
+                   else b"shirudo-java-unload\0")
             patch = event["upatch"]
             name = patch["name"]
             digest = hashlib.sha256(
-                b"shirudo-unload\0" + bytes.fromhex(patch["payload_sha256"]) +
+                tag + bytes.fromhex(patch["payload_sha256"]) +
                 name.encode()).digest()
             require(event["digest"] == digest.hex(),
                     f"wrong unload event digest: {event}")
             unloaded.add(name)
         chain = hashlib.sha256(chain + digest).digest()
-    require({NAME, XDP_NAME} <= unloaded,
+    require({NAME, XDP_NAME, JAVA_NAME} <= unloaded,
             "revoked signer upatches have no measured unload")
+    require("java-agent" not in unloaded, "the revocation unloaded java-agent")
     require(after["chain"] == chain.hex(),
             f"NV chain does not replay added revocation events: {events}")
 
@@ -79,6 +91,8 @@ def main():
     mode = sys.argv[1]
     if mode == "initial":
         require(UPATCH.is_file(), "missing boot-signed upatch fixture")
+        require(JAVA_UPATCH.is_file() and AGENT_UPATCH.is_file(),
+                "missing Java fixtures")
         require(XDP_UPATCH.is_file(), "missing boot-signed XDP fixture")
         signer.check_members(signer.keyring())
         require(not PIN.exists() and not ARCHIVE.exists(), "stale revoked upatch")
@@ -116,6 +130,15 @@ def main():
         xdp_after = snapshot("xdp-loaded", 2)
         extension(after, xdp_after, b"upatch", xdp_info["payload_sha256"], XDP_NAME)
         after = xdp_after
+        for upatch, archive, name in ((AGENT_UPATCH, AGENT_ARCHIVE, "java-agent"),
+                                      (JAVA_UPATCH, JAVA_ARCHIVE, JAVA_NAME)):
+            java_info = json.loads(config.run(name + "-info", "upatch", "info",
+                                              upatch, "--json"))
+            config.run(name + "-load", "upatch", "load", upatch)
+            require(archive.is_file(), f"{name} not installed")
+            java_after = snapshot(name + "-loaded", 2)
+            extension(after, java_after, b"java", java_info["payload_sha256"], name)
+            after = java_after
         after["nv_events"] = len(
             Path("/var/lib/shirudo/eventlog").read_text().splitlines())
         config.save("loaded", after)
@@ -126,6 +149,8 @@ def main():
         require(not PIN.exists() and not ARCHIVE.exists(), "revoked upatch remains")
         require(not XDP_PIN.exists() and not XDP_ARCHIVE.exists(),
                 "revoked XDP upatch remains")
+        require(not JAVA_ARCHIVE.exists(), "revoked Java upatch remains")
+        require(AGENT_ARCHIVE.is_file(), "java-agent, which the primary signed, went")
         for device in ("xdprev0", "xdprev1"):
             query = subprocess.run(["helper/test-xdp", "query", device],
                                    check=True, capture_output=True, text=True)

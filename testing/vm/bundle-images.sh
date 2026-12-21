@@ -14,6 +14,7 @@ boot_keys=$4
 "$source_dir/testing/vm/image-fixtures.sh" --keys-dir "$keys" \
 	--boot-keys-dir "$boot_keys" \
 	--segments-port "$(cat "$bundle/fixtures/segments-oci/port")" \
+	--java-jar "$bundle/fixtures/java-many/020.jar" \
 	--output "$work/verity"
 mkdir "$bundle/verity"
 cp -a "$work/verity/public/." "$bundle/verity/"

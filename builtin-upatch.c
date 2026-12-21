@@ -4475,6 +4475,12 @@ void upatch_java_ask(const char *op, bool always)
 	java_batch.deferred = deferred;
 }
 
+void upatch_java_drop(void)
+{
+	java_batch.deferred = false;
+	java_batch.pending = 0;
+}
+
 /*
  * The mark of a upatch boot restore left out goes once it is loaded
  * again, or once its signer's directive says that it is to stay unloaded.
@@ -5173,13 +5179,12 @@ static int purge_remove_locked(const char *op, const char *name, __u32 type,
 }
 
 static int upatch_purge_locked(const char *name, const struct cert *signer,
-			       const char *reason)
+			       const char *reason, __u32 *type)
 {
 	__u8 payload[UPATCH_PAYLOAD_HASH_LEN] = {};
 	char persisted[PATH_MAX];
 	int loaded, ret;
 	struct upatch u;
-	__u32 type;
 
 	if (strsprintf(persisted, sizeof(persisted), "%s/%s.upatch",
 		       UPATCHES_DIR, name) < 0)
@@ -5191,16 +5196,16 @@ static int upatch_purge_locked(const char *name, const struct cert *signer,
 		return ret;
 	ret = cms_signed_by(upatch_signature(&u), u.hdr.signature_len, signer);
 	memcpy(payload, u.hdr.payload_sha256, sizeof(payload));
-	type = u.hdr.type;
+	*type = u.hdr.type;
 	upatch_close(&u);
 	if (ret < 0)
 		return purge_no_signer(name, ret);
 	if (ret != 1)
 		return UPATCH_PURGE_OTHER_SIGNER;
-	loaded = purge_is_loaded(name, type);
+	loaded = purge_is_loaded(name, *type);
 	if (loaded < 0)
 		return loaded;
-	return purge_remove_locked("purge", name, type, payload, loaded,
+	return purge_remove_locked("purge", name, *type, payload, loaded,
 				   reason);
 }
 
@@ -5214,6 +5219,7 @@ static int upatch_purge_locked(const char *name, const struct cert *signer,
 int upatch_purge(const char *name, const struct cert *signer,
 		 const char *reason)
 {
+	__u32 type = 0;
 	int lock, ret;
 
 	if (!upatch_name_valid(name))
@@ -5224,8 +5230,14 @@ int upatch_purge(const char *name, const struct cert *signer,
 		       strerror(-lock));
 		return lock;
 	}
-	ret = upatch_purge_locked(name, signer, reason);
+	ret = upatch_purge_locked(name, signer, reason, &type);
 	eventlog_unlock(lock);
+	/* As after an unload: the shield leaves the running JVMs. */
+	if (ret == 1 && type == UPATCH_TYPE_JAVA) {
+		struct op_report rep = {};
+
+		java_shields_attach("purge", name, false, &rep);
+	}
 	return ret;
 }
 

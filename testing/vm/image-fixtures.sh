@@ -11,6 +11,7 @@ keys_dir=
 boot_keys_dir=
 output=
 segments_port=
+java_jar=
 builtin_key=${TEST_VM_BUILTIN_SIGNING_KEY:-}
 builtin_cert=${TEST_VM_BUILTIN_SIGNING_CERT:-}
 while [ $# -gt 0 ]; do
@@ -19,8 +20,9 @@ while [ $# -gt 0 ]; do
 	--keys-dir) keys_dir=${2:?}; shift 2 ;;
 	--output) output=${2:?}; shift 2 ;;
 	--segments-port) segments_port=${2:?}; shift 2 ;;
+	--java-jar) java_jar=${2:?}; shift 2 ;;
 	*)
-		printf 'usage: %s --keys-dir <operator-keys> [--boot-keys-dir <operator-keys>] [--segments-port <port>] --output <new-directory>\n' \
+		printf 'usage: %s --keys-dir <operator-keys> [--boot-keys-dir <operator-keys>] [--segments-port <port>] [--java-jar <jar>] --output <new-directory>\n' \
 			"$0" >&2
 		exit 2
 		;;
@@ -436,6 +438,15 @@ done
 	--extra-cflags "-I$source_dir/vendor/libbpf" \
 	--key "$output/private/boot/signing_key.pem" \
 	--cert "$output/public/boot.der"
+
+# t5104 has the running JVMs take out a Java shield whose signer a
+# config revokes: an idle shield of fixtures/java-many, signed by boot.
+if [ -n "$java_jar" ]; then
+	"$builder" "$java_jar" -o "$output/public/shirudo-test-revoked-java.upatch" \
+		--name shirudo-test-revoked-java \
+		--key "$output/private/boot/signing_key.pem" \
+		--cert "$output/public/boot.der"
+fi
 
 # These host checks validate the fixture graph before the real target test.
 mkdir "$output/check-live" "$output/check-boot"
