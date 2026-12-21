@@ -1658,6 +1658,22 @@ unit tests offline with the pinned Rust toolchain.
        ``Shirudo-Shield-Affects: ..8``, which both JVMs skip while they
        report the digest of the index that names it; with ``5 head`` and
        ``6 set`` of the node's status at each step
+   * - ``t9128-java-full``
+     - Java shields at the scale the run sets, run by ``host.sh`` alone
+       with ``END2END_SHARD=java``, which ``all`` leaves out, on a lone
+       edge node and an empty registry: ``TEST_JAVA_FULL_SHIELDS`` idle
+       shields of ``fixtures/java-many`` (8, at most 100), signed into
+       packages on the host, and ``TEST_JAVA_FULL_JVMS`` JVMs (2, at
+       most 16) started without the agent before the tree. The test
+       build walks at most 4 operations past a node's cursor, so the
+       node joins through the snapshot of ``java-agent`` and all but the
+       last shield and the segment of the last, one ask for each; a sync
+       of an ``add`` and a ``delete`` of one more shield, which no JVM
+       installs, and syncs of four deletes each ask once. Every JVM
+       installs and takes out every shield, a JVM started with the
+       options of ``/run/environment.d`` runs them all from its start,
+       and a JVM started with ``-XX:-EnableDynamicAgentLoading`` runs
+       none while no sync fails. It prints how long each sync took
    * - ``t9114-app-sandbox``
      - The ``app-sandbox`` upatch and its rules, the config upatch
        ``app-sandbox-policy``, from their sources to a node and back,

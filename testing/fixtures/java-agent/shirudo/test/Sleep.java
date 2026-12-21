@@ -3,13 +3,18 @@
 
 package shirudo.test;
 
-/* The main class of the shield's jar: a JVM that sleeps ten minutes, to watch and to attach to. */
+/*
+ * The main class of the shield's jar: a JVM that sleeps, to watch and to
+ * attach to, for the seconds its argument gives or ten minutes.
+ */
 public final class Sleep {
 	private Sleep() {
 	}
 
 	public static void main(String[] args) throws Exception {
+		long seconds = args.length > 0 ? Long.parseLong(args[0]) : 600;
+
 		System.err.println("ready");
-		Thread.sleep(600000);
+		Thread.sleep(seconds * 1000);
 	}
 }

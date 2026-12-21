@@ -16,7 +16,7 @@ endif
 export Q V
 export TEST_FILTER
 # How many of the bundle's hundred Java shields t3127 loads, 8 unless set.
-export TEST_JAVA_SHIELDS
+export TEST_JAVA_SHIELDS TEST_JAVA_FULL_SHIELDS TEST_JAVA_FULL_JVMS
 
 # make tests at the top exports the install paths, and dracut takes the
 # prefix it finds in the environment for the initrd a test VM boots.
@@ -357,7 +357,7 @@ functional-ci-4: $(addprefix functional/,$(filter-out $(CI_UPATCH_FAMILIES) tamp
 # key the operator signs with and the targets trust.
 END2END_SHARD ?= all
 end2end: build-operator
-	$(Q)$(if $(filter trees,$(END2END_SHARD)),:,$(ROOT)/testing/run-tests.sh end2end)
+	$(Q)$(if $(filter trees java,$(END2END_SHARD)),:,$(ROOT)/testing/run-tests.sh end2end)
 	+$(Q)$(if $(filter 0,$(VM)),:,$(MAKE) test-vm-bundle && \
 		TEST_VM_HOST_BUNDLE="$(abspath $(TEST_VM_BUNDLE_DIR))" \
 		TEST_VM_HOST_PRIVATE_DIR="$(abspath $(TEST_VM_HOST_PRIVATE_DIR))" \
@@ -475,10 +475,12 @@ help:
 	  '  make -C testing ci-checks               the scripts CI runs' \
 	  '  make -C testing functional[/<family>]   families: $(FAMILIES)' \
 	  '  make -C testing functional-ci-<1-4>    one CI functional shard' \
-	  '  make -C testing end2end' \
+	  '  make -C testing end2end [END2END_SHARD=all|main|trees|java]' \
 	  '  make -C testing backend                 the SQL tests of tools/backend' \
 	  '  TEST_FILTER=<regex> selects test filenames (empty runs everything).' \
 	  '  TEST_JAVA_SHIELDS=<1-100> sets how many Java shields t3127 loads (8).' \
+	  '  TEST_JAVA_FULL_SHIELDS=<2-100> and TEST_JAVA_FULL_JVMS=<1-16> size' \
+	  '  t9128 of END2END_SHARD=java (8 and 2).' \
 	  '  VM=0 leaves out the tests that boot a VM, which need root;' \
 	  '  make -j boots several at once.' \
 	  '  BACKEND=0 leaves out the backend tests, which need docker or podman.' \

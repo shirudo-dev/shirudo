@@ -1442,7 +1442,9 @@ build_java_watch_fixture()
 
 # A hundred Java shields, shirudo-test-java-many-001 to -100, and their
 # unloads under fixtures/java-many: each the shield of
-# testing/fixtures/java-agent, whose release says its number.
+# testing/fixtures/java-agent, whose release says its number. The jars go
+# there too, as 001.jar to 100.jar, which t9128 signs into packages on the
+# host.
 build_java_many_fixture()
 {
 	local work="$FIXTURE_WORK/java-many"
@@ -1465,6 +1467,7 @@ build_java_many_fixture()
 			-C "$work/classes" . -C "$work/$n" release
 		java_load "$work/$n.jar" "shirudo-test-java-many-$n" \
 			"$out/shirudo-test-java-many-$n"
+		cp "$work/$n.jar" "$out/$n.jar"
 	done
 }
 

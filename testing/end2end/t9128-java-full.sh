@@ -1,0 +1,303 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+#
+# t9128 -- Java shields at the scale the run asks for, on a fresh edge node
+# and a registry that holds no tree: TEST_JAVA_FULL_SHIELDS idle shields,
+# 8 by default and at most 100, and TEST_JAVA_FULL_JVMS JVMs that run
+# through every sync, 2 by default and at most 16. The runtime of the test
+# bundle walks at most 4 operations past a node's cursor, so the shields
+# come in with the join, which starts at the newest snapshot, and leave
+# four at a time:
+#
+# - JVMs started without the agent before the tree, and one started with
+#   -XX:-EnableDynamicAgentLoading, which refuses the agent;
+# - java-agent and every shield appended before the node joins, the
+#   last append sealing a segment, so that the join applies the snapshot
+#   of java-agent and N - 1 shields and then the segment of the last:
+#   one pass for each, and each JVM installs every shield;
+# - a JVM started after it with the options of /run/environment.d runs
+#   every shield from its start;
+# - an add and a delete of one more shield in one sync: the JVMs are
+#   asked once, and never install it;
+# - every shield deleted, four in each sync: one pass a sync, and every
+#   JVM takes them out.
+#
+# The JVM that refuses the agent installs no shield, and no sync fails
+# for it. The test prints how long each sync took and how long a JVM
+# took to start with every shield.
+#
+# end2end/host.sh runs it alone, with END2END_SHARD=java, against a lone
+# edge node. The idle shields are the jars of fixtures/java-many in the
+# bundle, which the host signs into packages with the operator key.
+
+cd "$(dirname "$0")/.."
+. ./test-lib.sh
+
+REPO=$(cd .. && pwd)
+E2E=${E2E:-$REPO/build/test-vm/end2end}
+S=$REPO/shirudo
+REGISTRY=${REGISTRY:-127.0.0.1:15443}
+STACK_NAME=${STACK_NAME:-shirudo-end2end}
+REPOSITORY=shirudo/pipeline-tree
+TREE=oci://$REGISTRY/$REPOSITORY
+TREE_ID=java-full
+STATE=/var/lib/shirudo/bpm/upatch-tree
+INDEX=/run/shirudo-java/index
+HELPER="sh /workspace/shirudo/testing/end2end/java_full_jvm.sh"
+N=${TEST_JAVA_FULL_SHIELDS:-8}
+M=${TEST_JAVA_FULL_JVMS:-2}
+
+[ -n "${END2END_KEYS-}" ] && [ -n "${TEST_VM_HOST_BUNDLE-}" ] ||
+	test_skip_all "end2end/host.sh runs it with END2END_SHARD=java"
+KEYS=$END2END_KEYS
+case $N in
+''|*[!0-9]*) test_skip_all "TEST_JAVA_FULL_SHIELDS is not a number: $N" ;;
+esac
+case $M in
+''|*[!0-9]*) test_skip_all "TEST_JAVA_FULL_JVMS is not a number: $M" ;;
+esac
+[ "$N" -ge 2 ] && [ "$N" -le 100 ] ||
+	test_skip_all "TEST_JAVA_FULL_SHIELDS is $N, not 2 to 100"
+[ "$M" -ge 1 ] && [ "$M" -le 16 ] ||
+	test_skip_all "TEST_JAVA_FULL_JVMS is $M, not 1 to 16"
+FIXTURES=$TEST_VM_HOST_BUNDLE/fixtures
+# The shield one more than N, which the cancel case adds and deletes;
+# none past 100.
+EXTRA=$((N + 1))
+[ "$EXTRA" -le 100 ] || EXTRA=
+for f in "$FIXTURES/java-agent.jar" "$FIXTURES/idle-shield.jar" \
+	"$FIXTURES/java-many/$(printf %03d "${EXTRA:-$N}").jar"; do
+	[ -s "$f" ] || test_skip_all "the bundle has no $f"
+done
+. ./vm/stack-lib.sh
+. ./end2end/node-lib.sh
+. ./end2end/pipeline-lib.sh
+node_wait edge 0 || test_skip_all "the edge node is not up"
+W=$(mktemp -d)
+trap 'on edge "$HELPER stop" >/dev/null 2>&1 || :; rm -rf "$W"' EXIT
+# The node mounts the checkout, and the bundle with it.
+IDLE=/mnt/shirudo-src/${TEST_VM_HOST_BUNDLE#"$REPO"/}/fixtures/idle-shield.jar
+JVMS=$(seq -f jvm%02g 1 "$M" | tr "\n" " ")
+# The test build walks at most 4 operations past a node's cursor.
+BATCH=4
+echo 0 >"$W/seq"
+
+# shield <n>: the name of the upatch of idle shield <n>, three digits.
+shield() {
+	echo "shirudo-test-java-full-$1"
+}
+
+# package <name> <jar>: the package $W/pkg/<name>-1.0.0.bee of the Java
+# upatch <name>, the jar <jar>.
+package() {
+	mkdir -p "$W/pkg/$1" &&
+	cp "$2" "$W/pkg/$1/$1.jar" &&
+	printf '%s\n' '[package]' "name = \"$1\"" \
+		'description = "An idle shield of t9128"' '' \
+		'[[upatches]]' 'type = "java"' "source = \"$1.jar\"" '' \
+		'[upatches.tree]' "id = \"$1\"" >"$W/pkg/$1/Beefile" &&
+	(cd "$W/pkg" && "$S" bpm build "$1" --version 1.0.0 --keys-dir "$KEYS") \
+		>/dev/null
+}
+
+# append <name> [<op> [<segment ops>]]: the operation <op>, add by
+# default, of <name> on the tree, in the open segment unless it holds
+# <segment ops> operations, 256 by default, which seals it. $W/seq counts
+# the operations: a case runs in a subshell of its own.
+append() {
+	"$S" bpm tree append "$W/pkg/$1-1.0.0.bee" "$TREE" --keys-dir "$KEYS" \
+		--tree-id "$TREE_ID" --segment-ops "${3:-256}" ${2:+--op "$2"} \
+		>/dev/null &&
+	echo $(($(cat "$W/seq") + 1)) >"$W/seq"
+}
+
+# sync_as <name>: one run of the sync unit, which has to reach the seq of
+# $W/seq; what
+# it logged goes to $W/<name>.log and how long it took, in seconds, to
+# $W/<name>.time.
+sync_as() {
+	cursor=$(on edge "journalctl -q -n 0 --show-cursor" | sed -n "s/^-- cursor: //p") &&
+	test -n "$cursor" &&
+	start=$(date +%s.%N) &&
+	unit_ok edge shirudo-bpm-tree-sync.service &&
+	end=$(date +%s.%N) &&
+	python3 -c 'import sys; print("%.1f" % (float(sys.argv[2]) - float(sys.argv[1])))' \
+		"$start" "$end" >"$W/$1.time" &&
+	on edge "journalctl -q -o cat --no-pager -u shirudo-bpm-tree-sync.service \
+		--after-cursor='$cursor'" >"$W/$1.log" &&
+	on edge cat "$STATE/state.json" >"$W/state.json" &&
+	test "$(python3 -c "import json, sys
+print(json.load(open(sys.argv[1]))[\"last_seq\"])" "$W/state.json")" = "$(cat "$W/seq")" ||
+	{ cat "$W/$1.log" >&2; false; }
+}
+
+# The passes sync_as <name> logged, one line each.
+passes() {
+	grep -E "^upatch tree sync: [0-9]+ Java upatch(es)?: " "$W/$1.log" || :
+}
+
+# pass_of <name> <n> <m>: sync_as <name> asked the JVMs once, for <n> Java
+# upatches, and at least <m> JVMs were reached, as pass_line says.
+pass_of() {
+	passes "$1" >"$W/$1.passes" &&
+	test "$(wc -l <"$W/$1.passes")" = 1 &&
+	pass_line "$W/$1.passes" "$2" "$3" ||
+	{ cat "$W/$1.log" >&2; false; }
+}
+
+# pass_line <file> <n> <m>: the pass in <file> was for <n> Java upatches,
+# and at least <m> JVMs applied the shields, took them from an attach or
+# had them already, as after an add and a delete of one shield.
+pass_line() {
+	python3 - "$1" "$2" "$3" <<-'PY'
+	import re, sys
+	line = open(sys.argv[1]).read()
+	m = re.match(r"upatch tree sync: (\d+) Java upatch(?:es)?: (\d+) running JVMs "
+	             r"applied the Java shields, (\d+) took them from an attach, "
+	             r"(\d+) had them, (\d+) not reached", line)
+	assert m, line
+	pending, reached = int(m[1]), int(m[2]) + int(m[3]) + int(m[4])
+	assert pending == int(sys.argv[2]), line
+	assert reached >= int(sys.argv[3]), line
+	PY
+}
+
+# Each JVM of $JVMS said "idle shield many-<n> <word>" for <n> from $1 to $2.
+all_said() {
+	for jvm in $JVMS; do
+		on edge "$HELPER said $jvm $1 $2 $3" || return 1
+	done
+}
+
+# The lines test_done is followed by: what the test timed. test-lib.sh
+# keeps a case's output to itself.
+note() {
+	echo "# $*" >>"$W/notes"
+}
+
+test_expect_success 'the node has followed no tree, and the registry holds no tree' '
+	on edge "[ ! -e $STATE/state.json ] && [ ! -e $INDEX ]" &&
+	test "$(manifest_status "$REPOSITORY/manifests/stable")" = 404
+'
+
+test_expect_success 'the node trusts the CA and reaches the registry' '
+	node_reach edge
+'
+
+test_expect_success "the operator builds java-agent and $N idle shields into packages" '
+	package java-agent "$FIXTURES/java-agent.jar" &&
+	for n in $(seq -f %03g 1 "$N") ${EXTRA:+$(printf %03d "$EXTRA")}; do
+		package "$(shield "$n")" "$FIXTURES/java-many/$n.jar" || return 1
+	done
+'
+
+test_expect_success "$M JVMs start without the agent, before the tree" '
+	for jvm in $JVMS; do
+		on edge "$HELPER start $jvm $IDLE" || return 1
+	done &&
+	for jvm in $JVMS; do
+		on edge "$HELPER ready $jvm" || return 1
+	done
+'
+
+test_expect_success 'a JVM started with -XX:-EnableDynamicAgentLoading runs' '
+	on edge "$HELPER start nodyn $IDLE -XX:-EnableDynamicAgentLoading" &&
+	on edge "$HELPER ready nodyn"
+'
+
+test_expect_success "the operator creates the tree with java-agent and the $N shields" '
+	append java-agent &&
+	for n in $(seq -f %03g 1 $((N - 1))); do
+		append "$(shield "$n")" || return 1
+	done &&
+	append "$(shield "$(printf %03d "$N")")" "" 1 &&
+	test "$(cat "$W/seq")" = $((N + 1))
+'
+
+test_expect_success "the node joins through the snapshot, asking the JVMs once for it and once for the segment" '
+	sync_as join &&
+	on edge "$HELPER alive $JVMS nodyn" >&2 &&
+	passes join >"$W/join.passes" &&
+	test "$(wc -l <"$W/join.passes")" = 2 &&
+	sed -n 1p "$W/join.passes" >"$W/snapshot.passes" &&
+	sed -n 2p "$W/join.passes" >"$W/segment.passes" &&
+	pass_line "$W/snapshot.passes" "$N" "$M" &&
+	pass_line "$W/segment.passes" 1 "$M" ||
+	{ cat "$W/join.log" >&2; false; } &&
+	on edge "grep -qF -- -javaagent:/run/shirudo-java/java-agent.jar= /run/environment.d/shirudo.conf" &&
+	for n in $(seq -f %03g 1 "$N"); do
+		on edge "grep -q \"^shield $(shield "$n") \" $INDEX" || return 1
+	done &&
+	note "java-agent and $N shields: the join took $(cat "$W/join.time") s, two passes"
+'
+
+test_expect_success "each of the $M JVMs installs the $N shields" '
+	start=$(date +%s.%N) &&
+	all_said 1 "$N" installed &&
+	note "the JVMs said every shield installed $(python3 -c "import sys, time
+print(\"%.1f\" % (time.time() - float(sys.argv[1])))" "$start") s after the join"
+'
+
+test_expect_success 'the JVM that refuses the agent installs no shield' '
+	on edge "$HELPER none nodyn 1 $N installed" &&
+	grep -q "^upatch tree sync: JVM [0-9]* keeps the Java shields it ran until it restarts: it refused the load" "$W/join.log" ||
+	{ cat "$W/join.log" >&2; false; }
+'
+
+test_expect_success "a JVM started with the options of the node runs the $N shields" '
+	on edge "set -a; . /run/environment.d/shirudo.conf; set +a;
+		start=\$(date +%s%N);
+		java -cp $IDLE shirudo.test.Sleep >/run/java-full/late.log 2>&1 &
+		pid=\$!; i=0;
+		until [ \"\$(grep -c \"^idle shield many-[0-9]* installed\$\" /run/java-full/late.log)\" -ge $N ]; do
+			i=\$((i + 1)); [ \$i -lt 600 ] || { kill \$pid; exit 1; }; sleep 0.05;
+		done;
+		echo \$(( (\$(date +%s%N) - start) / 1000000 )) >/run/java-full/late.ms;
+		kill \$pid" &&
+	note "a JVM started with $N shields within $(on edge cat /run/java-full/late.ms) ms"
+'
+
+test_expect_success 'an add and a delete of one more shield in one sync: asked, never installed' '
+	test -z "$EXTRA" || {
+		x=$(printf %03d "$EXTRA") &&
+		append "$(shield "$x")" &&
+		append "$(shield "$x")" delete &&
+		sync_as cancel &&
+		on edge "$HELPER alive $JVMS nodyn" >&2 &&
+		pass_of cancel 2 "$M" &&
+		! on edge "grep -q \"^shield $(shield "$x") \" $INDEX" &&
+		for jvm in $JVMS; do
+			on edge "$HELPER none $jvm $EXTRA $EXTRA installed" || return 1
+		done
+	}
+'
+
+test_expect_success "the $N shields deleted, $BATCH at a time, one ask a sync" '
+	n=1 && k=0 && total=0 &&
+	while [ "$n" -le "$N" ]; do
+		last=$((n + BATCH - 1)) &&
+		{ [ "$last" -le "$N" ] || last=$N; } &&
+		for i in $(seq -f %03g "$n" "$last"); do
+			append "$(shield "$i")" delete || return 1
+		done &&
+		k=$((k + 1)) &&
+		sync_as "delete-$k" &&
+		on edge "$HELPER alive $JVMS nodyn" >&2 &&
+		pass_of "delete-$k" $((last - n + 1)) "$M" &&
+		total=$(python3 -c "import sys; print(\"%.1f\" % (float(sys.argv[1]) + float(sys.argv[2])))" \
+			"$total" "$(cat "$W/delete-$k.time")") &&
+		n=$((last + 1)) || return 1
+	done &&
+	all_said 1 "$N" uninstalled &&
+	! on edge "grep -q \"^shield \" $INDEX" &&
+	note "$N deletes: $k syncs took $total s, one pass each"
+'
+
+test_expect_success 'the JVM that refuses the agent still runs, and ran no shield' '
+	on edge "$HELPER none nodyn 1 $N installed" &&
+	on edge "kill -0 \$(cat /run/java-full/nodyn.pid)"
+'
+
+[ ! -s "$W/notes" ] || cat "$W/notes"
+test_done

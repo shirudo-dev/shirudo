@@ -1025,6 +1025,7 @@ test_expect_success 'the runners split the tests by number' '
 	test -e end2end/t9125-tree-head-segments.sh &&
 	test -e end2end/t9126-peer-join-classes.sh &&
 	test -e end2end/t9127-java-shields.sh &&
+	test -e end2end/t9128-java-full.sh &&
 	grep -Fqx "	end2end/t9109-pipeline.sh | end2end/t9110-keepalive-history.sh) continue ;;" \
 		run-target-tests.sh &&
 	grep -Fqx "	end2end/t9111-pipeline-segments.sh | end2end/t9112-activation.sh) continue ;;" \
@@ -1056,7 +1057,9 @@ test_expect_success 'the runners split the tests by number' '
 		run-target-tests.sh &&
 	grep -Fqx "host_test t9126-peer-join-classes" end2end/host.sh &&
 	grep -Fqx "	end2end/t9127-java-shields.sh) continue ;;" run-target-tests.sh &&
-	grep -Fqx "	host_test t9127-java-shields" end2end/host.sh
+	grep -Fqx "	host_test t9127-java-shields" end2end/host.sh &&
+	grep -Fqx "	end2end/t9128-java-full.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "	host_test t9128-java-full" end2end/host.sh
 '
 
 test_expect_success 'test-vm rejects unknown policy modes before boot' '

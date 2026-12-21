@@ -1241,6 +1241,18 @@ Pass ``END2END_SHARD=main`` or ``END2END_SHARD=trees`` to run one shard.
 Run the shards on separate hosts to run them concurrently because they
 use the same registry port and work directory.
 
+``END2END_SHARD=java`` runs ``t9128`` alone against a lone edge node, and
+no other shard runs it. ``TEST_JAVA_FULL_SHIELDS`` sets how many Java
+shields it loads, 8 by default and at most 100, and
+``TEST_JAVA_FULL_JVMS`` how many JVMs run through its syncs, 2 by default
+and at most 16. A workstation runs it at full scale, as a nightly job
+does:
+
+.. code-block:: console
+
+   $ make -C testing end2end END2END_SHARD=java \
+       TEST_JAVA_FULL_SHIELDS=100 TEST_JAVA_FULL_JVMS=16
+
 The host side writes to ``build/test-vm/end2end/``. The VMs are named
 ``end2end-<pid>-operator`` and ``end2end-<pid>-end2end``, or
 ``<name>-operator`` and ``<name>-end2end`` with ``VM_NAME=<name>``; the

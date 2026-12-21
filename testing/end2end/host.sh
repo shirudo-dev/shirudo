@@ -20,6 +20,9 @@
 # sixth for t9126, and on x86-64, which tls-pqc-kex is written for, a
 # sixth edge node for t9115.
 # The trees shard runs t9122 to t9125 with its own registry and nodes.
+# The java shard, which all leaves out, runs t9128 alone against a lone
+# edge node, at the scale TEST_JAVA_FULL_SHIELDS and TEST_JAVA_FULL_JVMS
+# set.
 
 set -eu
 
@@ -340,8 +343,8 @@ fi
 
 shard=${END2END_SHARD:-all}
 case "$shard" in
-all|main|trees) ;;
-*) die "END2END_SHARD must be all, main or trees" ;;
+all|main|trees|java) ;;
+*) die "END2END_SHARD must be all, main, trees or java" ;;
 esac
 
 command -v docker >/dev/null 2>&1 || die "docker is required"
@@ -364,6 +367,14 @@ trap down EXIT
 stack_prepare
 if [ "$shard" = trees ]; then
 	tree_tests
+	say "ok"
+	exit 0
+fi
+if [ "$shard" = java ]; then
+	lone_node -11 java
+	host_test t9128-java-full
+	node_down edge ""
+	node_clean edge
 	say "ok"
 	exit 0
 fi
