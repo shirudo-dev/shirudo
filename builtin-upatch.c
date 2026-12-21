@@ -4369,6 +4369,12 @@ static const char *java_index_announced(const char *op, const char *name)
 	return NULL;
 }
 
+/* Java loads and unloads that upatch_java_defer() holds back from the JVMs. */
+static struct {
+	bool	deferred;
+	__u32	pending;
+} java_batch;
+
 /*
  * A JVM that starts reads the index of shields through the agent's
  * -javaagent option. The agent in a JVM already running applies the
@@ -4399,6 +4405,10 @@ static void java_shields_attach(const char *op, const char *name, bool no_java_a
 			op, name);
 		return;
 	}
+	if (java_batch.deferred) {
+		java_batch.pending++;
+		return;
+	}
 	ret = java_agent_path(JAVA_AGENT_NAME, path, sizeof(path));
 	if (!ret)
 		ret = java_agents_property(property, sizeof(property));
@@ -4415,6 +4425,33 @@ static void java_shields_attach(const char *op, const char *name, bool no_java_a
 			a.counts.unreached);
 	rep->java_attach = &rep->java_attach_counts;
 	*rep->java_attach = a.counts;
+}
+
+void upatch_java_defer(void)
+{
+	java_batch.deferred = true;
+	java_batch.pending = 0;
+}
+
+void upatch_java_flush(const char *op)
+{
+	struct op_report rep = {};
+	__u32 pending = java_batch.pending;
+	char what[32];
+
+	java_batch.deferred = false;
+	java_batch.pending = 0;
+	if (!pending)
+		return;
+	/*
+	 * Asked even when the loads and unloads undid each other: a JVM that
+	 * started among them read the index as it was then, and its agent
+	 * applies only a digest in apply that changes.
+	 */
+	if (strsprintf(what, sizeof(what), "%u Java upatch%s", pending,
+		       pending == 1 ? "" : "es") < 0)
+		strscpy_literal(what, "the Java upatches");
+	java_shields_attach(op, what, false, &rep);
 }
 
 /*

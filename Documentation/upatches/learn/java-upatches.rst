@@ -98,7 +98,8 @@ Lifecycle of a Java upatch
      - While ``java-agent`` is loaded, the load asks each JVM that
        already runs to load the agent again, through its attach
        listener, unless ``upatch load`` was given ``--no-java-attach``
-       (`While the JVM runs`_).
+       (`While the JVM runs`_). ``bpm tree sync`` asks them once, after
+       its last operation.
    * - 8
      - Take
      - Such a JVM calls the agent's ``agentmain``.
@@ -400,6 +401,15 @@ each JVM through HotSpot's attach listener, as ``jcmd`` does:
                                             agentmain(), the index
                                             applied, the property
             "0"
+
+``bpm tree sync`` leaves the JVMs alone during each Java load and unload
+of the sync and goes to them once after its last operation, also when
+an operation fails, for the index as it then stands. A sync of a hundred
+Java shields asks each JVM once, not a hundred times. It asks them even
+when its operations leave the index as it was before, as an ``add`` and
+a ``delete`` of the same shield do: a JVM that started during the sync
+read the index as it was then, and its agent applies only a digest in
+``apply`` that changes.
 
 The agent in a JVM that runs it applies the index by itself, so the load
 asks the JVM to load the agent again only when the agent does not, in

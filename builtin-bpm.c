@@ -2663,8 +2663,8 @@ static int tree_dry_pass(struct tree_sync *sync,
 				  sync->history_root);
 }
 
-static int tree_apply_operations(struct tree_sync *sync,
-				 struct tree_publication *pub)
+static int tree_apply_each(struct tree_sync *sync,
+			   struct tree_publication *pub)
 {
 	struct tree_state *st = &sync->state;
 	__u8 root[32];
@@ -2807,6 +2807,22 @@ static int tree_apply_operations(struct tree_sync *sync,
 		unlink(BPM_TREE_PENDING_PATH);
 	}
 	return 0;
+}
+
+/*
+ * The running JVMs are asked once for the Java loads and unloads of the
+ * sync, those of a sync that stops among them too: what was applied
+ * stands.
+ */
+static int tree_apply_operations(struct tree_sync *sync,
+				 struct tree_publication *pub)
+{
+	int ret;
+
+	upatch_java_defer();
+	ret = tree_apply_each(sync, pub);
+	upatch_java_flush("tree sync");
+	return ret;
 }
 
 /*

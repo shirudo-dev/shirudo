@@ -84,6 +84,12 @@ that an earlier sync recorded, as step 1 says, and otherwise exits with
    records it as ``skipped: module not loaded`` and counts it in
    ``module_skipped`` of the report. Every new operation, matched or
    not, gets its line in ``outcomes``.
+
+   A Java load or unload asks no running JVM to apply the index of
+   shields. While ``java-agent`` is loaded, the sync asks them once
+   after its last operation, as :doc:`upatch-load` does after one load,
+   also when an operation failed. It prints ``upatch tree sync: <n> Java
+   upatches:`` before the counts of JVMs, ``1 Java upatch:`` for one.
 #. It prints a JSON report to standard output, or to ``--report``,
    also when it fails.
 

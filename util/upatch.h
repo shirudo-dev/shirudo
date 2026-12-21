@@ -304,6 +304,14 @@ int upatch_remove(const char *path);
  */
 int upatch_install_fd(const char *path, int fd);
 int upatch_remove_fd(const char *path, int fd);
+/*
+ * From upatch_java_defer() to upatch_java_flush(), a Java load or unload
+ * leaves the running JVMs alone. The flush then asks them once for the
+ * index of shields as it stands, if any of those loads or unloads
+ * changed it; op names the command in its messages.
+ */
+void upatch_java_defer(void);
+void upatch_java_flush(const char *op);
 
 /* A missing optional kprobe module permits tree projection advancement. */
 #define UPATCH_INSTALL_TARGET_MISSING	2
