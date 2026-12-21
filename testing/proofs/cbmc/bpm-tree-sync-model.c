@@ -1496,7 +1496,8 @@ static void any_one(struct tree_publication *out, int first, char *manifest)
 		any_name(pub.accepts[i], false);
 	any_name(pub.parent_manifest_digest, true);
 	any_name(pub.segment_manifest_digest, true);
-	any_name(pub.history_root, true);
+	/* hex_decode() reads the first 32 bytes of a root verbatim. */
+	pub.history_root[32] = '\0';
 	any_name(pub.snapshot_manifest_digest, true);
 	__CPROVER_assume(have_state || !pub.snapshot_manifest_digest[0]);
 	__CPROVER_assume(pub.generation >= 0 && pub.generation != INT64_MAX &&
@@ -1623,4 +1624,9 @@ void harness(void)
 			 "all of them when nothing fails");
 	__CPROVER_assert(failed || (ret == 0) == accepted,
 			 "a refusal exactly where the model refuses");
+#if NSEG == 2
+	if (!ret && !failed && n_got_kind[W_PENDING] == 2)
+		__CPROVER_assert(installing == 0,
+				 "the last matched operation is the tag's when both match");
+#endif
 }

@@ -774,7 +774,8 @@ Package tree
        to two trees, or holds a count no publication may. Names have one
        byte, and the previous root and the history roots the outcomes
        record holds at the cursor and at any other seq have 32 symbolic
-       bytes each.
+       bytes each. The publication's history root also has 32 symbolic
+       bytes.
      - Writes match the C restatement of the Lean model
        ``Shirudo.TreeSync`` in ``bpm-tree-sync-model.c`` in order, the
        cut of the outcomes record, each outcome line with its code and
@@ -811,12 +812,15 @@ Package tree
        serves by its digest, one operation each, at any bases and
        generations; every pending state, selector answer, walk limit,
        link between the two and first failing I/O call, or no failure.
+       The harness stores each tree and operation name in two bytes,
+       including the terminator.
      - The same ordered-write properties as ``bpm-tree-sync-model``,
        through a walk: the sealed segment is applied first, with
        recovery, then the tag's, each recorded before its operations;
        a walk past its limit, a segment the registry does not serve or
        one that is not the predecessor its successor names makes no
-       write after the cut.
+       write after the cut. The reachability check exercises a successful
+       sync that processes a matched operation in each segment.
    * - ``bpm-tree-recovery-model``
      - ``tree_recover_pending()``
      - Publications with 0 to 2 operations, a pending record at, below
