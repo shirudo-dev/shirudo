@@ -1274,6 +1274,41 @@ build_java_watch_fixture()
 	java_load "$FIXTURE_WORK/idle-shield-next.jar" "$agent" "$out/$agent-next"
 }
 
+# The metrics-bridge upatch of upatches/metrics-bridge, built with two
+# reporters, and its unload.
+build_metrics_bridge_fixture()
+{
+	local builder="$REPO_ROOT/tools/shirudo-build/shirudo-build"
+	local trusted="$FIXTURE_WORK/trusted"
+	local out="$TMP_DIR/fixtures"
+	local reporters="$FIXTURE_WORK/metrics-bridge-reporters"
+	local key scoped payload
+
+	# Two reporters with keys of this build: one for every name and one
+	# for the names that begin with scoped. The test reads the keys.
+	key="$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
+	scoped="$(od -An -tx1 -N8 /dev/urandom | tr -d ' \n')"
+	mkdir -p "$reporters"
+	printf 'METRIC_REPORTER("%s", "")\nMETRIC_REPORTER("%s", "scoped.")\n' \
+		"$key" "$scoped" >"$reporters/metrics-bridge-reporters.h"
+	printf 'METRICS_KEY=%s\nMETRICS_SCOPED_KEY=%s\n' "$key" "$scoped" \
+		>"$out/metrics-bridge.keys"
+
+	(
+		cd "$REPO_ROOT"
+		"$builder" upatches/metrics-bridge/metrics-bridge.bpf.c \
+			-o "$out/metrics-bridge.upatch" --name metrics-bridge \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--extra-cflags "-I$reporters -I$REPO_ROOT/vendor/libbpf" \
+			--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+	)
+	payload="$("$REPO_ROOT/shirudo" upatch info "$out/metrics-bridge.upatch" --json |
+		python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+	"$builder" --unload metrics-bridge --payload-sha256 "$payload" \
+		-o "$out/metrics-bridge.unload.upatch" \
+		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+}
+
 build_obs_fixture()
 {
 	local keys_dir="$1"
@@ -1552,6 +1587,7 @@ queue_fixture build_java_fixture
 queue_fixture build_java_watch_fixture
 queue_fixture build_config_fixtures
 queue_fixture build_java_agent_fixture
+queue_fixture build_metrics_bridge_fixture
 wait_fixture_jobs
 
 basic_payload="$($REPO_ROOT/shirudo upatch info \
