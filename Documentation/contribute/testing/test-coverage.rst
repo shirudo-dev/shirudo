@@ -782,7 +782,8 @@ unit tests offline with the pinned Rust toolchain.
    * - ``t6108-tamper-counters``
      - Counters move with refusals and root cannot reset them
    * - ``t6109-map-lockdown``
-     - Map descriptors, pin reads and serializer test runs
+     - Map descriptors, pin reads, serializer test runs and translated
+       instruction dumps from a valid program fd are refused
    * - ``t6110-pr-set-mm-identity``
      - ``PR_SET_MM`` executable changes
    * - ``t6111-seal-scratch``
@@ -1998,7 +1999,8 @@ Coverage by area
        ``t6107``, ``t6113``
    * - BPF command policy
      - ``t6107``, ``t6108``, ``t6109``, ``t6110``, ``t6119``,
-       ``t6138``. Root without runtime authority cannot open shirudo's
+       ``t6138``. Translated instruction dumps are refused and counted
+       in ``t6109``. Root without runtime authority cannot open shirudo's
        maps, links or pins by pin, id or file: ``t6107``, ``t6108``,
        ``t6109``, ``t6138``
    * - Maps, links and serializers
@@ -2156,6 +2158,8 @@ The threats are those of :doc:`/security/threat-model`.
        ``t6113``, ``t6127``, ``t6130``, ``t6131``, ``t6132``
    * - :ref:`T12 <tm-t12>` Interrupted image activation
      - ``t4004``, ``t5007``, ``t5105``, ``t6004``
+   * - T13 Reading upatch code or reading and draining state
+     - ``t6107``, ``t6108``, ``t6109``, ``t6110``
 
 Coverage of tamper counters
 ---------------------------
@@ -2200,6 +2204,8 @@ tests assert that a refusal moves its counter:
      - ``t6153``, on a kernel with XFS
    * - ``SealRlimit``
      - ``t6156``
+   * - ``ObjInfo``
+     - ``t6109``
    * - ``Kexec``
      - ``t6126``
 
