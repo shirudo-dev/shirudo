@@ -2,36 +2,33 @@
 // Copyright (c) 2026 Authors of shirudo
 package com.shirudo.pqctls.impl;
 
-import java.io.File;
-
 /*
- * Reports to the metrics-bridge upatch, which counts a stat() of a path that
- * never exists, for the key of MetricsKey. A JVM on a node without the
- * upatch gets ENOENT and nothing else happens, so a report costs one
- * system call and never changes what the application sees. A shield built
- * without a key makes no call.
+ * Where the shield's classes report, without each holding the Context:
+ * the reporter java-agent gives the shield as it installs, which sends
+ * each report to the metrics-bridge upatch under the agent's nonce for
+ * this JVM. Before the install, nothing is reported.
  */
 final class Metrics {
-	private static final String PREFIX = "/.shirudo-m/v1/";
+	private static volatile com.shirudo.agent.api.v1.Metrics sink;
 
 	private Metrics() {
 	}
 
+	static void use(com.shirudo.agent.api.v1.Metrics reporter) {
+		sink = reporter;
+	}
+
 	static void count(String name, long n) {
-		report('c', name, n);
+		com.shirudo.agent.api.v1.Metrics s = sink;
+
+		if (s != null)
+			s.count(name, n);
 	}
 
 	static void gauge(String name, long n) {
-		report('g', name, n);
-	}
+		com.shirudo.agent.api.v1.Metrics s = sink;
 
-	private static void report(char kind, String name, long n) {
-		if (MetricsKey.KEY.isEmpty())
-			return;
-		try {
-			new File(PREFIX + kind + "/" + MetricsKey.KEY + "/" + name + "/" + n).exists();
-		} catch (RuntimeException e) {
-			/* A report is never worth failing the application for. */
-		}
+		if (s != null)
+			s.gauge(name, n);
 	}
 }

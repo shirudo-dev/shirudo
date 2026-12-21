@@ -1426,6 +1426,11 @@ upatch format, metadata and writers
      - Code
      - Inputs
      - Properties
+   * - ``metric-path``
+     - ``metric_parse()`` of :src:`upatches/metrics-bridge/metric_path.h`
+     - A 128-byte path buffer and any reported length
+     - In-bounds accesses, with counter or gauge kind, a nonempty
+       terminated name and at most 18 digits in every accepted value
    * - ``upatch-header``
      - ``parse_header()``, ``validate_bounds()`` of the ``.upatch``
        reader

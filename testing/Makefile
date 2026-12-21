@@ -126,7 +126,8 @@ TEST_VM_BUNDLE_SOURCES := $(sort $(wildcard \
 	$(ROOT)/upatches/kernel-obs/decoders/* \
 	$(ROOT)/testing/fixtures/*.py \
 	$(ROOT)/upatches/java-watch/*.c $(ROOT)/upatches/java-watch/decoders/* \
-	$(ROOT)/upatches/metrics-bridge/*.c $(ROOT)/upatches/metrics-bridge/decoders/*))
+	$(ROOT)/upatches/metrics-bridge/*.c $(ROOT)/upatches/metrics-bridge/*.h \
+	$(ROOT)/upatches/metrics-bridge/decoders/*))
 # The host's util/version_id.c is no input: every build of the host's
 # writes it, and the bundle's build writes its own.
 TEST_VM_BUNDLE_SOURCES := $(filter-out $(ROOT)/util/version_id.c,$(TEST_VM_BUNDLE_SOURCES))

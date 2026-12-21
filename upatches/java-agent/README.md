@@ -71,6 +71,13 @@ they run their original bytes again; `uninstall()` undoes what the
 shield did outside the `Context`. A retransform cannot add a field or a
 method, so a shield changes method bodies only.
 
+`Context.metrics()` reports a counter or a gauge to the `metrics-bridge`
+upatch with a `stat()` of `/.shirudo-m/v2/<kind>/<nonce>/<name>/<n>`.
+The stub draws the nonce once in each JVM and hands it to every
+implementation it starts, so an update of the agent reports under the
+same nonce. The agent reports `agent.enroll` as it starts, and that
+first report binds the nonce at the bridge.
+
 ## Build and test
 
 The build needs a JDK of release 9 or newer, with `javac` and `jar` on

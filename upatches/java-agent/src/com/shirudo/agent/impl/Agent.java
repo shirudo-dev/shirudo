@@ -38,6 +38,7 @@ public final class Agent {
 
 	final Instrumentation inst;
 	final Object capability;
+	final Reporter reporter;
 	final Dispatcher dispatcher = new Dispatcher();
 	private final Path dir;
 	/* Name to installed shield, in the order they installed. */
@@ -55,10 +56,17 @@ public final class Agent {
 		}
 	}
 
-	public Agent(Instrumentation inst, Object capability, String dir) {
+	/*
+	 * nonce is the JVM's, which the stub drew once: the first report binds
+	 * it at the metrics-bridge upatch, and the implementations that follow
+	 * report under the same one.
+	 */
+	public Agent(Instrumentation inst, Object capability, String dir, String nonce) {
 		this.inst = inst;
 		this.capability = capability;
 		this.dir = Paths.get(dir);
+		this.reporter = new Reporter(nonce);
+		reporter.count("agent.enroll", 1);
 		inst.addTransformer(dispatcher, true);
 		System.err.println("shirudo agent: started from " + dir);
 	}

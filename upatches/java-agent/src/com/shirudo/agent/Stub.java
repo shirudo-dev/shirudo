@@ -13,6 +13,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
@@ -41,6 +42,7 @@ public final class Stub {
 	private static Object capability;
 	private static Object impl;
 	private static byte[] implDigest;
+	private static String nonce;
 
 	private Stub() {
 	}
@@ -80,6 +82,8 @@ public final class Stub {
 
 		if (capability == null)
 			capability = claimHooks(inst, entries);
+		if (nonce == null)
+			nonce = drawNonce();
 		if (impl == null || !Arrays.equals(jarDigest, implDigest)) {
 			stopImpl();
 			impl = startImpl(inst, entries, jar);
@@ -181,14 +185,25 @@ public final class Stub {
 		}
 	}
 
+	/* 16 random bytes in lowercase hex, what the metrics-bridge upatch takes. */
+	private static String drawNonce() {
+		byte[] b = new byte[16];
+		StringBuilder hex = new StringBuilder(32);
+
+		new SecureRandom().nextBytes(b);
+		for (byte x : b)
+			hex.append(Character.forDigit((x >> 4) & 0xf, 16)).append(Character.forDigit(x & 0xf, 16));
+		return hex.toString();
+	}
+
 	/* The platform loader as parent: java.* is visible, the application's classes are not. */
 	private static Object startImpl(Instrumentation inst, Map<String, byte[]> entries, File jar)
 		throws Exception {
 		ClassLoader loader = new JarBytesLoader(entries, ClassLoader.getSystemClassLoader().getParent());
 
 		return Class.forName(IMPL, true, loader)
-			.getConstructor(Instrumentation.class, Object.class, String.class)
-			.newInstance(inst, capability, jar.getParent());
+			.getConstructor(Instrumentation.class, Object.class, String.class, String.class)
+			.newInstance(inst, capability, jar.getParent(), nonce);
 	}
 
 	/* The implementation running takes its shields out before the next one starts. */

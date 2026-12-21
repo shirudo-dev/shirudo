@@ -4,6 +4,7 @@
 package com.shirudo.agent.impl;
 
 import com.shirudo.agent.api.v1.Context;
+import com.shirudo.agent.api.v1.Metrics;
 import com.shirudo.agent.hooks.v1.ShirudoHooks;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
@@ -62,6 +63,11 @@ final class ShieldContext implements Context {
 	@Override
 	public void retransform(Class<?>... classes) throws Exception {
 		agent.inst.retransformClasses(classes);
+	}
+
+	@Override
+	public Metrics metrics() {
+		return agent.reporter;
 	}
 
 	/*

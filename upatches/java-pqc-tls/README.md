@@ -122,19 +122,11 @@ used SunJSSE while the shield ran keeps TLS 1.2 disabled there.
 
 ## Metrics
 
-The shield reports through the `metrics-bridge` package, which counts a
-`stat()` of a path that never exists. The path carries a key that the
-operator gives the shield when it builds the jar, with the prefix `pqctls.`
-paired to it in the package's table of reporters (see its README):
-
-```sh
-PQCTLS_METRICS_KEY=<key> upatches/java-pqc-tls/build.sh 0.1.0
-```
-
-A shield built without a key reports no metrics and makes no call. With a
-key, a node without the package answers the call with `ENOENT` and
-nothing else happens, and a node whose package does not list the key
-counts each report as unauthorized. The map export sends each name as
+The shield reports through the reporter `java-agent` gives it, which
+sends each report to the `metrics-bridge` package with a `stat()` of a
+path that never exists, under the nonce the agent drew for the JVM (see
+the package's README). A node without the package answers the call with
+`ENOENT` and nothing else happens. The map export sends each name as
 `shirudo.app.<name>` with the cgroup of the JVM:
 
 | Name | Type | Reported when |
@@ -227,13 +219,12 @@ For each JDK it checks that:
   TLS 1.2 alone;
 - an EC key in a key manager of the JDK's default algorithm serves a JVM
   server and signs for a client certificate on TLS 1.3;
-- with the `metrics-bridge` upatch loaded, and a copy of the agent built
-  with the key of its reporter, the agent reports that it loaded, that
-  BouncyCastle loaded, the contexts it made, its mode and the pins it
-  rewrote, a copy built with another key is counted as unauthorized, and
-  a JVM without the agent makes no report. These cases need root on
-  Linux with `bpftool`, `clang` and `jq`, and a JDK of release 24 or
-  newer to build the copies. Without them the script prints a skip line.
+- with the `metrics-bridge` upatch loaded, the shield reports under the
+  agent's nonce that it installed, that BouncyCastle loaded, the
+  contexts it made, its mode and the pins it rewrote, none of it counted
+  as unauthorized, and a JVM without the agent makes no report. These
+  cases need root on Linux with `bpftool`, `clang` and `jq`. Without them
+  the script prints a skip line.
 
 As a shield of `java-agent`, the 37 cases of JDK 25.0.5.1 passed on
 Linux x86-64 with BouncyCastle 1.87, ASM 9.11.1 and OpenSSL 3.5.5. They

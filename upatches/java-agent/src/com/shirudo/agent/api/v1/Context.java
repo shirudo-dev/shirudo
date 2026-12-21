@@ -40,4 +40,10 @@ public interface Context {
 
 	/* Retransforms the classes given, through every shield that names them. */
 	void retransform(Class<?>... classes) throws Exception;
+
+	/*
+	 * Where the shield reports its metrics. The reporter stays valid after
+	 * uninstall(), so code that still runs then needs no check.
+	 */
+	Metrics metrics();
 }

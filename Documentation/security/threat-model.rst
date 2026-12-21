@@ -2655,7 +2655,16 @@ R24 A Java agent reaches only the JVMs its options reach
    ``JAVA_TOOL_OPTIONS`` over shirudo's. A shield is Java code in the JVM it guards, which
    the application can undo. A Java upatch is therefore a mitigation in
    the applications that start with it, not a boundary against root,
-   which only a BPF upatch is. Detection: the ``java-watch`` upatch of
+   which only a BPF upatch is. A shield's metrics are what the JVM
+   reports to the ``metrics-bridge`` upatch, under a nonce ``java-agent``
+   draws in each JVM. The first report of a process that maps
+   ``libjvm.so`` binds the nonce in that process's own task storage, so
+   another process cannot report for the JVM, and the bridge reads the
+   cgroup from the kernel. Code in the JVM can read the nonce, or bind
+   one of its own before the agent's first report when the agent is
+   attached to a JVM that runs already or the bridge is loaded again, and
+   any process can map a file of that name: the metrics are not evidence
+   against the application or root. Detection: the ``java-watch`` upatch of
    :src:`upatches/java-watch` lists the running JVMs with the sealed
    jars of Java upatches each opened. It finds a JVM by the name of its
    ``libjvm.so``, so a renamed copy runs unlisted, and lists a JVM that

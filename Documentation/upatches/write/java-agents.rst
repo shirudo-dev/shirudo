@@ -74,6 +74,10 @@ class it needs in its jar.
    * - ``instrumentation()``
      - The JVM's ``Instrumentation``, for what the other methods do not
        cover, such as a module to open.
+   * - ``metrics()``
+     - The reporter of the shield's counters and gauges, which sends them
+       to the ``metrics-bridge`` upatch under the agent's nonce for the
+       JVM, see `What reaches a JVM`_.
 
 Code a shield rewrites, ``java.base`` code among it, calls the shield
 through its slot, because the bootstrap class loader that defines
@@ -369,16 +373,22 @@ is the tool for a policy that root must not be able to step around.
 
 A shield cannot open the map of a BPF upatch: the BPF LSM refuses
 ``BPF_OBJ_GET`` and ``BPF_PROG_TEST_RUN`` to every task but shirudo. A
-shield reports metrics through the ``metrics-bridge`` package of
-:src:`upatches/metrics-bridge`, which counts a ``stat()`` of the path
-``/.shirudo-m/v1/<kind>/<key>/<name>/<n>``, a path that never exists, so
-that ``new File(path).exists()`` is the whole call. The key is 16
-hexadecimal characters that the operator builds into the shield and into
-the package, together with the prefix of the names the shield may report.
-``java-pqc-tls`` reports through it, and the package's ``README.md``
-gives the path rules, how to give a reporter a key and the metrics the
-map export sends. Anything else a shield has to say goes through the
-JVM's own logging.
+shield reports metrics with the reporter ``ctx.metrics()`` returns,
+which counts or sets a name at the ``metrics-bridge`` package of
+:src:`upatches/metrics-bridge`:
+
+.. code-block:: java
+
+   ctx.metrics().count("pqctls.pin_rewrites", 1);
+
+The reporter makes a ``stat()`` of
+``/.shirudo-m/v2/<kind>/<nonce>/<name>/<n>``, a path that never exists,
+with the nonce ``java-agent`` drew once for the JVM and keeps across an
+update of the agent. The agent's first report binds the nonce at the
+bridge, which counts only the names it allows. ``java-pqc-tls`` reports
+through it, and the package's ``README.md`` gives the path rules, how a
+nonce binds and the metrics the map export sends. Anything else a shield
+has to say goes through the JVM's own logging.
 
 Related
 -------
