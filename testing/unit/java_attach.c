@@ -10,49 +10,19 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/un.h>
 #include <sys/wait.h>
-#include <time.h>
 #include <unistd.h>
 
 #include <shirudo/string.h>
 
+#include "testing/helper/java-attach-jvm.h"
 #include "util/java_attach.h"
 #include "unit.h"
 
-#define PAGE		4096
-#define REQUEST_NULS	5
-
-/* The exit status of a fake JVM. */
-enum {
-	FAKE_OK,
-	FAKE_NO_TRIGGER,
-	FAKE_BAD_REQUEST,
-	FAKE_FAILED,
-};
-
-/* The byte a fake JVM writes once it is set up. */
-enum {
-	FAKE_NOT_EXECUTABLE	= 'x',
-	FAKE_READY		= 'r',
-};
-
-#define PROPERTY	"shirudo.agent.unit=0f"
 #define NO_PROPERTY	"0\n#Fri Nov 27 10:31:34 UTC 2026\nuser.dir=/\n"
-
-struct fake_jvm {
-	bool		maps_libjvm;
-	bool		handles_quit;
-	/* What it answers a request for its properties. */
-	const char	*properties;
-	/* What it answers a load, or NULL for a JVM that must not be asked. */
-	const char	*answer;
-};
 
 #define DIR_TEMPLATE	"/tmp/shirudo-unit-java-attach-XXXXXX"
 
@@ -73,7 +43,7 @@ static void make_files(void)
 	close(fd);
 	fd = open(libjvm, O_RDWR | O_CREAT, 0755);
 	ASSERT_TRUE(fd >= 0);
-	ASSERT_EQ(ftruncate(fd, PAGE), 0);
+	ASSERT_EQ(ftruncate(fd, FAKE_JVM_PAGE), 0);
 	close(fd);
 }
 
@@ -84,122 +54,43 @@ static void remove_files(void)
 	rmdir(dir);
 }
 
-static void no_handler(int sig)
-{
-}
-
-static bool map_libjvm(void)
-{
-	int fd = open(libjvm, O_RDONLY);
-
-	return fd >= 0 && mmap(NULL, PAGE, PROT_READ | PROT_EXEC, MAP_PRIVATE, fd, 0) != MAP_FAILED;
-}
-
-static bool request_is_load_of_jar(const char *req, size_t len)
-{
-	static const char head[] = "1\0load\0instrument\0false";
-	size_t jar_len = strlen(jar);
-
-	return len == sizeof(head) + jar_len + sizeof("=1:" PROPERTY) &&
-	       !memcmp(req, head, sizeof(head)) && !memcmp(req + sizeof(head), jar, jar_len) &&
-	       !memcmp(req + sizeof(head) + jar_len, "=1:" PROPERTY, sizeof("=1:" PROPERTY));
-}
-
-static bool request_is_properties(const char *req, size_t len)
-{
-	static const char want[] = "1\0properties\0\0\0";
-
-	return len == sizeof(want) && !memcmp(req, want, len);
-}
-
-/* One client's request read and answered, as HotSpot's listener does: its length. */
-static size_t client_serve(int sock, char *req, size_t cap, const char *answer)
-{
-	size_t len = 0, nuls = 0;
-	int client;
-
-	client = accept(sock, NULL, NULL);
-	while (client >= 0 && nuls < REQUEST_NULS && len < cap) {
-		if (read(client, req + len, 1) != 1)
-			break;
-		nuls += !req[len++];
-	}
-	if (client < 0 || write(client, answer, strlen(answer)) != (ssize_t)strlen(answer))
-		len = 0;
-	close(client);
-	return len;
-}
-
-/* The properties to the first client, and the load's answer to a second one. */
-static int listener_serve(const struct fake_jvm *fake)
-{
-	struct sockaddr_un addr = { .sun_family = AF_UNIX };
-	char trigger[64], req[512];
-	int sock, ret = FAKE_OK;
-	size_t len;
-
-	if (strsprintf(trigger, sizeof(trigger), "/tmp/.attach_pid%d", getpid()) < 0 ||
-	    strsprintf(addr.sun_path, sizeof(addr.sun_path), "/tmp/.java_pid%d", getpid()) < 0 ||
-	    access(trigger, F_OK))
-		return FAKE_NO_TRIGGER;
-	sock = socket(AF_UNIX, SOCK_STREAM, 0);
-	if (sock < 0 || bind(sock, (struct sockaddr *)&addr, sizeof(addr)) || listen(sock, 1))
-		return FAKE_FAILED;
-	len = client_serve(sock, req, sizeof(req), fake->properties);
-	if (!request_is_properties(req, len))
-		ret = FAKE_BAD_REQUEST;
-	if (!ret && fake->answer) {
-		len = client_serve(sock, req, sizeof(req), fake->answer);
-		if (!request_is_load_of_jar(req, len))
-			ret = FAKE_BAD_REQUEST;
-	}
-	unlink(addr.sun_path);
-	return ret;
-}
-
-static __noreturn void fake_jvm_run(const struct fake_jvm *fake, int ready)
-{
-	const struct sigaction act = { .sa_handler = no_handler };
-	const struct timespec patience = { .tv_sec = 20 };
-	char state = FAKE_READY;
-	sigset_t quit;
-
-	sigemptyset(&quit);
-	sigaddset(&quit, SIGQUIT);
-	if (fake->maps_libjvm && !map_libjvm())
-		state = FAKE_NOT_EXECUTABLE;
-	if (fake->handles_quit && (sigprocmask(SIG_BLOCK, &quit, NULL) ||
-				   sigaction(SIGQUIT, &act, NULL)))
-		_exit(FAKE_FAILED);
-	if (write(ready, &state, 1) != 1 || state != FAKE_READY)
-		_exit(FAKE_FAILED);
-	if (!fake->handles_quit || sigtimedwait(&quit, NULL, &patience) != SIGQUIT) {
-		nanosleep(&patience, NULL);
-		_exit(FAKE_OK);
-	}
-	_exit(listener_serve(fake));
-}
-
 static pid_t fake_jvm_start(const struct fake_jvm *fake)
 {
-	int ready[2];
-	char state;
+	char ready_fd[24], libjvm_fd[24], state;
+	int ready[2], fd = -1;
+	ssize_t n;
 	pid_t pid;
 
+	if (fake->maps_libjvm) {
+		fd = open(libjvm, O_RDONLY);
+		ASSERT_TRUE(fd >= 0);
+	}
 	ASSERT_EQ(pipe(ready), 0);
+	ASSERT_TRUE(strsprintf(ready_fd, sizeof(ready_fd), "%d", ready[1]) > 0);
+	ASSERT_TRUE(strsprintf(libjvm_fd, sizeof(libjvm_fd), "%d", fd) > 0);
 	pid = fork();
 	ASSERT_TRUE(pid >= 0);
 	if (!pid) {
 		close(ready[0]);
-		fake_jvm_run(fake, ready[1]);
+		execl(JAVA_ATTACH_JVM, JAVA_ATTACH_JVM, ready_fd, jar, libjvm_fd,
+		      fake->handles_quit ? "1" : "0",
+		      fake->properties ?: "", fake->answer ?: "", (char *)NULL);
+		perror(JAVA_ATTACH_JVM);
+		_exit(FAKE_FAILED);
 	}
+	if (fd >= 0)
+		close(fd);
 	close(ready[1]);
-	ASSERT_EQ(read(ready[0], &state, 1), 1);
+	n = read(ready[0], &state, 1);
 	close(ready[0]);
-	if (state == FAKE_NOT_EXECUTABLE) {
+	if (n != 1 || state != FAKE_READY) {
 		kill(pid, SIGKILL);
+		waitpid(pid, NULL, 0);
 		remove_files();
-		unit_skip("/tmp maps no file executable");
+		if (n == 1 && state == FAKE_NOT_EXECUTABLE)
+			unit_skip("/tmp maps no file executable");
+		ASSERT_EQ(n, 1);
+		ASSERT_EQ(state, FAKE_READY);
 	}
 	return pid;
 }

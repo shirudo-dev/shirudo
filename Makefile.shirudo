@@ -1223,6 +1223,20 @@ build/unit/tree_classes: tools/shirudo-build/tree-classes.o
 
 build/unit/image_cache: CFLAGS += -pthread
 
+# Under QEMU user emulation the fake JVM must run on the runner itself
+# for /proc to show its executable mapping and SIGQUIT disposition.
+JAVA_ATTACH_JVM ?= build/unit-helpers/java-attach-jvm
+build/unit/java_attach: private CFLAGS += -DJAVA_ATTACH_JVM='"$(abspath $(JAVA_ATTACH_JVM))"'
+build/unit/java_attach: testing/helper/java-attach-jvm.h $(JAVA_ATTACH_JVM)
+
+build/unit-helpers/java-attach-jvm-host: LDFLAGS += -static
+build/unit-helpers/java-attach-jvm build/unit-helpers/java-attach-jvm-host: \
+		testing/helper/java-attach-jvm.c testing/helper/java-attach-jvm.h \
+		util/string.c include/shirudo/string.h include/shirudo/overflow.h
+	@printf '  CC      $@\n'
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^)
+
 UNIT_COVERAGE_CFLAGS = $(if $(filter --coverage,$(CFLAGS)),-DUNIT_GCOV)
 
 # MemorySanitizer has no interceptor for scandirat(), which the code
@@ -1562,7 +1576,7 @@ clean:
 	$(Q)rm -f $(MAIN_OBJ) $(BUILTIN_OBJS) $(UTIL_OBJS) \
 	          $(BUILD_OBJS) $(SIGN_OBJ) $(QUOTE_CHECK_OBJS) $(VERSION_OBJ) \
 	          util/version_id.c
-	$(Q)rm -rf build/target build/unit build/quote-check build/fuzz-afl \
+	$(Q)rm -rf build/target build/unit build/unit-helpers build/quote-check build/fuzz-afl \
 	    build/fuzz-afl-cmplog
 	$(Q)rm -f $(DEPS) testing/helper/*.d
 	$(Q)rm -f $(BPF_OBJS) $(VMLINUX_H) systemd/shirudo.service \

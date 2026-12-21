@@ -78,7 +78,9 @@ is built on the distribution it is for.
    * - Debian testing, a container
      - x86-64, arm64, riscv64
      - Builds shirudo and runs the unit tests on arm64, and on pushes to
-       ``main`` also on riscv64 under QEMU user emulation. Runs clang's
+       ``main`` also on riscv64 under QEMU user emulation. For the riscv64
+       Java attach tests, the fake JVM runs on the runner so ``/proc``
+       shows its executable mapping and SIGQUIT handler. Runs clang's
        static analyzer on x86-64.
    * - Fedora 45, a container
      - x86-64
