@@ -1,0 +1,70 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+#
+# t7130 -- a node joins a tree of Java upatches through a snapshot. The
+# node leaves java-ops, where t7129 left it, for java-seg at the head the
+# fourth append left: its segment holds seq 3 and 4 and names the
+# snapshot at seq 2, which holds java-agent and one shield. The sync
+# applies the snapshot and then the segment, and asks a JVM that started
+# without the agent once after each: it takes the agent and the shield of
+# the snapshot, then the two shields of the segment.
+
+cd "$(dirname "$0")/../.."
+. ./integration-lib.sh
+target_guard
+command -v python3 >/dev/null 2>&1 || test_skip_all "no python3"
+command -v java >/dev/null 2>&1 || test_skip_all "no java"
+
+WORK=$(mktemp -d)
+. ./functional/bpm-java/java-tree-lib.sh
+JVM=
+
+for fixture in "$SOURCE/port" "$SOURCE/shirudo/java-seg/manifests/g4" \
+	"$SHIRUDO_TEST_FIXTURES_DIR/idle-shield.jar" \
+	"$SHIRUDO_TEST_KEY_FIXTURES/config-tree-java-seg.img" \
+	./helper/test-oci-registry.py
+do
+	[ -s "$fixture" ] || test_skip_all "missing fixture: $fixture"
+done
+[ "$(tree_state_field tree_id)" = shirudo-test-java-ops ] &&
+	[ "$(tree_state_field last_seq)" = 13 ] ||
+	test_skip_all "tree state is not where t7129 leaves it"
+
+cleanup() {
+	java_tree_cleanup
+	rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+java_registry_start || test_skip_all "the registry did not start"
+idle_jvm JVM
+
+test_expect_success 'the node leaves java-ops and joins java-seg through the snapshot at seq 2' '
+	eventually catches_quit "$JVM" &&
+	tree_configure java-seg >/dev/null &&
+	serve java-seg 4 &&
+	sync_as join &&
+	[ "$(tree_state_field tree_id)" = shirudo-test-java-seg ] &&
+	[ "$(tree_state_field last_seq)" = 4 ] &&
+	[ "$(tree_state_field join_seq)" = 2 ] &&
+	! archived shirudo-test-jops-1 &&
+	for n in 1 2 3; do
+		indexed "shirudo-test-jseg-$n" || return 1
+	done ||
+	{ cat "$WORK/join.err" >&2; false; }
+'
+
+test_expect_success 'the sync asked the JVM once for the snapshot and once for the segment' '
+	[ "$(passes join)" = 2 ] &&
+	[ "$(grep -c "^upatch tree sync: 2 Java upatches: " "$WORK/join.err")" = 2 ] &&
+	no_op_asks join
+'
+
+test_expect_success 'the JVM took the agent and the three shields' '
+	eventually jvm_said JVM 011 installed &&
+	eventually jvm_said JVM 012 installed &&
+	eventually jvm_said JVM 013 installed
+'
+
+test_done

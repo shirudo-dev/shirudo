@@ -1441,6 +1441,13 @@ unit tests offline with the pinned Rust toolchain.
        its shields; with ``java-agent`` added again the JVM takes the
        index. A sync stopped by an artifact the registry no longer
        serves asks the JVM for the shield added before it.
+   * - ``t7130-bpm-tree-java-snapshot``
+     - After ``t7129``. The node leaves ``java-ops`` for ``java-seg`` and
+       joins it through the snapshot at seq 2, which holds
+       ``java-agent`` and a shield, then applies the segment of seq 3
+       and 4. A JVM that started without the agent is asked once after
+       the snapshot and once after the segment, and takes the agent and
+       the three shields.
 
 ``otel`` (8)
 ~~~~~~~~~~~~
