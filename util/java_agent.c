@@ -184,16 +184,23 @@ int java_agent_retire(const char *name)
 				    sizeof(java_placeholder), 0644);
 }
 
-/* The sealed archive of name, opened: 0, or -ENOENT for none. */
-static int archive_open(const char *name, struct upatch *u)
+/* The sealed archive of name, opened: its fd, or -ENOENT for none. */
+static int archive_open_fd(const char *name)
 {
 	char path[PATH_MAX];
-	int fd, ret;
 
 	if (strsprintf(path, sizeof(path), "%s/%s.upatch", UPATCHES_DIR,
 		       name) < 0)
 		return -ENAMETOOLONG;
-	fd = seal_open_read(path);
+	return seal_open_read(path);
+}
+
+/* The sealed archive of name, opened: 0, or -ENOENT for none. */
+static int archive_open(const char *name, struct upatch *u)
+{
+	int fd = archive_open_fd(name);
+	int ret;
+
 	if (fd < 0)
 		return fd;
 	ret = upatch_open_fd(fd, u);
@@ -201,9 +208,9 @@ static int archive_open(const char *name, struct upatch *u)
 	return ret;
 }
 
-static bool java_load(const struct upatch *u)
+static bool java_load(const struct upatch_host_header *h)
 {
-	return u->hdr.type == UPATCH_TYPE_JAVA && !upatch_is_unload(u);
+	return h->type == UPATCH_TYPE_JAVA && !(h->flags & DIRECTIVE_UNLOAD);
 }
 
 /*
@@ -220,10 +227,33 @@ static int archived_java(const char *name, struct upatch *u)
 		return 0;
 	if (ret)
 		return ret;
-	if (java_load(u))
+	if (java_load(&u->hdr))
 		return 1;
 	upatch_close(u);
 	return 0;
+}
+
+/*
+ * As archived_java(), from the header alone: the index needs only the
+ * payload digest, and a shield's jar can be megabytes. The seal vouches
+ * for the archive, as it does for the digest archived_java() reads.
+ */
+static int archived_java_header(const char *name, struct upatch_host_header *h)
+{
+	int fd = archive_open_fd(name);
+	int ret;
+
+	if (fd >= 0) {
+		ret = upatch_read_header(fd, h);
+		close(fd);
+	} else {
+		ret = fd;
+	}
+	if (ret == -ENOENT || ret == -EPERM || ret == -EINVAL)
+		return 0;
+	if (ret)
+		return ret;
+	return java_load(h);
 }
 
 int java_agent_payload(const char *name,
@@ -445,18 +475,17 @@ static void agents_free(struct java_agents *a)
 static int agent_sync_one(struct java_agents *a, const char *file)
 {
 	size_t len = strlen(file) - strlen(".jar");
-	struct upatch u;
+	struct upatch_host_header h;
 	char *name;
 	int ret;
 
 	name = xstrndup(file, len);
 	if (!name)
 		return -ENOMEM;
-	ret = upatch_name_valid(name) ? archived_java(name, &u) : 0;
+	ret = upatch_name_valid(name) ? archived_java_header(name, &h) : 0;
 	if (ret == 1) {
 		a->archived[a->n] = true;
-		memcpy(a->shields[a->n].payload, u.hdr.payload_sha256, UPATCH_PAYLOAD_HASH_LEN);
-		upatch_close(&u);
+		memcpy(a->shields[a->n].payload, h.payload_sha256, UPATCH_PAYLOAD_HASH_LEN);
 	}
 	if (ret) {
 		a->names[a->n++] = name;
