@@ -44,6 +44,10 @@ that an earlier sync recorded, as step 1 says, and otherwise exits with
    While ``java-agent`` is loaded, it asks the running JVMs once after
    the Java upatches it unloads, also when an unload failed, and prints
    ``upatch tree leave: <n> Java upatches:`` before the counts of JVMs.
+   A tree that loaded ``java-agent`` has it unloaded last, and the JVMs
+   are asked before it goes, while the agent in them can still be told,
+   also when a leave stopped earlier left nothing else to unload; then
+   the line reads ``upatch tree leave: the Java shields:``.
 
    With a tree service, it first sends the name of the target's
    attestation key and the token of its tenant, which

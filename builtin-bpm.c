@@ -51,6 +51,7 @@
 #include "util/io.h"
 #include "util/identity.h"
 #include "util/initrd.h"
+#include "util/jar.h"
 #include "util/java_agent.h"
 #include "util/image_config.h"
 #include "util/image_keys.h"
@@ -4604,14 +4605,27 @@ static int tree_leave_unload(void)
 	 */
 	for (i = 0; i < n; i++)
 		config[i] = tree_leave_item_is_config(&items[i]);
-	/* The running JVMs are asked once, after the unloads made. */
+	/*
+	 * The running JVMs are asked once, after the unloads made. A tree
+	 * that loaded java-agent has it leave last, and the JVMs are asked
+	 * before it does, while its agent can still be told: once it has
+	 * gone they keep the shields they run. They are asked then though
+	 * no unload is pending, as when a leave stopped after the shields
+	 * went goes on here.
+	 */
 	upatch_java_defer();
-	for (pass = 0; pass < 2 && ret >= 0; pass++)
-		for (i = 0; i < n && ret >= 0; i++)
-			if (config[i] == !pass)
-				ret = upatch_leave(items[i].name,
-						   items[i].type,
-						   items[i].payload);
+	for (pass = 0; pass < 3 && ret >= 0; pass++)
+		for (i = 0; i < n && ret >= 0; i++) {
+			bool agent = items[i].type == UPATCH_TYPE_JAVA &&
+				     !strcmp(items[i].name, JAVA_AGENT_NAME);
+
+			if (pass == 2 ? !agent : agent || config[i] == !!pass)
+				continue;
+			if (agent)
+				upatch_java_ask("tree leave", true);
+			ret = upatch_leave(items[i].name, items[i].type,
+					   items[i].payload);
+		}
 	upatch_java_flush("tree leave");
 	xfree(items, MEASURED_MAX * sizeof(*items));
 	return min(ret, 0);

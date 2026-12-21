@@ -418,7 +418,11 @@ JVMs only within one segment. With the ``add`` in one segment and the
 ``delete`` in a later one, the JVMs install the shield after the first
 and take it out after the second, also within one sync. A sync that
 leaves its tree goes to them once after the Java upatches the leave
-unloads, in the same way.
+unloads, in the same way. When the tree loaded ``java-agent``, the leave
+unloads it last and goes to the JVMs just before, as a JVM is told
+nothing once ``java-agent`` has gone; a leave that a stopped sync left
+and the next sync finishes goes to them there too, though it has no
+shield left to unload.
 
 The agent in a JVM that runs it applies the index by itself, so the load
 asks the JVM to load the agent again only when the agent does not, in

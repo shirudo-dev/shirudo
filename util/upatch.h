@@ -312,6 +312,14 @@ int upatch_remove_fd(const char *path, int fd);
  */
 void upatch_java_defer(void);
 void upatch_java_flush(const char *op);
+/*
+ * Ask the running JVMs now, between upatch_java_defer() and
+ * upatch_java_flush(), for the loads and unloads pending, or with always
+ * for the index as it stands though none is: a caller that is about to
+ * remove java-agent asks them while its agent can still be told. What
+ * follows stays deferred.
+ */
+void upatch_java_ask(const char *op, bool always);
 
 /* A missing optional kprobe module permits tree projection advancement. */
 #define UPATCH_INSTALL_TARGET_MISSING	2

@@ -1456,8 +1456,11 @@ unit tests offline with the pinned Rust toolchain.
        taken out again, and the other changes of both reach it.
    * - ``t7132-bpm-tree-java-rejoin``
      - After ``t7131``. The node leaves ``java-seg`` at seq 10 for
-       ``java-empty``: the leave unloads ``java-agent`` and every shield
-       under ``java_unload`` with the reason ``tree_leave``, and the
+       ``java-empty``, in a sync killed after the leave's first unload,
+       with ``java-agent`` still loaded, and the next sync, which
+       finishes the leave: every shield and then ``java-agent`` go under
+       ``java_unload`` with the reason ``tree_leave``, the JVM is asked
+       before ``java-agent`` goes and takes every shield out, and the
        index goes. Back on ``java-seg`` at the same head it joins
        through the snapshot at seq 8 and applies the segment after it,
        asking the JVM once after each; the shield the snapshot holds and

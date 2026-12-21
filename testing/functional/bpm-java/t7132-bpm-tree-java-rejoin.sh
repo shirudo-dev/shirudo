@@ -5,12 +5,16 @@
 # t7132 -- a node leaves a tree of Java upatches it walked through
 # segments and joins it again through a snapshot, with a JVM running that
 # started with the agent. The node leaves java-seg at seq 10 for
-# java-empty: the leave unloads java-agent and every shield of the tree,
-# each measured with the reason tree_leave. Back on java-seg at the same
-# head, the node joins through the snapshot at seq 8 and applies the
-# segment of seq 9 and 10 after it, and asks the JVM once after each:
-# the shield the snapshot holds and the segment deletes is installed and
-# taken out again. After t7131, on java-seg at seq 10.
+# java-empty: the leave unloads every shield of the tree and then
+# java-agent, each measured with the reason tree_leave, and asks the JVM
+# before java-agent goes, while its agent can still be told. The sync
+# that starts the leave is killed after its first unload, and the next
+# one finishes the leave and asks the JVM all the same: the JVM takes
+# every shield of the tree out. Back on java-seg at the same head, the
+# node joins through the snapshot at seq 8 and applies the segment of
+# seq 9 and 10 after it, and asks the JVM once after each: the shield the
+# snapshot holds and the segment deletes is installed and taken out
+# again. After t7131, on java-seg at seq 10.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -59,23 +63,67 @@ said_015() {
 	grep -E "^idle shield many-015 " "$WORK/$1.log" | cut -d" " -f4 | tr "\n" " "
 }
 
+# How many Java unloads with the reason tree_leave the eventlog holds from
+# line $1 on.
+leave_unloads_from() {
+	java_unloads_from "$1" | grep -c " tree_leave$" || :
+}
+
 java_registry_start || test_skip_all "the registry did not start"
 agent_jvm JVM
+eventually catches_quit "$JVM" && eventually jvm_said JVM 016 installed ||
+	test_skip_all "the JVM did not take the shields of the node"
 
-test_expect_success 'the node leaves java-seg and unloads every Java upatch of it' '
-	eventually catches_quit "$JVM" &&
-	eventually jvm_said JVM 016 installed &&
-	before=$(wc -l </var/lib/shirudo/eventlog) &&
-	tree_configure java-empty >/dev/null &&
-	serve java-empty 1 &&
+# The sync that leaves, killed once the eventlog holds its first unload. A
+# test body runs in a subshell, which could not reap it. Each unload
+# extends the register, so java-agent, which leaves last, is still loaded.
+BEFORE=$(wc -l </var/lib/shirudo/eventlog)
+tree_configure java-empty >/dev/null
+serve java-empty 1
+BPM_OCI_SCHEME=http "$SHIRUDO_BIN" bpm tree sync >/dev/null 2>"$WORK/stopped.err" &
+SYNC_PID=$!
+STOPPED=
+for _ in $(seq 600); do
+	if [ "$(leave_unloads_from "$BEFORE")" -ge 1 ]; then
+		kill -9 "$SYNC_PID" 2>/dev/null && STOPPED=yes
+		break
+	fi
+	sleep 0.02
+done
+wait "$SYNC_PID" 2>/dev/null || :
+
+test_expect_success 'a leave stopped after its first unload has java-agent still loaded' '
+	[ "$STOPPED" = yes ] &&
+	[ -e /var/lib/shirudo/bpm/tree-leaving.json ] &&
+	archived java-agent &&
+	[ "$(leave_unloads_from "$BEFORE")" -lt 4 ] ||
+	{ cat "$WORK/stopped.err" >&2; false; }
+'
+
+test_expect_success 'the next sync finishes the leave, java-agent last' '
 	sync_as leave &&
 	[ "$(tree_state_field tree_id)" = shirudo-test-java-empty ] &&
-	java_unloads_from "$before" >"$WORK/unloads" &&
+	java_unloads_from "$BEFORE" >"$WORK/unloads" &&
 	printf "%s tree_leave\n" $SHIELDS | sort | diff -u - "$WORK/unloads" &&
+	python3 - /var/lib/shirudo/eventlog "$BEFORE" <<-\PY &&
+	import json, sys
+	lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+	names = [json.loads(l)["upatch"]["name"] for l in lines[int(sys.argv[2]):]
+	         if json.loads(l)["type"] == "java_unload"]
+	assert names[-1] == "java-agent", names
+	PY
 	[ ! -e "$INDEX" ] &&
 	for name in $SHIELDS; do
 		! archived "$name" || return 1
 	done ||
+	{ cat "$WORK/stopped.err" "$WORK/leave.err" >&2; false; }
+'
+
+test_expect_success 'it asked the JVM before java-agent went, and the JVM took every shield out' '
+	grep -q "^upatch tree leave: .* running JVMs applied the Java shields" "$WORK/leave.err" &&
+	eventually jvm_said JVM 011 uninstalled &&
+	eventually jvm_said JVM 013 uninstalled &&
+	eventually jvm_said JVM 016 uninstalled ||
 	{ cat "$WORK/leave.err" >&2; false; }
 '
 

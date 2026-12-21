@@ -4433,25 +4433,46 @@ void upatch_java_defer(void)
 	java_batch.pending = 0;
 }
 
-void upatch_java_flush(const char *op)
+/* The running JVMs asked once for the pending Java loads and unloads. */
+static void java_batch_ask(const char *op, __u32 pending)
 {
 	struct op_report rep = {};
-	__u32 pending = java_batch.pending;
 	char what[32];
+
+	if (!pending)
+		strscpy_literal(what, "the Java shields");
+	else if (strsprintf(what, sizeof(what), "%u Java upatch%s", pending,
+			    pending == 1 ? "" : "es") < 0)
+		strscpy_literal(what, "the Java upatches");
+	java_shields_attach(op, what, false, &rep);
+}
+
+void upatch_java_flush(const char *op)
+{
+	__u32 pending = java_batch.pending;
 
 	java_batch.deferred = false;
 	java_batch.pending = 0;
-	if (!pending)
-		return;
 	/*
 	 * Asked even when the loads and unloads undid each other: a JVM that
 	 * started among them read the index as it was then, and its agent
 	 * applies only a digest in apply that changes.
 	 */
-	if (strsprintf(what, sizeof(what), "%u Java upatch%s", pending,
-		       pending == 1 ? "" : "es") < 0)
-		strscpy_literal(what, "the Java upatches");
-	java_shields_attach(op, what, false, &rep);
+	if (pending)
+		java_batch_ask(op, pending);
+}
+
+void upatch_java_ask(const char *op, bool always)
+{
+	__u32 pending = java_batch.pending;
+	bool deferred = java_batch.deferred;
+
+	if (!pending && !always)
+		return;
+	java_batch.deferred = false;
+	java_batch.pending = 0;
+	java_batch_ask(op, pending);
+	java_batch.deferred = deferred;
 }
 
 /*
