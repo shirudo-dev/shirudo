@@ -1429,6 +1429,18 @@ unit tests offline with the pinned Rust toolchain.
        tree: the leave unloads both under ``java_unload`` with the
        reason ``tree_leave`` and asks the JVM once, which applies the
        index without them.
+   * - ``t7129-bpm-tree-java-batch``
+     - In ``functional/bpm-java/``, a separate VM whose node starts
+       without a tree, with a JVM running that started without the
+       agent. Each sync of one segment of Java operations asks the JVM
+       once, after its operations, and no load or unload asks it
+       itself: a shield added before ``java-agent``, three adds, two
+       deletes, and an ``add`` and a ``delete`` of one shield, which
+       the JVM never installs. With ``java-agent`` deleted and a shield
+       added after it no JVM is asked, the index goes and the JVM keeps
+       its shields; with ``java-agent`` added again the JVM takes the
+       index. A sync stopped by an artifact the registry no longer
+       serves asks the JVM for the shield added before it.
 
 ``otel`` (8)
 ~~~~~~~~~~~~

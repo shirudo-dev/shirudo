@@ -147,6 +147,7 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 	config-tree-segments-none config-tree-segments-named \
 	config-tree-segments-otel \
 	config-tree-empty config-tree-limit \
+	config-tree-java-ops config-tree-java-seg config-tree-java-empty \
 	config-otel config-jsonl config-jsonl-bad config-interrupted config-end2end \
 	config-edge config-core config-assign \
 	config-enroll-local config-enroll-badtoken \
@@ -154,7 +155,8 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 	config-builtin config-untrusted; do
 	[ "$name" != config-builtin ] || [ -n "$builtin_key" ] || continue
 	case $name in
-	config-tree-segments*|config-tree-empty|config-tree-limit)
+	config-tree-segments*|config-tree-empty|config-tree-limit|\
+	config-tree-java-ops|config-tree-java-seg|config-tree-java-empty)
 		[ -n "$segments_port" ] || continue ;;
 	esac
 	root="$output/source/$name"
@@ -213,6 +215,11 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 		# t7123 follows the tree that adds more upatches than a
 		# target holds, in the same registry.
 		config-tree-limit) reference=limit tree_id=shirudo-test-limit ;;
+		# The bpm-java family follows the trees of Java upatches in
+		# the same registry, each under a reference of its name.
+		config-tree-java-ops|config-tree-java-seg|config-tree-java-empty)
+			reference=${name#config-tree-}
+			tree_id=shirudo-test-$reference ;;
 		esac
 		sed "s/@reference@/$reference/g" \
 			"$templates/upatch-tree.conf.in" \
@@ -262,6 +269,11 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 		[ "$name" != config-tree-limit ] ||
 			sed -i "s|127.0.0.1:5443/shirudo/upatch-tree|127.0.0.1:$segments_port/shirudo/limit|" \
 				"$root/etc/shirudo/bpm/upatch-tree.conf"
+		case $name in
+		config-tree-java-ops|config-tree-java-seg|config-tree-java-empty)
+			sed -i "s|127.0.0.1:5443/shirudo/upatch-tree|127.0.0.1:$segments_port/shirudo/$reference|" \
+				"$root/etc/shirudo/bpm/upatch-tree.conf" ;;
+		esac
 		;;
 	config-otel)
 		cp "$templates/otel.conf" "$root/etc/shirudo/shirudo.conf"

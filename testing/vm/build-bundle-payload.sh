@@ -636,6 +636,120 @@ keep_publication()
 	cp "$segment" "$1/manifests/s$2"
 }
 
+# java_package <work> <name> <jar>: the package <work>/<name>-1.0.0.bee of
+# the Java upatch <name>, the jar <jar>, which every node selects.
+java_package()
+{
+	local work="$1" name="$2" jar="$3"
+
+	mkdir -p "$work/$name" &&
+	cp "$jar" "$work/$name/$name.jar" &&
+	cat >"$work/$name/Beefile" <<-EOF &&
+	[package]
+	name = "$name"
+	description = "A Java upatch of the bpm-java tests"
+	license = "BSD-2-Clause"
+	authors = ["Authors of shirudo"]
+
+	[[upatches]]
+	type = "java"
+	source = "$name.jar"
+
+	[upatches.tree]
+	id = "$name"
+	EOF
+	(
+		cd "$work"
+		SHIRUDO_BUILD="$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			"$REPO_ROOT/shirudo" bpm build "$work/$name" --version 1.0.0 \
+			--keys-dir "$FIXTURE_WORK/trusted" >/dev/null
+	)
+}
+
+# build_java_trees <work> <port> <bpm tree command...>: the trees of
+# Java upatches the bpm-java tests follow, in the segment registry, with
+# what each append leaves kept as g<k> by keep_publication. Each shield
+# is a shield of fixtures/java-many, so a JVM says "idle shield many-<n>
+# installed" and "uninstalled".
+#
+# java-ops, one segment, for t7129: java-agent after a shield, three
+# adds, two deletes, an add and a delete of one shield, java-agent
+# deleted with an add after it, java-agent again, then two adds of which
+# the test serves the second's artifact no more.
+#
+#   seq  1 jops-1 add   2 java-agent add
+#        3 jops-2 add   4 jops-3 add   5 jops-4 add
+#        6 jops-2 del   7 jops-3 del
+#        8 jops-5 add   9 jops-5 del
+#       10 java-agent del  11 jops-6 add
+#       12 java-agent add
+#       13 jops-7 add  14 jops-8 add
+#
+# java-seg, --segment-ops 2, so a seal after every second operation and
+# a snapshot where each sealed segment ends, for t7130 to t7132:
+#
+#   seg 1: 1 java-agent add  2 jseg-1 add
+#   seg 2: 3 jseg-2 add      4 jseg-3 add
+#   seg 3: 5 jseg-4 add      6 jseg-4 del
+#   seg 4: 7 jseg-5 add      8 jseg-2 del
+#   seg 5: 9 jseg-5 del     10 jseg-6 add
+#
+# java-empty, a tree bpm tree create published without operations, which
+# t7132 has the node leave java-seg for.
+build_java_trees()
+{
+	local work="$1/java-trees" port="$2" many="$FIXTURE_WORK/java-many"
+	local registry="$TMP_DIR/fixtures/segments-oci" name n k op ops
+	shift 2
+
+	mkdir -p "$work" || return 1
+	java_package "$work" java-agent "$TMP_DIR/fixtures/java-agent.jar" ||
+		return 1
+	for n in 1 2 3 4 5 6 7 8; do
+		java_package "$work" "shirudo-test-jops-$n" \
+			"$many/00$n.jar" || return 1
+	done
+	for n in 1 2 3 4 5 6; do
+		java_package "$work" "shirudo-test-jseg-$n" \
+			"$many/01$n.jar" || return 1
+	done
+	ops="jops-1:add java-agent:add jops-2:add jops-3:add jops-4:add
+	     jops-2:delete jops-3:delete jops-5:add jops-5:delete
+	     java-agent:delete jops-6:add java-agent:add jops-7:add jops-8:add"
+	k=0
+	for op in $ops; do
+		k=$((k + 1))
+		name=${op%%:*}
+		[ "$name" = java-agent ] || name=shirudo-test-$name
+		"$@" append "$work/$name-1.0.0.bee" \
+			"oci://127.0.0.1:$port/shirudo/java-ops" \
+			--keys-dir "$FIXTURE_WORK/trusted" \
+			--tree-id shirudo-test-java-ops --op "${op#*:}" \
+			>/dev/null || return 1
+		keep_publication "$registry/shirudo/java-ops" "$k" || return 1
+	done
+
+	ops="java-agent:add jseg-1:add jseg-2:add jseg-3:add jseg-4:add
+	     jseg-4:delete jseg-5:add jseg-2:delete jseg-5:delete jseg-6:add"
+	k=0
+	for op in $ops; do
+		k=$((k + 1))
+		name=${op%%:*}
+		[ "$name" = java-agent ] || name=shirudo-test-$name
+		"$@" append "$work/$name-1.0.0.bee" \
+			"oci://127.0.0.1:$port/shirudo/java-seg" \
+			--keys-dir "$FIXTURE_WORK/trusted" \
+			--tree-id shirudo-test-java-seg --op "${op#*:}" \
+			--segment-ops 2 >/dev/null || return 1
+		keep_publication "$registry/shirudo/java-seg" "$k" || return 1
+	done
+
+	"$@" create "oci://127.0.0.1:$port/shirudo/java-empty" \
+		--keys-dir "$FIXTURE_WORK/trusted" \
+		--tree-id shirudo-test-java-empty >/dev/null || return 1
+	keep_publication "$registry/shirudo/java-empty" 1
+}
+
 # build_tree_limit <work> <port> <builder> <bpm tree command...>: one
 # operation more than the target of the bundle holds upatches, and the
 # unload directive of the first upatch, which the test unloads by hand.
@@ -810,6 +924,8 @@ build_tree_segments_registry()
 	# to 128 names at a time.
 	build_tree_limit "$work" "$port" "$builder" "${tree[@]}" ||
 		{ kill "$pid"; die "the tree past the limit of loaded upatches was not built"; }
+	build_java_trees "$work" "$port" "${tree[@]}" ||
+		{ kill "$pid"; die "the trees of Java upatches were not built"; }
 	# The guest has no shirudo-build: t7108 checks what bpm tree show
 	# --walk printed of the whole tree here against the copy it serves.
 	env -u BPM_OCI_CA_FILE -u BPM_OCI_USERNAME -u BPM_OCI_PASSWORD \
