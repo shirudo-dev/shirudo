@@ -1736,6 +1736,22 @@ upatch format, metadata and writers
        fits is the protocol head, the path, ``=`` and the options when
        given and a NUL, of the length returned; the properties request
        is whole or refused
+   * - ``java-index-format``
+     - ``java_index_format()`` of :src:`util/java_agent.c`
+     - 0 to 2 shields with names of 0 to 2 bytes and any payloads, any
+       agent payload, buffers that are empty, end inside the last line,
+       are one byte short or fit
+     - The index is the header, the agent's line and one ``shield
+       <name> <64 hex>`` line a shield, in order, NUL-terminated, of the
+       length returned, or ``-E2BIG``, never a part of it
+   * - ``java-tool-options``
+     - ``java_tool_options()`` of :src:`util/java_agent.c`
+     - Index digests of 0 to 3 bytes of any value, buffers of every size
+       up to two bytes past the line
+     - The line is exactly the ``JAVA_TOOL_OPTIONS`` assignment that adds
+       ``-javaagent:/run/shirudo-java/java-agent.jar=<version>:shirudo.agent=<digest>``
+       to the options already set, NUL-terminated, or ``-E2BIG`` with
+       nothing of it left
 
 .. _cbmc-coverage-cli:
 
@@ -2633,8 +2649,7 @@ a proof covers.
        :src:`util/image_cache.c`, :src:`util/image_config.c`,
        :src:`util/image_guards.c`, :src:`util/image_keys.c`,
        :src:`util/image_runtime.c`, :src:`util/initrd.c`,
-       :src:`util/integrity.c`, :src:`util/java_agent.c`,
-       :src:`util/java_attach.c`,
+       :src:`util/integrity.c`, :src:`util/java_attach.c`,
        :src:`util/kernel_prereq.c`, :src:`util/keyring.c`,
        :src:`util/preflight.c`, :src:`util/runtime_entry.c`,
        :src:`util/seal.c`,

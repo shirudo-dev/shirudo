@@ -190,3 +190,5 @@ java-attach-reply	--unwind 18 LEN=0-8,16
 java-attach-proc	--unwind 12 LEN=0-10
 java-attach-property	--unwind 18 LEN=0-8,16
 java-attach-request	--unwind 27 LEN=0-3
+java-tool-options	--unwind 4 --unwindset vsnprintf.2:92,vsnprintf.0:19,vsnprintf.1:19,memcmp.0:106 LEN=0-3
+java-index-format	--unwind 4 --unwindset harness.0:3,hex_encode.0:33,hex_at.0:33,vsnprintf.2:32,vsnprintf.0:66,vsnprintf.1:66,memcmp.0:28 LEN=0-35
