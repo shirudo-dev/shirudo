@@ -2024,7 +2024,8 @@ output.
    * - ``java-attach``
      - A HotSpot attach listener's answer to an agent load and to a
        request for the system properties, and the ``/proc`` status and
-       memory map lines of a JVM
+       memory map lines of a JVM; and the two requests, for any jar
+       path, options and buffer size, whole or refused
    * - ``java-index``
      - The index of shields and the ``JAVA_TOOL_OPTIONS`` line, for any
        list of shields and buffer size: one line a shield, in order,
