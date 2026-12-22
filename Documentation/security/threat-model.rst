@@ -3067,8 +3067,10 @@ U21 Two readings of an archived Java upatch can disagree
       archive is checked past its header: an archive too large, or one
       whose header parses and whose body does not, is a Java load to the
       index and none to the jars. The index then names a shield whose
-      jar the target does not install. No proof or test shows that the
-      two agree on every archive. The archives are sealed and only a
+      jar the target does not install. The ``fuzz-upatch`` target holds
+      the header alone to the one the whole archive gives wherever the
+      whole archive parses, but not the other way. The archives are
+      sealed and only a
       load that verified them writes them, so it takes a damaged file,
       not root alone.
    :Status: Code-path reading, not reproduced.

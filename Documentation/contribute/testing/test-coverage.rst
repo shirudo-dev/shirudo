@@ -2083,7 +2083,9 @@ output.
        that starts at a join among them, the record of a leave and of
        the trees a target left
    * - ``upatch``
-     - A ``.upatch`` container and its decoder table
+     - A ``.upatch`` container and its decoder table, and its header
+       read alone, which reads the same wherever the whole container
+       parses
    * - ``upatch-info``
      - A ``.upatch`` as ``upatch info`` prints it, as text and as JSON
 
