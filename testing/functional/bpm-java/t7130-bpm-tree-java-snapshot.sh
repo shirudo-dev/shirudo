@@ -9,6 +9,11 @@
 # applies the snapshot and then the segment, and asks a JVM that started
 # without the agent once after each: it takes the agent and the shield of
 # the snapshot, then the two shields of the segment.
+#
+# t7129 left the node stuck on java-ops, at an add whose artifact the
+# registry no longer serves. The leave unloads every Java upatch java-ops
+# loaded, java-agent last, each with the reason tree_leave, and asks the
+# JVMs once, before java-agent goes.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -37,8 +42,27 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The Java upatches the eventlog says a leave unloaded from line $1 on,
+# in order.
+leave_unloads_from() {
+	python3 - /var/lib/shirudo/eventlog "$1" <<-'PY'
+	import json, sys
+	lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+	for line in lines[int(sys.argv[2]):]:
+	    r = json.loads(line)
+	    if r["type"] == "java_unload" and r.get("reason") == "tree_leave":
+	        print(r["upatch"]["name"])
+	PY
+}
+
 java_registry_start || test_skip_all "the registry did not start"
 idle_jvm JVM
+# What java-ops loaded, and where the eventlog stands, before the leave.
+wc -l </var/lib/shirudo/eventlog >"$WORK/before"
+for f in /var/lib/shirudo/upatches/java-agent.upatch \
+	/var/lib/shirudo/upatches/shirudo-test-jops-*.upatch; do
+	[ ! -e "$f" ] || basename "$f" .upatch
+done | sort >"$WORK/ops-loaded"
 
 test_expect_success 'the node leaves java-ops and joins java-seg through the snapshot at seq 2' '
 	eventually catches_quit "$JVM" &&
@@ -52,6 +76,17 @@ test_expect_success 'the node leaves java-ops and joins java-seg through the sna
 	for n in 1 2 3; do
 		indexed "shirudo-test-jseg-$n" || return 1
 	done ||
+	{ cat "$WORK/join.err" >&2; false; }
+'
+
+test_expect_success 'the leave of the stuck java-ops unloaded its Java upatches, java-agent last, after one ask' '
+	grep -qx java-agent "$WORK/ops-loaded" &&
+	leave_unloads_from "$(cat "$WORK/before")" >"$WORK/left" &&
+	sort "$WORK/left" | diff -u "$WORK/ops-loaded" - &&
+	[ "$(tail -n 1 "$WORK/left")" = java-agent ] &&
+	[ "$(grep -cE "^upatch tree leave: [0-9]+ Java upatch(es)?: " "$WORK/join.err")" = 1 ] &&
+	grep -qE "^upatch tree leave: $(($(wc -l <"$WORK/ops-loaded") - 1)) Java upatch(es)?: " \
+		"$WORK/join.err" ||
 	{ cat "$WORK/join.err" >&2; false; }
 '
 
