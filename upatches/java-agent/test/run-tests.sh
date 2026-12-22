@@ -74,7 +74,8 @@ mkdir -p "$work/shield" "$work/app" "$work/driver" "$work/unit" "$work/run"
 	"$here/shield/com/test/shield/Upper.java"
 "${bin}javac" -d "$work/driver" "$here/driver/com/test/Attach.java"
 "${bin}javac" -cp "$pkg/target/classes" -d "$work/unit" \
-	"$here/unit/com/shirudo/agent/impl/AffectsCheck.java"
+	"$here/unit/com/shirudo/agent/impl/AffectsCheck.java" \
+	"$here/unit/com/shirudo/agent/impl/ReadersFuzz.java"
 printf 'Manifest-Version: 1.0\nShirudo-Agent-Version: 2\nShirudo-Shield-Class: com.test.shield.Upper\n' \
 	>"$work/shield.mf"
 "${bin}jar" cfm "$work/upper.jar" "$work/shield.mf" -C "$work/shield" .
@@ -296,6 +297,12 @@ paste -d' ' "$work/affects.out" "$work/affects" >"$work/affects.both"
 while read -r got want case; do
 	check "Java $case" "$got" "$want"
 done <"$work/affects.both"
+
+# The readers of the index, the ranges and the options, on inputs drawn
+# from a fixed seed.
+check "the readers hold on 200000 random inputs" \
+	"$("${bin}java" -cp "$pkg/target/classes:$pkg/target/hooks:$work/unit" com.shirudo.agent.impl.ReadersFuzz 1 200000)" \
+	"ok 200000"
 
 # JVM seven: the shield for Java 8 and older alone, which it skips, then
 # for 8 and newer and with ranges reversed, which it installs.

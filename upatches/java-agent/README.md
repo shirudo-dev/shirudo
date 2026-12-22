@@ -114,3 +114,7 @@ upatches/java-agent/build.sh 0.1.0 --keys-dir <keys>
 `test/run-tests.sh` runs the agent in JVMs on the host, with a test
 shield and the JDK's attach in place of shirudo's, and needs a JDK of
 release 24 or newer for the Class-File API the test shield uses.
+`test/unit/.../ReadersFuzz.java`, which it runs too, gives the agent's
+readers of the index, the `Shirudo-Shield-Affects` ranges and the options
+inputs drawn from a seed, valid and changed, and checks each against a
+reading of its own; t3024 of the host tests runs it where a JDK is found.

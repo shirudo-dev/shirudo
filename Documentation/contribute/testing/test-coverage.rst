@@ -315,6 +315,18 @@ unit tests offline with the pinned Rust toolchain.
        the object's bytes as they were, and refuses ``--keys-dir``,
        ``--key`` and ``--cert``; ``upatch info`` says that the file is
        an unsigned BPF object.
+   * - ``t3024-java-agent-readers``
+     - The readers of the Java agent of :src:`upatches/java-agent`, on
+       300,000 inputs drawn from three fixed seeds, valid ones and ones
+       cut, spliced and with bytes changed: the index of shields is
+       refused only with an ``IOException`` and taken exactly as a
+       line-by-line reading takes it, with the same agent and the
+       shields in order; the ``Shirudo-Shield-Affects`` ranges and a
+       ``java.version`` never make the agent throw, and ranges it takes
+       are of the form and read the same written out again; the stub
+       takes options of the form ``2:shirudo.agent=<64 hex>`` alone.
+       Needs a JDK, which the CI host has not; the agent's own
+       ``test/run-tests.sh`` runs the same checks on 200,000 inputs.
    * - ``t3015-rust-build``
      - A stub rustc supplies bitcode for naming, object emission, signing
        and error checks, including explicit sysroot compiler metadata.
