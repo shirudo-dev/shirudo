@@ -33,6 +33,7 @@ struct java_attach_counts {
 	size_t	applied;	/* its agent took it by itself while the load waited */
 	size_t	present;	/* had it already */
 	size_t	unreached;	/* run without it */
+	size_t	no_agent;	/* run no agent, left alone by an unload */
 };
 
 struct op_report {

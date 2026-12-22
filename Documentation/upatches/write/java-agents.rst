@@ -365,8 +365,10 @@ process that took the ID over.
 shirudo prints ``running JVM <pid> applied the Java shields loaded`` for
 each JVM whose agent applied the index from ``apply`` while it waited,
 ``running JVM <pid> runs the Java shields loaded`` for each that applied
-it on an attach, a warning for each it did not reach, and the four
-counts. The report has them as ``java_attach``
+it on an attach, a warning for each it did not reach, and the five
+counts. An unload, a purge and a ``bpm`` command or a tree sync that
+only unloads ask no JVM that runs no agent: it runs no shield, and they
+count it ``no_agent``. The report has them as ``java_attach``
 (:ref:`upatch-report`). A JVM that is not reached does not fail the load
 or the unload: the upatch is loaded or unloaded and measured, and that
 JVM keeps the shields it ran until it restarts. These JVMs are not

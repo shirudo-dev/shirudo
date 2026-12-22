@@ -13,8 +13,8 @@
 # is left in /tmp. A JVM started with the agent and without dynamic agent
 # loads takes the shield from apply. A JVM whose agent applied the index
 # there is not asked again. Once a JVM runs the agent, an unload takes the
-# shield out of it, a load of another payload of it installs that one in
-# it, and a load of another release of java-agent replaces the agent in
+# shield out of it and leaves a JVM that runs no agent without one, a load
+# of another payload of it installs that one in it, and a load of another release of java-agent replaces the agent in
 # it, each through apply and without an attach. A JVM started with
 # options of another version starts without the agent.
 
@@ -241,17 +241,30 @@ test_expect_success 'a JVM whose agent applied the index is not asked again' '
 	[ "$(count "idle shield 1 installed" NODYN)" = 1 ]
 '
 
+# A JVM started without the agent's options runs no shield.
+idle_jvm PLAIN java
+
 # Every JVM that runs the agent applies the index from apply: none is
-# asked to load the agent again.
+# asked to load the agent again, and the JVM without it is not asked to
+# load it.
 test_expect_success 'an unload takes the shield out of the running JVMs' '
+	eventually catches_quit "$PLAIN" &&
 	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$SHIELD.unload.upatch" \
 		--report="$WORK/unload.json" >/dev/null 2>&1 &&
 	[ "$(attach_count "$WORK/unload.json" attached)" = 0 ] &&
 	[ "$(taken "$WORK/unload.json")" -ge 3 ] &&
+	[ "$(attach_count "$WORK/unload.json" no_agent)" -ge 1 ] &&
 	[ "$(count "idle shield 1 uninstalled" ROOT)" = 1 ] &&
 	[ "$(count "idle shield 1 uninstalled" OTHER)" = 1 ] &&
-	[ "$(count "idle shield 1 uninstalled" NODYN)" = 1 ]
+	[ "$(count "idle shield 1 uninstalled" NODYN)" = 1 ] &&
+	alive "$PLAIN" &&
+	[ "$(dynamic PLAIN)" = 0 ] &&
+	! grep -q "shirudo agent" "$WORK/PLAIN.log"
 '
+
+# A load would bring it the agent.
+kill "$PLAIN" 2>/dev/null || true
+wait "$PLAIN" 2>/dev/null || true
 
 test_expect_success 'a load of another payload of the shield installs it in the running JVMs' '
 	"$SHIRUDO_BIN" upatch load "$FIXTURES/$SHIELD-next.upatch" \

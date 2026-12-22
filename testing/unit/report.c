@@ -93,12 +93,13 @@ static void java_load_reports_the_jvms_it_asked(void)
 	char *doc;
 
 	r.java_attach_counts = (struct java_attach_counts){
-		.attached = 2, .applied = 3, .unreached = 1
+		.attached = 2, .applied = 3, .unreached = 1, .no_agent = 4
 	};
 	r.java_attach = &r.java_attach_counts;
 	ASSERT_EQ(report_encode(&r, "7.4.0", &doc, &cap), 0);
 	EXPECT_TRUE(str_contains(doc, "\"tpm\":null,\"java_attach\":{\"attached\":2,"
-				 "\"applied\":3,\"present\":0,\"unreached\":1}}"));
+				 "\"applied\":3,\"present\":0,\"unreached\":1,"
+				 "\"no_agent\":4}}"));
 	xfree(doc, cap);
 }
 

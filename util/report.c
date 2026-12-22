@@ -107,6 +107,7 @@ int report_encode(const struct op_report *r, const char *kernel_release,
 		json_kv_u64(&e, "applied", r->java_attach->applied);
 		json_kv_u64(&e, "present", r->java_attach->present);
 		json_kv_u64(&e, "unreached", r->java_attach->unreached);
+		json_kv_u64(&e, "no_agent", r->java_attach->no_agent);
 		json_obj_close(&e);
 	}
 	json_obj_close(&e);

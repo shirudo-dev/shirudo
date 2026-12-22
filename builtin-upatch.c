@@ -4319,6 +4319,10 @@ static void jvm_attached(const struct java_attach_event *ev, void *ctx)
 		a->counts.present++;
 		return;
 	}
+	if (ev->result == JAVA_ATTACH_RESULT_NO_AGENT) {
+		a->counts.no_agent++;
+		return;
+	}
 	if (ev->result == JAVA_ATTACH_RESULT_LOADED) {
 		a->counts.attached++;
 		pr_audit("upatch %s: running JVM %d runs the Java shields loaded", a->op, ev->pid);
@@ -4373,7 +4377,18 @@ static const char *java_index_announced(const char *op, const char *name)
 static struct {
 	bool	deferred;
 	__u32	pending;
+	/* Of them, the loads. */
+	__u32	loads;
 } java_batch;
+
+/*
+ * A JVM that runs no agent runs no shield, so only a load has anything to
+ * bring it: an unload asks only the JVMs whose agent runs.
+ */
+static bool java_op_loads(const char *op)
+{
+	return !strcmp(op, "load");
+}
 
 /*
  * A JVM that starts reads the index of shields through the agent's
@@ -4385,8 +4400,8 @@ static struct {
  * load or unload is measured and stands whatever they answer: what a JVM
  * answers is no state of the target's.
  */
-static void java_shields_attach(const char *op, const char *name, bool no_java_attach,
-				struct op_report *rep)
+static void java_jvms_ask(const char *op, const char *name, bool agents_only,
+			  struct op_report *rep)
 {
 	struct jvms_attached a = { .op = op };
 	char property[JAVA_AGENTS_PROPERTY_MAX];
@@ -4394,47 +4409,63 @@ static void java_shields_attach(const char *op, const char *name, bool no_java_a
 	const char *watch;
 	int ret;
 
+	ret = java_agent_path(JAVA_AGENT_NAME, path, sizeof(path));
+	if (!ret)
+		ret = java_agents_property(property, sizeof(property));
+	if (!ret) {
+		watch = java_index_announced(op, name);
+		ret = java_attach_running(path, property, watch, agents_only, jvm_attached, &a);
+	}
+	if (ret)
+		pr_warn("upatch %s: %s: cannot ask the running JVMs to apply the Java shields: %s",
+			op, name, strerror(-ret));
+	if (a.counts.attached || a.counts.applied || a.counts.present || a.counts.unreached ||
+	    a.counts.no_agent)
+		pr_info("upatch %s: %s: %zu running JVMs applied the Java shields, %zu took them from an attach, %zu had them, %zu not reached, %zu run no agent",
+			op, name, a.counts.applied, a.counts.attached, a.counts.present,
+			a.counts.unreached, a.counts.no_agent);
+	rep->java_attach = &rep->java_attach_counts;
+	*rep->java_attach = a.counts;
+}
+
+/* @loads: how many of the changes the JVMs are asked about are loads */
+static void java_shields_ask(const char *op, const char *name, __u32 loads,
+			     struct op_report *rep)
+{
 	if (!java_agent_loaded(JAVA_AGENT_NAME)) {
 		if (strcmp(name, JAVA_AGENT_NAME))
 			pr_info("upatch %s: %s: no %s upatch is loaded; JVMs run no Java shield until it is",
 				op, name, JAVA_AGENT_NAME);
 		return;
 	}
-	if (no_java_attach) {
+	if (java_batch.deferred) {
+		java_batch.pending++;
+		java_batch.loads += loads;
+		return;
+	}
+	java_jvms_ask(op, name, !loads, rep);
+}
+
+static void java_shields_attach(const char *op, const char *name, bool no_java_attach,
+				struct op_report *rep)
+{
+	if (no_java_attach && java_agent_loaded(JAVA_AGENT_NAME)) {
 		pr_info("upatch %s: %s: --no-java-attach was given; JVMs already running keep the Java shields they run",
 			op, name);
 		return;
 	}
-	if (java_batch.deferred) {
-		java_batch.pending++;
-		return;
-	}
-	ret = java_agent_path(JAVA_AGENT_NAME, path, sizeof(path));
-	if (!ret)
-		ret = java_agents_property(property, sizeof(property));
-	if (!ret) {
-		watch = java_index_announced(op, name);
-		ret = java_attach_running(path, property, watch, jvm_attached, &a);
-	}
-	if (ret)
-		pr_warn("upatch %s: %s: cannot ask the running JVMs to apply the Java shields: %s",
-			op, name, strerror(-ret));
-	if (a.counts.attached || a.counts.applied || a.counts.present || a.counts.unreached)
-		pr_info("upatch %s: %s: %zu running JVMs applied the Java shields, %zu took them from an attach, %zu had them, %zu not reached",
-			op, name, a.counts.applied, a.counts.attached, a.counts.present,
-			a.counts.unreached);
-	rep->java_attach = &rep->java_attach_counts;
-	*rep->java_attach = a.counts;
+	java_shields_ask(op, name, java_op_loads(op), rep);
 }
 
 void upatch_java_defer(void)
 {
 	java_batch.deferred = true;
 	java_batch.pending = 0;
+	java_batch.loads = 0;
 }
 
 /* The running JVMs asked once for the pending Java loads and unloads. */
-static void java_batch_ask(const char *op, __u32 pending)
+static void java_batch_ask(const char *op, __u32 pending, __u32 loads)
 {
 	struct op_report rep = {};
 	char what[32];
@@ -4444,34 +4475,36 @@ static void java_batch_ask(const char *op, __u32 pending)
 	else if (strsprintf(what, sizeof(what), "%u Java upatch%s", pending,
 			    pending == 1 ? "" : "es") < 0)
 		strscpy_literal(what, "the Java upatches");
-	java_shields_attach(op, what, false, &rep);
+	java_shields_ask(op, what, loads, &rep);
 }
 
 void upatch_java_flush(const char *op)
 {
-	__u32 pending = java_batch.pending;
+	__u32 pending = java_batch.pending, loads = java_batch.loads;
 
 	java_batch.deferred = false;
 	java_batch.pending = 0;
+	java_batch.loads = 0;
 	/*
 	 * Asked even when the loads and unloads undid each other: a JVM that
 	 * started among them read the index as it was then, and its agent
 	 * applies only a digest in apply that changes.
 	 */
 	if (pending)
-		java_batch_ask(op, pending);
+		java_batch_ask(op, pending, loads);
 }
 
 void upatch_java_ask(const char *op, bool always)
 {
-	__u32 pending = java_batch.pending;
+	__u32 pending = java_batch.pending, loads = java_batch.loads;
 	bool deferred = java_batch.deferred;
 
 	if (!pending && !always)
 		return;
 	java_batch.deferred = false;
 	java_batch.pending = 0;
-	java_batch_ask(op, pending);
+	java_batch.loads = 0;
+	java_batch_ask(op, pending, loads);
 	java_batch.deferred = deferred;
 }
 
@@ -4479,6 +4512,7 @@ void upatch_java_drop(void)
 {
 	java_batch.deferred = false;
 	java_batch.pending = 0;
+	java_batch.loads = 0;
 }
 
 /*

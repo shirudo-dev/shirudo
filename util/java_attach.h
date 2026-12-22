@@ -20,6 +20,8 @@ enum java_attach_result {
 	JAVA_ATTACH_RESULT_LOADED,
 	/* The JVM has the agent's property with this load's value: the agent runs in it. */
 	JAVA_ATTACH_RESULT_PRESENT,
+	/* The JVM runs no agent and was left alone, as the attach asks only those that do. */
+	JAVA_ATTACH_RESULT_NO_AGENT,
 	/* The agent in the JVM set the property to this value by itself while the attach waited. */
 	JAVA_ATTACH_RESULT_APPLIED,
 	/* The jar's path names another file, or none, where the JVM runs. */
@@ -54,6 +56,7 @@ typedef void (*java_attach_cb)(const struct java_attach_event *ev, void *ctx);
  * @property: "<key>=<value>", the system property the agent sets in its JVM
  * @watch: the system property an agent that applies values by itself sets
  *	to the value it took last, or NULL to wait for none
+ * @agents_only: ask only the JVMs in which the agent runs
  * @cb: called for each process that is a JVM
  * @ctx: handed to @cb
  *
@@ -61,6 +64,8 @@ typedef void (*java_attach_cb)(const struct java_attach_event *ev, void *ctx);
  * is asked only when it sees the file open on @jar_path here under that path
  * and does not have the property already. One whose @watch has another value
  * than the property's gets ten seconds to set the property before it is
+ * asked. With @agents_only and @watch, a JVM whose whole answer to the
+ * properties request names neither property runs no agent and is not
  * asked. A process that is no JVM, or that exits meanwhile, gets no call of
  * @cb.
  *
@@ -69,13 +74,15 @@ typedef void (*java_attach_cb)(const struct java_attach_event *ev, void *ctx);
  * which nothing more is attached.
  */
 int java_attach_pids(const pid_t *pids, size_t n, const char *jar_path, const char *property,
-		     const char *watch, java_attach_cb cb, void *ctx) __must_check;
+		     const char *watch, bool agents_only, java_attach_cb cb,
+		     void *ctx) __must_check;
 
 /**
  * java_attach_running() - load a Java agent into every JVM that runs
  * @jar_path: the agent's jar
  * @property: the system property the agent sets
  * @watch: the system property of an agent that applies values by itself
+ * @agents_only: ask only the JVMs in which the agent runs
  * @cb: called for each JVM
  * @ctx: handed to @cb
  *
@@ -83,6 +90,6 @@ int java_attach_pids(const pid_t *pids, size_t n, const char *jar_path, const ch
  * this one.
  */
 int java_attach_running(const char *jar_path, const char *property, const char *watch,
-			java_attach_cb cb, void *ctx) __must_check;
+			bool agents_only, java_attach_cb cb, void *ctx) __must_check;
 
 #endif /* SHIRUDO_UTIL_JAVA_ATTACH_H */

@@ -8,7 +8,7 @@ unloads, in builtin-upatch.c.
 
 The caller defers the asks (`upatch_java_defer()`), runs its loads and
 unloads, and asks once at the end (`upatch_java_flush()`). After each
-Java load or unload has taken effect, `java_shields_attach()` returns
+Java load or unload has taken effect, `java_shields_ask()` returns
 when no `java-agent` is loaded, counts the change as pending while the
 asks are deferred, and otherwise asks the JVMs. An unload of
 `java-agent` first asks about what is pending (`upatch_java_ask()` with
@@ -21,7 +21,9 @@ that stops the run ends the list: every theorem holds for every list,
 and so for every prefix of one.
 
 The model keeps whether `java-agent` is loaded, the deferral, the
-pending count and the number of asks. `lost` records a change that no
+pending count and the number of asks. Which JVMs an ask reaches, every
+one when a load is among the changes and only those that run the agent
+otherwise, is left out: it changes no count here. `lost` records a change that no
 JVM can be told of: `java-agent` left while it was pending. The
 theorems:
 
@@ -63,7 +65,7 @@ structure St where
   asks : Nat
   lost : Bool
 
-/-- `java_shields_attach()` after a change has taken effect. -/
+/-- `java_shields_ask()` after a change has taken effect. -/
 def attach (s : St) : St :=
   if !s.agent then s
   else if s.deferred then { s with pending := s.pending + 1 }

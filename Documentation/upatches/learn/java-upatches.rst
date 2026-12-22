@@ -391,7 +391,8 @@ each JVM through HotSpot's attach listener, as ``jcmd`` does:
     |   |                                   every system property
     |   |   shirudo.agent has this digest:  present
     |   |   shirudo.watch has another:      watched
-    |   \- jvm_load(), when neither
+    |   |   on an unload, neither property: no_agent
+    |   \- jvm_load(), when none of these
     \- watches_wait()
         |- "properties" every 200 ms
         |   shirudo.agent has this digest:  applied
@@ -459,7 +460,7 @@ for a socket of the JVM's user, and connects with the effective user
 and group of the JVM while its real and saved IDs stay root's, so that
 user can neither signal nor trace it meanwhile.
 
-Each JVM ends in one of four counts, which the report has as
+Each JVM ends in one of five counts, which the report has as
 ``java_attach``:
 
 .. list-table::
@@ -486,6 +487,12 @@ Each JVM ends in one of four counts, which the report has as
        refused the load, as with ``-XX:-EnableDynamicAgentLoading``; the
        agent failed in it, as when a shield did not install; or a step
        failed.
+   * - ``no_agent``
+     - Answered an unload's request for its properties in whole, with
+       neither ``shirudo.agent`` nor ``shirudo.watch``: no agent runs in
+       it, so it runs no shield to take out, and the unload does not ask
+       it to load the agent. Nothing is printed. A load never counts a
+       JVM here.
 
 The load then prints how many JVMs fell in each count.
 
@@ -525,6 +532,10 @@ The property is how a load knows a JVM without keeping state about it:
    * - Absent, or another digest
      - Asks the JVM to load the agent again, which applies the index as
        it is now: ``attached``, or ``unreached`` with the reason.
+   * - Absent, with ``shirudo.watch`` absent as well, on an unload
+     - Nothing: no agent runs in the JVM, ``no_agent``. An unload that
+       could not write ``apply`` has no ``shirudo.watch`` to look for
+       and asks the JVM as a load does.
 
 A shield that fails to install leaves the others installed and the
 property unset, so the next load or unload asks the JVM again and the

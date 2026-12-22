@@ -131,7 +131,8 @@ static void see(const struct java_attach_event *ev, void *ctx)
 	seen->ev = *ev;
 }
 
-static struct seen attach_watching(const struct fake_jvm *fake, const char *watch, int *left)
+static struct seen attach_as(const struct fake_jvm *fake, const char *watch, bool agents_only,
+			     int *left)
 {
 	struct seen seen = {};
 	bool answered;
@@ -139,7 +140,7 @@ static struct seen attach_watching(const struct fake_jvm *fake, const char *watc
 
 	make_files();
 	pid = fake_jvm_start(fake);
-	EXPECT_EQ(java_attach_pids(&pid, 1, jar, PROPERTY, watch, see, &seen), 0);
+	EXPECT_EQ(java_attach_pids(&pid, 1, jar, PROPERTY, watch, agents_only, see, &seen), 0);
 	answered = seen.n && seen.ev.result != JAVA_ATTACH_RESULT_NO_LISTENER;
 	*left = fake_jvm_end(pid, answered);
 	remove_files();
@@ -150,7 +151,13 @@ static struct seen attach_watching(const struct fake_jvm *fake, const char *watc
 
 static struct seen attach(const struct fake_jvm *fake, int *left)
 {
-	return attach_watching(fake, WATCH, left);
+	return attach_as(fake, WATCH, false, left);
+}
+
+/* As an unload attaches: only to the JVMs whose agent runs. */
+static struct seen attach_agents(const struct fake_jvm *fake, int *left)
+{
+	return attach_as(fake, WATCH, true, left);
 }
 
 static __s64 now_ms(void)
@@ -366,11 +373,77 @@ static void without_a_watch_property_no_agent_is_waited_for(void)
 	int left;
 
 	start = now_ms();
-	seen = attach_watching(&fake, NULL, &left);
+	seen = attach_as(&fake, NULL, false, &left);
 	ASSERT_EQ(seen.n, 1);
 	EXPECT_EQ(seen.ev.result, JAVA_ATTACH_RESULT_LOADED);
 	EXPECT_EQ(left, FAKE_OK);
 	EXPECT_LT(now_ms() - start, 5000);
+}
+
+/* It answers the properties request and is never asked for a load. */
+static void unload_leaves_a_jvm_without_the_agent_alone(void)
+{
+	const struct fake_jvm fake = {
+		.maps_libjvm	= true,
+		.handles_quit	= true,
+		.properties	= NO_PROPERTY,
+	};
+	struct seen seen;
+	int left;
+
+	seen = attach_agents(&fake, &left);
+	ASSERT_EQ(seen.n, 1);
+	EXPECT_EQ(seen.ev.result, JAVA_ATTACH_RESULT_NO_AGENT);
+	EXPECT_EQ(left, FAKE_OK);
+}
+
+/*
+ * An agent that runs an older index, or failed in this one, takes the
+ * shield out, and an answer cut short or refused does not show that no
+ * agent runs: each is asked.
+ */
+static void unload_asks_a_jvm_that_may_run_the_agent(void)
+{
+	static const char *const properties[] = {
+		"0\nshirudo.agent.unit=0e\n",
+		FAILED,
+		"0\nuser.dir=/",
+		"101\nunsupported\n",
+	};
+	struct fake_jvm fake = {
+		.maps_libjvm	= true,
+		.handles_quit	= true,
+		.answer		= "0\nreturn code: 0\n",
+	};
+	struct seen seen;
+	size_t i;
+	int left;
+
+	for (i = 0; i < ARRAY_SIZE(properties); i++) {
+		fake.properties = properties[i];
+		seen = attach_agents(&fake, &left);
+		ASSERT_EQ(seen.n, 1);
+		EXPECT_EQ(seen.ev.result, JAVA_ATTACH_RESULT_LOADED);
+		EXPECT_EQ(left, FAKE_OK);
+	}
+}
+
+/* Without the watch property an agent that has not applied an index cannot be told apart. */
+static void unload_without_a_watch_property_asks_every_jvm(void)
+{
+	const struct fake_jvm fake = {
+		.maps_libjvm	= true,
+		.handles_quit	= true,
+		.properties	= NO_PROPERTY,
+		.answer		= "0\nreturn code: 0\n",
+	};
+	struct seen seen;
+	int left;
+
+	seen = attach_as(&fake, NULL, true, &left);
+	ASSERT_EQ(seen.n, 1);
+	EXPECT_EQ(seen.ev.result, JAVA_ATTACH_RESULT_LOADED);
+	EXPECT_EQ(left, FAKE_OK);
 }
 
 static void jar_must_be_there_and_absolute(void)
@@ -378,9 +451,10 @@ static void jar_must_be_there_and_absolute(void)
 	struct seen seen = {};
 	pid_t pid = getpid();
 
-	EXPECT_EQ(java_attach_pids(&pid, 1, "/nonexistent/agent.jar", PROPERTY, WATCH, see, &seen),
-		  -ENOENT);
-	EXPECT_EQ(java_attach_pids(&pid, 1, "agent.jar", PROPERTY, WATCH, see, &seen), -EINVAL);
+	EXPECT_EQ(java_attach_pids(&pid, 1, "/nonexistent/agent.jar", PROPERTY, WATCH, false, see,
+				   &seen), -ENOENT);
+	EXPECT_EQ(java_attach_pids(&pid, 1, "agent.jar", PROPERTY, WATCH, false, see, &seen),
+		  -EINVAL);
 
 	EXPECT_EQ(seen.n, 0);
 }
@@ -398,6 +472,9 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(agent_that_failed_in_the_value_is_asked_at_once),
 	UNIT_CASE(agent_that_does_not_apply_the_value_in_time_is_asked),
 	UNIT_CASE(without_a_watch_property_no_agent_is_waited_for),
+	UNIT_CASE(unload_leaves_a_jvm_without_the_agent_alone),
+	UNIT_CASE(unload_asks_a_jvm_that_may_run_the_agent),
+	UNIT_CASE(unload_without_a_watch_property_asks_every_jvm),
 	UNIT_CASE(jar_must_be_there_and_absolute),
 	{}
 };

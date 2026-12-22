@@ -228,8 +228,10 @@ Report
        index, ``applied``, those whose agent applied it from
        ``/run/shirudo-java/apply`` while ``load`` waited, ``present``,
        those that had the agent's property with the index's digest when
-       ``load`` first asked, and
-       ``unreached``, those that keep the Java shields they ran
+       ``load`` first asked,
+       ``unreached``, those that keep the Java shields they ran, and
+       ``no_agent``, after an unload, those that run no agent and were
+       not asked, 0 after a load
 
 Exit status and failure categories
 ----------------------------------

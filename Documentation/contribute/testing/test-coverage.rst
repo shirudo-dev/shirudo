@@ -510,12 +510,13 @@ unit tests offline with the pinned Rust toolchain.
        without an attach. An unload that brings the index back to
        the digest the JVMs applied counts them ``present`` and asks none
        again. Once every JVM runs the agent, the unload of the shield
-       takes it out of them, a load of another payload under its name
-       installs that one in them, and a load of another release of
-       ``java-agent`` after the unload of the first, which removes
-       ``apply``, replaces the agent in them, which takes the shield out
-       and installs it again, each from ``apply`` with no JVM counted
-       ``attached`` and no further dynamic load warning. A JVM started
+       takes it out of them and counts a JVM started without the agent
+       ``no_agent``, which gets no agent, a load of another payload
+       under its name installs that one in them, and a load of another
+       release of ``java-agent`` after the unload of the first, which
+       removes ``apply``, replaces the agent in them, which takes the
+       shield out and installs it again, each from ``apply`` with no JVM
+       counted ``attached`` and no further dynamic load warning. A JVM started
        with options of another version than ``2`` starts without the
        agent and says so.
    * - ``t3125-config``

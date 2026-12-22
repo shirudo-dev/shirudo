@@ -64,6 +64,8 @@ struct attach {
 	const char	*value;
 	/* The property an agent that applies values by itself sets to the one it took. */
 	const char	*watch;
+	/* A JVM that runs no agent is left alone, as an unload has nothing to take out of it. */
+	bool		agents_only;
 	java_attach_cb	cb;
 	void		*ctx;
 	/* Set once this process could not take back its credentials. */
@@ -479,7 +481,15 @@ enum agent_state {
 	AGENT_RUNS,
 	/* The agent applies values by itself and has yet to take this one. */
 	AGENT_WATCHES,
+	/* The JVM's whole answer names neither property: no agent runs in it. */
+	AGENT_NONE,
 };
+
+/* The answer as the listener sent it, not cut at the end of a line or of the buffer. */
+static bool properties_whole(const char *buf, size_t len)
+{
+	return len && len < PROPERTIES_MAX && buf[len - 1] == '\n';
+}
 
 /*
  * A JVM whose watch property has this value, and not the agent's, has an
@@ -497,6 +507,10 @@ static enum agent_state properties_state(const struct attach *a, const char *buf
 	if (a->watch && !java_attach_property_parse(buf, len, a->watch, &val, &val_len) &&
 	    !span_equals_str(val, val_len, a->value))
 		return AGENT_WATCHES;
+	if (a->agents_only && properties_whole(buf, len) &&
+	    java_attach_property_parse(buf, len, a->key, &val, &val_len) == -ENOENT &&
+	    java_attach_property_parse(buf, len, a->watch, &val, &val_len) == -ENOENT)
+		return AGENT_NONE;
 	return AGENT_ASK;
 }
 
@@ -564,6 +578,8 @@ static void jvm_attach(struct attach *a, struct jvm *j, int listener_fd)
 		return;
 	if (state == AGENT_RUNS)
 		report(a, j, JAVA_ATTACH_RESULT_PRESENT, 0);
+	else if (state == AGENT_NONE)
+		report(a, j, JAVA_ATTACH_RESULT_NO_AGENT, 0);
 	else if (state == AGENT_WATCHES)
 		j->watching = true;
 	else
@@ -726,9 +742,15 @@ static int attach_requests(struct attach *a, const char *jar_path, const char *p
 }
 
 int java_attach_pids(const pid_t *pids, size_t n, const char *jar_path, const char *property,
-		     const char *watch, java_attach_cb cb, void *ctx)
+		     const char *watch, bool agents_only, java_attach_cb cb, void *ctx)
 {
-	struct attach a = { .jar_path = jar_path, .watch = watch, .cb = cb, .ctx = ctx };
+	struct attach a = {
+		.jar_path	= jar_path,
+		.watch		= watch,
+		.agents_only	= agents_only && watch,
+		.cb		= cb,
+		.ctx		= ctx,
+	};
 	size_t done, batch;
 	int ret;
 
@@ -786,7 +808,7 @@ static int running_pids(pid_t **pids, size_t *n, size_t *cap)
 }
 
 int java_attach_running(const char *jar_path, const char *property, const char *watch,
-			java_attach_cb cb, void *ctx)
+			bool agents_only, java_attach_cb cb, void *ctx)
 {
 	size_t n = 0, cap = 0;
 	pid_t *pids = NULL;
@@ -794,7 +816,8 @@ int java_attach_running(const char *jar_path, const char *property, const char *
 
 	ret = running_pids(&pids, &n, &cap);
 	if (!ret)
-		ret = java_attach_pids(pids, n, jar_path, property, watch, cb, ctx);
+		ret = java_attach_pids(pids, n, jar_path, property, watch, agents_only, cb,
+				       ctx);
 	xfree(pids, cap * sizeof(*pids));
 	return ret;
 }

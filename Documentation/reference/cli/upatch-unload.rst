@@ -82,8 +82,10 @@ rewrites the index of shields ``/run/shirudo-java/index`` and
 ``java-agent`` is loaded it then writes the index's digest to
 ``/run/shirudo-java/apply`` and asks each JVM already running whose
 agent does not apply it from there to load the agent again, which takes
-the shield out, as a load does (:ref:`java-agents-running`); ``unload``
-takes no ``--no-java-attach``. The unload of ``java-agent`` removes the
+the shield out, as a load does (:ref:`java-agents-running`). A JVM whose
+properties name neither ``shirudo.agent`` nor ``shirudo.watch`` runs no
+agent and no shield, and is not asked: the unload counts it
+``no_agent``. ``unload`` takes no ``--no-java-attach``. The unload of ``java-agent`` removes the
 index, ``apply`` and the options file and asks no JVM, except about the
 upatches a ``bpm`` command or a tree sync that runs it changed before
 and has not asked about yet; the JVMs that run keep the agent and its shields until they
