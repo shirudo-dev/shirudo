@@ -698,6 +698,9 @@ java_package()
 # java-empty, a tree bpm tree create published without operations, which
 # t7132 has the node leave java-seg for.
 #
+# java-late, one segment of java-agent and jlate-1 to jlate-4, the
+# shields many-021 to many-024, for t7134 to start a JVM during its loads.
+#
 # The package shirudo-test-jup in the package source jsrc, for t7133:
 # release 1.0.0 is the shield many-017 and 2.0.0 the shield many-018,
 # each pushed with the index bpm push signs, kept as i1 and i2 in
@@ -718,6 +721,10 @@ build_java_trees()
 	for n in 1 2 3 4 5 6; do
 		java_package "$work" "shirudo-test-jseg-$n" \
 			"$many/01$n.jar" || return 1
+	done
+	for n in 1 2 3 4; do
+		java_package "$work" "shirudo-test-jlate-$n" \
+			"$many/02$n.jar" || return 1
 	done
 	ops="jops-1:add java-agent:add jops-2:add jops-3:add jops-4:add
 	     jops-2:delete jops-3:delete jops-5:add jops-5:delete
@@ -748,6 +755,17 @@ build_java_trees()
 			--tree-id shirudo-test-java-seg --op "${op#*:}" \
 			--segment-ops 2 >/dev/null || return 1
 		keep_publication "$registry/shirudo/java-seg" "$k" || return 1
+	done
+
+	k=0
+	for name in java-agent shirudo-test-jlate-1 shirudo-test-jlate-2 \
+		shirudo-test-jlate-3 shirudo-test-jlate-4; do
+		k=$((k + 1))
+		"$@" append "$work/$name-1.0.0.bee" \
+			"oci://127.0.0.1:$port/shirudo/java-late" \
+			--keys-dir "$FIXTURE_WORK/trusted" \
+			--tree-id shirudo-test-java-late >/dev/null || return 1
+		keep_publication "$registry/shirudo/java-late" "$k" || return 1
 	done
 
 	"$@" create "oci://127.0.0.1:$port/shirudo/java-empty" \

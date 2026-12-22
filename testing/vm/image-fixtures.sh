@@ -152,6 +152,7 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 	config-tree-segments-otel \
 	config-tree-empty config-tree-limit \
 	config-tree-java-ops config-tree-java-seg config-tree-java-empty \
+	config-tree-java-late \
 	config-otel config-jsonl config-jsonl-bad config-interrupted config-end2end \
 	config-edge config-core config-assign \
 	config-enroll-local config-enroll-badtoken \
@@ -160,7 +161,8 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 	[ "$name" != config-builtin ] || [ -n "$builtin_key" ] || continue
 	case $name in
 	config-tree-segments*|config-tree-empty|config-tree-limit|\
-	config-tree-java-ops|config-tree-java-seg|config-tree-java-empty)
+	config-tree-java-ops|config-tree-java-seg|config-tree-java-empty|\
+		config-tree-java-late)
 		[ -n "$segments_port" ] || continue ;;
 	esac
 	root="$output/source/$name"
@@ -221,7 +223,8 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 		config-tree-limit) reference=limit tree_id=shirudo-test-limit ;;
 		# The bpm-java family follows the trees of Java upatches in
 		# the same registry, each under a reference of its name.
-		config-tree-java-ops|config-tree-java-seg|config-tree-java-empty)
+		config-tree-java-ops|config-tree-java-seg|config-tree-java-empty|\
+		config-tree-java-late)
 			reference=${name#config-tree-}
 			tree_id=shirudo-test-$reference ;;
 		esac
@@ -274,7 +277,8 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 			sed -i "s|127.0.0.1:5443/shirudo/upatch-tree|127.0.0.1:$segments_port/shirudo/limit|" \
 				"$root/etc/shirudo/bpm/upatch-tree.conf"
 		case $name in
-		config-tree-java-ops|config-tree-java-seg|config-tree-java-empty)
+		config-tree-java-ops|config-tree-java-seg|config-tree-java-empty|\
+		config-tree-java-late)
 			sed -i "s|127.0.0.1:5443/shirudo/upatch-tree|127.0.0.1:$segments_port/shirudo/$reference|" \
 				"$root/etc/shirudo/bpm/upatch-tree.conf" ;;
 		esac

@@ -1488,6 +1488,16 @@ unit tests offline with the pinned Rust toolchain.
        Each command asks the JVM once, the upgrade once for both. A
        second ``bpm upgrade`` finds nothing newer and asks none, and
        ``bpm uninstall`` takes 2.0.0 out of the JVM.
+   * - ``t7134-bpm-tree-java-late-jvm``
+     - After ``t7133``. The node leaves ``java-seg`` for ``java-late``,
+       one segment of ``java-agent`` and four shields, and the registry
+       holds the fetch of the third shield, so the sync stops with
+       ``java-agent`` and two shields loaded and not yet asked about.
+       Two JVMs start then, one without options and one with the agent
+       and the index as it stands. The sync goes on, asks the JVMs once
+       for the five upatches, and both install the four shields: the
+       first through an attach, the second through the ``apply`` file,
+       each shield once.
 
 ``otel`` (8)
 ~~~~~~~~~~~~
