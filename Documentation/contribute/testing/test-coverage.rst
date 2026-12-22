@@ -2025,6 +2025,10 @@ output.
      - A HotSpot attach listener's answer to an agent load and to a
        request for the system properties, and the ``/proc`` status and
        memory map lines of a JVM
+   * - ``java-index``
+     - The index of shields and the ``JAVA_TOOL_OPTIONS`` line, for any
+       list of shields and buffer size: one line a shield, in order,
+       and an index or a line that does not fit refused, never cut
    * - ``json``
      - The JSON parser
    * - ``kconfig``
