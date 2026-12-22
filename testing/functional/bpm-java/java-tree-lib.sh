@@ -16,15 +16,19 @@ JAVA_SERVER_PID=
 JVM_PIDS=
 
 # Serve a copy of the segment registry on the port its artifacts name.
+# Python can take several seconds to start in a guest that is still
+# booting, so it gets 30.
 java_registry_start() {
 	port=$(cat "$SOURCE/port") &&
 	cp -R "$SOURCE" "$SERVED" &&
 	python3 ./helper/test-oci-registry.py --root "$SERVED" --port "$port" \
 		--log "$WORK/requests.log" --ready-file "$WORK/ready" &
 	JAVA_SERVER_PID=$!
-	for _ in 1 2 3 4 5 6 7 8 9 10; do
+	waited=0
+	while [ $waited -lt 60 ]; do
 		[ -e "$WORK/ready" ] && return 0
 		sleep 0.5
+		waited=$((waited + 1))
 	done
 	return 1
 }
