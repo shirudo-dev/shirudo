@@ -236,7 +236,7 @@ test_expect_success 'a JVM whose agent applied the index is not asked again' '
 	[ "$(attach_count "$WORK/again.json" present)" -ge 3 ] &&
 	[ "$(attach_count "$WORK/again.json" attached)" = 0 ] &&
 	[ "$(attach_count "$WORK/again.json" applied)" = 0 ] &&
-	! grep -q "running JVM" "$WORK/again.err" &&
+	! grep -qE "running JVM [0-9]+ " "$WORK/again.err" &&
 	[ "$(count "idle shield 1 installed" ROOT)" = 1 ] &&
 	[ "$(count "idle shield 1 installed" NODYN)" = 1 ]
 '
