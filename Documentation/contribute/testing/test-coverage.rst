@@ -748,10 +748,11 @@ unit tests offline with the pinned Rust toolchain.
        twice. A staged config that revokes a signer is activated by the
        next boot from the initrd: the signer is not enrolled, the archive
        of the upatch it signed is purged and not restored, and a load it
-       signed is refused. A Java shield it signed is purged too and
-       ``java-agent``, which the primary signed, restored: the index
-       does not name the shield, and a JVM started with the options of
-       the node runs the agent without it
+       signed is refused. A Java shield it signed is purged too, while
+       ``java-agent`` and a shield the primary signed are restored and
+       counted in the ``init`` event: the index names the restored
+       shield and not the revoked one, and a JVM started with the
+       options of the node installs the one and not the other
    * - ``t5107-verity-revocation-archive``
      - In ``functional/image-reboot/``, with ``t5106``. An archive cut
        short, which no signer can be read from: a live update with

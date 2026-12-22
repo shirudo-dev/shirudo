@@ -23,6 +23,10 @@ ARCHIVE = revocation.ARCHIVE
 STAGED = "config-revoke"
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 EVENTLOG = Path("/var/lib/shirudo/eventlog")
+# A shield the primary signed, which the boot restores with java-agent.
+KEPT_NAME = "shirudo-test-java-many-019"
+KEPT_UPATCH = revocation.AGENT_UPATCH.parent / "java-many" / (KEPT_NAME + ".upatch")
+KEPT_ARCHIVE = revocation.AGENT_ARCHIVE.parent / (KEPT_NAME + ".upatch")
 
 
 def cert_sha256(name):
@@ -60,10 +64,12 @@ def main():
                 "upatch not installed")
         config.run("agent-load", "upatch", "load", revocation.AGENT_UPATCH)
         config.run("java-load", "upatch", "load", revocation.JAVA_UPATCH)
+        config.run("kept-load", "upatch", "load", KEPT_UPATCH)
         require(revocation.AGENT_ARCHIVE.is_file() and
-                revocation.JAVA_ARCHIVE.is_file(), "Java upatches not installed")
-        require(shield_indexed(revocation.JAVA_NAME),
-                "the index does not name the boot signer's shield")
+                revocation.JAVA_ARCHIVE.is_file() and KEPT_ARCHIVE.is_file(),
+                "Java upatches not installed")
+        require(shield_indexed(revocation.JAVA_NAME) and shield_indexed(KEPT_NAME),
+                "the index does not name both shields")
         revocation.snapshot("loaded", 2)
     elif mode == "stage":
         before = config.load("loaded")
@@ -118,13 +124,16 @@ def main():
                 "the initrd did not report the purge")
         require(not revocation.JAVA_ARCHIVE.exists(),
                 "the revoked signer's Java archive remains")
-        require(revocation.AGENT_ARCHIVE.is_file(),
-                "java-agent, which the primary signed, was not restored")
+        require(revocation.AGENT_ARCHIVE.is_file() and KEPT_ARCHIVE.is_file(),
+                "java-agent or the shield the primary signed was not restored")
         names = [entry["name"] for entry in event["set"]]
-        require(revocation.JAVA_NAME not in names and "java-agent" in names,
+        require(revocation.JAVA_NAME not in names and
+                {"java-agent", KEPT_NAME} <= set(names),
                 f"wrong Java upatches in the init event: {names}")
         require(not shield_indexed(revocation.JAVA_NAME),
                 "the index names the revoked signer's shield")
+        require(shield_indexed(KEPT_NAME),
+                "the index does not name the restored shield")
     elif mode == "refused":
         before = revocation.snapshot("before-refused", 1)
         config.run("revoked-load", "upatch", "load", revocation.UPATCH,

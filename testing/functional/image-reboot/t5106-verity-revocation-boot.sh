@@ -6,9 +6,9 @@
 # by the next boot. The boot enrolls no revoked key, purges the archive of
 # what that key signed before the restore and binds the register from the
 # initrd as any boot does. The signer signed a Java shield too, which the
-# boot purges, and java-agent, which the primary signed, comes back: the
-# index does not name the shield, and a JVM started with the options of
-# the node runs the agent without it.
+# boot purges, while java-agent and a shield the primary signed come back:
+# the index names the one and not the other, and a JVM started with the
+# options of the node runs the restored shield and not the revoked one.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -53,11 +53,12 @@ case ${SHIRUDO_TEST_BOOT:-1} in
 			shirudo.test.Sleep >"$work/jvm.log" 2>&1
 	) &
 	JVM=$!
-	test_expect_success 'a JVM started with the options runs the agent without the revoked shield' '
+	test_expect_success 'a JVM started with the options runs the restored shield and not the revoked one' '
 		i=0 &&
-		until grep -qx "shirudo agent: started from /run/shirudo-java" "$work/jvm.log"; do
-			i=$((i + 1)) && [ $i -lt 120 ] && sleep 0.5 || return 1
+		until grep -qx "idle shield many-019 installed" "$work/jvm.log"; do
+			i=$((i + 1)) && [ $i -lt 120 ] && sleep 0.5 || exit 1
 		done &&
+		grep -qx "shirudo agent: started from /run/shirudo-java" "$work/jvm.log" &&
 		sleep 2 &&
 		! grep -q "^idle shield many-020 " "$work/jvm.log" ||
 		{ cat "$work/jvm.log" >&2; false; }
