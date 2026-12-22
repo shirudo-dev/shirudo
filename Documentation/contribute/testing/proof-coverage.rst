@@ -1443,6 +1443,19 @@ upatch format, metadata and writers
        instructions and a ``.rodata`` offset inside the data, a Java
        payload data and none of the loader's fields; ``-ENOEXEC`` refuses
        an unsigned BPF object and no other header
+   * - ``upatch-read-header``
+     - ``upatch_read_header()`` and its ``read_prefix()``, which the
+       index of Java shields is built from
+     - Files of 0, 359, 360 and 361 bytes of any value that ``pread()``
+       returns in two pieces, the first of 1 or 359 bytes, with a
+       signal at no read, the first or the second, and a read error of
+       any errno at no read, the first or the second
+     - ``read_prefix()`` gives the file's first 360 bytes, ``-EIO`` for
+       a shorter file and a read error's errno, and a signal changes
+       nothing; ``upatch_read_header()`` gives ``-EINVAL`` for a short
+       file and a read error's errno, ``EIO`` as ``-EINVAL``, and a
+       refusal sets no field. ``upatch-header`` covers what
+       ``parse_header()`` makes of the bytes
    * - ``upatch-signed-sections``
      - ``parse_signed_sections()``
      - Data of 15, 16, 40 and 64 bytes
