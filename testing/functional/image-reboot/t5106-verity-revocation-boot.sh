@@ -5,18 +5,25 @@
 # t5106 -- a config that revokes a BPF signer, staged and then activated
 # by the next boot. The boot enrolls no revoked key, purges the archive of
 # what that key signed before the restore and binds the register from the
-# initrd as any boot does.
+# initrd as any boot does. The signer signed a Java shield too, which the
+# boot purges, and java-agent, which the primary signed, comes back: the
+# index does not name the shield, and a JVM started with the options of
+# the node runs the agent without it.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
 target_guard
 command -v python3 >/dev/null 2>&1 || test_skip_all "no python3"
+command -v java >/dev/null 2>&1 || test_skip_all "no java"
 : "${SHIRUDO_TEST_KEY_FIXTURES:?signed key fixtures are required}"
+: "${SHIRUDO_TEST_FIXTURES_DIR:?target fixture directory is not set}"
 : "${SHIRUDO_TEST_RESULTS:?results that outlive the reboot are required}"
 work=$SHIRUDO_TEST_RESULTS/revocation-boot
 mkdir -p "$work"
-export SHIRUDO_BIN SHIRUDO_TEST_KEY_FIXTURES
+export SHIRUDO_BIN SHIRUDO_TEST_KEY_FIXTURES SHIRUDO_TEST_FIXTURES_DIR
 py=functional/image-reboot/t5106-verity-revocation-boot.py
+JVM=
+trap '[ -z "$JVM" ] || kill -9 "$JVM" 2>/dev/null || :' EXIT
 
 case ${SHIRUDO_TEST_BOOT:-1} in
 1)
@@ -36,6 +43,24 @@ case ${SHIRUDO_TEST_BOOT:-1} in
 	'
 	test_expect_success 'a load the revoked signer signed is refused and changes nothing' '
 		python3 "$py" refused "$work"
+	'
+	# The options of the node, as a service started now has them.
+	(
+		set -a
+		. /run/environment.d/shirudo.conf
+		set +a
+		exec java -cp "$SHIRUDO_TEST_FIXTURES_DIR/idle-shield.jar" \
+			shirudo.test.Sleep >"$work/jvm.log" 2>&1
+	) &
+	JVM=$!
+	test_expect_success 'a JVM started with the options runs the agent without the revoked shield' '
+		i=0 &&
+		until grep -qx "shirudo agent: started from /run/shirudo-java" "$work/jvm.log"; do
+			i=$((i + 1)) && [ $i -lt 120 ] && sleep 0.5 || return 1
+		done &&
+		sleep 2 &&
+		! grep -q "^idle shield many-020 " "$work/jvm.log" ||
+		{ cat "$work/jvm.log" >&2; false; }
 	'
 	;;
 *)

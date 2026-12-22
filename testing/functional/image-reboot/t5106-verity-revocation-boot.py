@@ -36,6 +36,13 @@ def boot_init_event():
     return inits[-1]
 
 
+def shield_indexed(name):
+    index = Path("/run/shirudo-java/index")
+    return index.is_file() and any(
+        line.split(" ")[:2] == ["shield", name]
+        for line in index.read_text().splitlines())
+
+
 def initrd_journal():
     return subprocess.run(
         ["journalctl", "-b", "-u", "shirudo-initrd.service", "--no-pager",
@@ -51,6 +58,12 @@ def main():
         config.run("load", "upatch", "load", revocation.UPATCH)
         require((PIN / "link").exists() and ARCHIVE.is_file(),
                 "upatch not installed")
+        config.run("agent-load", "upatch", "load", revocation.AGENT_UPATCH)
+        config.run("java-load", "upatch", "load", revocation.JAVA_UPATCH)
+        require(revocation.AGENT_ARCHIVE.is_file() and
+                revocation.JAVA_ARCHIVE.is_file(), "Java upatches not installed")
+        require(shield_indexed(revocation.JAVA_NAME),
+                "the index does not name the boot signer's shield")
         revocation.snapshot("loaded", 2)
     elif mode == "stage":
         before = config.load("loaded")
@@ -62,8 +75,9 @@ def main():
                 staged["chain"] == before["chain"] and
                 staged["keys"] == before["keys"],
                 "staging changed the active config, the register or the keys")
-        require((PIN / "link").exists() and ARCHIVE.is_file(),
-                "staging a revocation unloaded the signer's upatch")
+        require((PIN / "link").exists() and ARCHIVE.is_file() and
+                revocation.JAVA_ARCHIVE.is_file(),
+                "staging a revocation unloaded the signer's upatches")
         staged["boot_id"] = BOOT_ID.read_text()
         config.save("staged", staged)
     elif mode == "booted":
@@ -102,6 +116,15 @@ def main():
                 "the init event counts the revoked signer's upatch")
         require(f"keys revoke: {NAME} purged from the archive" in initrd_journal(),
                 "the initrd did not report the purge")
+        require(not revocation.JAVA_ARCHIVE.exists(),
+                "the revoked signer's Java archive remains")
+        require(revocation.AGENT_ARCHIVE.is_file(),
+                "java-agent, which the primary signed, was not restored")
+        names = [entry["name"] for entry in event["set"]]
+        require(revocation.JAVA_NAME not in names and "java-agent" in names,
+                f"wrong Java upatches in the init event: {names}")
+        require(not shield_indexed(revocation.JAVA_NAME),
+                "the index names the revoked signer's shield")
     elif mode == "refused":
         before = revocation.snapshot("before-refused", 1)
         config.run("revoked-load", "upatch", "load", revocation.UPATCH,
