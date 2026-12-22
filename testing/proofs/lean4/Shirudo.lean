@@ -21,3 +21,4 @@ import Shirudo.TreeMerge
 import Shirudo.TreeSpec
 import Shirudo.TreeClass
 import Shirudo.TreeParts
+import Shirudo.JavaBatch

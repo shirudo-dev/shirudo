@@ -255,12 +255,18 @@ accepted and what the writers and readers must agree on. The
 `BPF instruction set <https://www.rfc-editor.org/rfc/rfc9669.html>`__
 and `BTF format <https://docs.kernel.org/bpf/btf.html>`__ supply rules
 for loader inspection and type decoding. Local contracts bound reads
-and results, including serializer chunks. shirudo's lifecycle
+and results, including serializer chunks, and the index of Java
+shields, the agent's options and the HotSpot attach requests that
+:doc:`/upatches/learn/java-upatches` describes. shirudo's lifecycle
 requirements relate pinned
-links, archived payloads, boot restore and recorded measurements.
+links, archived payloads, boot restore and recorded measurements, and
+require that every Java change reaches the running JVMs while
+``java-agent`` can still tell them.
 ``undo_pass_needs_lock`` in
 :src:`testing/proofs/lean4/Shirudo/UpatchLoad.lean` gives a
-counterexample for cleanup without the lock.
+counterexample for cleanup without the lock, and ``lost_without_ask``
+in :src:`testing/proofs/lean4/Shirudo/JavaBatch.lean` one for a
+``java-agent`` unload that does not ask first.
 
 Harness assertions specify offsets, counts and round-trip behavior
 for the binary layouts, and the Lean model defines lifecycle

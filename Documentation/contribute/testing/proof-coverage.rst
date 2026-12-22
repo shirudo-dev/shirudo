@@ -2638,6 +2638,24 @@ upatch format, metadata and writers
        the same register
      - CBMC, ``measured-fold-model``, for ``measured_event()`` and
        ``measured_holds()`` up to six records; review for the rest
+   * - ``Shirudo.JavaBatch``, how the running JVMs are asked about the
+       Java loads and unloads of a tree segment, a tree leave, a ``bpm``
+       command or a key revocation in :src:`builtin-upatch.c`
+     - ``pending_needs_agent``: while the asks are deferred, a pending
+       change means ``java-agent`` is loaded; ``no_change_lost``: no
+       segment unloads ``java-agent`` with a change pending, and none is
+       pending after it; ``one_ask_without_agent_unload``: a segment that
+       does not unload ``java-agent`` asks once when a Java change ran
+       with it loaded and otherwise not at all; ``asks_bounded``: a
+       segment asks at most once more than it unloads ``java-agent``;
+       without the ask before ``java-agent`` leaves, a shield loaded and
+       ``java-agent`` unloaded in one segment lose the change
+       (``lost_without_ask``)
+     - Each operation is a shield's load or unload, a ``java-agent``
+       load or unload, or an operation that changes nothing here; one
+       that stops the run ends the list. ``upatch_java_drop()``, which
+       ends a deferral at boot, where no JVM runs, is left out
+     - Review
 
 Files without a proof
 ---------------------
