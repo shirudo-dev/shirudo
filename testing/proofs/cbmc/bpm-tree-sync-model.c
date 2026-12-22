@@ -811,6 +811,15 @@ bool upatch_is_unload(const struct upatch *u)
 	return other ? !unload : unload;
 }
 
+/* Asking the running JVMs about Java changes touches no state the model keeps. */
+void upatch_java_defer(void)
+{
+}
+
+void upatch_java_flush(const char *op)
+{
+}
+
 void upatch_close(struct upatch *u)
 {
 }

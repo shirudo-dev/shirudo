@@ -509,6 +509,19 @@ int upatch_open_memory(const void *data, size_t size, struct upatch *u)
 	return 0;
 }
 
+/* Asking the running JVMs about Java changes touches no state the model keeps. */
+void upatch_java_defer(void)
+{
+}
+
+void upatch_java_flush(const char *op)
+{
+}
+
+void upatch_java_ask(const char *op, bool always)
+{
+}
+
 void upatch_close(struct upatch *u)
 {
 }
