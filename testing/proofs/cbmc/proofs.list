@@ -189,3 +189,4 @@ kconfig-line		--unwind 26 LEN=0-2,10,21-23
 java-attach-reply	--unwind 18 LEN=0-8,16
 java-attach-proc	--unwind 12 LEN=0-10
 java-attach-property	--unwind 18 LEN=0-8,16
+java-attach-request	--unwind 27 LEN=0-3

@@ -1725,6 +1725,17 @@ upatch format, metadata and writers
        and a refused one writes no field; a line that is no ``Uid``,
        ``Gid``, ``Tgid``, ``NSpid`` or ``SigCgt`` marks nothing seen; no line this
        short is a JVM's mapping
+   * - ``java-attach-request``
+     - ``java_attach_load_request()`` and
+       ``java_attach_properties_request()`` of
+       :src:`util/java_attach_wire.c`
+     - Jar paths of 0 to 3 bytes of any value, options of 0 to 2 bytes
+       or none, buffers of every size up to one byte past the request
+     - A path that is not absolute or holds ``=`` is refused with
+       ``-EINVAL``, a request that does not fit with ``-E2BIG``; one that
+       fits is the protocol head, the path, ``=`` and the options when
+       given and a NUL, of the length returned; the properties request
+       is whole or refused
 
 .. _cbmc-coverage-cli:
 
