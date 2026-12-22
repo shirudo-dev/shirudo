@@ -478,7 +478,7 @@ help:
 	  '  make -C testing end2end [END2END_SHARD=all|main|trees|java]' \
 	  '  make -C testing backend                 the SQL tests of tools/backend' \
 	  '  TEST_FILTER=<regex> selects test filenames (empty runs everything).' \
-	  '  TEST_JAVA_SHIELDS=<1-100> sets how many Java shields t3127 loads (8).' \
+	  '  TEST_JAVA_SHIELDS=<1-103> sets how many Java shields t3127 loads (8).' \
 	  '  TEST_JAVA_FULL_SHIELDS=<2-100> and TEST_JAVA_FULL_JVMS=<1-16> size' \
 	  '  t9128 of END2END_SHARD=java (8 and 2).' \
 	  '  VM=0 leaves out the tests that boot a VM, which need root;' \

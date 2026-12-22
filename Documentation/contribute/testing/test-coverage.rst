@@ -538,12 +538,15 @@ unit tests offline with the pinned Rust toolchain.
        counts nowhere.
    * - ``t3127-java-shields-many``
      - In ``functional/upatch-java-many/``, a separate VM.
-       ``TEST_JAVA_SHIELDS`` Java shields, 8 unless set and at most the
-       bundle's 100, load one at a time
+       ``TEST_JAVA_SHIELDS`` Java shields, 8 unless set and at most 103,
+       load one at a time
        into ``java-agent`` while two JVMs run, one the first load has
        take the agent and one started with it and
        ``-XX:-EnableDynamicAgentLoading``, and each JVM installs every
-       shield; a JVM started after the loads installs all of them at
+       shield. At 103, which fills the test target's 104 upatches with
+       ``java-agent``, the next shield is refused with
+       ``upatches_full``, the index and the JVMs as they were. A JVM
+       started after the loads installs all of them at
        its start, and ``status`` is ``ok``. The shields then unload one
        at a time and every JVM takes each one out. The test prints how
        long the loads, the start and the unloads took, and keeps the

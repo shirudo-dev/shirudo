@@ -79,8 +79,8 @@ make -C "$REPO_ROOT/testing" -j"$jobs" test-helpers
 # t7108 reaches the tree walk limits: the guest runs a target that walks
 # 4 operations back from a cursor past 0 and 6 from 0. t7110 reaches past
 # the keepalive window, which the target lowers to the last 7 operations.
-# t7123 fills the target, which holds 104 upatches in place of 4096: room
-# for t3127's java-agent and up to a hundred shields, more than any other
+# t7123 fills the target, which holds 104 upatches in place of 4096, and
+# t3127 too, with java-agent and up to 103 shields: more than any other
 # family loads, and few enough to load in minutes.
 upatch_limit=104
 tree_limits="-DTREE_MAX_WALK_OPS=4 -DTREE_MAX_JOIN_OPS=6 -DKEEPALIVE_WINDOW_OPS=7"
@@ -1440,11 +1440,13 @@ build_java_watch_fixture()
 	java_load "$FIXTURE_WORK/idle-shield-next.jar" "$agent" "$out/$agent-next"
 }
 
-# A hundred Java shields, shirudo-test-java-many-001 to -100, and their
-# unloads under fixtures/java-many: each the shield of
-# testing/fixtures/java-agent, whose release says its number. The jars go
-# there too, as 001.jar to 100.jar, which t9128 signs into packages on the
-# host.
+# As many Java shields as the test target holds upatches,
+# shirudo-test-java-many-001 to -104, and their unloads under
+# fixtures/java-many: each the shield of testing/fixtures/java-agent,
+# whose release says its number. The jars go there too, as 001.jar to
+# 104.jar, which t9128 signs into packages on the host. fixtures/
+# upatch-limit says how many upatches the target holds, for t3127 to fill
+# it with java-agent and the first 103.
 build_java_many_fixture()
 {
 	local work="$FIXTURE_WORK/java-many"
@@ -1459,7 +1461,8 @@ build_java_many_fixture()
 		"$REPO_ROOT"/testing/fixtures/java-agent/shirudo/test/*.java
 	printf '%s\n' 'Shirudo-Shield-Class: shirudo.test.Idle' \
 		'Shirudo-Agent-Version: 2' >"$work/manifest"
-	for i in $(seq 1 100); do
+	echo "$upatch_limit" >"$TMP_DIR/fixtures/upatch-limit"
+	for i in $(seq 1 "$upatch_limit"); do
 		n=$(printf '%03d' "$i")
 		mkdir -p "$work/$n"
 		printf 'many-%s\n' "$n" >"$work/$n/release"

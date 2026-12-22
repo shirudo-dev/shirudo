@@ -2261,14 +2261,16 @@ An empty filter selects everything; invalid expressions fail with status
 suite executable names. Filtering preserves order and does not add
 prerequisite scripts or skip the normal build and VM setup.
 
-``TEST_JAVA_SHIELDS`` sets how many of the bundle's 100 Java shields
+``TEST_JAVA_SHIELDS`` sets how many of the bundle's 104 Java shields
 ``t3127`` loads and unloads, 8 unless set, which takes under a minute in
-CI. Each load and unload is a TPM extend, about 2.7 s in the test VM, so
-a run of all 100 takes about nine minutes:
+CI. The test target holds 104 upatches, so at most 103 load beside
+``java-agent``, and at 103 the test also checks that the next one is
+refused. Each load and unload is a TPM extend, about 2.7 s in the test
+VM, so a run of 103 takes about ten minutes:
 
 .. code-block:: console
 
-   $ make -C testing functional/upatch-java-many TEST_JAVA_SHIELDS=100
+   $ make -C testing functional/upatch-java-many TEST_JAVA_SHIELDS=103
 
 .. _testing-backend:
 

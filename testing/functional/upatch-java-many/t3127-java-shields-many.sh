@@ -3,7 +3,10 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # t3127 -- many Java shields in one java-agent, TEST_JAVA_SHIELDS of the
-# bundle's hundred, 8 unless set. With two JVMs running, one that the
+# bundle's, 8 unless set and at most one fewer than the upatches the test
+# target holds: at that most, java-agent and the shields fill it, and the
+# next shield is refused with upatches_full, the index and the JVMs as
+# they were. With two JVMs running, one that the
 # first load has take the agent and one started with it and without
 # dynamic agent loads, the shields load one at a time and each JVM
 # installs every one; a JVM started after the loads installs all of them
@@ -30,17 +33,22 @@ JAR="$WORK/idle-shield.jar"
 N=${TEST_JAVA_SHIELDS:-8}
 PIDS=
 
+[ -s "$FIXTURES/upatch-limit" ] || test_skip_all "missing fixture $FIXTURES/upatch-limit"
+LIMIT=$(cat "$FIXTURES/upatch-limit")
 case $N in
 ''|*[!0-9]*) test_skip_all "TEST_JAVA_SHIELDS is not a number: $N" ;;
 esac
-[ "$N" -ge 1 ] && [ "$N" -le 100 ] ||
-	test_skip_all "TEST_JAVA_SHIELDS is $N; the bundle has 1 to 100 shields"
+[ "$N" -ge 1 ] && [ "$N" -lt "$LIMIT" ] ||
+	test_skip_all "TEST_JAVA_SHIELDS is $N; the target holds java-agent and 1 to $((LIMIT - 1)) shields"
+# The shield past the cap, when the shields and java-agent reach it.
+NEXT=
+[ "$N" -ne $((LIMIT - 1)) ] || NEXT=$(printf %03d "$LIMIT")
 
 for f in "$FIXTURES/java-agent.upatch" "$FIXTURES/java-agent.unload.upatch" \
 	"$FIXTURES/idle-shield.jar"; do
 	[ -s "$f" ] || test_skip_all "missing fixture $f"
 done
-for n in $(seq -f %03g 1 $N); do
+for n in $(seq -f %03g 1 $N) $NEXT; do
 	for f in "$MANY/$PREFIX-$n.upatch" "$MANY/$PREFIX-$n.unload.upatch"; do
 		[ -s "$f" ] || test_skip_all "missing fixture $f"
 	done
@@ -163,6 +171,18 @@ test_expect_success 'the shields load one at a time' '
 test_expect_success 'both running JVMs install every shield' '
 	eventually all_shields ROOT installed &&
 	eventually all_shields NODYN installed
+'
+
+[ -z "$NEXT" ] ||
+test_expect_success "the target is full: shield $NEXT is refused, the index and the JVMs as they were" '
+	before=$(index_digest) &&
+	! "$SHIRUDO_BIN" upatch load "$MANY/$PREFIX-$NEXT.upatch" >/dev/null 2>"$WORK/full.err" &&
+	grep -q "upatches are loaded, the most a target holds; refused" "$WORK/full.err" &&
+	[ ! -e "/var/lib/shirudo/upatches/$PREFIX-$NEXT.upatch" ] &&
+	[ "$(index_digest)" = "$before" ] &&
+	sleep 3 &&
+	! grep -q "^idle shield many-$NEXT " "$WORK/ROOT.log" "$WORK/NODYN.log" ||
+	{ cat "$WORK/full.err" >&2; false; }
 '
 
 start=$(now_ms)
