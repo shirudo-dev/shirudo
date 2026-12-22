@@ -4840,6 +4840,13 @@ static int upatch_unload(const struct op_args *args, int fd)
 				 "pre-flight check failed");
 		goto done;
 	}
+	/*
+	 * A caller that defers the asks has the JVMs told what is pending
+	 * now, before the register lock: no JVM hears anything once
+	 * java-agent is gone.
+	 */
+	if (u.hdr.type == UPATCH_TYPE_JAVA && !strcmp(name, JAVA_AGENT_NAME))
+		upatch_java_ask("unload", false);
 
 	if (eventlog_room(&rep, "unload") != 0)
 		goto done;

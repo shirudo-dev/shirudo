@@ -1474,9 +1474,10 @@ unit tests offline with the pinned Rust toolchain.
        ``shirudo-test-jup`` 1.0.0 and then 2.0.0, each a different
        shield. ``bpm install`` has the JVM take 1.0.0; ``bpm upgrade``
        unloads it and loads 2.0.0, one ``java_unload`` and one
-       ``java_load``, and the JVM takes the one out and the other in. A
-       second ``bpm upgrade`` finds nothing newer, and ``bpm
-       uninstall`` takes 2.0.0 out of the JVM.
+       ``java_load``, and the JVM takes the one out and the other in.
+       Each command asks the JVM once, the upgrade once for both. A
+       second ``bpm upgrade`` finds nothing newer and asks none, and
+       ``bpm uninstall`` takes 2.0.0 out of the JVM.
 
 ``otel`` (8)
 ~~~~~~~~~~~~

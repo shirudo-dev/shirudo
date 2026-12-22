@@ -3731,8 +3731,26 @@ static int bpm_needs_enforcement(const char *action)
 	return 1;
 }
 
+/* What bpm_java_defer() named, until bpm_finish() asks the JVMs. */
+static const char *bpm_java_op;
+
+/*
+ * The running JVMs are asked once, at bpm_finish(), for every Java
+ * member a command loads and unloads, not once for each: an upgrade
+ * swaps a shield in one pass, and no JVM runs without it in between.
+ */
+static void bpm_java_defer(const char *op)
+{
+	bpm_java_op = op;
+	upatch_java_defer();
+}
+
 static int bpm_finish(int lock, int ret, const char *action)
 {
+	if (bpm_java_op) {
+		upatch_java_flush(bpm_java_op);
+		bpm_java_op = NULL;
+	}
 	if (lock >= 0) {
 		flock(lock, LOCK_UN);
 		close(lock);
@@ -3929,6 +3947,7 @@ static int bpm_install(const char *ref, struct bpm_tables *t)
 	lock = with_bpm_lock();
 	if (lock < 0)
 		return bpm_finish(-1, lock, "lock");
+	bpm_java_defer("bpm install");
 	ret = bpm_state_read(state, &n_state);
 	if (!ret)
 		ret = package_resume(state, &n_state, NULL);
@@ -3992,6 +4011,7 @@ static int bpm_upgrade(const char *unused, struct bpm_tables *t)
 	lock = with_bpm_lock();
 	if (lock < 0)
 		return bpm_finish(-1, lock, "lock");
+	bpm_java_defer("bpm upgrade");
 	ret = bpm_state_read(state, &n_state);
 	if (!ret)
 		ret = package_resume(state, &n_state, NULL);
@@ -5608,6 +5628,7 @@ static int bpm_uninstall_cmd(int argc, const char **argv)
 		xfree(state, BPM_MAX_STATE * sizeof(*state));
 		return bpm_finish(-1, lock, "lock");
 	}
+	bpm_java_defer("bpm uninstall");
 	ret = bpm_state_read(state, &n_state);
 	if (!ret)
 		ret = package_resume(state, &n_state, package);

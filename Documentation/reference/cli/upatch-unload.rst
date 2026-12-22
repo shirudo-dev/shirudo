@@ -84,7 +84,9 @@ rewrites the index of shields ``/run/shirudo-java/index`` and
 agent does not apply it from there to load the agent again, which takes
 the shield out, as a load does (:ref:`java-agents-running`); ``unload``
 takes no ``--no-java-attach``. The unload of ``java-agent`` removes the
-index, ``apply`` and the options file and asks no JVM; the JVMs that run keep the agent and its shields until they
+index, ``apply`` and the options file and asks no JVM, except about the
+upatches a ``bpm`` command or a tree sync that runs it changed before
+and has not asked about yet; the JVMs that run keep the agent and its shields until they
 restart. The jar stays until the next boot: a user manager started
 before the unload still names the agent's jar in ``JAVA_TOOL_OPTIONS``,
 and a JVM does not start when a ``-javaagent`` jar is missing. A BPF unload directive that names a Java upatch is

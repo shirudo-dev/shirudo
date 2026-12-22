@@ -7,8 +7,10 @@
 # registry, which config-tree-java-seg names, lists shirudo-test-jup
 # 1.0.0, the shield many-017, and then 2.0.0, the shield many-018. The
 # install has the JVM take 1.0.0; the upgrade has it take 1.0.0 out and
-# 2.0.0 in, and the uninstall takes 2.0.0 out. After t7132, on java-seg,
-# whose tree loads java-agent.
+# 2.0.0 in, and the uninstall takes 2.0.0 out. Each command asks the JVM
+# once, after all its loads and unloads, the upgrade once for the unload
+# and the load together. After t7132, on java-seg, whose tree loads
+# java-agent.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -57,6 +59,14 @@ java_events_from() {
 	PY
 }
 
+# asked_once <file> <command> <n>: <command> asked the running JVMs once,
+# for <n> Java upatches, and no load or unload asked them itself.
+asked_once() {
+	[ "$(grep -cE "^upatch $2: [0-9]+ Java upatch(es)?: " "$1")" = 1 ] &&
+	grep -qE "^upatch $2: $3 Java upatch(es)?: " "$1" &&
+	! grep -qE "^upatch (load|unload): [^:]+: [0-9]+ running JVMs" "$1"
+}
+
 java_registry_start || test_skip_all "the registry did not start"
 agent_jvm JVM
 
@@ -66,17 +76,19 @@ test_expect_success 'bpm install of 1.0.0 has the JVM take its shield' '
 	bpm repo update jsrc >/dev/null 2>"$WORK/update1.err" &&
 	bpm install "jsrc/$PKG" >"$WORK/install.out" 2>&1 &&
 	grep -q "bpm install: $PKG 1.0.0 installed from jsrc" "$WORK/install.out" &&
+	asked_once "$WORK/install.out" "bpm install" 1 &&
 	indexed "$PKG" &&
 	eventually jvm_said JVM 017 installed ||
 	{ cat "$WORK/update1.err" "$WORK/install.out" >&2; false; }
 '
 
-test_expect_success 'bpm upgrade to 2.0.0 swaps the shield in the JVM' '
+test_expect_success 'bpm upgrade to 2.0.0 swaps the shield in the JVM in one ask' '
 	cp "$INDEXES/i2" "$INDEXES/stable" &&
 	bpm repo update jsrc >/dev/null 2>&1 &&
 	before=$(wc -l </var/lib/shirudo/eventlog) &&
 	bpm upgrade >"$WORK/upgrade.out" 2>&1 &&
 	grep -q "bpm upgrade: $PKG upgraded from 1.0.0 to 2.0.0" "$WORK/upgrade.out" &&
+	asked_once "$WORK/upgrade.out" "bpm upgrade" 2 &&
 	[ "$(grep -c "^shield $PKG " "$INDEX")" = 1 ] &&
 	java_events_from "$before" | tr "\n" " " >"$WORK/events" &&
 	[ "$(cat "$WORK/events")" = "java_unload java_load " ] &&
@@ -87,11 +99,13 @@ test_expect_success 'bpm upgrade to 2.0.0 swaps the shield in the JVM' '
 
 test_expect_success 'a second bpm upgrade finds nothing newer' '
 	bpm upgrade >"$WORK/again.out" 2>&1 &&
-	! grep -q "upgraded from" "$WORK/again.out"
+	! grep -q "upgraded from" "$WORK/again.out" &&
+	! grep -q "Java upatch" "$WORK/again.out"
 '
 
 test_expect_success 'bpm uninstall takes the shield out of the JVM' '
-	bpm uninstall "$PKG" >/dev/null 2>&1 &&
+	bpm uninstall "$PKG" >"$WORK/uninstall.out" 2>&1 &&
+	asked_once "$WORK/uninstall.out" "bpm uninstall" 1 &&
 	! indexed "$PKG" &&
 	eventually jvm_said JVM 018 uninstalled
 '

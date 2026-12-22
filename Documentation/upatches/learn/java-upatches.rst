@@ -321,7 +321,8 @@ JVMs run no Java shield until it is``. The load of ``java-agent`` then
 writes an index that names it.
 
 ``bpm install`` and ``bpm tree sync`` load through the same path and ask
-the JVMs the same way. Such a load that finds its payload already loaded,
+the JVMs the same way, once for all the upatches they change (see
+below). Such a load that finds its payload already loaded,
 as an install retried after a stop finds it, takes the load for done and
 still asks the JVMs, because the stop can have come after the
 measurement and before the attach. ``upatch load`` refuses the same
@@ -425,6 +426,13 @@ and the next sync finishes goes to them there too, though it has no
 shield left to unload. A signed config that revokes a key purges the
 Java upatches it signed the same way: once after the purges, before
 ``java-agent`` when the key signed it too.
+
+``bpm install``, ``bpm upgrade`` and ``bpm uninstall`` go to the JVMs
+once, after every package they change. An upgrade unloads the old
+version of each member and then loads the new one, and the JVMs swap
+the shield in that one pass, never running without it in between. An
+unload of ``java-agent`` among them goes to the JVMs first for what is
+pending.
 
 The agent in a JVM that runs it applies the index by itself, so the load
 asks the JVM to load the agent again only when the agent does not, in
