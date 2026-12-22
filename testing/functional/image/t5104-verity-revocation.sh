@@ -3,9 +3,9 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # t5104 -- a signed config that revokes the boot signer purges what it
-# signed, a BPF upatch, an XDP upatch and a Java shield, and leaves
-# java-agent, which the primary signed. A JVM that runs through the
-# revocation takes the shield out.
+# signed, a BPF upatch, an XDP upatch, a Java shield and java-agent,
+# java-agent last. A JVM that runs through the revocation is told before
+# java-agent goes and takes the shield out.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh

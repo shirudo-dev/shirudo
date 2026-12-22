@@ -734,9 +734,10 @@ unit tests offline with the pinned Rust toolchain.
    * - ``t5104-verity-revocation``
      - Signed revocation unlinks the signer and purges its measured
        tracing and XDP upatches and their archives, and a Java shield
-       it signed, under ``java_unload``, which a JVM running through the
-       revocation takes out; ``java-agent``, which the primary signed,
-       stays
+       and ``java-agent`` it signed, under ``java_unload``,
+       ``java-agent`` last: a JVM running through the revocation is
+       told before ``java-agent`` goes and takes the shield out, and
+       the index goes
    * - ``t5105-verity-interruption``
      - An interruption after measurement blocks changes and attestation
    * - ``t5106-verity-revocation-boot``

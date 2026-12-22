@@ -24,13 +24,15 @@ XDP_NAME = "shirudo-test-revoked-xdp"
 XDP_UPATCH = signer.FIXTURES / (XDP_NAME + ".upatch")
 XDP_PIN = PIN.parent / XDP_NAME
 XDP_ARCHIVE = ARCHIVE.parent / (XDP_NAME + ".upatch")
-# A Java shield the boot signer signed, and java-agent, which the primary
-# signed and the revocation leaves loaded: the shield leaves the JVM that
-# t5104-verity-revocation.sh runs.
+# A Java shield the boot signer signed, and java-agent: the one the
+# primary signed, which t5106 loads and a revocation leaves, and the one
+# the boot signer signed, which t5104 loads and the revocation purges
+# last, once the JVM that t5104-verity-revocation.sh runs was told.
 JAVA_NAME = "shirudo-test-revoked-java"
 JAVA_UPATCH = signer.FIXTURES / (JAVA_NAME + ".upatch")
 JAVA_ARCHIVE = ARCHIVE.parent / (JAVA_NAME + ".upatch")
 AGENT_UPATCH = Path(os.environ.get("SHIRUDO_TEST_FIXTURES_DIR", "")) / "java-agent.upatch"
+REVOKED_AGENT_UPATCH = signer.FIXTURES / "java-agent-revoked.upatch"
 AGENT_ARCHIVE = ARCHIVE.parent / "java-agent.upatch"
 
 
@@ -80,9 +82,11 @@ def revocation_extensions(before, after):
                     f"wrong unload event digest: {event}")
             unloaded.add(name)
         chain = hashlib.sha256(chain + digest).digest()
-    require({NAME, XDP_NAME, JAVA_NAME} <= unloaded,
+    require({NAME, XDP_NAME, JAVA_NAME, "java-agent"} <= unloaded,
             "revoked signer upatches have no measured unload")
-    require("java-agent" not in unloaded, "the revocation unloaded java-agent")
+    java = [e["upatch"]["name"] for e in events if e["type"] == "java_unload"]
+    require(java[-1] == "java-agent",
+            f"java-agent is not the last Java upatch purged: {java}")
     require(after["chain"] == chain.hex(),
             f"NV chain does not replay added revocation events: {events}")
 
@@ -91,7 +95,7 @@ def main():
     mode = sys.argv[1]
     if mode == "initial":
         require(UPATCH.is_file(), "missing boot-signed upatch fixture")
-        require(JAVA_UPATCH.is_file() and AGENT_UPATCH.is_file(),
+        require(JAVA_UPATCH.is_file() and REVOKED_AGENT_UPATCH.is_file(),
                 "missing Java fixtures")
         require(XDP_UPATCH.is_file(), "missing boot-signed XDP fixture")
         signer.check_members(signer.keyring())
@@ -130,7 +134,7 @@ def main():
         xdp_after = snapshot("xdp-loaded", 2)
         extension(after, xdp_after, b"upatch", xdp_info["payload_sha256"], XDP_NAME)
         after = xdp_after
-        for upatch, archive, name in ((AGENT_UPATCH, AGENT_ARCHIVE, "java-agent"),
+        for upatch, archive, name in ((REVOKED_AGENT_UPATCH, AGENT_ARCHIVE, "java-agent"),
                                       (JAVA_UPATCH, JAVA_ARCHIVE, JAVA_NAME)):
             java_info = json.loads(config.run(name + "-info", "upatch", "info",
                                               upatch, "--json"))
@@ -149,8 +153,10 @@ def main():
         require(not PIN.exists() and not ARCHIVE.exists(), "revoked upatch remains")
         require(not XDP_PIN.exists() and not XDP_ARCHIVE.exists(),
                 "revoked XDP upatch remains")
-        require(not JAVA_ARCHIVE.exists(), "revoked Java upatch remains")
-        require(AGENT_ARCHIVE.is_file(), "java-agent, which the primary signed, went")
+        require(not JAVA_ARCHIVE.exists() and not AGENT_ARCHIVE.exists(),
+                "a revoked Java upatch remains")
+        require(not Path("/run/shirudo-java/index").exists(),
+                "the index outlived java-agent")
         for device in ("xdprev0", "xdprev1"):
             query = subprocess.run(["helper/test-xdp", "query", device],
                                    check=True, capture_output=True, text=True)

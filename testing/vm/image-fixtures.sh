@@ -12,6 +12,7 @@ boot_keys_dir=
 output=
 segments_port=
 java_jar=
+java_agent_jar=
 builtin_key=${TEST_VM_BUILTIN_SIGNING_KEY:-}
 builtin_cert=${TEST_VM_BUILTIN_SIGNING_CERT:-}
 while [ $# -gt 0 ]; do
@@ -21,8 +22,9 @@ while [ $# -gt 0 ]; do
 	--output) output=${2:?}; shift 2 ;;
 	--segments-port) segments_port=${2:?}; shift 2 ;;
 	--java-jar) java_jar=${2:?}; shift 2 ;;
+	--java-agent-jar) java_agent_jar=${2:?}; shift 2 ;;
 	*)
-		printf 'usage: %s --keys-dir <operator-keys> [--boot-keys-dir <operator-keys>] [--segments-port <port>] [--java-jar <jar>] --output <new-directory>\n' \
+		printf 'usage: %s --keys-dir <operator-keys> [--boot-keys-dir <operator-keys>] [--segments-port <port>] [--java-jar <jar>] [--java-agent-jar <jar>] --output <new-directory>\n' \
 			"$0" >&2
 		exit 2
 		;;
@@ -439,11 +441,18 @@ done
 	--key "$output/private/boot/signing_key.pem" \
 	--cert "$output/public/boot.der"
 
-# t5104 has the running JVMs take out a Java shield whose signer a
-# config revokes: an idle shield of fixtures/java-many, signed by boot.
+# t5104 and t5106 have a Java shield whose signer a config revokes: an
+# idle shield of fixtures/java-many, signed by boot. t5104 runs it under
+# java-agent signed by boot too, which the revocation purges last.
 if [ -n "$java_jar" ]; then
 	"$builder" "$java_jar" -o "$output/public/shirudo-test-revoked-java.upatch" \
 		--name shirudo-test-revoked-java \
+		--key "$output/private/boot/signing_key.pem" \
+		--cert "$output/public/boot.der"
+fi
+if [ -n "$java_agent_jar" ]; then
+	"$builder" "$java_agent_jar" -o "$output/public/java-agent-revoked.upatch" \
+		--name java-agent \
 		--key "$output/private/boot/signing_key.pem" \
 		--cert "$output/public/boot.der"
 fi
