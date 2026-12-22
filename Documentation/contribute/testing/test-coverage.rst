@@ -1685,11 +1685,16 @@ unit tests offline with the pinned Rust toolchain.
        node joins through the snapshot of ``java-agent`` and all but the
        last shield and the segment of the last, one ask for each; a sync
        of an ``add`` and a ``delete`` of one more shield, which no JVM
-       installs, and syncs of four deletes each ask once. Every JVM
-       installs and takes out every shield, a JVM started with the
-       options of ``/run/environment.d`` runs them all from its start,
-       and a JVM started with ``-XX:-EnableDynamicAgentLoading`` runs
-       none while no sync fails. It prints how long each sync took
+       installs, and syncs of four deletes each, of at most eight and
+       half the shields, ask once. A tree service the ``config-assign``
+       image names then names another tree that accepts this one: the
+       node leaves with ``java-agent`` and the shields left, and asks
+       the JVMs once, before ``java-agent`` goes. Every JVM installs and
+       takes out every shield, a JVM started with the options of
+       ``/run/environment.d`` runs them all from its start, and a JVM
+       started with ``-XX:-EnableDynamicAgentLoading`` runs none while
+       no sync fails. It prints how long each sync took and how long a
+       JVM took to start with every shield.
    * - ``t9114-app-sandbox``
      - The ``app-sandbox`` upatch and its rules, the config upatch
        ``app-sandbox-policy``, from their sources to a node and back,

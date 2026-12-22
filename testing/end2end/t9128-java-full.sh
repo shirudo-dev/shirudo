@@ -7,8 +7,8 @@
 # 8 by default and at most 100, and TEST_JAVA_FULL_JVMS JVMs that run
 # through every sync, 2 by default and at most 16. The runtime of the test
 # bundle walks at most 4 operations past a node's cursor, so the shields
-# come in with the join, which starts at the newest snapshot, and leave
-# four at a time:
+# come in with the join, which starts at the newest snapshot, and the
+# deletes go four at a time:
 #
 # - JVMs started without the agent before the tree, and one started with
 #   -XX:-EnableDynamicAgentLoading, which refuses the agent;
@@ -20,8 +20,12 @@
 #   every shield from its start;
 # - an add and a delete of one more shield in one sync: the JVMs are
 #   asked once, and never install it;
-# - every shield deleted, four in each sync: one pass a sync, and every
-#   JVM takes them out.
+# - the first shields deleted, four in each sync, at most eight and at
+#   most half of them: one pass a sync, and every JVM takes them out;
+# - a tree service, which the config-assign image names, then names
+#   another tree that accepts this one: the node leaves with java-agent
+#   and the shields left, asks the JVMs once before java-agent goes, and
+#   every JVM takes those shields out.
 #
 # The JVM that refuses the agent installs no shield, and no sync fails
 # for it. The test prints how long each sync took and how long a JVM
@@ -42,6 +46,13 @@ STACK_NAME=${STACK_NAME:-shirudo-end2end}
 REPOSITORY=shirudo/pipeline-tree
 TREE=oci://$REGISTRY/$REPOSITORY
 TREE_ID=java-full
+# The tree the service names at the end, and the service, at the port
+# the config-assign image names.
+NEXT=oci://$REGISTRY/shirudo/java-full-next
+NEXT_ID=java-full-next
+MOCK=$PWD/helper/tree-mock.py
+PORT=15447
+RUNTIME=/usr/local/bin/shirudo-runtime
 STATE=/var/lib/shirudo/bpm/upatch-tree
 INDEX=/run/shirudo-java/index
 HELPER="sh /workspace/shirudo/testing/end2end/java_full_jvm.sh"
@@ -62,12 +73,15 @@ esac
 [ "$M" -ge 1 ] && [ "$M" -le 16 ] ||
 	test_skip_all "TEST_JAVA_FULL_JVMS is $M, not 1 to 16"
 FIXTURES=$TEST_VM_HOST_BUNDLE/fixtures
-# The shield one more than N, which the cancel case adds and deletes;
-# none past 100.
+# The shield one more than N, which the cancel case adds and deletes.
 EXTRA=$((N + 1))
-[ "$EXTRA" -le 100 ] || EXTRA=
+# The shields deleted before the leave: half of them, at most eight.
+DEL=$((N / 2))
+[ "$DEL" -le 8 ] || DEL=8
 for f in "$FIXTURES/java-agent.jar" "$FIXTURES/idle-shield.jar" \
-	"$FIXTURES/java-many/$(printf %03d "${EXTRA:-$N}").jar"; do
+	"$FIXTURES/java-many/$(printf %03d "$EXTRA").jar" \
+	"$TEST_VM_HOST_BUNDLE/verity/enroll-server.pem" \
+	"$TEST_VM_HOST_BUNDLE/verity/config-assign.img"; do
 	[ -s "$f" ] || test_skip_all "the bundle has no $f"
 done
 . ./vm/stack-lib.sh
@@ -75,7 +89,7 @@ done
 . ./end2end/pipeline-lib.sh
 node_wait edge 0 || test_skip_all "the edge node is not up"
 W=$(mktemp -d)
-trap 'on edge "$HELPER stop" >/dev/null 2>&1 || :; rm -rf "$W"' EXIT
+trap 'mock_stop || :; on edge "$HELPER stop" >/dev/null 2>&1 || :; rm -rf "$W"' EXIT
 # The node mounts the checkout, and the bundle with it.
 IDLE=/mnt/shirudo-src/${TEST_VM_HOST_BUNDLE#"$REPO"/}/fixtures/idle-shield.jar
 JVMS=$(seq -f jvm%02g 1 "$M" | tr "\n" " ")
@@ -187,7 +201,7 @@ test_expect_success 'the node trusts the CA and reaches the registry' '
 
 test_expect_success "the operator builds java-agent and $N idle shields into packages" '
 	package java-agent "$FIXTURES/java-agent.jar" &&
-	for n in $(seq -f %03g 1 "$N") ${EXTRA:+$(printf %03d "$EXTRA")}; do
+	for n in $(seq -f %03g 1 "$N") "$(printf %03d "$EXTRA")"; do
 		package "$(shield "$n")" "$FIXTURES/java-many/$n.jar" || return 1
 	done
 '
@@ -259,25 +273,23 @@ test_expect_success "a JVM started with the options of the node runs the $N shie
 '
 
 test_expect_success 'an add and a delete of one more shield in one sync: asked, never installed' '
-	test -z "$EXTRA" || {
-		x=$(printf %03d "$EXTRA") &&
-		append "$(shield "$x")" &&
-		append "$(shield "$x")" delete &&
-		sync_as cancel &&
-		on edge "$HELPER alive $JVMS nodyn" >&2 &&
-		pass_of cancel 2 "$M" &&
-		! on edge "grep -q \"^shield $(shield "$x") \" $INDEX" &&
-		for jvm in $JVMS; do
-			on edge "$HELPER none $jvm $EXTRA $EXTRA installed" || return 1
-		done
-	}
+	x=$(printf %03d "$EXTRA") &&
+	append "$(shield "$x")" &&
+	append "$(shield "$x")" delete &&
+	sync_as cancel &&
+	on edge "$HELPER alive $JVMS nodyn" >&2 &&
+	pass_of cancel 2 "$M" &&
+	! on edge "grep -q \"^shield $(shield "$x") \" $INDEX" &&
+	for jvm in $JVMS; do
+		on edge "$HELPER none $jvm $EXTRA $EXTRA installed" || return 1
+	done
 '
 
-test_expect_success "the $N shields deleted, $BATCH at a time, one ask a sync" '
+test_expect_success "the first $DEL shields deleted, $BATCH at a time, one ask a sync" '
 	n=1 && k=0 && total=0 &&
-	while [ "$n" -le "$N" ]; do
+	while [ "$n" -le "$DEL" ]; do
 		last=$((n + BATCH - 1)) &&
-		{ [ "$last" -le "$N" ] || last=$N; } &&
+		{ [ "$last" -le "$DEL" ] || last=$DEL; } &&
 		for i in $(seq -f %03g "$n" "$last"); do
 			append "$(shield "$i")" delete || return 1
 		done &&
@@ -289,9 +301,34 @@ test_expect_success "the $N shields deleted, $BATCH at a time, one ask a sync" '
 			"$total" "$(cat "$W/delete-$k.time")") &&
 		n=$((last + 1)) || return 1
 	done &&
-	all_said 1 "$N" uninstalled &&
-	! on edge "grep -q \"^shield \" $INDEX" &&
-	note "$N deletes: $k syncs took $total s, one pass each"
+	all_said 1 "$DEL" uninstalled &&
+	test "$(on edge "grep -c \"^shield \" $INDEX")" = $((N - DEL)) &&
+	note "$DEL deletes: $k syncs took $total s, one pass each"
+'
+
+# The other tree holds the package of the first shield, which the node
+# loads after the leave without java-agent: no JVM is asked for it.
+test_expect_success "the node leaves for another tree with java-agent and $((N - DEL)) shields, asking the JVMs once before java-agent goes" '
+	"$S" bpm tree append "$W/pkg/$(shield 001)-1.0.0.bee" "$NEXT" \
+		--keys-dir "$KEYS" --tree-id "$NEXT_ID" --accept-from "$TREE_ID" \
+		>/dev/null &&
+	echo 1 >"$W/seq" &&
+	FIXTURES=$TEST_VM_HOST_BUNDLE/verity &&
+	mock_start assign "$NEXT_ID" "$NEXT" &&
+	on edge "$RUNTIME image update /var/lib/shirudo/images/config-assign" &&
+	sync_as leave &&
+	on edge "$HELPER alive $JVMS nodyn" >&2 &&
+	test "$(python3 -c "import json, sys
+print(json.load(open(sys.argv[1]))[\"tree_id\"])" "$W/state.json")" = "$NEXT_ID" &&
+	grep -E "^upatch tree leave: [0-9]+ Java upatch(es)?: " "$W/leave.log" >"$W/leave.passes" &&
+	test "$(wc -l <"$W/leave.passes")" = 1 &&
+	sed "s/^upatch tree leave: /upatch tree sync: /" "$W/leave.passes" >"$W/leave.pass" &&
+	pass_line "$W/leave.pass" $((N - DEL)) "$M" &&
+	test -z "$(passes leave)" &&
+	! on edge "test -e $INDEX" ||
+	{ cat "$W/leave.log" >&2; false; } &&
+	all_said $((DEL + 1)) "$N" uninstalled &&
+	note "a leave of java-agent and $((N - DEL)) shields took $(cat "$W/leave.time") s, one pass"
 '
 
 test_expect_success 'the JVM that refuses the agent still runs, and ran no shield' '
