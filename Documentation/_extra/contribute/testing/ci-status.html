@@ -120,6 +120,7 @@
   .head a, .detail a { color:inherit; text-underline-offset:3px; }
   .warning { margin-top:6px; padding:6px 10px; border:1px solid var(--failed); border-radius:4px; background:color-mix(in srgb,var(--failed) 12%,var(--background)); font-weight:650; }
   .muted { color:var(--subtle); font-size:12px; }
+  .refresh-note { margin-top:6px; }
   #loading { white-space:nowrap; }
   #loading::before { content:""; display:inline-block; width:.8em; height:.8em; margin:0 .35em 0 .6em; border:1px solid var(--rule); border-top-color:currentColor; border-radius:50%; animation:spin .8s linear infinite; }
   @keyframes spin { to { transform:rotate(360deg); } }
@@ -521,17 +522,21 @@ import {api, windowSeconds, now, date, getRuns, getExternal,
     throw new Error("GitHub returned HTTP " + response.status + ".");
   }
 
-  async function refreshExternal(rerunCommits) {
+  async function refreshExternal(rerunCommits, request) {
     const head = data.commits.at(-1)?.[0];
-    const headRefreshCutoff = now() - fullRefreshSeconds;
+    const pending = [], missingOrRerun = [];
     for (const [sha] of data.commits.slice().reverse()) {
       for (const kind of ["status", "check-runs"]) {
         const entry = external[sha]?.[kind];
-        const due = rerunCommits.has(sha) ||
-          entry?.results.some(run => activeStates.has(run.state)) ||
-          (sha === head && (!entry || entry.checkedAt <= headRefreshCutoff));
-        if (due) (external[sha] ??= {})[kind] = await getExternal(sha, kind, getGitHub);
+        if (entry?.results.some(run => activeStates.has(run.state))) {
+          pending.push([sha, kind]);
+        } else if (rerunCommits.has(sha) || (sha === head && !entry)) {
+          missingOrRerun.push([sha, kind]);
+        }
       }
+    }
+    for (const [sha, kind] of pending.concat(missingOrRerun)) {
+      (external[sha] ??= {})[kind] = await getExternal(sha, kind, request);
     }
   }
 
@@ -595,22 +600,41 @@ import {api, windowSeconds, now, date, getRuns, getExternal,
     const loading = el("loading");
     loading.hidden = false;
     let workflowsUpdated = false;
+    let requests = 0;
+    const workflowGroups = new Set();
+    const fetchedRuns = new Map();
+
+    async function request(path) {
+      if (requests >= Math.max(1, workflowGroups.size)) {
+        throw new Error("Live refresh reached the workflow request limit.");
+      }
+      requests++;
+      return getGitHub(path);
+    }
+
     try {
       await loadSnapshot();
+      for (const run of actions) workflowGroups.add(run.group);
       readCooldown();
       if (retryAt > Date.now()) throw new Error(rateLimitMessage);
       const end = now(), cutoff = end - windowSeconds;
-      const full = !workflowsThrough || workflowsThrough > end || !fullRefreshAt ||
-        fullRefreshAt > end || end - fullRefreshAt >= fullRefreshSeconds;
+      const active = actions.filter(run => activeStates.has(run.state));
+      const needsHistory = !workflowsThrough || workflowsThrough > end;
+      const rerunScanDue = !fullRefreshAt || fullRefreshAt > end ||
+        end - fullRefreshAt >= fullRefreshSeconds;
+      const full = needsHistory || (!active.length && rerunScanDue);
       let start = full ? cutoff : Math.max(cutoff, workflowsThrough - overlapSeconds);
-      if (!full) {
-        for (const run of actions) {
-          if (activeStates.has(run.state)) {
-            start = Math.min(start, run.time);
+      for (const run of active) start = Math.min(start, Math.max(cutoff, run.time));
+      const updated = workflowResults(await getRuns(start, end, async path => {
+        const page = await request(path);
+        if (Array.isArray(page.workflow_runs)) {
+          for (const run of workflowResults(page.workflow_runs)) {
+            workflowGroups.add(run.group);
+            fetchedRuns.set(run.id, run);
           }
         }
-      }
-      const updated = workflowResults(await getRuns(start, end, getGitHub));
+        return page;
+      }));
       const previousAttempts = new Map(actions.map(run => [run.id, run.attempt]));
       const rerunCommits = new Set(updated.filter(run => run.attempt > previousAttempts.get(run.id))
         .map(run => run.sha));
@@ -620,19 +644,31 @@ import {api, windowSeconds, now, date, getRuns, getExternal,
       workflowsFetchedAt = now();
       workflowsUpdated = true;
       updateTimeline();
-      await refreshExternal(rerunCommits);
+      await refreshExternal(rerunCommits, request);
     } catch (error) {
+      if (!workflowsUpdated && fetchedRuns.size) {
+        const byId = new Map(actions.map(run => [run.id, run]));
+        for (const [id, run] of fetchedRuns) byId.set(id, run);
+        actions = [...byId.values()];
+        workflowsFetchedAt = now();
+        workflowsUpdated = true;
+        updateTimeline();
+      }
       const warning = el("fetch-warning");
       const context = workflowsUpdated ? " Some checks may be out of date." :
         actions.length ? " Showing saved results." : " No saved results available.";
       const retry = retryAt > Date.now() ?
         " Reload after " + dateTime.format(Math.ceil(retryAt / 60_000) * 60_000) + " to retry." : "";
+      if (data.runs.length) {
+        warning.className = "refresh-note muted";
+        warning.setAttribute("role", "status");
+      }
       warning.textContent = error.message + context + retry;
       warning.hidden = false;
     } finally {
       loading.hidden = true;
       updateTimeline();
-      if (workflowsThrough) {
+      if (workflowsThrough || actions.length) {
         try {
           localStorage.setItem(cacheKey, JSON.stringify({
             actions, external, workflowsFetchedAt, workflowsThrough, fullRefreshAt
