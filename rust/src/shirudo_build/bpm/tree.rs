@@ -60,14 +60,15 @@ const APPEND_KEY: c_int = 1;
 const APPEND_CERT: c_int = 2;
 const APPEND_PREVIOUS_CERT: c_int = 3;
 const APPEND_TREE_ID: c_int = 4;
-const APPEND_REFERENCE: c_int = 5;
-const APPEND_OP: c_int = 6;
-const APPEND_SEGMENT_OPS: c_int = 7;
-const APPEND_PACKAGE_DIGEST: c_int = 8;
-const APPEND_ACCEPT_FROM: c_int = 9;
-const APPEND_ACCEPT_NONE: c_int = 10;
+const APPEND_PARENT_DIGEST: c_int = 5;
+const APPEND_REFERENCE: c_int = 6;
+const APPEND_OP: c_int = 7;
+const APPEND_SEGMENT_OPS: c_int = 8;
+const APPEND_PACKAGE_DIGEST: c_int = 9;
+const APPEND_ACCEPT_FROM: c_int = 10;
+const APPEND_ACCEPT_NONE: c_int = 11;
 
-static APPEND_OPTS: [OptSpec; 11] = [
+static APPEND_OPTS: [OptSpec; 12] = [
     OptSpec::new(
         c"--keys-dir",
         0,
@@ -102,6 +103,13 @@ static APPEND_OPTS: [OptSpec; 11] = [
         0,
         Some(c"<id>"),
         c"the tree to extend, which an existing tree needs",
+    ),
+    OptSpec::new(
+        c"--parent-digest",
+        0,
+        0,
+        Some(c"<sha256:hex>"),
+        c"the manifest the reference has to hold, for the append to extend it",
     ),
     OptSpec::new(
         c"--reference",
@@ -680,6 +688,7 @@ struct Append<'a> {
     cert: Option<std::ffi::CString>,
     previous_cert: Option<std::ffi::CString>,
     tree_id: Option<&'a [u8]>,
+    parent_digest: Option<&'a [u8]>,
     reference: &'a [u8],
     segment_ops: i64,
     accept_from: Vec<&'a [u8]>,
@@ -718,6 +727,7 @@ impl<'a> Append<'a> {
             cert: None,
             previous_cert: None,
             tree_id: None,
+            parent_digest: None,
             reference: b"stable",
             segment_ops: SEGMENT_OPS,
             accept_from: Vec::new(),
@@ -797,6 +807,20 @@ fn parse_options<'a>(args: &'a [&'a CStr]) -> Result<Append<'a>, c_int> {
             APPEND_CERT => a.cert = Some(cstring(bytes)),
             APPEND_PREVIOUS_CERT => a.previous_cert = Some(cstring(bytes)),
             APPEND_TREE_ID => opt_tree_id(&mut p, &mut a, bytes)?,
+            APPEND_PARENT_DIGEST => {
+                if !digest_ok(bytes) {
+                    p.usage(
+                        &[
+                            b"--parent-digest ",
+                            bytes,
+                            b" is not sha256:<64 lowercase hex>",
+                        ]
+                        .concat(),
+                    );
+                    return Err(EXIT_USAGE);
+                }
+                a.parent_digest = Some(bytes);
+            }
             APPEND_REFERENCE => a.reference = bytes,
             APPEND_OP => match p.choice(&OPS) {
                 Ok(delete) => a.unload = delete != 0,
@@ -1083,11 +1107,43 @@ impl Append<'_> {
         }
     }
 
+    /// The registry chooses what the reference holds, an older generation
+    /// of the tree among what the key signed. --parent-digest names the
+    /// one the caller builds on, so that the next generation is signed
+    /// over no other.
+    fn expect_parent(&self, held: bool) -> Result<(), c_int> {
+        let Some(want) = self.parent_digest else {
+            return Ok(());
+        };
+        if !held {
+            err(format!(
+                "bpm tree append: {}:{} holds no publication, not {}",
+                lossy(&self.repo_ref),
+                lossy(self.reference),
+                lossy(want)
+            ));
+            return Err(-EINVAL);
+        }
+        if self.parent != want {
+            err(format!(
+                "bpm tree append: {}:{} holds publication {}, not {}; refusing to extend another generation",
+                lossy(&self.repo_ref),
+                lossy(self.reference),
+                lossy(&self.parent),
+                lossy(want)
+            ));
+            return Err(-EINVAL);
+        }
+        Ok(())
+    }
+
     /// The next generation of the tree at the reference, or a new tree's
     /// first.
     fn head(&mut self) -> Result<(), c_int> {
         self.parse_repository()?;
-        if self.fetch_head()? {
+        let held = !self.fetch_head()?;
+        self.expect_parent(held)?;
+        if !held {
             self.publication = TreePublication::default();
             let p = &mut self.publication;
             p.schema = 1;
