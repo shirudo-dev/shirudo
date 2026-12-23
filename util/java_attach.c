@@ -679,6 +679,11 @@ static size_t watches_count(const struct jvm *jvms, size_t n)
  * of its writing, so one wait covers the batch. A JVM whose agent has not
  * set the property by its end is asked for the load: its agent has not
  * read the value, or failed in it and says why in its answer.
+ *
+ * An agent that went past the value, to the index of another command that
+ * ran meanwhile, looks the same as one that has yet to read it and is
+ * waited for to the end. Java shields are expected to change from one
+ * place, the tree or an administrator, so that case is only slow.
  */
 static void watches_wait(struct attach *a, struct jvm *jvms, size_t n)
 {

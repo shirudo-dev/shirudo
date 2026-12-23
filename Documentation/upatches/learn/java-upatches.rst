@@ -468,6 +468,16 @@ to 30 seconds for an answer, and reads at most 4096 bytes of an answer
 and 256 KiB of the properties. It removes the file it created in the
 JVM's ``/tmp``.
 
+Two commands that change the Java shields at the same time, such as an
+``upatch load`` by hand during a tree sync, are allowed, but one of them
+can wait the full ten seconds for each batch. It waits for the digest it
+wrote, while the agents may already have applied the later index of the
+other command. It then asks those JVMs to load the agent again, and
+counts one that refuses dynamic loads as not reached although it runs
+the shields. The JVMs still end up with the shields of the current
+index. On a target that follows a tree, change the shields through the
+tree and this does not occur.
+
 The JVM and everything it answers belong to the JVM's user, who may be
 the adversary, so the load takes the answer as untrusted input
 (:ref:`T15 <tm-t15>` in :doc:`/security/threat-model`). It reads the JVM's ``/proc``
