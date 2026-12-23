@@ -81,9 +81,16 @@ fn trim(line: &mut [u8], start: usize, end: usize) -> (usize, usize) {
     (s, e)
 }
 
-/// A tree line's `endpoint` or `reference`, a value in double quotes
-/// taken without them, into its field.
-pub(crate) fn parse_tree_line(line: &mut [u8], endpoint: &mut [u8], reference: &mut [u8]) -> c_int {
+/// A key of a configuration file and the buffer its value goes to.
+pub(crate) struct ConfKey<'a> {
+    pub(crate) name: &'static [u8],
+    pub(crate) value: &'a mut [u8],
+}
+
+/// A tree line: the value, quoted or not, goes to the buffer of the
+/// key the line names, and a key outside `keys` is passed over. -EINVAL
+/// for an open quote, -E2BIG for a value that does not fit.
+pub(crate) fn parse_tree_line(line: &mut [u8], keys: &mut [ConfKey]) -> c_int {
     let n = cstr(line).len();
     let Some(eq) = line[..n].iter().position(|&c| c == b'=') else {
         return 0;
@@ -100,11 +107,10 @@ pub(crate) fn parse_tree_line(line: &mut [u8], endpoint: &mut [u8], reference: &
         vs += 1;
     }
     let (k, v) = (&line[ks..ke], &line[vs..ve]);
-    if k == b"endpoint" && strscpy(endpoint, v).is_err() {
-        return -E2BIG;
-    }
-    if k == b"reference" && strscpy(reference, v).is_err() {
-        return -E2BIG;
+    for key in keys.iter_mut() {
+        if k == key.name && strscpy(key.value, v).is_err() {
+            return -E2BIG;
+        }
     }
     0
 }

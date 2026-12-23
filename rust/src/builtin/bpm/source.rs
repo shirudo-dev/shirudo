@@ -18,7 +18,7 @@ use crate::sys::libc::{O_DIRECTORY, O_RDONLY, PATH_MAX};
 use crate::text::{contains, cstr, name_has_suffix, strscpy, strsprintf};
 use crate::util::bpm_oci::{Client, MAX_DIGEST, MAX_ENDPOINT, MAX_NAME, name_ok};
 use crate::util::bpm_package::{verify_cms, verify_cms_fd};
-use crate::util::bpm_source_config::{parse_source_line, parse_tree_line};
+use crate::util::bpm_source_config::{ConfKey, parse_source_line, parse_tree_line};
 use crate::util::image_config::{self, REGISTRIES, TREE_CONF};
 use crate::util::io::open_trusted;
 use crate::util::json::JsonEmit;
@@ -369,7 +369,19 @@ pub(super) fn load_tree() -> Result<TreeConfig> {
     };
 
     stream
-        .lines(|line| status(parse_tree_line(line, &mut cfg.endpoint, &mut cfg.reference)))
+        .lines(|line| {
+            let mut keys = [
+                ConfKey {
+                    name: b"endpoint",
+                    value: &mut cfg.endpoint,
+                },
+                ConfKey {
+                    name: b"reference",
+                    value: &mut cfg.reference,
+                },
+            ];
+            status(parse_tree_line(line, &mut keys))
+        })
         .map_err(|_| -EINVAL)?;
     if cfg.endpoint[0] == 0 || cfg.reference[0] == 0 {
         return Err(-EINVAL);
