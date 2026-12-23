@@ -902,6 +902,57 @@ int keys_revoke_check(void)
 	return ret;
 }
 
+/* 0 also for an archive that this pass leaves to stay. */
+static int purge_archive(const char *file, const struct cert *cert, bool boot,
+			 bool agent)
+{
+	char name[UPATCH_NAME_MAX + 1];
+	int prc;
+
+	if (archive_upatch_name(file, name)) {
+		pr_err("keys revoke: invalid archive filename");
+		return -EINVAL;
+	}
+	if (!strcmp(name, JAVA_AGENT_NAME) != agent)
+		return 0;
+	/*
+	 * Attribute the open archive under the lock, even if its
+	 * previous contents were replaced. One an unload took since
+	 * the scan has nothing left to purge.
+	 */
+	prc = upatch_purge(name, cert, "key_revoke");
+	if (prc == UPATCH_PURGE_OTHER_SIGNER || prc == UPATCH_PURGE_NO_ARCHIVE)
+		return 0;
+	if (prc == UPATCH_PURGE_NO_SIGNER && boot) {
+		pr_warn("keys revoke: %s.upatch is left for boot-restore to ignore",
+			name);
+		return 0;
+	}
+	if (prc == UPATCH_PURGE_NO_SIGNER)
+		prc = -EBADMSG;
+	if (prc < 0) {
+		pr_err("keys revoke: purge %s: %s", name, strerror(-prc));
+		return prc;
+	}
+	pr_info("keys revoke: %s %s", name,
+		prc ? "unloaded and purged" : "purged from the archive");
+	return 0;
+}
+
+/* Each archive in turn, whatever failed before it: 0 or the last error. */
+static int purge_archives(struct dirent **names, int n, const struct cert *cert,
+			  bool boot, bool agent)
+{
+	int i, err, ret = 0;
+
+	for (i = 0; i < n; i++) {
+		err = purge_archive(names[i]->d_name, cert, boot, agent);
+		if (err)
+			ret = err;
+	}
+	return ret;
+}
+
 /*
  * Every archived upatch the revoked certificate signed goes: the kernel
  * would refuse to restore it at the next boot, and keeping it loaded
@@ -919,17 +970,15 @@ int keys_revoke_check(void)
  * goes after the shields of every revoked key, not of this one alone.
  */
 static int purge_signed_by(const __u8 *der, size_t der_sz, bool boot,
-			   bool agent, size_t *unloaded)
+			   bool agent)
 {
 	struct cert cert = {};
 	struct dirent **names = NULL;
-	int n, i, ret = 0, purged = 0;
+	int n, i, ret;
 
-	*unloaded = 0;
 	if (cert_read_der(der, der_sz, &cert))
 		return -EINVAL;
-	n = scandir(UPATCHES_DIR, &names, upatch_select,
-		    alphasort);
+	n = scandir(UPATCHES_DIR, &names, upatch_select, alphasort);
 	if (n < 0) {
 		ret = errno == ENOENT ? 0 : -errno;
 		cert_free(&cert);
@@ -939,58 +988,14 @@ static int purge_signed_by(const __u8 *der, size_t der_sz, bool boot,
 	 * Configs leave their base's slots before the base goes: a purge
 	 * refuses a base that still holds a loaded config.
 	 */
-	ret = upatch_order_configs(UPATCHES_DIR, names, n, true,
-				   seal_open_read);
-	if (ret) {
-		for (i = 0; i < n; i++)
-			libc_free(names[i]);
-		libc_free(names);
-		cert_free(&cert);
-		return ret;
-	}
-	for (i = 0; i < n; i++) {
-		char name[UPATCH_NAME_MAX + 1];
-		int prc;
-
-		if (archive_upatch_name(names[i]->d_name, name)) {
-			pr_err("keys revoke: invalid archive filename");
-			ret = -EINVAL;
-			continue;
-		}
-		if (!strcmp(name, JAVA_AGENT_NAME) != agent)
-			continue;
-		/*
-		 * Attribute the open archive under the lock, even if its
-		 * previous contents were replaced. One an unload took since
-		 * the scan has nothing left to purge.
-		 */
-		prc = upatch_purge(name, &cert, "key_revoke");
-		if (prc == UPATCH_PURGE_OTHER_SIGNER ||
-		    prc == UPATCH_PURGE_NO_ARCHIVE)
-			continue;
-		if (prc == UPATCH_PURGE_NO_SIGNER && boot) {
-			pr_warn("keys revoke: %s.upatch is left for boot-restore to ignore",
-				name);
-			continue;
-		}
-		if (prc == UPATCH_PURGE_NO_SIGNER)
-			prc = -EBADMSG;
-		if (prc < 0) {
-			pr_err("keys revoke: purge %s: %s", name,
-			       strerror(-prc));
-			ret = prc;
-			continue;
-		}
-		pr_info("keys revoke: %s %s", name, prc ? "unloaded and purged" :
-			"purged from the archive");
-		purged++;
-		*unloaded += prc;
-	}
+	ret = upatch_order_configs(UPATCHES_DIR, names, n, true, seal_open_read);
+	if (!ret)
+		ret = purge_archives(names, n, &cert, boot, agent);
 	for (i = 0; i < n; i++)
 		libc_free(names[i]);
 	libc_free(names);
 	cert_free(&cert);
-	return ret ? ret : purged;
+	return ret;
 }
 
 int keys_revoke_image(const __u8 *der, size_t size, bool boot)
@@ -998,7 +1003,6 @@ int keys_revoke_image(const __u8 *der, size_t size, bool boot)
 	struct trusted_cert cert = {};
 	key_serial_t ring, key;
 	char fingerprint[65];
-	size_t unloaded;
 	int ret;
 
 	ring = keyring_bpf_serial();
@@ -1022,15 +1026,12 @@ int keys_revoke_image(const __u8 *der, size_t size, bool boot)
 				return ret;
 		}
 	}
-	ret = purge_signed_by(der, size, boot, false, &unloaded);
-	return min(ret, 0);
+	return purge_signed_by(der, size, boot, false);
 }
 
 int keys_revoke_agent(const __u8 *der, size_t size, bool boot)
 {
-	size_t unloaded;
-
-	return min(purge_signed_by(der, size, boot, true, &unloaded), 0);
+	return purge_signed_by(der, size, boot, true);
 }
 
 void keys_revoke_defer(void)
