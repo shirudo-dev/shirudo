@@ -68,3 +68,4 @@ Ports main's a35b4ec88 (attest: say whether the endorsement key is on P-384, and
 Ports main's 0f278e28d (attest: refuse a challenge made for another endorsement key): carried as 07cdb0229.
 Ports main's b1191e772 (keys: clear the pointer to the JSON emitter whether or not it was set): no Rust change, because the Rust keeps no file-scope pointer to a JSON emitter.
 Ports main's ebb03286c (build(deps): Bump cilium/little-vm-helper in /.github/actions/lvh): carried as 1a189ceeb.
+Ports main's 4df0eecd2 (bpm: take a slot of tree-left.json only for a mark that is whole): no Rust change, because left_add() fills the mark, with the tree ID copied in, before it pushes it, so a tree ID that does not fit leaves the list as it was.
