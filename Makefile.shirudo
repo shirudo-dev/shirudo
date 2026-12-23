@@ -329,10 +329,11 @@ RUST_LDLIBS := -static-libgcc -Wl,--gc-sections
 # the core binary does not need operator-only signing functions.
 RUST_TEST_LDLIBS := $(RUST_LDLIBS)
 RUSTFLAGS_WERROR := $(if $(filter 1,$(WERROR)),-D warnings)
-# The tree walk limits of rust/src/util/bpm_tree.rs and the keepalive
-# window. The test VM bundle builds its target with them low,
+# The tree walk limits of rust/src/util/bpm_tree.rs, the keepalive
+# window and the upatches a target holds of rust/src/util/measured.rs. The
+# test VM bundle builds its target with them low,
 # TREE_LIMIT_CFLAGS='-DTREE_MAX_WALK_OPS=<n> -DTREE_MAX_JOIN_OPS=<n>
-# -DKEEPALIVE_WINDOW_OPS=<n>', so that a target test reaches them; the
+# -DKEEPALIVE_WINDOW_OPS=<n> -DMEASURED_MAX=<n>', so that a target test reaches them; the
 # Rust reads them from SHIRUDO_TREE_LIMITS as it builds, and the operator
 # profile ignores them.
 ifeq ($(PROFILE),target)

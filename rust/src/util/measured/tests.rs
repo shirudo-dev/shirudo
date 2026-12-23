@@ -136,3 +136,28 @@ fn a_full_set_takes_no_new_name() {
     assert_eq!(s.event(UPATCH_LOAD, b"one-more", p), -ENOSPC);
     assert_eq!(s.event(UPATCH_LOAD, b"u7", p), 0);
 }
+
+/// The set takes MEASURED_MAX names, and a log that records one more load
+/// no longer folds: `room()` is what refuses that load beforehand.
+#[test]
+#[cfg_attr(miri, ignore = "4096 loads, each a scan of the set, take Miri hours")]
+fn set_has_room_up_to_its_capacity() {
+    let p = PAYLOAD.to_bytes();
+    let mut s = MeasuredSet::default();
+
+    for i in 0..MEASURED_MAX - 1 {
+        assert_eq!(s.event(UPATCH_LOAD, format!("u{i:04}").as_bytes(), p), 0);
+    }
+    assert!(s.room(b"another"));
+    assert_eq!(
+        s.event(
+            UPATCH_LOAD,
+            format!("u{:04}", MEASURED_MAX - 1).as_bytes(),
+            p
+        ),
+        0
+    );
+    assert!(!s.room(b"another"));
+    assert!(s.room(b"u0000"));
+    assert_eq!(s.event(UPATCH_LOAD, b"another", p), -ENOSPC);
+}
