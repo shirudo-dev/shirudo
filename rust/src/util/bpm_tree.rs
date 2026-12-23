@@ -168,6 +168,27 @@ pub(crate) struct TreeLeaving {
     pub(crate) to: Text,
 }
 
+/// The most trees the record of the trees a node left holds.
+pub(crate) const LEFT_MAX: usize = 64;
+
+/// A tree a node left, with the generation and cursor it left it at, the
+/// latest when it left a tree more than once.
+#[derive(Clone)]
+pub(crate) struct TreeLeftMark {
+    pub(crate) tree_id: Text,
+    pub(crate) generation: i64,
+    pub(crate) last_seq: i64,
+}
+
+/// The trees a node has left, the record of the tree-left.json. A node
+/// that joins a tree again starts it from the first operation, without
+/// the state that refuses an older publication, so this record refuses
+/// one in its place.
+#[derive(Clone, Default)]
+pub(crate) struct TreeLeft {
+    pub(crate) marks: Vec<TreeLeftMark>,
+}
+
 /// Where a node is in its tree.
 pub(crate) struct TreeState {
     pub(crate) schema: i64,
@@ -283,6 +304,16 @@ impl Default for TreePending {
             seq: 0,
             id: [0; STRING_MAX],
             operation_digest: [0; 128],
+        }
+    }
+}
+
+impl Default for TreeLeftMark {
+    fn default() -> Self {
+        TreeLeftMark {
+            tree_id: [0; STRING_MAX],
+            generation: 0,
+            last_seq: 0,
         }
     }
 }

@@ -4,6 +4,7 @@
 use super::*;
 use crate::testutil::{TempDir, testing_path};
 use crate::util::crypto_openssl::sha256;
+use crate::util::upatch::TYPE_SIGNED_BPF;
 use std::fs::File;
 
 const ABSENT: &[u8] = b"shirudo-unit-no-such-upatch";
@@ -145,4 +146,27 @@ fn nothing_pinned_checks_clean() {
     checks_run(&MeasuredSet::default(), &mut c);
     assert_eq!(c.nr_changed + c.nr_lost + c.nr_uncovered, 0);
     assert_eq!((c.check_err, c.coverage_err), (0, 0));
+}
+
+#[test]
+fn a_name_that_holds_nothing_is_not_loaded() {
+    let payload = [0u8; PAYLOAD_HASH_LEN];
+
+    assert_eq!(loaded_as(ABSENT, TYPE_SIGNED_BPF, &payload), Ok(false));
+    assert_eq!(loaded_as(ABSENT, TYPE_JAVA, &payload), Ok(false));
+}
+
+#[test]
+fn a_name_without_an_archive_is_not_archived() {
+    assert_eq!(archived_as(ABSENT, &[0u8; PAYLOAD_HASH_LEN]), Ok(false));
+}
+
+#[test]
+fn pins_that_cannot_be_read_are_an_error() {
+    let name = [b'a'; PATH_MAX];
+
+    assert_eq!(
+        loaded_as(&name, TYPE_SIGNED_BPF, &[0u8; PAYLOAD_HASH_LEN]),
+        Err(-ENAMETOOLONG)
+    );
 }

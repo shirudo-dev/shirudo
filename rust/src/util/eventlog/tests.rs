@@ -100,14 +100,51 @@ fn tree_record(seq: i64, op: &[u8]) -> Vec<u8> {
     })
 }
 
-fn leave_record() -> Vec<u8> {
+const OTHER_HEX: &[u8] = b"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
+
+fn leave_record_of(tree_id: &[u8]) -> Vec<u8> {
     record(b"tree_leave", 9, |e| {
         e.obj_open_key(b"leave");
-        e.kv_string(b"tree_id", b"fleet-base");
+        e.kv_string(b"tree_id", tree_id);
         e.kv_int(b"last_seq", 3);
         e.kv_string(b"projection_root", DIGEST_HEX);
         e.obj_close();
     })
+}
+
+fn leave_record() -> Vec<u8> {
+    leave_record_of(b"fleet-base")
+}
+
+/// A leave is measured once: a run that finds it as the last tree record
+/// of the boot does not extend again. A leave of the same tree at the
+/// same cursor that lies before a later tree record is an earlier one.
+#[test]
+#[cfg_attr(miri, ignore = "gmtime_r is a foreign call")]
+fn leave_is_measured_when_it_is_the_last_tree_record() {
+    let dir = TempDir::new();
+    use_log(&dir);
+    let (init, tree, leave, other) = (
+        plain(b"init", 1),
+        tree_record(3, &operation()),
+        leave_record(),
+        leave_record_of(b"fleet-canary"),
+    );
+    let last = |id: &[u8], seq, root: &[u8]| records::tree_leave_last(id, seq, root);
+
+    assert_eq!(last(b"fleet-base", 3, DIGEST_HEX), 0);
+    write_log(&lines(&[&init, &tree]));
+    assert_eq!(last(b"fleet-base", 3, DIGEST_HEX), 0);
+    write_log(&lines(&[&init, &tree, &leave]));
+    assert_eq!(last(b"fleet-base", 3, DIGEST_HEX), 1);
+    assert_eq!(last(b"fleet-base", 4, DIGEST_HEX), 0);
+    assert_eq!(last(b"fleet-canary", 3, DIGEST_HEX), 0);
+    assert_eq!(last(b"fleet-base", 3, OTHER_HEX), 0);
+    write_log(&lines(&[&init, &tree, &leave, &tree]));
+    assert_eq!(last(b"fleet-base", 3, DIGEST_HEX), 0);
+    write_log(&lines(&[&init, &leave, &other]));
+    assert_eq!(last(b"fleet-base", 3, DIGEST_HEX), 0);
+    assert_eq!(last(b"fleet-canary", 3, DIGEST_HEX), 1);
 }
 
 /// Two trees that start with the same operations give them the same

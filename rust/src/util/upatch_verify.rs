@@ -13,8 +13,8 @@ use std::os::fd::BorrowedFd;
 use std::os::unix::ffi::OsStrExt;
 
 use crate::errno::{
-    E2BIG, EBADMSG, EIO, EKEYREJECTED, EMFILE, ENAMETOOLONG, ENFILE, ENODEV, ENOENT, ENOMEM,
-    ESTALE, EXDEV,
+    E2BIG, EBADMSG, EIO, EKEYREJECTED, EMFILE, ENAMETOOLONG, ENFILE, ENODATA, ENODEV, ENOENT,
+    ENOMEM, ESTALE, EXDEV,
 };
 use crate::util::chain::{memneq_explicit, sha256_parts};
 use crate::util::measured::MeasuredSet;
@@ -109,6 +109,36 @@ pub(crate) fn java_verify(u: &Upatch) -> Result<(), c_int> {
 /// The payload of a loaded BPF or Java upatch.
 pub(crate) fn loaded_payload(name: &[u8]) -> Result<[u8; PAYLOAD_HASH_LEN], c_int> {
     pin_payload(name).or_else(|_| java_agent::payload(name))
+}
+
+/// Whether upatch `name` is loaded as the payload `payload` of this type:
+/// a name that holds nothing, or a payload that is not this one, is not.
+/// -errno when what the name holds cannot be read.
+pub(crate) fn loaded_as(
+    name: &[u8],
+    payload_type: u32,
+    payload: &[u8; PAYLOAD_HASH_LEN],
+) -> Result<bool, c_int> {
+    let loaded = if payload_type == TYPE_JAVA {
+        java_agent::payload(name)
+    } else {
+        pin_payload(name)
+    };
+    match loaded {
+        Ok(loaded) => Ok(loaded == *payload),
+        Err(err) if [-ENOENT, -ENODATA, -ESTALE].contains(&err) => Ok(false),
+        Err(err) => Err(err),
+    }
+}
+
+/// Whether upatch `name` is archived as the payload `payload`, loaded or
+/// not: -errno when the archive cannot be read.
+pub(crate) fn archived_as(name: &[u8], payload: &[u8; PAYLOAD_HASH_LEN]) -> Result<bool, c_int> {
+    match archive_verify(name, payload) {
+        Ok(_) => Ok(true),
+        Err(err) if err == -ESTALE => Ok(false),
+        Err(err) => Err(err),
+    }
 }
 
 /// The artifact in `file`, when its bytes are what `payload` names:

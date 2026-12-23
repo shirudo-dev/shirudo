@@ -30,6 +30,11 @@ answers, where each sync stops, and reboots, which start this boot's
 records afresh. `Later` orders every two points of the node's history,
 those inside one sync included.
 
+A node leaves its tree for another one through `tree_leave_run()`, which
+`History` adds to the steps as a return to the node before its first sync
+(`history_reach`): what follows is stated of the history since the node's
+last leave.
+
 For every such history the node never goes back: the generation and the
 cursor never decrease and the tree eventlog only grows (`generation_mono`,
 `lastSeq_mono`, `log_grows`); at an equal generation only the recorded
@@ -89,8 +94,9 @@ The CBMC harnesses for the former C tree implementation were removed
 when that implementation moved to Rust. This model remains a review
 reference for the Rust implementation. The Rust refuses one thing `run`
 does not: a publication of another tree than the one the node's subscription
-names, `publication_expected()`, when it names one. A sync it refuses there
-writes nothing, so every theorem holds with it.
+names, `publication_expected()`, when it names one, and for a node without
+a state a publication from before the node left that tree, `left_allows()`.
+A sync it refuses there writes nothing, so every theorem holds with it.
 
 A publication that starts past the cursor is a segment the node reaches by
 walking back through the sealed segments before it. The sync then takes
@@ -3091,5 +3097,47 @@ theorem walk_same_ops (sel : Op I D → Bool) :
     rw [c1, w1, d1]
 
 end walk
+
+/-! ### Leaving a tree -/
+
+section leave
+variable [DecidableEq T] [DecidableEq M] [DecidableEq I] [DecidableEq D]
+variable (H : D → D → D) (init : D)
+
+/-- The life of a node that may leave its tree: steps, and leaves.
+`tree_leave_run()` of builtin-bpm.c measures a `tree_leave` event, after
+which `eventlog_tree_op_measured()` reads none of this boot's earlier
+`tree_op` records, and then takes the tree's directory away in one
+rename, which drops the state, the pending record, the tree eventlog and
+the outcomes record together. No sync runs between the two, as a sync
+finishes a recorded leave before anything else, though a reboot may. So
+a leave leaves the node as it was before its first sync. -/
+inductive History (Signed : Pub T M I D → M → Prop) :
+    Node T M I D → Prop where
+  | start : History Signed Node.empty
+  | step {n n' : Node T M I D} :
+      History Signed n → Step H init Signed n n' → History Signed n'
+  | leave {n : Node T M I D} : History Signed n → History Signed Node.empty
+
+/-- Whatever trees a node left, it is a node some sequence of syncs,
+crashes and reboots leaves from before its first sync, the ones since its
+last leave. Every theorem about such a node therefore holds of it: between
+two leaves it follows one tree and never goes back. Across a leave nothing
+is claimed, and nothing could be: the node starts the next tree from its
+first operation. -/
+theorem history_reach {Signed : Pub T M I D → M → Prop} {n : Node T M I D}
+    (h : History H init Signed n) : Reach H init Signed n := by
+  induction h with
+  | start => exact Steps.refl _
+  | step _ hs ih => exact Steps.tail ih hs
+  | leave _ _ => exact Steps.refl _
+
+/-- A node that left any number of trees keeps the invariant. -/
+theorem history_inv {Signed : Pub T M I D → M → Prop}
+    (ha : Assumptions H init Signed) {n : Node T M I D}
+    (h : History H init Signed n) : Inv H init Signed n :=
+  reach_inv H init ha (history_reach H init h)
+
+end leave
 
 end Shirudo.TreeSync
