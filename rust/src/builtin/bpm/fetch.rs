@@ -400,7 +400,7 @@ fn verify_upatch(path: &CStr, expected: &[u8], id: Option<&[u8]>, unload: bool) 
 /// bytes its name addresses, is no artifact to load and is fetched again:
 /// the registry's copy is held to the same digest, and the write replaces
 /// the file.
-fn artifact_cached(path: &CStr, hex: &[u8]) -> bool {
+pub(super) fn artifact_cached(path: &CStr, hex: &[u8]) -> bool {
     let blob = match io::read(path, MAX_PACKAGE_BYTES as usize) {
         Err(err) if err == -ENOENT => return false,
         blob => blob,

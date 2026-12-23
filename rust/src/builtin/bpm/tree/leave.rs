@@ -13,15 +13,26 @@
 use core::ffi::{CStr, c_int};
 use std::os::fd::AsFd;
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+
 use super::super::cleanup;
+use super::super::fetch::{artifact_cached, artifact_fetch, artifact_path};
 use super::super::source::TreeConfig;
-use super::{Segment, Source, expected_check, hex_into, report_error, state_start, walk_back};
-use crate::builtin::bpm::{Result, TREE_ARTIFACTS_DIR, TREE_VAR_DIR, error, path, status, strerr};
+use super::{
+    Segment, Source, expected_check, hex_into, report_error, state_start, walk_back, walk_segment,
+};
+use crate::builtin::bpm::{
+    Result, TREE_ARTIFACTS_DIR, TREE_VAR_DIR, error, path, status, strerr, warn,
+};
 use crate::errno::{E2BIG, EINVAL, EKEYREJECTED, ENOENT, ENOMEM, EPERM};
 use crate::sys::libc::{O_DIRECTORY, O_RDONLY, errno, fsync, renameat, unlinkat};
 use crate::text::{cstr, strscpy};
 use crate::util::bpm_oci::MAX_PACKAGE_BYTES;
-use crate::util::bpm_tree::{TreeLeaving, TreeLeft, TreeState, digest_bytes, publication_accepts};
+use crate::util::bpm_tree::{
+    TreeArtifact, TreeLeaving, TreeLeft, TreePublication, TreeState, digest_bytes,
+    publication_accepts, publication_expected,
+};
 use crate::util::bpm_tree_state::{
     event_replay, leaving_read, leaving_write, left_add, left_allows, left_read, left_write,
     pending_read, state_read, state_write,
@@ -93,16 +104,21 @@ fn item_parse(blob: &[u8]) -> Result<Option<Item>> {
 /// artifact that cannot be read, or is no longer the bytes its name
 /// addresses, may be such a record and fails the leave. One that is
 /// intact and no upatch never loaded: the cache takes a blob before it is
-/// checked.
-fn item_of(file: &[u8]) -> Result<Option<Item>> {
+/// checked. A failure on such an artifact sets `damaged`, for a repair
+/// of the cache.
+fn item_of(file: &[u8], damaged: &mut bool) -> Result<Option<Item>> {
     let at = path(&[TREE_ARTIFACTS_DIR.as_bytes(), b"/", file])?;
-    let found = io::read(&at, MAX_PACKAGE_BYTES as usize).and_then(|blob| {
-        if artifact_intact(file, &blob) {
-            item_parse(&blob)
-        } else {
+    let found = match io::read(&at, MAX_PACKAGE_BYTES as usize) {
+        Err(err) => {
+            *damaged = true;
+            Err(err)
+        }
+        Ok(blob) if artifact_intact(file, &blob) => item_parse(&blob),
+        Ok(_) => {
+            *damaged = true;
             Err(-EKEYREJECTED)
         }
-    });
+    };
 
     if let Err(err) = &found {
         error(&[
@@ -115,8 +131,11 @@ fn item_of(file: &[u8]) -> Result<Option<Item>> {
     found
 }
 
-/// The upatches a leave unloads, sorted by name, each once.
-fn items() -> Result<Vec<Item>> {
+/// The upatches a leave unloads, sorted by name, each once. `damaged` is
+/// set when the pass failed on an artifact the cache no longer holds
+/// whole.
+fn items(damaged: &mut bool) -> Result<Vec<Item>> {
+    *damaged = false;
     let files = match io::dir_names(TREE_ARTIFACTS_DIR.as_bytes(), |name| {
         name.len() > b".upatch".len() && name.ends_with(b".upatch")
     }) {
@@ -127,7 +146,7 @@ fn items() -> Result<Vec<Item>> {
     let mut items: Vec<Item> = Vec::new();
 
     for file in files {
-        let Some(item) = item_of(&file)? else {
+        let Some(item) = item_of(&file, damaged)? else {
             continue;
         };
         // A upatch the tree fetched under two digests is one upatch.
@@ -144,8 +163,80 @@ fn items() -> Result<Vec<Item>> {
     Ok(items)
 }
 
+/// Fetch the artifact `a` names again when the cache holds a file under
+/// its name that is no longer what was fetched. An artifact the cache
+/// does not hold is none the tree loaded.
+fn artifact_repair(a: &TreeArtifact) -> Result {
+    let Ok((cache, layer)) = artifact_path(a) else {
+        return Ok(());
+    };
+    let gone = std::fs::symlink_metadata(OsStr::from_bytes(cache.to_bytes())).is_err();
+
+    if gone || artifact_cached(&cache, &layer) {
+        return Ok(());
+    }
+    artifact_fetch(a, &cache)
+}
+
+fn segment_repair(p: &TreePublication) -> Result {
+    p.operations
+        .iter()
+        .try_for_each(|op| artifact_repair(&op.artifact))
+}
+
+/// A cached artifact that is no longer the bytes its name addresses tells
+/// a leave nothing about what the tree loaded, and no sync fetches the
+/// artifact of an applied operation again. The operations of the tree
+/// name each artifact with its repository, so the node reads the tree
+/// again where its state says it last synced it, from the first segment,
+/// and fetches such a file from there. The publications are held to their
+/// signatures and their chain alone: what is fetched is held to the
+/// digest in its name, whichever publication named it.
+fn cache_repair() -> Result {
+    let state = state_read()?;
+
+    if state.endpoint[0] == 0 {
+        return Err(-ENOENT);
+    }
+    warn(&[
+        b"bpm tree sync: reading tree ",
+        cstr(&state.tree_id),
+        b" again at ",
+        cstr(&state.endpoint),
+        b" for the artifacts its cache no longer holds whole",
+    ]);
+    let mut src = Source::open(&state.endpoint)?;
+    let (p, digest) = src.fetch_checked(cstr(&state.reference))?;
+    status(publication_expected(&p, &state.tree_id))?;
+    let walk = walk_back(&mut src, &p, &digest, 0)?;
+    for seg in walk.iter().skip(1).rev() {
+        let (older, _) = walk_segment(&mut src, seg)?;
+        segment_repair(&older)?;
+    }
+    segment_repair(&p)
+}
+
+/// [`items`], with a repair of the cache and a second pass when the first
+/// one failed on a damaged artifact. The second pass decides: a repair
+/// that stopped early may have fetched what the leave needs.
+fn items_repaired() -> Result<Vec<Item>> {
+    let mut damaged = false;
+
+    match items(&mut damaged) {
+        Err(_) if damaged => {}
+        done => return done,
+    }
+    if let Err(err) = cache_repair() {
+        warn(&[
+            b"bpm tree sync: the artifact cache was not repaired: ",
+            strerr(-err),
+        ]);
+    }
+    items(&mut damaged)
+}
+
 fn unload() -> Result {
-    for item in items()? {
+    for item in items_repaired()? {
         let ret = crate::builtin::upatch::leave(&item.name, item.ty, &item.payload);
         if ret < 0 {
             return Err(ret);
@@ -377,7 +468,7 @@ fn point(state: &TreeState) -> Result<TreeLeaving> {
 /// end with the node's upatches gone and none in their place. The
 /// segment that tree starts with, which the walk back ends at.
 fn check(cfg: &TreeConfig, state: &TreeState) -> Result<Segment> {
-    let mut src = Source::open(cfg)?;
+    let mut src = Source::open(&cfg.endpoint)?;
     let (p, digest) = src.fetch_checked(cstr(&cfg.reference))?;
 
     status(expected_check(&p, cfg))?;
@@ -400,8 +491,14 @@ fn check(cfg: &TreeConfig, state: &TreeState) -> Result<Segment> {
 /// leave is recorded: a recorded leave is finished before anything else,
 /// so one whose scan fails would keep the node from its tree and from
 /// any other.
-fn scan() -> Result {
-    items().map(drop)
+/// A dry run fetches nothing, so it reports a cache the leave would
+/// repair as one it cannot read.
+fn scan(dry_run: bool) -> Result {
+    if dry_run {
+        items(&mut false).map(drop)
+    } else {
+        items_repaired().map(drop)
+    }
 }
 
 /// Leave the tree of `state` for the one `cfg` names. The bool is set
@@ -423,7 +520,7 @@ fn leave(cfg: &TreeConfig, state: &TreeState, dry_run: bool) -> Result<bool> {
         }
     };
     let mut l = point(state).inspect_err(|&err| report_error(b"leave_pending", None, err))?;
-    scan().inspect_err(|&err| {
+    scan(dry_run).inspect_err(|&err| {
         error(&[
             b"bpm tree sync: cannot tell what tree ",
             cstr(&state.tree_id),

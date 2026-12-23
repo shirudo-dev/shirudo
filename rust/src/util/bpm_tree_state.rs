@@ -777,6 +777,8 @@ fn state_read_at(path: &CStr) -> Result<TreeState, c_int> {
         JsonField::string(c"manifest_digest", |s| &mut s.record.manifest_digest),
         JsonField::int(c"head_seq", |s| &mut s.record.head_seq),
         JsonField::int(c"segment_base_seq", |s| &mut s.record.segment_base_seq),
+        JsonField::string(c"endpoint", |s| &mut s.record.endpoint),
+        JsonField::string(c"reference", |s| &mut s.record.reference),
     ];
     // tree_id, last_seq, both projection roots, head and segment base.
     let required = [1, 3, 4, 5, 7, 8];
@@ -816,6 +818,8 @@ pub(crate) fn state_write(s: &TreeState) -> Result<(), c_int> {
     e.kv_string(b"manifest_digest", cstr(&s.manifest_digest));
     e.kv_int(b"head_seq", s.head_seq);
     e.kv_int(b"segment_base_seq", s.segment_base_seq);
+    e.kv_string(b"endpoint", cstr(&s.endpoint));
+    e.kv_string(b"reference", cstr(&s.reference));
     e.obj_close();
     if e.err() != 0 {
         return Err(e.err());
