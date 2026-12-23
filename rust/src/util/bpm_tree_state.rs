@@ -692,34 +692,28 @@ pub(crate) fn left_write(left: &TreeLeft) -> Result<(), c_int> {
     seal::write_file(bpm_path(LEFT).to_bytes(), e.output(), 0o600)
 }
 
-/// Whether the record can take a leave of `tree_id`: -ENOSPC when it
-/// holds LEFT_MAX other trees.
-pub(crate) fn left_room(left: &TreeLeft, tree_id: &[u8]) -> Result<(), c_int> {
-    if left.marks.len() < LEFT_MAX || left_find(left, tree_id).is_some() {
-        Ok(())
-    } else {
-        Err(-ENOSPC)
-    }
-}
-
-/// The leave `l` added to the record, or the mark of a tree left before
-/// raised to it.
+/// The leave `l` added to the record as its last mark, the mark of a tree
+/// left before raised to it and moved to the end, and the first mark of a
+/// full record dropped.
 pub(crate) fn left_add(left: &mut TreeLeft, l: &TreeLeaving) -> Result<(), c_int> {
-    let i = match left_find(left, &l.tree_id) {
-        Some(i) => i,
-        None => {
-            if left.marks.len() == LEFT_MAX {
-                return Err(-ENOSPC);
-            }
-            let mut mark = TreeLeftMark::default();
-            strscpy(&mut mark.tree_id, cstr(&l.tree_id)).map_err(|_| -EINVAL)?;
-            left.marks.push(mark);
-            left.marks.len() - 1
+    let mut mark = TreeLeftMark::default();
+
+    strscpy(&mut mark.tree_id, cstr(&l.tree_id)).map_err(|_| -EINVAL)?;
+    let place = match left_find(left, &l.tree_id) {
+        Some(i) => {
+            mark = left.marks[i].clone();
+            Some(i)
         }
+        None if left.marks.len() == LEFT_MAX => Some(0),
+        None => None,
     };
-    let mark = &mut left.marks[i];
+    // Out of its place, or the oldest out of a full record.
+    if let Some(i) = place {
+        left.marks.remove(i);
+    }
     mark.generation = mark.generation.max(l.generation);
     mark.last_seq = mark.last_seq.max(l.last_seq);
+    left.marks.push(mark);
     Ok(())
 }
 
