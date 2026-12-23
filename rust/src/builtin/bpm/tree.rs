@@ -334,9 +334,9 @@ struct Source {
 }
 
 impl Source {
-    fn open(cfg: &super::source::TreeConfig) -> Result<Self> {
+    fn open(endpoint: &[u8]) -> Result<Self> {
         let mut c = Client::new();
-        let repository = c.parse_tree_repo(cstr(&cfg.endpoint))?;
+        let repository = c.parse_tree_repo(cstr(endpoint))?;
         let mut src = Source {
             c,
             repository,
@@ -851,7 +851,7 @@ fn sync(cfg: &super::source::TreeConfig, dry_run: bool, report: Option<&[u8]>) -
         Err(err) if err == -ENOENT => {}
         Err(err) => return Err(err),
     }
-    let mut src = Source::open(cfg)?;
+    let mut src = Source::open(&cfg.endpoint)?;
     let against = if src.trusted.is_some() {
         "the config image's keys"
     } else {
@@ -879,6 +879,8 @@ fn sync(cfg: &super::source::TreeConfig, dry_run: bool, report: Option<&[u8]>) -
     if !sync.have_state {
         state_start(&mut sync.state, cstr(&p.tree_id));
     }
+    strscpy(&mut sync.state.endpoint, cstr(&cfg.endpoint)).map_err(|_| -EINVAL)?;
+    strscpy(&mut sync.state.reference, cstr(&cfg.reference)).map_err(|_| -EINVAL)?;
     if sync.state.last_seq == 0
         && let Err(err) = rejoin_check(p)
     {

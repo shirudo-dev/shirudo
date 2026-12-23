@@ -701,8 +701,15 @@ fn state_names_its_publication_head_and_base() {
     );
     let mut s = state_of(&(state_head() + r#","head_seq":7,"segment_base_seq":2}"#)).unwrap();
     assert_eq!((s.last_seq, s.head_seq, s.segment_base_seq), (5, 7, 2));
+    // A node that has not synced yet has no place to read its tree at.
+    assert_eq!(
+        (cstr(&s.endpoint), cstr(&s.reference)),
+        (&b""[..], &b""[..])
+    );
     s.head_seq = 9;
     s.segment_base_seq = 4;
+    strscpy(&mut s.endpoint, b"oci://registry.example/trees/prod").unwrap();
+    strscpy(&mut s.reference, b"stable").unwrap();
     assert_eq!(state_write(&s), Ok(()));
     let back = read_state().unwrap();
     assert_eq!(cstr(&back.tree_id), b"prod");
@@ -718,6 +725,8 @@ fn state_names_its_publication_head_and_base() {
     assert_eq!(cstr(&back.projection_root), STATE_ROOT.as_bytes());
     assert_eq!(cstr(&back.projection_root_tpm), STATE_ROOT.as_bytes());
     assert_eq!(cstr(&back.manifest_digest), PENDING_DIGEST.as_bytes());
+    assert_eq!(cstr(&back.endpoint), b"oci://registry.example/trees/prod");
+    assert_eq!(cstr(&back.reference), b"stable");
 }
 
 #[test]

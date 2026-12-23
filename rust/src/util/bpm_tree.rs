@@ -207,6 +207,11 @@ pub(crate) struct TreeState {
     pub(crate) manifest_digest: [u8; 128],
     pub(crate) head_seq: i64,
     pub(crate) segment_base_seq: i64,
+    /// The repository and the reference the node last synced the tree
+    /// from, or "" before its first sync: a leave reads the tree there
+    /// again for an artifact its cache no longer holds whole.
+    pub(crate) endpoint: [u8; 512],
+    pub(crate) reference: [u8; 128],
 }
 
 /// What a publisher adds to the operation of an index, into its open
@@ -353,6 +358,8 @@ impl Default for TreeState {
             manifest_digest: [0; 128],
             head_seq: 0,
             segment_base_seq: 0,
+            endpoint: [0; 512],
+            reference: [0; 128],
         }
     }
 }
