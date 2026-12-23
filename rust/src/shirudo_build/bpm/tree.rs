@@ -29,7 +29,7 @@ use crate::text::cstr;
 use crate::util::bpm_oci::{
     Client, Descriptor, MANIFEST_MEDIA, digest_matches, package_name_ok, trim,
 };
-use crate::util::bpm_package::{fetch_document, read_member_in, tree_manifest};
+use crate::util::bpm_package::{fetch_document_noting, read_member_in, tree_manifest};
 use crate::util::bpm_tree::{
     Extra, MAX_JOIN_OPS, MAX_OPS, MAX_VALUES, STRING_MAX, TreeArtifact, TreeOperation,
     TreePublication, TreeSelector, accepts_add, digest_bytes, emit_publication, history_at,
@@ -907,15 +907,16 @@ impl Append<'_> {
             err("bpm tree append: the repository must be oci://registry/repository".into());
         })?;
         let previous_cert = self.previous_cert().to_owned();
-        let read = fetch_document(
+        self.parent.clear();
+        let read = fetch_document_noting(
             &mut self.c,
             &self.repository,
             self.reference,
             Some(previous_cert.as_c_str()),
             None,
+            &mut self.parent,
         )
-        .and_then(|(doc, digest)| {
-            self.parent = digest;
+        .and_then(|(doc, _)| {
             let parsed = TreePublication::parse(&doc);
             self.previous = Some(doc);
             self.publication = parsed?;
@@ -923,7 +924,12 @@ impl Append<'_> {
         });
         match read {
             Ok(()) => self.extend()?,
-            Err(e) if e == -ENOENT => {
+            // A tree is new where the reference holds no manifest. A
+            // registry that serves the manifest and answers 404 for a
+            // layer gives -ENOENT as well, with the manifest's digest in
+            // self.parent, and a first generation there would be signed
+            // over the tree's history.
+            Err(e) if e == -ENOENT && self.parent.is_empty() => {
                 self.publication = TreePublication::default();
                 let p = &mut self.publication;
                 p.schema = 1;
