@@ -534,6 +534,20 @@ for jdk in $jdks; do
 	fi
 	index "$work/run" "$work/run/java-pqc-tls.jar" >"$work/run/index"
 
+	# A default context the JVM had not built by then is built when the
+	# application asks for it, with the trust store named after the unload.
+	serve X25519MLKEM768:X25519 1
+	index "$work/run" >"$work/index.empty"
+	probe "$jdk" "$agent" unload-trust "$installed" "$work/index.empty"
+	reap
+	if [ "$rc" -eq 0 ] && grep -q 'unload-trust provider=SunJSSE' "$work/probe.out" &&
+	   grep -q 'java-pqc-tls: BCJSSE removed' "$work/probe.err"; then
+		ok "unload, default context not built yet: takes the trust store named after it"
+	else
+		bad "unload, trust store named after it: rc=$rc $(tr '\n' ' ' <"$work/probe.out") $(head -c 600 "$work/probe.err")"
+	fi
+	index "$work/run" "$work/run/java-pqc-tls.jar" >"$work/run/index"
+
 	# 13. Strict mode holds against what the application asks for: TLS 1.2
 	# by the name of the context or on the socket, and a classical group in
 	# the property or in the socket's parameters.

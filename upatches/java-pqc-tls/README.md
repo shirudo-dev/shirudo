@@ -114,7 +114,9 @@ pass the provider through, and restores `SSLContext`. The shield removes
 `BCJSSE`, its rewrite of `NamedGroupInfo` and the properties it set,
 where they still hold its values, and gives the default `SSLContext` and
 the socket factory of `HttpsURLConnection` back to SunJSSE where they
-are still its own. A context the application took from BCJSSE before,
+are still its own. It builds no default context where the JVM has none
+yet, so an application can still name its key and trust stores after the
+unload. A context the application took from BCJSSE before,
 and what holds one, stays on BouncyCastle, and so does the factory
 `SSLSocketFactory.getDefault()` returns, which the JDK keeps from its
 first call. SunJSSE reads `jdk.tls.disabledAlgorithms` once: a JVM that
@@ -203,7 +205,9 @@ For each JDK it checks that:
   made before the attach stays with SunJSSE, and `strict` refuses a
   classical-only server;
 - after an unload, in a JVM that started with the shield, a new
-  context, a pinned one and the default context are SunJSSE's again;
+  context, a pinned one and the default context are SunJSSE's again, and
+  a default context the JVM had not built yet takes the trust store that
+  the application names after the unload;
 - the default context has the key of `javax.net.ssl.keyStore`: a client
   on it sends its certificate and a JVM server on it serves, also when
   SunJSSE built it before an attach, and an attach leaves a default
@@ -226,7 +230,7 @@ For each JDK it checks that:
   cases need root on Linux with `bpftool`, `clang` and `jq`. Without them
   the script prints a skip line.
 
-As a shield of `java-agent`, the 37 cases of JDK 25.0.5.1 passed on
+As a shield of `java-agent`, the 38 cases of JDK 25.0.5.1 passed on
 Linux x86-64 with BouncyCastle 1.87, ASM 9.11.1 and OpenSSL 3.5.5. They
 were not run on JDK 21, where the shield rewrites with ASM, nor on the
 test VM. The runs below were of the package when it was its own agent,

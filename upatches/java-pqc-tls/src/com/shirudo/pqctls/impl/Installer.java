@@ -254,6 +254,34 @@ public final class Installer implements Shield {
 	}
 
 	/*
+	 * The default context and the factory it gave HttpsURLConnection back to
+	 * SunJSSE. getDefault() builds a context where there is none, from the
+	 * properties of that moment, and the JVM keeps it: an application that
+	 * names its trust store later would find it ignored.
+	 */
+	private void restoreDefault() throws Exception {
+		Provider sun = Security.getProvider("SunJSSE");
+		SSLContext def;
+
+		if (jsse == null || !jsse.madeDefault() || sun == null)
+			return;
+		try {
+			def = SSLContext.getDefault();
+		} catch (NoSuchAlgorithmException e) {
+			/* No default was ever built, nor can one be. */
+			return;
+		}
+		if (!ours(def.getProvider()))
+			return;
+
+		SSLContext back = SSLContext.getInstance("Default", sun);
+
+		SSLContext.setDefault(back);
+		if (ours(HttpsURLConnection.getDefaultSSLSocketFactory()))
+			HttpsURLConnection.setDefaultSSLSocketFactory(back.getSocketFactory());
+	}
+
+	/*
 	 * The agent unbinds the redirect and restores SSLContext around this.
 	 * The default context and HttpsURLConnection's factory go back to
 	 * SunJSSE's only where they are the shield's: one the application set
@@ -271,22 +299,7 @@ public final class Installer implements Shield {
 			restore(e.getKey(), e.getValue());
 		if (disabled != null && disabled[1].equals(Security.getProperty(DISABLED)))
 			Security.setProperty(DISABLED, disabled[0] == null ? "" : disabled[0]);
-
-		Provider sun = Security.getProvider("SunJSSE");
-		SSLContext def = null;
-
-		try {
-			def = SSLContext.getDefault();
-		} catch (NoSuchAlgorithmException e) {
-			/* No default was ever built, nor can one be. */
-		}
-		if (jsse != null && sun != null && def != null && ours(def.getProvider())) {
-			SSLContext back = SSLContext.getInstance("Default", sun);
-
-			SSLContext.setDefault(back);
-			if (ours(HttpsURLConnection.getDefaultSSLSocketFactory()))
-				HttpsURLConnection.setDefaultSSLSocketFactory(back.getSocketFactory());
-		}
+		restoreDefault();
 		System.err.println("java-pqc-tls: BCJSSE removed, SunJSSE is the TLS provider");
 		jsse = null;
 		inst = null;

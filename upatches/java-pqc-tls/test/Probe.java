@@ -45,6 +45,8 @@ import javax.net.ssl.SSLSocketFactory;
  * app-bc      the application brings its own BouncyCastle and registers BCJSSE
  * unload      handshakes, then args[3] moved over the index beside the agent
  *             jar of args[2] and the agent attached, then handshakes again
+ * unload-trust  the same without handshakes before it, and the trust store
+ *             named only after it, for a handshake on SSLContext.getDefault()
  *
  * It prints "RESULT <label> provider=... protocol=... cipher=..." for each
  * handshake, or "RESULT <label> FAIL <exception>", and exits 1 on a failure.
@@ -104,6 +106,13 @@ public final class Probe {
 		System.out.println("RESULT " + label + " cipher=" + c.getCipherSuite() + " factory="
 				   + c.getSSLSocketFactory().getClass().getName());
 		c.disconnect();
+	}
+
+	/* Applies the index in args[3] in place of the one beside the agent, args[2]. */
+	private static void applyIndex(String[] args) throws Exception {
+		Files.move(Paths.get(args[3]), Paths.get(args[2].split("=", 2)[0]).resolveSibling("index"),
+			   StandardCopyOption.REPLACE_EXISTING);
+		loadAgent(args[2]);
 	}
 
 	private static SSLContext context(String protocol, Object provider) throws Exception {
@@ -237,13 +246,19 @@ public final class Probe {
 			case "unload":
 				handshake("before", context("TLS", null), port);
 				handshake("before-default", SSLContext.getDefault(), port);
-				Files.move(Paths.get(args[3]), Paths.get(args[2].split("=", 2)[0]).resolveSibling("index"),
-					   StandardCopyOption.REPLACE_EXISTING);
-				loadAgent(args[2]);
+				applyIndex(args);
 				handshake("after", context("TLS", null), port);
 				handshake("after-pinned", context("TLS", "SunJSSE"), port);
 				handshake("after-default", SSLContext.getDefault(), port);
 				break;
+			case "unload-trust": {
+				String store = System.clearProperty("javax.net.ssl.trustStore");
+
+				applyIndex(args);
+				System.setProperty("javax.net.ssl.trustStore", store);
+				handshake("unload-trust", SSLContext.getDefault(), port);
+				break;
+			}
 			default:
 				throw new IllegalArgumentException("mode " + mode);
 			}

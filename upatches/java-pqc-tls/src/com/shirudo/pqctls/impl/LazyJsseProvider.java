@@ -36,6 +36,7 @@ final class LazyJsseProvider extends Provider {
 	private final transient Object lock = new Object();
 	private transient Provider real;
 	private transient RuntimeException failure;
+	private transient volatile boolean madeDefault;
 
 	private final class Lazy extends Provider.Service {
 		Lazy(String type, String algorithm, String spi, String... aliases) {
@@ -54,6 +55,8 @@ final class LazyJsseProvider extends Provider {
 
 				if (getType().equals("SSLContext"))
 					Metrics.count("pqctls.sslcontexts", 1);
+				if (getAlgorithm().equals("Default"))
+					madeDefault = true;
 				return instance;
 			} catch (NoSuchAlgorithmException e) {
 				throw new ProviderException(NAME + " cannot make a " + getType() + " " + getAlgorithm(), e);
@@ -85,6 +88,11 @@ final class LazyJsseProvider extends Provider {
 	@Override
 	public synchronized Object clone() {
 		throw new UnsupportedOperationException(NAME + " stand-in cannot be cloned");
+	}
+
+	/* Whether the JVM's default SSLContext may be one of BCJSSE's. */
+	boolean madeDefault() {
+		return madeDefault;
 	}
 
 	/* Loads BouncyCastle once; a failure stays the answer for the JVM's life. */
