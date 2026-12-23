@@ -220,8 +220,8 @@ static size_t line_after(const __u8 *m, size_t len, size_t at)
 /*
  * The value of the attribute attr, named with its colon, in the main
  * section, which the first empty line ends: where it starts, past the
- * spaces before it, and in *val_len what its line has of it. NULL when the
- * section has no such attribute.
+ * colon and one space, and in *val_len what its line has of it. NULL when
+ * the section has no such attribute.
  */
 static const __u8 *manifest_attr(const __u8 *m, size_t len, const char *attr, size_t *val_len)
 {
@@ -230,9 +230,10 @@ static const __u8 *manifest_attr(const __u8 *m, size_t len, const char *attr, si
 	while (at < len && !line_end(m[at])) {
 		for (end = at; end < len && !line_end(m[end]); end++)
 			;
-		if (end - at > attr_len && same_ignoring_case(m + at, attr, attr_len)) {
-			for (at += attr_len; at < end && m[at] == ' '; at++)
-				;
+		if (end - at >= attr_len && same_ignoring_case(m + at, attr, attr_len)) {
+			at += attr_len;
+			if (at < end && m[at] == ' ')
+				at++;
 			*val_len = end - at;
 			return m + at;
 		}
@@ -257,8 +258,6 @@ static int manifest_agent_version(const __u8 *m, size_t len, __u32 *version)
 	next = line_after(m, len, (size_t)(val - m) + val_len);
 	if (next < len && m[next] == ' ')
 		return -EBADMSG;
-	while (val_len && val[val_len - 1] == ' ')
-		val_len--;
 	if (!val_len || val[0] == '0' ||
 	    parse_u64((const char *)val, val_len, UINT32_MAX, &n))
 		return -EBADMSG;
@@ -434,6 +433,47 @@ static bool manifest_repeats(const __u8 *m, size_t len)
 	       manifest_attr_repeats(m, len, required_attr);
 }
 
+/*
+ * A JVM reads no manifest with a line that lacks the space after its colon,
+ * and takes any other space before or after a value for a part of it.
+ */
+static int manifest_attr_spaced(const __u8 *m, size_t len, const char *attr)
+{
+	const __u8 *first;
+	size_t val_len;
+	char *val;
+	int ret;
+
+	first = manifest_attr(m, len, attr, &val_len);
+	if (!first)
+		return 0;
+	if (first[-1] != ' ')
+		return -EILSEQ;
+	ret = manifest_value(m, len, attr, &val, &val_len);
+	if (ret)
+		return ret;
+	if (val_len && (val[0] == ' ' || val[val_len - 1] == ' '))
+		ret = -EILSEQ;
+	xfree(val, len + 1);
+	return ret;
+}
+
+static int manifest_spaced(const __u8 *m, size_t len)
+{
+	static const char *const attrs[] = {
+		premain_attr, agent_attr, version_attr, shield_attr, affects_attr, required_attr,
+	};
+	size_t i;
+	int ret;
+
+	for (i = 0; i < ARRAY_SIZE(attrs); i++) {
+		ret = manifest_attr_spaced(m, len, attrs[i]);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
 /* The manifest's bytes, xmalloc'd with one more, *len of them. */
 static int jar_manifest(const __u8 *jar, size_t jar_len, __u8 **manifest, size_t *len)
 {
@@ -448,9 +488,10 @@ static int jar_manifest(const __u8 *jar, size_t jar_len, __u8 **manifest, size_t
 	ret = zip_entry_read(jar, jar_len, &e, manifest);
 	if (ret)
 		return ret;
-	if (manifest_repeats(*manifest, e.len)) {
+	ret = manifest_repeats(*manifest, e.len) ? -ENOTUNIQ : manifest_spaced(*manifest, e.len);
+	if (ret) {
 		xfree(*manifest, (size_t)e.len + 1);
-		return -ENOTUNIQ;
+		return ret;
 	}
 	*len = e.len;
 	return 0;
@@ -462,6 +503,8 @@ const char *jar_manifest_fault(int err)
 		return "META-INF/MANIFEST.MF is not the first entry, where the agent looks";
 	if (err == -ENOTUNIQ)
 		return "the manifest gives a Shirudo attribute twice";
+	if (err == -EILSEQ)
+		return "the manifest does not set an attribute off with exactly one space";
 	return NULL;
 }
 
@@ -507,6 +550,26 @@ int jar_shield_affects(const __u8 *jar, size_t len)
 	ret = manifest_value(manifest, manifest_len, affects_attr, &val, &val_len);
 	if (!ret) {
 		ret = affects_ranges(val, val_len);
+		xfree(val, manifest_len + 1);
+	}
+	xfree(manifest, manifest_len + 1);
+	return ret;
+}
+
+int jar_shield_required(const __u8 *jar, size_t len)
+{
+	size_t manifest_len, val_len;
+	__u8 *manifest;
+	char *val;
+	int ret;
+
+	ret = jar_manifest(jar, len, &manifest, &manifest_len);
+	if (ret)
+		return ret;
+	ret = manifest_value(manifest, manifest_len, required_attr, &val, &val_len);
+	if (!ret) {
+		if (!span_equals(val, val_len, "true") && !span_equals(val, val_len, "false"))
+			ret = -EBADMSG;
 		xfree(val, manifest_len + 1);
 	}
 	xfree(manifest, manifest_len + 1);

@@ -2525,6 +2525,19 @@ static int check_shield_affects(const char *path, const __u8 *buf, size_t len)
 	return err;
 }
 
+/* Checked here alone too. The agent takes any value but "true" for no. */
+static int check_shield_required(const char *path, const __u8 *buf, size_t len)
+{
+	int err = jar_shield_required(buf, len);
+
+	if (err == -ENOENT)
+		return 0;
+	if (err == -EBADMSG)
+		pr_err("%s: %s names a Shirudo-Shield-Required that is neither true nor false",
+		       build_cmd, path);
+	return err;
+}
+
 /*
  * Refused here, where the operator sees it, and again by the target: the
  * jar of java-agent is the -javaagent of every JVM the options reach, and
@@ -2562,7 +2575,11 @@ static int check_agent_jar(const char *path, const char *upatch_name, const __u8
 		pr_err("%s: %s is not a jar", build_cmd, path);
 	if (!err)
 		err = check_agent_version(path, buf, len);
-	return err || agent ? err : check_shield_affects(path, buf, len);
+	if (!err && !agent)
+		err = check_shield_affects(path, buf, len);
+	if (!err && !agent)
+		err = check_shield_required(path, buf, len);
+	return err;
 }
 
 int build_package_java_load(const char *jar_path, const char *out_path,

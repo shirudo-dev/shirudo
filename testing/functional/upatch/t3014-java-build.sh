@@ -5,8 +5,9 @@
 # t3014 -- Java upatches: shirudo build signs a .jar into a Java load and
 # its unload directive, offline (no kernel, no root), refuses a shield
 # that names no Shirudo-Shield-Class or a Shirudo-Shield-Affects that is no
-# list of ranges, a manifest the agent would not find or that gives a
-# Shirudo attribute twice, and a java-agent that names no Premain-Class and
+# list of ranges, a Shirudo-Shield-Required that is neither true nor false,
+# a manifest the agent would not find or that gives a Shirudo attribute
+# twice or not set off by one space, and a java-agent that names no Premain-Class and
 # Agent-Class, and the reader refuses a header whose
 # type the signed sections do not carry. The jar is a zip that python3
 # writes; no JDK is needed.
@@ -202,6 +203,33 @@ test_expect_success 'a Shirudo-Shield-Affects that is no list of ranges is refus
 	"$SHB" "$WORK/near.jar" --key "$WORK/k.pem" --cert "$WORK/c.der" \
 		-o "$WORK/near.upatch" >/dev/null 2>&1 &&
 	test -s "$WORK/near.upatch"
+'
+
+test_expect_success 'a Shirudo-Shield-Required that is neither true nor false is refused' '
+	agent_jar "$WORK/yes.jar" "Shirudo-Agent-Version: 2" \
+		"Shirudo-Shield-Required: yes" &&
+	! "$SHB" "$WORK/yes.jar" --key "$WORK/k.pem" --cert "$WORK/c.der" \
+		-o "$WORK/yes.upatch" 2>"$WORK/yes.err" &&
+	grep -q "names a Shirudo-Shield-Required that is neither true nor false" \
+		"$WORK/yes.err" &&
+	test ! -e "$WORK/yes.upatch" &&
+	agent_jar "$WORK/true.jar" "Shirudo-Agent-Version: 2" \
+		"Shirudo-Shield-Required: true" &&
+	"$SHB" "$WORK/true.jar" --key "$WORK/k.pem" --cert "$WORK/c.der" \
+		-o "$WORK/true.upatch" >/dev/null 2>&1 &&
+	test -s "$WORK/true.upatch"
+'
+
+test_expect_success 'a Shirudo attribute not set off by one space is refused' '
+	agent_jar "$WORK/s1.jar" "Shirudo-Agent-Version: 2" "Shirudo-Shield-Required: true " &&
+	agent_jar "$WORK/s2.jar" "Shirudo-Agent-Version:  2" &&
+	agent_jar "$WORK/s3.jar" "Shirudo-Agent-Version:2" &&
+	for j in s1 s2 s3; do
+		! "$SHB" "$WORK/$j.jar" --key "$WORK/k.pem" --cert "$WORK/c.der" \
+			-o "$WORK/$j.upatch" 2>"$WORK/$j.err" &&
+		grep -q "does not set an attribute off with exactly one space" "$WORK/$j.err" &&
+		test ! -e "$WORK/$j.upatch" || return 1
+	done
 '
 
 test_expect_success 'a manifest the agent would not find is refused' '

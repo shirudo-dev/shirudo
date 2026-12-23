@@ -300,8 +300,10 @@ unit tests offline with the pinned Rust toolchain.
        a ``java-agent`` without a ``Premain-Class`` or an
        ``Agent-Class``, a jar without a ``Shirudo-Agent-Version`` that
        is a number or with another one than ``build`` signs, a
-       ``Shirudo-Shield-Affects`` that is no list of ranges, a manifest
-       that is not the first entry, a Shirudo attribute given twice, ``--java``
+       ``Shirudo-Shield-Affects`` that is no list of ranges, a
+       ``Shirudo-Shield-Required`` that is neither ``true`` nor
+       ``false``, a manifest that is not the first entry, a Shirudo
+       attribute given twice or not set off by one space, ``--java``
        alone, rodata on a Java upatch and a header relabelled BPF are
        refused, and a ``java-agent`` that names both classes and a
        shield with a list of ranges sign.
@@ -1980,8 +1982,11 @@ open, a list of them and a value continued on the next line taken,
 ranges reversed, ends below 8, with a leading zero, a sign, five numbers
 or ten digits refused, and none for a jar that names it nowhere or
 outside the main section; a manifest first or right after ``META-INF/``
-taken and one anywhere else refused, and a Shirudo attribute the main
-section gives twice refused.
+taken and one anywhere else refused, a Shirudo attribute the main
+section gives twice refused, an attribute without exactly one space
+before its value or with one after it refused, and a
+``Shirudo-Shield-Required`` that is neither ``true`` nor ``false``
+refused.
 ``tree_snapshot`` covers the
 snapshot a sealed segment leaves in
 :src:`tools/shirudo-build/tree-snapshot.c`: the adds no delete took
@@ -2125,7 +2130,7 @@ output.
    * - ``jar``
      - A Java agent's jar, and a manifest in a jar written around it, as
        ``shirudo-build`` checks them, its ``Shirudo-Shield-Affects``
-       included
+       and ``Shirudo-Shield-Required`` included
    * - ``java-attach``
      - A HotSpot attach listener's answer to an agent load and to a
        request for the system properties, and the ``/proc`` status and

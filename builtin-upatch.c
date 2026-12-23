@@ -3523,6 +3523,7 @@ static int java_verify(const struct upatch *u, const char *label,
 static int java_version_taken(const struct upatch *u, const char *label, struct op_report *rep)
 {
 	__u32 len, version;
+	const char *fault;
 	const void *jar;
 	int ret;
 
@@ -3530,7 +3531,10 @@ static int java_version_taken(const struct upatch *u, const char *label, struct 
 	ret = jar_agent_version(jar, len, &version);
 	if (!ret && version == JAR_AGENT_VERSION)
 		return 0;
-	if (ret == -ENOENT)
+	fault = jar_manifest_fault(ret);
+	if (fault)
+		pr_err("upatch: %s: %s", label, fault);
+	else if (ret == -ENOENT)
 		pr_err("upatch: %s: the jar names no Shirudo-Agent-Version; this shirudo takes version %u",
 		       label, JAR_AGENT_VERSION);
 	else if (ret)

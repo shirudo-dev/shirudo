@@ -201,29 +201,35 @@ no section of the upatch reads, before it writes the artifact.
 Building a Java upatch
 ~~~~~~~~~~~~~~~~~~~~~~
 
-A ``.jar`` input is signed as it is, with no compiler. The helper refuses
-a file that is no zip archive. For the upatch ``java-agent`` it refuses
-a jar whose manifest names no ``Premain-Class`` and ``Agent-Class``: a
-JVM given such a jar as ``-javaagent`` does not start. For any other
-name it refuses a jar whose manifest names no ``Shirudo-Shield-Class``,
-from which the agent installs the shield, or a ``Shirudo-Shield-Affects``
-that is no list of Java version ranges (:ref:`java-agents-affects`),
-printing ``build: <jar> names a Shirudo-Shield-Affects that is no list
-of Java version ranges such as ..17.0.14 21..21.0.6``. It refuses a jar whose
-manifest does not say ``Shirudo-Agent-Version: 2``, the version of what
-shirudo, the agent and the shields expect of each other that this
-``build`` signs (:ref:`java-agents-property`). It refuses a jar whose
-manifest is neither its first entry nor right after a first entry
-``META-INF/``, because the agent does not find the manifest there, and a
-manifest that gives ``Shirudo-Agent-Version``, ``Shirudo-Shield-Class``,
-``Shirudo-Shield-Affects`` or ``Shirudo-Shield-Required`` twice. It also
+A ``.jar`` input is signed as it is, with no compiler. The helper
+refuses a file that is no zip archive. For the upatch ``java-agent`` it
+refuses a jar whose manifest names no ``Premain-Class`` and
+``Agent-Class``: a JVM given such a jar as ``-javaagent`` does not
+start. For any other name it refuses a jar whose manifest names no
+``Shirudo-Shield-Class``, from which the agent installs the shield, or a
+``Shirudo-Shield-Affects`` that is no list of Java version ranges
+(:ref:`java-agents-affects`), printing ``build: <jar> names a
+Shirudo-Shield-Affects that is no list of Java version ranges such as
+..17.0.14 21..21.0.6``, or a ``Shirudo-Shield-Required`` that is neither
+``true`` nor ``false``. It refuses a jar whose manifest does not say
+``Shirudo-Agent-Version: 2``, the version of what shirudo, the agent and
+the shields expect of each other that this ``build`` signs
+(:ref:`java-agents-property`). It refuses a jar whose manifest is
+neither its first entry nor right after a first entry ``META-INF/``,
+because the agent does not find the manifest there, and a manifest that
+gives ``Shirudo-Agent-Version``, ``Shirudo-Shield-Class``,
+``Shirudo-Shield-Affects`` or ``Shirudo-Shield-Required`` twice. It
+refuses a manifest in which one of these, ``Premain-Class`` or
+``Agent-Class`` has not exactly one space between its colon and its
+value, or has one after the value: a JVM takes a further space for a
+part of the value, and reads no manifest that lacks the one. It also
 refuses a zip64 archive and a manifest that is neither stored nor
 deflated. The jar and its signature must fit the 16 MiB a ``.upatch``
-may have. The
-artifact carries no loader: its data holds the signed name, the payload
-type and the jar, and the detached CMS signature covers that data alone
-(see the Java payloads of :doc:`/reference/formats/upatch-format`).
-The helper prints ``wrote <output> (java sig=<n> data=<n> name=<name>)``.
+may have. The artifact carries no loader: its data holds the signed
+name, the payload type and the jar, and the detached CMS signature
+covers that data alone (see the Java payloads of
+:doc:`/reference/formats/upatch-format`). The helper prints ``wrote
+<output> (java sig=<n> data=<n> name=<name>)``.
 :doc:`/upatches/write/java-agents` describes what a target does with it.
 
 Signing an unload directive

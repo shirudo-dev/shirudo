@@ -249,11 +249,17 @@ refuses a jar that:
   first entry ``META-INF/``: the agent reads the jar from its start and
   finds no other manifest;
 - gives one of the Shirudo attributes twice: a JVM takes the last of
-  them, the checks here the first.
+  them, the checks here the first;
+- does not set the value of a Shirudo attribute, ``Premain-Class`` or
+  ``Agent-Class`` off with exactly one space, or has a space after it: a
+  JVM would read ``"true "``, which is not ``true``, and refuses a
+  manifest with a line that lacks the space.
 
 It also refuses a file that is no zip archive, a zip64 archive, and a
 manifest that is neither stored nor deflated or larger than 1 MiB. The
-target makes the same checks when it loads the upatch: the jar of
+target makes the same checks when it loads the upatch. ``shirudo build``
+alone checks the values of ``Shirudo-Shield-Affects`` and
+``Shirudo-Shield-Required``, which is ``true`` or ``false``. The jar of
 ``java-agent`` is the ``-javaagent`` of every JVM the options reach, and
 one a JVM does not take as an agent would stop them all.
 

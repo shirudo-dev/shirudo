@@ -5,7 +5,8 @@
  * A jar as shirudo-build checks it before it signs a Java agent: the
  * input as the archive, and the input as the manifest of a jar written
  * around it, stored and deflated, which must give the manifest's answer
- * and the same verdict on its Shirudo-Shield-Affects.
+ * and the same verdicts on its Shirudo-Shield-Affects and
+ * Shirudo-Shield-Required.
  */
 
 #include <errno.h>
@@ -75,6 +76,7 @@ static __u8 *jar_around(__u16 method, const __u8 *packed, __u32 packed_len,
 struct verdict {
 	int	premain;
 	int	affects;
+	int	required;
 };
 
 static struct verdict verdict_of_jar_around(__u16 method, const __u8 *packed,
@@ -87,6 +89,7 @@ static struct verdict verdict_of_jar_around(__u16 method, const __u8 *packed,
 	jar = jar_around(method, packed, packed_len, len, &jar_len);
 	v.premain = jar_premain_class(jar, jar_len);
 	v.affects = jar_shield_affects(jar, jar_len);
+	v.required = jar_shield_required(jar, jar_len);
 	xfree(jar, jar_len);
 	return v;
 }
@@ -140,12 +143,17 @@ static bool documented(int ret)
 {
 	return ret == 0 || ret == -ENOENT || ret == -ENOTSUP ||
 	       ret == -EFBIG || ret == -EINVAL || ret == -ENOMEM ||
-	       ret == -EPROTO || ret == -ENOTUNIQ;
+	       ret == -EPROTO || ret == -ENOTUNIQ || ret == -EILSEQ;
 }
 
-static bool affects_documented(int ret)
+static bool value_documented(int ret)
 {
 	return documented(ret) || ret == -EBADMSG;
+}
+
+static bool same_verdict(int stored, int deflated)
+{
+	return stored == deflated || stored == -ENOMEM || deflated == -ENOMEM;
 }
 
 int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
@@ -156,7 +164,8 @@ int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 
 	if (!documented(jar_premain_class(data, size)) ||
 	    !documented(jar_shield_class(data, size)) ||
-	    !affects_documented(jar_shield_affects(data, size)))
+	    !value_documented(jar_shield_affects(data, size)) ||
+	    !value_documented(jar_shield_required(data, size)))
 		abort();
 	check_entry_bounds(data, size);
 
@@ -165,15 +174,17 @@ int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 	if (manifest_repeats(data, size))
 		want = -ENOTUNIQ;
 	else
+		want = manifest_spaced(data, size);
+	if (!want)
 		want = manifest_attr(data, size, premain_attr, &val_len) && val_len ?
 		       0 : -ENOENT;
 	stored = verdict_of_jar_around(ZIP_STORED, data, (__u32)size,
 				       (__u32)size);
 	deflated = verdict_deflated(data, (__u32)size);
 	if (stored.premain != want || deflated.premain != want ||
-	    !affects_documented(stored.affects) ||
-	    (stored.affects != -ENOMEM && deflated.affects != -ENOMEM &&
-	     stored.affects != deflated.affects))
+	    !value_documented(stored.affects) || !value_documented(stored.required) ||
+	    !same_verdict(stored.affects, deflated.affects) ||
+	    !same_verdict(stored.required, deflated.required))
 		abort();
 	return 0;
 }

@@ -368,7 +368,7 @@ static void agent_jar_gives_its_version(void)
 
 	ASSERT_EQ(version_of(AGENT "Shirudo-Agent-Version: 1\r\n\r\n", &version), 0);
 	EXPECT_EQ(version, 1);
-	ASSERT_EQ(version_of("shirudo-agent-version:  27 \r\nPREMAIN-CLASS: a.A\r\n", &version), 0);
+	ASSERT_EQ(version_of("shirudo-agent-version: 27\r\nPREMAIN-CLASS: a.A\r\n", &version), 0);
 	EXPECT_EQ(version, 27);
 	ASSERT_EQ(version_of(AGENT "Shirudo-Agent-Version: 4294967295", &version), 0);
 	EXPECT_EQ(version, 4294967295u);
@@ -420,7 +420,7 @@ static void shield_jar_names_its_class(void)
 static void jar_without_a_shield_class_is_no_shield(void)
 {
 	EXPECT_EQ(shield_of(AGENT "Shirudo-Agent-Version: 2\r\n\r\n"), -ENOENT);
-	EXPECT_EQ(shield_of("Shirudo-Shield-Class:\r\n"), -ENOENT);
+	EXPECT_EQ(shield_of("Shirudo-Shield-Class: \r\n"), -ENOENT);
 	EXPECT_EQ(shield_of(AGENT "\r\nName: a\r\nShirudo-Shield-Class: a.S\r\n"), -ENOENT);
 	EXPECT_EQ(jar_shield_class(no_manifest, sizeof(no_manifest)), -ENOENT);
 }
@@ -442,7 +442,7 @@ static void affects_takes_ranges_of_java_versions(void)
 {
 	static const char *const values[] = {
 		"..8", "24..", "21..21", "21.0.7..21", "21..21.0.0.1",
-		"..17.0.14 18..21.0.6 22..25.0.1", "  ..8   25.. ", "8.999999999..",
+		"..17.0.14 18..21.0.6 22..25.0.1", "..8   25..", "8.999999999..",
 		"\r\n ..17 21..", "..1\r\n 7",
 	};
 	size_t i;
@@ -548,8 +548,70 @@ static void shirudo_attribute_given_twice_is_refused(void)
 	EXPECT_EQ(shield_of(SHIELD "\r\nName: a\r\n" SHIELD), 0);
 }
 
+/*
+ * To a JVM "true " is not "true" and " 2" is not "2", and a line without the
+ * space makes it refuse the whole manifest.
+ */
+static void attribute_not_set_off_by_one_space_is_refused(void)
+{
+	static const char *const spaced[] = {
+		"Shirudo-Shield-Class:a.S\r\n",
+		"Shirudo-Shield-Class:\r\n",
+		"Shirudo-Shield-Class:  a.S\r\n",
+		"Shirudo-Shield-Class: a.S \r\n",
+		SHIELD "Shirudo-Agent-Version:2\r\n",
+		SHIELD "Shirudo-Agent-Version:  2\r\n",
+		SHIELD "Shirudo-Agent-Version: 2 \r\n",
+		SHIELD "Shirudo-Shield-Affects:  ..8\r\n",
+		SHIELD "Shirudo-Shield-Affects: ..8\r\n  \r\n",
+		SHIELD "Shirudo-Shield-Affects: \r\n  ..8\r\n",
+		SHIELD "Shirudo-Shield-Required: true \r\n",
+		SHIELD "Shirudo-Shield-Required:true\r\n",
+		SHIELD "Premain-Class:a.A\r\n",
+		SHIELD "Agent-Class: a.A \r\n",
+	};
+	__u32 version;
+	__u8 jar[512];
+	size_t len, i;
+
+	for (i = 0; i < ARRAY_SIZE(spaced); i++) {
+		len = jar_of(spaced[i], jar, sizeof(jar));
+		if (jar_shield_class(jar, len) != -EILSEQ)
+			fprintf(stderr, "accepted: \"%s\"\n", spaced[i]);
+		EXPECT_EQ(jar_shield_class(jar, len), -EILSEQ);
+		EXPECT_EQ(jar_agent_version(jar, len, &version), -EILSEQ);
+		EXPECT_EQ(jar_shield_affects(jar, len), -EILSEQ);
+		EXPECT_EQ(jar_shield_required(jar, len), -EILSEQ);
+	}
+	EXPECT_EQ(shield_of(SHIELD "Created-By:  x \r\n"), 0);
+	EXPECT_EQ(shield_of(SHIELD "\r\nName: a\r\nAgent-Class:  x \r\n"), 0);
+}
+
+static int required_of(const char *line)
+{
+	char manifest[256];
+	__u8 jar[512];
+
+	if (strsprintf(manifest, sizeof(manifest), SHIELD "%s\r\n", line) <= 0)
+		return -E2BIG;
+	return jar_shield_required(jar, jar_of(manifest, jar, sizeof(jar)));
+}
+
+static void required_is_true_or_false(void)
+{
+	EXPECT_EQ(required_of("Shirudo-Shield-Required: true"), 0);
+	EXPECT_EQ(required_of("shirudo-shield-required: false"), 0);
+	EXPECT_EQ(required_of("Shirudo-Shield-Required: tr\r\n ue"), 0);
+	EXPECT_EQ(required_of("A: b"), -ENOENT);
+	EXPECT_EQ(required_of("Shirudo-Shield-Required: "), -EBADMSG);
+	EXPECT_EQ(required_of("Shirudo-Shield-Required: True"), -EBADMSG);
+	EXPECT_EQ(required_of("Shirudo-Shield-Required: yes"), -EBADMSG);
+	EXPECT_EQ(required_of("Shirudo-Shield-Required: true\r\n x"), -EBADMSG);
+}
+
 static void refused_manifest_has_a_reason(void)
 {
+	EXPECT_TRUE(jar_manifest_fault(-EILSEQ));
 	EXPECT_TRUE(jar_manifest_fault(-EPROTO));
 	EXPECT_TRUE(jar_manifest_fault(-ENOTUNIQ));
 	EXPECT_FALSE(jar_manifest_fault(-ENOENT));
@@ -576,6 +638,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(manifest_leads_the_jar),
 	UNIT_CASE(manifest_the_agent_does_not_find_is_refused),
 	UNIT_CASE(shirudo_attribute_given_twice_is_refused),
+	UNIT_CASE(attribute_not_set_off_by_one_space_is_refused),
+	UNIT_CASE(required_is_true_or_false),
 	UNIT_CASE(refused_manifest_has_a_reason),
 	{}
 };

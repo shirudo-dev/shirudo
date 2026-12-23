@@ -40,6 +40,8 @@
  * * %-EPROTO - a manifest that is neither the first entry nor right after
  *   META-INF/, which the Java agent does not find
  * * %-ENOTUNIQ - a Shirudo attribute the main section gives twice
+ * * %-EILSEQ - a Shirudo attribute, a Premain-Class or an Agent-Class
+ *   without exactly one space before its value, or with one after it
  * * %-EINVAL - no zip archive, or a damaged one
  */
 int jar_premain_class(const __u8 *jar, size_t len) __must_check;
@@ -86,6 +88,21 @@ int jar_shield_class(const __u8 *jar, size_t len) __must_check;
 int jar_shield_affects(const __u8 *jar, size_t len) __must_check;
 
 /**
+ * jar_shield_required() - check the Shirudo-Shield-Required of a jar's manifest
+ * @jar: the jar's bytes
+ * @len: their number
+ *
+ * The Java agent stops a JVM that starts and that a shield fails in only
+ * when the shield's value is "true", in lowercase.
+ *
+ * Return: 0 when the value is "true" or "false", or
+ * * %-ENOENT - the manifest names no Shirudo-Shield-Required
+ * * %-EBADMSG - the value is another
+ * * the other errors of jar_premain_class()
+ */
+int jar_shield_required(const __u8 *jar, size_t len) __must_check;
+
+/**
  * jar_agent_version() - read the Shirudo-Agent-Version of a jar's manifest
  * @jar: the jar's bytes
  * @len: their number
@@ -102,7 +119,8 @@ int jar_agent_version(const __u8 *jar, size_t len, __u32 *version) __must_check;
  * jar_manifest_fault() - say what is wrong with a manifest that is refused
  * @err: an error of the functions above
  *
- * Return: the reason for %-EPROTO and %-ENOTUNIQ, NULL for any other error.
+ * Return: the reason for %-EPROTO, %-ENOTUNIQ and %-EILSEQ, NULL for any
+ * other error.
  */
 const char *jar_manifest_fault(int err);
 

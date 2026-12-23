@@ -116,8 +116,9 @@ also says:
    Shirudo-Shield-Required: true
 
 Then the JVM does not start, for a shield without which the application
-must not run. On an attach the failure is the JVM's answer, and the
-load counts the JVM as not reached.
+must not run. The value is ``true`` or ``false``, in lowercase, and
+``shirudo build`` refuses any other. On an attach the failure is the
+JVM's answer, and the load counts the JVM as not reached.
 
 A transformer that throws leaves its class as the shields before it made
 it, and the agent prints ``shirudo agent: <name> failed to transform
@@ -199,14 +200,15 @@ the jar (:doc:`/reference/formats/upatch-format`).
 
 The jar must say ``Shirudo-Agent-Version: 2`` in its manifest, name a
 ``Shirudo-Shield-Class`` there, give a ``Shirudo-Shield-Affects`` of the
-form above if it names one, give none of these twice, and with its
-signature fit the 16 MiB a
-``.upatch`` may have; ``build`` refuses one that does not. The manifest
-must be the first entry of the jar, or the second after ``META-INF/``.
-The ``jar`` tool writes it there; a tool that repacks a jar may not. Only the
-upatch named ``java-agent`` is the agent, and its jar names a
-``Premain-Class`` and an ``Agent-Class`` in place of a
-``Shirudo-Shield-Class``. :src:`upatches/java-agent/build.sh` builds it.
+form above if it names one, give none of these twice, set each value off
+with exactly one space after the colon and none after it, and with its
+signature fit the 16 MiB a ``.upatch`` may have; ``build`` refuses one
+that does not. The manifest must be the first entry of the jar, or the
+second after ``META-INF/``. The ``jar`` tool writes it there; a tool
+that repacks a jar may not. Only the upatch named ``java-agent`` is the
+agent, and its jar names a ``Premain-Class`` and an ``Agent-Class`` in
+place of a ``Shirudo-Shield-Class``. :src:`upatches/java-agent/build.sh`
+builds it.
 
 On the target
 -------------
