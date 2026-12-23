@@ -1815,7 +1815,6 @@ fn purge_locked(name: &[u8], signer: &Cert, reason: &[u8]) -> c_int {
         Ok(None) => return UPATCH_PURGE_NO_ARCHIVE,
         Err(err) => return purge_no_signer(name, err),
     };
-    let archived = archive_path(name);
     let sig = u.signature();
     let ret = cms_signed_by(sig, signer);
     let payload = u.hdr.payload_sha256;
@@ -1827,19 +1826,34 @@ fn purge_locked(name: &[u8], signer: &Cert, reason: &[u8]) -> c_int {
     if ret != 1 {
         return UPATCH_PURGE_OTHER_SIGNER;
     }
-
-    // As for unload: the event first, then the detach it describes.
     let loaded = match purge_is_loaded(name, payload_type) {
         Ok(loaded) => loaded,
         Err(err) => return err,
     };
+    purge_remove_locked(name, payload_type, &payload, loaded, reason)
+}
+
+/// Take `name` away under the register lock: detach it when it is
+/// loaded, then remove its archive. 1 when it detached something.
+fn purge_remove_locked(
+    name: &[u8],
+    payload_type: u32,
+    payload: &[u8; DIGEST_LEN],
+    loaded: bool,
+    reason: &[u8],
+) -> c_int {
+    let archived = archive_path(name);
+    if archived.as_bytes().len() >= 4096 {
+        return -ENAMETOOLONG;
+    }
+    // As for unload: the event first, then the detach it describes.
     if loaded {
         let (ret, _) = measure(
             payload_type,
             false,
             b"purge",
             name,
-            &payload,
+            payload,
             Some(reason),
             None,
         );
