@@ -734,29 +734,34 @@ impl Sync {
         let n = walk.len();
 
         for (i, seg) in walk.iter().enumerate().skip(1).rev() {
-            let want = sha256_digest_encode(&seg.manifest_digest);
-            let want = cstr(&want);
-            let fetched = src
-                .fetch_checked(want)
-                .and_then(|(p, d)| match digest_bytes(&d) {
-                    Some(got) if got == seg.manifest_digest => Ok((p, d)),
-                    _ => Err(-ERANGE),
-                });
-            let (p, digest) = fetched.map_err(|err| {
-                refuse(
-                    format!(
-                        "the sealed segment {}, which ends at seq {}, cannot be fetched again or has changed",
-                        lossy(want),
-                        seg.head_seq
-                    ),
-                    b"segment_fetch",
-                    err,
-                )
-            })?;
+            let (p, digest) = walk_segment(src, seg)?;
             self.apply_segment(&p, &digest, i == n - 1)?;
         }
         self.apply_segment(tag, tag_digest, n == 1)
     }
+}
+
+/// The sealed segment `seg` that the walk back passed, fetched again.
+fn walk_segment(src: &mut Source, seg: &Segment) -> Result<(TreePublication, Vec<u8>)> {
+    let want = sha256_digest_encode(&seg.manifest_digest);
+    let want = cstr(&want);
+
+    src.fetch_checked(want)
+        .and_then(|(p, d)| match digest_bytes(&d) {
+            Some(got) if got == seg.manifest_digest => Ok((p, d)),
+            _ => Err(-ERANGE),
+        })
+        .map_err(|err| {
+            refuse(
+                format!(
+                    "the sealed segment {}, which ends at seq {}, cannot be fetched again or has changed",
+                    lossy(want),
+                    seg.head_seq
+                ),
+                b"segment_fetch",
+                err,
+            )
+        })
 }
 
 /// The sync's report: to `path`, sealed, or else to stdout.
