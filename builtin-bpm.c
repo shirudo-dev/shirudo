@@ -4608,9 +4608,28 @@ static bool tree_leave_item_is_config(const struct tree_leave_item *item)
 	       !upatch_pin_config(item->name, &config);
 }
 
+/*
+ * The order in which a tree's upatches leave. A base is refused while a
+ * config upatch of its is loaded, and java-agent is what tells the
+ * running JVMs of the shields that went before it.
+ */
+enum tree_leave_pass {
+	TREE_LEAVE_CONFIGS,
+	TREE_LEAVE_OTHERS,
+	TREE_LEAVE_JAVA_AGENT,
+	TREE_LEAVE_PASSES,
+};
+
+static enum tree_leave_pass tree_leave_pass_of(const struct tree_leave_item *item)
+{
+	if (item->type == UPATCH_TYPE_JAVA && !strcmp(item->name, JAVA_AGENT_NAME))
+		return TREE_LEAVE_JAVA_AGENT;
+	return tree_leave_item_is_config(item) ? TREE_LEAVE_CONFIGS : TREE_LEAVE_OTHERS;
+}
+
 static int tree_leave_unload(void)
 {
-	bool config[MEASURED_MAX];
+	__u8 pass_of[MEASURED_MAX];
 	struct tree_leave_item *items;
 	size_t n, i;
 	int pass, ret;
@@ -4618,30 +4637,22 @@ static int tree_leave_unload(void)
 	ret = tree_leave_items_repaired(&items, &n);
 	if (ret)
 		return ret;
-	/*
-	 * A base is refused while a config upatch of its is loaded: the
-	 * tree's configs leave first. Which items are configs is read
-	 * before either pass, as a config that left has no binding left.
-	 */
+	/* Before any pass, as a config that left has no binding left to tell it by. */
 	for (i = 0; i < n; i++)
-		config[i] = tree_leave_item_is_config(&items[i]);
+		pass_of[i] = tree_leave_pass_of(&items[i]);
 	/*
 	 * The running JVMs are asked once, after the unloads made. A tree
-	 * that loaded java-agent has it leave last, and the JVMs are asked
-	 * before it does, while its agent can still be told: once it has
-	 * gone they keep the shields they run. They are asked then though
-	 * no unload is pending, as when a leave stopped after the shields
-	 * went goes on here.
+	 * that loaded java-agent has them asked before it leaves, while its
+	 * agent can still be told: once it has gone they keep the shields
+	 * they run. They are asked then though no unload is pending, as when
+	 * a leave stopped after the shields went goes on here.
 	 */
 	upatch_java_defer();
-	for (pass = 0; pass < 3 && ret >= 0; pass++)
+	for (pass = 0; pass < TREE_LEAVE_PASSES && ret >= 0; pass++)
 		for (i = 0; i < n && ret >= 0; i++) {
-			bool agent = items[i].type == UPATCH_TYPE_JAVA &&
-				     !strcmp(items[i].name, JAVA_AGENT_NAME);
-
-			if (pass == 2 ? !agent : agent || config[i] == !!pass)
+			if (pass_of[i] != pass)
 				continue;
-			if (agent)
+			if (pass == TREE_LEAVE_JAVA_AGENT)
 				upatch_java_ask("tree leave", true);
 			ret = upatch_leave(items[i].name, items[i].type,
 					   items[i].payload);
