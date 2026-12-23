@@ -2694,15 +2694,20 @@ upatch format, metadata and writers
      - ``killed_marked``: however a command is killed, an index no JVM
        was asked for has the mark; ``next_command_asks``: a command
        that runs to its end leaves neither a stale index nor the mark;
-       ``repair_asks_once``: with no change of its own it asks once
-       when the mark was there and otherwise not at all;
-       ``leftover_is_earlier``: the flush takes for a stopped command's
-       mark only the mark the command found; with the mark written
-       after the index, a kill between the two is never repaired
-       (``mark_after_loses``)
+       ``next_change_catches_up``: one that makes a change leaves no
+       index behind the archive; ``behind_is_leftover``: it counts what
+       a command stopped before its mark changed as that command's, so
+       that the ask reaches every JVM; ``repair_asks_once``: with no
+       change of its own a command asks once when the mark was there and
+       otherwise not at all; ``leftover_is_earlier``: the flush takes
+       for a stopped command's change only what the command found; with
+       the mark written after the index, a kill between the two is never
+       repaired (``mark_after_loses``), and without the index brought in
+       line first, the change is taken for the next command's own
+       (``no_catch_up_loses``)
      - ``java-agent`` stays loaded, and an ask always reaches the JVMs.
-       A killed command is whole changes and at most one stopped
-       between its mark and its index. ``upatch load
+       A killed command is whole changes and at most one stopped before
+       its mark or between its mark and its index. ``upatch load
        --no-java-attach`` and the drop at boot, which remove the mark
        without an ask, are left out
      - Review

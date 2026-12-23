@@ -20,7 +20,9 @@
 # shields load and unload, and reaches a JVM started after it, with the
 # agent or by an attach; loaded again without the option it reaches them
 # all. A JVM started with options of another version starts without the
-# agent.
+# agent. A load that cannot write the index, as one killed after its
+# measurement does not, leaves the change to the next command: the unload
+# of another shield then asks every JVM, one that runs no agent too.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -49,7 +51,10 @@ chmod 755 "$WORK"
 cp "$FIXTURES/idle-shield.jar" "$JAR"
 chmod 644 "$JAR"
 
+FILLER=/run/t3124-filler
+
 restore() {
+	rm -f "$FILLER"
 	for pid in $PIDS; do
 		kill -9 "$pid" 2>/dev/null || true
 	done
@@ -374,6 +379,42 @@ test_expect_success 'a JVM started with options of another version starts withou
 		"$WORK/FUTURE.log" &&
 	eventually catches_quit "$FUTURE" &&
 	! grep -q "installed" "$WORK/FUTURE.log"
+'
+
+# fill_run <bytes>: leave the pages of /run free that a file of <bytes> takes.
+fill_run() {
+	fallocate -l "$(python3 -c '
+import os, sys
+fs = os.statvfs("/run")
+print((fs.f_bfree - -(-int(sys.argv[1]) // fs.f_frsize)) * fs.f_frsize)' "$1")" "$FILLER"
+}
+
+# The jar fits, and the mark that comes before the index does not.
+test_expect_success 'a load that cannot write the index is measured and leaves no mark' '
+	jar_len=$(stat -c %s "/run/shirudo-java/$OTHER_SHIELD.jar") &&
+	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$OTHER_SHIELD.unload.upatch" >/dev/null 2>&1 &&
+	fill_run "$jar_len" &&
+	"$SHIRUDO_BIN" upatch load "$FIXTURES/$OTHER_SHIELD.upatch" >/dev/null 2>"$WORK/full.err" &&
+	rm "$FILLER" &&
+	grep -q "cannot update /run/environment.d/shirudo.conf: No space left on device" \
+		"$WORK/full.err" &&
+	! grep -q "^shield $OTHER_SHIELD " /run/shirudo-java/index &&
+	[ ! -e /run/shirudo-java/unasked ] ||
+	{ cat "$WORK/full.err" >&2; false; }
+'
+
+idle_jvm BARE java
+
+test_expect_success 'the unload of another shield brings that load to a JVM without the agent' '
+	eventually catches_quit "$BARE" &&
+	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$SHIELD-next.unload.upatch" \
+		--report="$WORK/caught.json" >/dev/null 2>"$WORK/caught.err" &&
+	grep -q "^shield $OTHER_SHIELD " /run/shirudo-java/index &&
+	[ "$(attach_count "$WORK/caught.json" no_agent)" = 0 ] &&
+	[ "$(attach_count "$WORK/caught.json" attached)" -ge 1 ] &&
+	[ "$(count "idle shield 1 installed" BARE)" = 1 ] &&
+	[ ! -e /run/shirudo-java/unasked ] ||
+	{ cat "$WORK/caught.err" "$WORK/BARE.log" >&2; false; }
 '
 
 test_done

@@ -522,7 +522,10 @@ unit tests offline with the pinned Rust toolchain.
        before its load through the unload and the load of another shield,
        ``status`` lists it as held back, a JVM started after the load
        with the agent and one that takes the agent from an attach run it,
-       and loaded again without the option it reaches them all. A JVM started
+       and loaded again without the option it reaches them all. A load
+       that finds ``/run`` full is measured without its shield in the
+       index, and the unload of another shield then indexes it and brings
+       it to a JVM that runs no agent. A JVM started
        with options of another version than ``2`` starts without the
        agent and says so.
    * - ``t3125-config``

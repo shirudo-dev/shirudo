@@ -4146,8 +4146,9 @@ static int read_upatch(const char *src, int fd, __u8 **buf, size_t *len,
 static struct {
 	bool	deferred;
 	/*
-	 * A command stopped before its ask left the JVMs to be asked. What
-	 * it changed may have been a load, so the ask counts one.
+	 * A command stopped before its ask left the JVMs to be asked, with
+	 * its mark or an index it did not get to. What it changed may have
+	 * been a load, so the ask counts one.
 	 */
 	bool	unasked;
 	__u32	pending;
@@ -4177,6 +4178,21 @@ static void java_options_sync(const char *op)
 	if (ret)
 		pr_warn("upatch %s: cannot update %s: %s; JVMs started now do not see the change",
 			op, JAVA_ENV_PATH, strerror(-ret));
+}
+
+/*
+ * The sync before a command makes its own change. An index that differs
+ * already is of a command stopped after its event and before its own sync,
+ * so before it left a mark: this command asks the JVMs for that change
+ * too, and as for a load, which it may have been.
+ */
+static void java_options_catch_up(const char *op)
+{
+	bool marked = java_unasked();
+
+	java_options_sync(op);
+	if (!marked && java_unasked())
+		java_batch.unasked = true;
 }
 
 /*
@@ -4301,7 +4317,7 @@ static int undo_unmeasured(struct op_report *rep, const char *op,
 		return -ENOSPC;
 	}
 	if (!ret) {
-		java_options_sync(op);
+		java_options_catch_up(op);
 		return 0;
 	}
 	pr_err("upatch %s: cannot undo what this boot's records do not cover: %s; refused",
@@ -5328,6 +5344,8 @@ static int upatch_purge_locked(const char *name, const struct cert *signer,
 	loaded = purge_is_loaded(name, *type);
 	if (loaded < 0)
 		return loaded;
+	if (*type == UPATCH_TYPE_JAVA)
+		java_options_catch_up("purge");
 	return purge_remove_locked("purge", name, *type, payload, loaded,
 				   reason);
 }

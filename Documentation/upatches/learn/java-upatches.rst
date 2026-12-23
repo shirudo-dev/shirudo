@@ -451,7 +451,10 @@ A command that is stopped in between, by a signal or a timeout, leaves
 the file, and the JVMs then still run the shields of before. The next
 command that goes to the JVMs asks them for the index as it stands,
 every JVM, and so does the next ``bpm tree sync``, which a timer runs,
-though it has nothing to apply.
+though it has nothing to apply. A command stopped after its measurement
+and before that file leaves the index as it was. The next load or unload
+brings the index in line before it changes anything, and then asks every
+JVM too.
 
 ``bpm install``, ``bpm upgrade`` and ``bpm uninstall`` go to the JVMs
 once, after every package they change. An upgrade unloads the old

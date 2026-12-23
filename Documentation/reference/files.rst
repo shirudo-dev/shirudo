@@ -346,7 +346,9 @@ carries ``/run`` from the initrd into the root file system.
        removed once the running JVMs were asked for that index. A
        command stopped in between leaves it, and the next one that asks
        the JVMs, or the next ``bpm tree sync``, asks them for the index
-       as it stands and removes it. Removed with ``java-agent``.
+       as it stands and removes it. Also written by the next upatch
+       command when one stopped before that left the index behind the
+       loaded upatches. Removed with ``java-agent``.
    * - ``/run/environment.d/shirudo.conf``
      - ``upatch load``, ``upatch unload``, ``init``
      - none, ``0644``
