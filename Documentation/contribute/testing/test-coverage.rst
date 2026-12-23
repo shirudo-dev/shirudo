@@ -520,6 +520,9 @@ unit tests offline with the pinned Rust toolchain.
        load and unload events carry the signed payload digests.
        When supplied with ``rust-core-e2e.bpf.o``, it also checks Rust
        CO-RE field reads, a helper, a kfunc and the signed event chain.
+       With ``java-watch.bpf.o``, it runs the JVM and agent cases for
+       both implementations and repeats each signed load and unload 20
+       times, waiting for the unloaded program IDs to disappear.
 
 ``tpm`` (4)
 ~~~~~~~~~~~

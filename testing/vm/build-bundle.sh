@@ -374,6 +374,9 @@ rust_inputs=(af-alg.bpf.o rust-noatime.bpf.o rust-userns-unshare-counter.bpf.o
 if [[ -n ${TEST_VM_RUST_OBJECTS:-} && -f "$TEST_VM_RUST_OBJECTS/rust-core-e2e.bpf.o" ]]; then
 	rust_inputs+=(rust-core-e2e.bpf.o)
 fi
+if [[ -n ${TEST_VM_RUST_OBJECTS:-} && -f "$TEST_VM_RUST_OBJECTS/java-watch.bpf.o" ]]; then
+	rust_inputs+=(java-watch.bpf.o decoders/jvms.lua)
+fi
 
 bundle_is_current()
 {
@@ -397,6 +400,11 @@ bundle_is_current()
 		if [[ -f "$TEST_VM_RUST_OBJECTS/rust-core-e2e.bpf.o" ]]; then
 			[[ -s "$BUNDLE_DIR/fixtures/rust/rust-core-e2e.upatch" ]] || return 1
 		elif [[ -e "$BUNDLE_DIR/fixtures/rust/rust-core-e2e.upatch" ]]; then
+			return 1
+		fi
+		if [[ -f "$TEST_VM_RUST_OBJECTS/java-watch.bpf.o" ]]; then
+			[[ -s "$BUNDLE_DIR/fixtures/rust/java-watch.upatch" ]] || return 1
+		elif [[ -e "$BUNDLE_DIR/fixtures/rust/java-watch.upatch" ]]; then
 			return 1
 		fi
 		for name in af-alg rust-noatime rust-userns-unshare-counter rust-fentry-fexit; do
