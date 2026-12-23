@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: BSD-2-Clause
 /* Copyright (c) 2026 Authors of shirudo */
 
+#include <fcntl.h>
 #include <limits.h>
 #include <poll.h>
 #include <signal.h>
@@ -18,6 +19,7 @@
 #define REQUEST_NULS	5
 /* A fake JVM leaves once no request came for this long. */
 #define FAKE_IDLE_MS	1000
+#define FAKE_HANGS_UP_SEC	20
 
 static void no_handler(int sig)
 {
@@ -85,6 +87,22 @@ static const char *answer_for(const struct fake_jvm *fake, const char *jar, cons
 	return fake->answer;
 }
 
+/*
+ * Never sleeps in accept(), to close the client before it has sent its
+ * request. The alarm ends it when the test that started it is gone.
+ */
+static void hang_up_on_clients(int sock)
+{
+	int client;
+
+	alarm(FAKE_HANGS_UP_SEC);
+	for (;;) {
+		client = accept(sock, NULL, NULL);
+		if (client >= 0)
+			close(client);
+	}
+}
+
 /* Requests answered until a load, or until none comes for FAKE_IDLE_MS. */
 static int listener_serve(const struct fake_jvm *fake, const char *jar)
 {
@@ -102,6 +120,11 @@ static int listener_serve(const struct fake_jvm *fake, const char *jar)
 	sock = socket(AF_UNIX, SOCK_STREAM, 0);
 	if (sock < 0 || bind(sock, (struct sockaddr *)&addr, sizeof(addr)) || listen(sock, 1))
 		return FAKE_FAILED;
+	if (!strcmp(fake->properties, FAKE_HANGS_UP)) {
+		if (fcntl(sock, F_SETFL, O_NONBLOCK))
+			return FAKE_FAILED;
+		hang_up_on_clients(sock);
+	}
 	while (!ret && !loaded && client_comes(sock)) {
 		client = accept(sock, NULL, NULL);
 		if (client < 0)

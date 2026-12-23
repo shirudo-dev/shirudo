@@ -34,4 +34,7 @@ struct fake_jvm {
 	const char	*answer;
 };
 
+/* In place of the properties: every connection is closed as soon as it is there. */
+#define FAKE_HANGS_UP	"hangs up"
+
 #endif

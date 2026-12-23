@@ -446,6 +446,35 @@ static void unload_without_a_watch_property_asks_every_jvm(void)
 	EXPECT_EQ(left, FAKE_OK);
 }
 
+/*
+ * The close comes before the request is sent in nearly every attach, not
+ * in all of them: SIGPIPE, when it is raised, ends the suite.
+ */
+static void jvm_that_hangs_up_does_not_end_the_caller(void)
+{
+	const struct fake_jvm fake = {
+		.maps_libjvm	= true,
+		.handles_quit	= true,
+		.properties	= FAKE_HANGS_UP,
+	};
+	struct seen seen = {};
+	char listener[64];
+	pid_t pid;
+	int i;
+
+	make_files();
+	pid = fake_jvm_start(&fake);
+	ASSERT_TRUE(strsprintf(listener, sizeof(listener), "/tmp/.java_pid%d", pid) > 0);
+	for (i = 0; i < 20; i++) {
+		EXPECT_EQ(java_attach_pids(&pid, 1, jar, PROPERTY, WATCH, false, see, &seen), 0);
+		EXPECT_EQ(seen.ev.result, JAVA_ATTACH_RESULT_ERROR);
+	}
+	EXPECT_EQ(seen.n, 20);
+	fake_jvm_end(pid, false);
+	unlink(listener);
+	remove_files();
+}
+
 static void jar_must_be_there_and_absolute(void)
 {
 	struct seen seen = {};
@@ -475,6 +504,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(unload_leaves_a_jvm_without_the_agent_alone),
 	UNIT_CASE(unload_asks_a_jvm_that_may_run_the_agent),
 	UNIT_CASE(unload_without_a_watch_property_asks_every_jvm),
+	UNIT_CASE(jvm_that_hangs_up_does_not_end_the_caller),
 	UNIT_CASE(jar_must_be_there_and_absolute),
 	{}
 };

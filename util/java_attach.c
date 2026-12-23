@@ -435,6 +435,23 @@ static int listener_connect(struct attach *a, const struct jvm *j, int listener_
 	return sock;
 }
 
+/* With no signal: a listener that closes early would end this process with SIGPIPE. */
+static int request_send(int sock, const char *request, size_t len)
+{
+	ssize_t n;
+
+	while (len) {
+		n = send(sock, request, len, MSG_NOSIGNAL);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0)
+			return errno == EAGAIN ? -ETIMEDOUT : -errno;
+		request += n;
+		len -= (size_t)n;
+	}
+	return 0;
+}
+
 /* The length of the answer, read up to its end or cap bytes. */
 static ssize_t reply_read(int sock, char *buf, size_t cap)
 {
@@ -467,7 +484,7 @@ static ssize_t listener_ask(struct attach *a, const struct jvm *j, int listener_
 	sock = listener_connect(a, j, listener_fd);
 	if (sock < 0)
 		return sock;
-	len = write_complete(sock, request, request_len);
+	len = request_send(sock, request, request_len);
 	if (!len)
 		len = reply_read(sock, buf, cap);
 	close(sock);
