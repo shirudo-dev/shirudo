@@ -1753,6 +1753,17 @@ unit tests offline with the pinned Rust toolchain.
        leave count both as ``run no agent`` and hand neither one. It
        prints how long each sync took and how long a JVM took to start
        with every shield.
+   * - ``t9129-java-revocation``
+     - A key revoked on a node whose JVMs run Java shields of two
+       signers, run by ``host.sh`` after ``t9128`` on the same node,
+       which holds one shield the operator signed. The node loads
+       ``java-agent`` and a shield that the bundle's boot signer signed;
+       a JVM started with the options of the node runs both shields and
+       one started without runs no agent. ``image update`` of
+       ``config-revoke`` purges the boot signer's shield and then
+       ``java-agent`` and keeps the operator's shield: the first JVM
+       takes out the revoked shield and only that one, the second is
+       left alone, and another load of the revoked shield is refused.
    * - ``t9114-app-sandbox``
      - The ``app-sandbox`` upatch and its rules, the config upatch
        ``app-sandbox-policy``, from their sources to a node and back,

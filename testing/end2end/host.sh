@@ -20,9 +20,9 @@
 # sixth for t9126, and on x86-64, which tls-pqc-kex is written for, a
 # sixth edge node for t9115.
 # The trees shard runs t9122 to t9125 with its own registry and nodes.
-# The java shard, which all leaves out, runs t9128 alone against a lone
-# edge node, at the scale TEST_JAVA_FULL_SHIELDS and TEST_JAVA_FULL_JVMS
-# set.
+# The java shard, which all leaves out, runs t9128 against a lone edge
+# node, at the scale TEST_JAVA_FULL_SHIELDS and TEST_JAVA_FULL_JVMS set,
+# and t9129 against the same node after it.
 
 set -eu
 
@@ -373,6 +373,7 @@ fi
 if [ "$shard" = java ]; then
 	lone_node -11 java
 	host_test t9128-java-full
+	host_test t9129-java-revocation
 	node_down edge ""
 	node_clean edge
 	say "ok"

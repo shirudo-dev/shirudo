@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# end2end/java_full_jvm.sh -- the idle JVMs t9113 and t9128 run on the
+# end2end/java_full_jvm.sh -- the idle JVMs t9113, t9128 and t9129 run on the
 # node, as root, each the class shirudo.test.Sleep of idle-shield.jar. A JVM's
 # output, with what the agent and the idle shields print, goes to
 # /run/java-full/<name>.log.
