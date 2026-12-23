@@ -195,6 +195,28 @@ fn leaving(from: &str, generation: &str, seq: &str, root: &str, to: &str) -> Str
     )
 }
 
+/// The member of status and of a sync's report names the trees and the
+/// cursor of a leave.
+#[test]
+fn leaving_is_emitted_with_its_trees_and_its_cursor() {
+    let mut l = TreeLeaving::default();
+    let mut buf = [0u8; 128];
+    let mut e = JsonEmit::fixed(&mut buf);
+
+    strscpy(&mut l.tree_id, b"fleet-base").unwrap();
+    strscpy(&mut l.to, b"fleet-canary").unwrap();
+    l.generation = 5;
+    l.last_seq = 12;
+    e.obj_open();
+    emit_leaving_of(&mut e, &l);
+    e.obj_close();
+    assert_eq!(e.err(), 0);
+    assert_eq!(
+        e.output(),
+        br#"{"leaving":{"tree_id":"fleet-base","last_seq":12,"to":"fleet-canary"}}"#
+    );
+}
+
 /// The tree left, where it was left, and the tree it is left for.
 #[test]
 fn leaving_is_a_leave_in_progress() {

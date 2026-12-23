@@ -12,6 +12,7 @@ use core::ffi::{CStr, c_int};
 
 mod leave;
 
+use super::source::Answer;
 use super::{
     Result, TREE_PENDING_PATH, TREE_STATUS_DIR, curl_ready, error, fail, finish, lock, message,
     path, print, remove, status, warn,
@@ -24,14 +25,15 @@ use crate::text::{cstr, strscpy};
 use crate::util::bpm_oci::Client;
 use crate::util::bpm_package::fetch_publication;
 use crate::util::bpm_tree::{
-    MAX_JOIN_OPS, MAX_WALK_OPS, TreeOperation, TreePublication, TreeState, digest_bytes,
-    history_at, publication_expected, publication_follows, publication_verify, segment_precedes,
-    walk_within,
+    MAX_JOIN_OPS, MAX_WALK_OPS, TreeLeaving, TreeOperation, TreePublication, TreeState,
+    digest_bytes, history_at, publication_expected, publication_follows, publication_verify,
+    segment_precedes, walk_within,
 };
 use crate::util::bpm_tree_state::{
-    OUTCOME_APPLIED, OUTCOME_MODULE_ABSENT, OUTCOME_UNMATCHED, configured, event_append,
-    event_replay, left_allows, left_read, outcome_append, outcome_roots, outcomes_resume,
-    pending_read, pending_write, selector_matches, state_read, state_write, tree_leaving_exists,
+    OUTCOME_APPLIED, OUTCOME_MODULE_ABSENT, OUTCOME_UNMATCHED, configured, emit_leaving_of,
+    event_append, event_replay, left_allows, left_read, outcome_append, outcome_roots,
+    outcomes_resume, pending_read, pending_write, selector_matches, state_read, state_write,
+    tree_leaving_exists,
 };
 use crate::util::chain::{self, history_step, memneq_explicit, sha256_parts};
 use crate::util::config::{self, Scrubbed};
@@ -765,8 +767,14 @@ fn walk_segment(src: &mut Source, seg: &Segment) -> Result<(TreePublication, Vec
 }
 
 /// The report of `sync`: to `path`, sealed, or else to stdout, which
-/// none, an empty path and "-" all name.
-fn write_report(path: Option<&[u8]>, sync: &Sync) -> Result {
+/// none, an empty path and "-" all name. `leaving` is the leave a dry run
+/// found to make, or none.
+fn write_report(
+    path: Option<&[u8]>,
+    sync: &Sync,
+    answer: Answer,
+    leaving: Option<&TreeLeaving>,
+) -> Result {
     let (s, counts) = (&sync.state, &sync.counts);
     let tpm = chain::bound();
     let mut buf = [0u8; 4096];
@@ -786,6 +794,14 @@ fn write_report(path: Option<&[u8]>, sync: &Sync) -> Result {
     } else {
         e.kv_null(b"projection_root_tpm");
     }
+    match answer {
+        Answer::NotAsked => e.kv_null(b"assigned"),
+        _ => e.kv_bool(b"assigned", answer == Answer::Assigned),
+    }
+    match leaving {
+        Some(l) => emit_leaving_of(&mut e, l),
+        None => e.kv_null(b"leaving"),
+    }
     e.obj_close();
     if e.err() != 0 {
         return Err(e.err());
@@ -796,6 +812,31 @@ fn write_report(path: Option<&[u8]>, sync: &Sync) -> Result {
         return Ok(());
     };
     Output::create(message(&[path]).to_bytes(), 0o600)?.commit(body)
+}
+
+/// The report of a run that syncs no tree, as the tree service assigns
+/// the node none or a dry run found a leave to make: it counts no
+/// operation and gives the cursor the node is at.
+fn report_idle(
+    path: Option<&[u8]>,
+    dry_run: bool,
+    answer: Answer,
+    leaving: Option<&TreeLeaving>,
+) -> Result {
+    let mut sync = Sync {
+        state: TreeState::default(),
+        have_state: false,
+        history_root: [0; 32],
+        dry_run,
+        dry_seq: 0,
+        counts: Counts::default(),
+    };
+    match state_read() {
+        Ok(state) => sync.state = state,
+        Err(err) if err == -ENOENT => state_start(&mut sync.state, b""),
+        Err(err) => return Err(err),
+    }
+    write_report(path, &sync, answer, leaving)
 }
 
 /// The publication is of the tree the subscription names, if it names
@@ -907,7 +948,7 @@ fn sync(cfg: &super::source::TreeConfig, dry_run: bool, report: Option<&[u8]>) -
     } else {
         sync.state.last_seq = sync.dry_seq;
     }
-    write_report(report, &sync)
+    write_report(report, &sync, cfg.answer, None)
 }
 
 /// The name of this node's attestation key, which a tree service knows
@@ -1022,13 +1063,15 @@ fn assignment_ask(url: &CStr, ca_file: &[u8]) -> Result<TreeAssignment> {
 /// and no more: its repository and reference take the checks a
 /// subscription of the config takes, the tree is fetched and verified as
 /// any is, and a node that follows another tree leaves it only for one
-/// that accepts it. False for a node the service assigns no tree.
-fn assignment_fetch(cfg: &mut super::source::TreeConfig) -> Result<bool> {
+/// that accepts it. `cfg.answer` says whether the service assigns the
+/// node a tree.
+fn assignment_fetch(cfg: &mut super::source::TreeConfig) -> Result {
     let url = tree_service::url(cstr(&cfg.endpoint), tree_service::URL_MAX)?;
     let a = assignment_ask(&message(&[&url]), cstr(&cfg.ca_file))?;
 
     if !a.assigned {
-        return Ok(false);
+        cfg.answer = Answer::Unassigned;
+        return Ok(());
     }
     Client::new()
         .parse_tree_repo(cstr(&a.endpoint))
@@ -1037,8 +1080,8 @@ fn assignment_fetch(cfg: &mut super::source::TreeConfig) -> Result<bool> {
     copy(&mut cfg.endpoint, &a.endpoint)?;
     copy(&mut cfg.reference, &a.reference)?;
     copy(&mut cfg.tree_id, &a.tree_id)?;
-    cfg.assigned = true;
-    Ok(true)
+    cfg.answer = Answer::Assigned;
+    Ok(())
 }
 
 /// A sync of the tree the node is told to follow: a leave an earlier
@@ -1049,22 +1092,25 @@ fn follow(dry_run: bool, report: Option<&[u8]>) -> Result {
     if report.is_some_and(|r| r.len() >= crate::sys::libc::PATH_MAX) {
         return Err(-ENAMETOOLONG);
     }
-    if leave::resume(dry_run)? {
-        return Ok(());
+    if let Some(l) = leave::resume(dry_run)? {
+        return report_idle(report, dry_run, Answer::NotAsked, Some(&l));
     }
     // Optional integration: manual `shirudo upatch` remains valid.
     let mut cfg = match super::source::load_tree() {
         Err(err) if err == -ENOENT => return Ok(()),
         cfg => cfg?,
     };
-    if tree_service::named(cstr(&cfg.endpoint)) && !assignment_fetch(&mut cfg)? {
+    if tree_service::named(cstr(&cfg.endpoint)) {
+        assignment_fetch(&mut cfg)?;
+    }
+    if cfg.answer == Answer::Unassigned {
         crate::log::info(
             b"bpm tree sync: the tree service assigns this node no tree; nothing is synced",
         );
-        return Ok(());
+        return report_idle(report, dry_run, cfg.answer, None);
     }
-    if leave::told(&cfg, dry_run)? {
-        return Ok(());
+    if let Some(l) = leave::told(&cfg, dry_run)? {
+        return report_idle(report, dry_run, cfg.answer, Some(&l));
     }
     sync(&cfg, dry_run, report)
 }

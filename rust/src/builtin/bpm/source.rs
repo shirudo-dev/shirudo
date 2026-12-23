@@ -358,9 +358,19 @@ pub(super) struct TreeConfig {
     pub(super) tree_id: [u8; MAX_NAME],
     /// The authority of the tree service an endpoint names, or "".
     pub(super) ca_file: [u8; PATH_MAX],
-    /// A tree service named the tree, where the signed config did not:
-    /// the node leaves its tree for it only if that tree accepts it.
-    pub(super) assigned: bool,
+    /// What the tree service answered: a tree it assigned named the tree
+    /// where the signed config did not, and the node leaves its tree for
+    /// it only if that tree accepts it.
+    pub(super) answer: Answer,
+}
+
+/// What the tree service of a subscription answered.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Answer {
+    /// The subscription names a repository, or nothing asked yet.
+    NotAsked,
+    Unassigned,
+    Assigned,
 }
 
 /// A subscription names a repository, a reference and maybe the tree, or
@@ -403,7 +413,7 @@ pub(super) fn load_tree() -> Result<TreeConfig> {
         reference: [0; MAX_DIGEST],
         tree_id: [0; MAX_NAME],
         ca_file: [0; PATH_MAX],
-        assigned: false,
+        answer: Answer::NotAsked,
     };
 
     stream
