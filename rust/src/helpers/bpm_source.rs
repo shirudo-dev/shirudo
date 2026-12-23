@@ -9,7 +9,7 @@ use core::ffi::{CStr, c_int};
 use super::{helper_main, out};
 use crate::errno::{E2BIG, EINVAL};
 use crate::text::cstr;
-use crate::util::bpm_source_config::{parse_source_line, parse_tree_line};
+use crate::util::bpm_source_config::{ConfKey, parse_source_line, parse_tree_line};
 
 helper_main!(shirudo_helper_test_bpm_source, run);
 
@@ -51,7 +51,19 @@ fn run(_: &[&CStr]) -> c_int {
         s(&key_file)
     ));
     let tree = |text: &str, endpoint: &mut [u8], reference: &mut [u8]| {
-        parse_tree_line(&mut line(text), endpoint, reference)
+        parse_tree_line(
+            &mut line(text),
+            &mut [
+                ConfKey {
+                    name: b"endpoint",
+                    value: endpoint,
+                },
+                ConfKey {
+                    name: b"reference",
+                    value: reference,
+                },
+            ],
+        )
     };
     if tree(
         " endpoint=\"oci://registry.test/tree\"\n",

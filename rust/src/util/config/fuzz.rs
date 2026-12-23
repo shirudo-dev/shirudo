@@ -6,7 +6,7 @@
 
 use super::Config;
 use crate::fuzzing::{fuzz_target, input_file};
-use crate::util::bpm_source_config::{parse_source_line, parse_tree_line};
+use crate::util::bpm_source_config::{ConfKey, parse_source_line, parse_tree_line};
 
 const PATH_MAX: usize = 4096;
 /// The rooms of an OCI client's endpoint, key and digest.
@@ -41,6 +41,18 @@ fuzz_target!(shirudo_fuzz_config, shirudo_fuzz_config_init, |data| {
             &mut index_repository,
             &mut key_file,
         );
-        parse_tree_line(&mut line, &mut endpoint, &mut reference);
+        parse_tree_line(
+            &mut line,
+            &mut [
+                ConfKey {
+                    name: b"endpoint",
+                    value: &mut endpoint,
+                },
+                ConfKey {
+                    name: b"reference",
+                    value: &mut reference,
+                },
+            ],
+        );
     }
 });
