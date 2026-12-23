@@ -44,7 +44,7 @@ use crate::util::io::{open_beneath_same_mount, read_fd};
 use crate::util::java_agent;
 use crate::util::json::JsonEmit;
 use crate::util::kernel_abi;
-use crate::util::measured::MeasuredSet;
+use crate::util::measured::{MEASURED_MAX, MeasuredSet};
 use crate::util::options::{EXIT_USAGE, OPT_ARG, OPT_DONE, OPT_END, OptParser, OptSpec};
 use crate::util::report::{OpReport, report_emit};
 use crate::util::seal;
@@ -602,7 +602,11 @@ fn undo_archive(name: &[u8], path: &[u8], failed: &mut c_int) -> c_int {
 /// from before its pins to its append, so that it never takes a load in
 /// flight for a stopped one. An operation whose pass fails refuses: a
 /// load beside such pins could share their directory under one name.
-fn undo_unmeasured(rep: &mut OpReport, op: &[u8]) -> Result<(), ()> {
+///
+/// A load names the upatch it is about to record, and is refused when the
+/// records hold as many names as their readers take: one more would fail
+/// this pass for every later load and unload, and boot restore with it.
+fn undo_unmeasured(rep: &mut OpReport, op: &[u8], load: Option<&[u8]>) -> Result<(), ()> {
     let set = match MeasuredSet::boot() {
         Ok(set) => set,
         // The records count only as the register vouches for them: the
@@ -652,7 +656,28 @@ fn undo_unmeasured(rep: &mut OpReport, op: &[u8]) -> Result<(), ()> {
     if ret >= 0 {
         ret = set.unmeasured_archives(|name, path| undo_archive(name, path, &mut failed));
     }
+    let full = load.is_some_and(|name| !set.room(name));
     drop(set);
+    if ret >= 0 && failed == 0 && full {
+        log_err(
+            &[
+                b"upatch ",
+                op,
+                b": ",
+                MEASURED_MAX.to_string().as_bytes(),
+                b" upatches are loaded, the most a target holds; refused, nothing loaded or extended",
+            ]
+            .concat(),
+        );
+        fail(
+            rep,
+            c"pre_flight",
+            c"upatches_full",
+            ENOSPC,
+            b"the most upatches a target holds are loaded",
+        );
+        return Err(());
+    }
     if ret >= 0 && failed == 0 {
         java_options_sync(op);
         return Ok(());
@@ -1109,7 +1134,7 @@ fn load_steps(
     let Ok(_lock) = take_lock(rep, b"load", b"nothing loaded") else {
         return 1;
     };
-    if undo_unmeasured(rep, b"load").is_err() {
+    if undo_unmeasured(rep, b"load", Some(&name)).is_err() {
         return 1;
     }
     // Past the undo pass a payload on the pins is a load this boot's
@@ -1457,7 +1482,7 @@ fn unload_steps(
     let Ok(_lock) = take_lock(rep, b"unload", b"nothing detached") else {
         return 1;
     };
-    if undo_unmeasured(rep, b"unload").is_err() {
+    if undo_unmeasured(rep, b"unload", None).is_err() {
         return 1;
     }
     // A bad signature fails here, before anything is removed.
@@ -1759,7 +1784,7 @@ pub(crate) fn leave(name: &[u8], payload_type: u32, payload: &[u8; DIGEST_LEN]) 
         }
     };
     let mut rep = OpReport::new(c"upatch_leave");
-    if undo_unmeasured(&mut rep, b"leave").is_err() {
+    if undo_unmeasured(&mut rep, b"leave", None).is_err() {
         return -rep.err;
     }
     let loaded = match upatch_verify::loaded_as(name, payload_type, payload) {

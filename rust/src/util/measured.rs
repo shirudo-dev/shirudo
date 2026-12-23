@@ -11,6 +11,7 @@ use std::fs::File;
 use crate::errno::{E2BIG, EEXIST, EINVAL, ENAMETOOLONG, ENOENT, ENOSPC};
 use crate::sys::libc::{PATH_MAX, getxattr};
 use crate::text::{at, cstr, strscpy, strsprintf};
+use crate::util::bpm_tree::build_limit;
 use crate::util::chain::MeasuredUpatch;
 use crate::util::eventlog::{self, UPATCH_INIT, UPATCH_UNLOAD};
 use crate::util::hex;
@@ -19,8 +20,11 @@ use crate::util::upatch::{
     NAME_MAX, PAYLOAD_HASH_LEN, TYPE_JAVA, TYPE_SIGNED_BPF, Upatch, member_valid,
 };
 
-/// `MEASURED_MAX`: the most upatches a set holds.
-pub(crate) const MEASURED_MAX: usize = 4096;
+/// `MEASURED_MAX`: the most upatches a set holds, so the most a target
+/// holds at once: a fold of more names fails, and a load checks
+/// `MeasuredSet::room()` first. A test build sets it low, in the
+/// `-DMEASURED_MAX=<n>` of `SHIRUDO_TREE_LIMITS`.
+pub(crate) const MEASURED_MAX: usize = build_limit(b"MEASURED_MAX", 4096) as usize;
 /// `BPFFS_UPATCHES_DIR` of util/paths.h: the pins of the upatches loaded.
 const BPFFS_UPATCHES_DIR: &CStr = c"/run/shirudo/bpffs/upatches";
 /// `UPATCHES_DIR` of util/paths.h: the archives of the upatches loaded.
@@ -45,6 +49,14 @@ impl MeasuredSet {
     /// This boot's set, from records the register vouches for.
     pub(crate) fn boot() -> Result<Self, c_int> {
         Self::fold(false)
+    }
+
+    /// Whether the records can take a load of `name`: the set holds it
+    /// already, or fewer than MEASURED_MAX names. A fold of records that
+    /// name more fails, for every command and for boot restore, so the
+    /// load that would record one more is refused before it is made.
+    pub(crate) fn room(&self, name: &[u8]) -> bool {
+        self.entries.iter().any(|e| e.name == name) || self.entries.len() < MEASURED_MAX
     }
 
     /// The set every boot's records make, an empty one for no log.
