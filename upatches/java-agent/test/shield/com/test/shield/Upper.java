@@ -23,7 +23,8 @@ import java.security.ProtectionDomain;
 /*
  * A test shield: Greeter.greet() returns "shielded:" before what it
  * returned, through a ShirudoHooks slot. Installed under a name that
- * starts with "fails", it fails to install. While the file the property
+ * starts with "fails", it fails to install, and under one that starts with
+ * "loads", all it does is load Greeter. While the file the property
  * test.break names exists, its transformer throws.
  */
 public final class Upper implements Shield {
@@ -42,6 +43,10 @@ public final class Upper implements Shield {
 		name = ctx.name();
 		if (name.startsWith("fails"))
 			throw new IllegalStateException("asked to fail");
+		if (name.startsWith("loads")) {
+			Class.forName("com.test.Greeter", true, ClassLoader.getSystemClassLoader());
+			return;
+		}
 
 		MethodType type = MethodType.methodType(String.class, String.class);
 		MethodHandle impl = MethodHandles.lookup().findStatic(Upper.class, "rewrite", type);

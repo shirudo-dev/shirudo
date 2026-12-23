@@ -127,8 +127,12 @@ public final class Agent {
 			Throwable t = s.ctx.transformFailure();
 
 			if (t != null) {
+				String why = s.ctx.name() + ": " + t.getMessage();
+
 				System.clearProperty(PROPERTY + "." + s.ctx.name());
-				failed.add(s.ctx.name() + ": " + t.getMessage());
+				failed.add(why);
+				if (required == null && requiredShield(s.ctx.name()))
+					required = why;
 			}
 		}
 		if (failed.isEmpty())

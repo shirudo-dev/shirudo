@@ -241,6 +241,33 @@ else
 	ok "a JVM whose required shield fails does not start"
 fi
 
+# JVM ten: a required shield installs, and its transformer throws once the
+# shield after it loads the class. JVM eleven has the same shield, not
+# required, and starts.
+exec 6>&-
+cp "$run/fails-required.jar" "$run/guard-required.jar"
+place loads
+: >"$work/break"
+digest=$(index "guard-required:$payload_b" "loads:$payload_b")
+start ten -Dtest.break="$work/break" -javaagent:"$run/java-agent.jar=2:shirudo.agent=$digest"
+ten=$jvm_pid
+exec 6>"$work/ten.in"
+if ready ten "$ten"; then
+	fail "a JVM whose required shield fails to transform a class at the start does not start"
+else
+	ok "a JVM whose required shield fails to transform a class at the start does not start"
+fi
+check "that shield had installed" "$(grep -c 'not installed: ' "$work/ten.err")" "0"
+exec 6>&-
+digest=$(index "guard:$payload_b" "loads:$payload_b")
+start eleven -Dtest.break="$work/break" -javaagent:"$run/java-agent.jar=2:shirudo.agent=$digest"
+eleven=$jvm_pid
+exec 6>"$work/eleven.in"
+ready eleven "$eleven" || die "JVM eleven did not start: $(cat "$work/eleven.err")"
+check "a JVM starts when a shield it does not require fails so" "$(ask eleven 6 greet)" "hello"
+check "its digest stays unset" "$(ask eleven 6 'prop shirudo.agent')" "null"
+rm "$work/break"
+
 # JVM six: the shield's transformer throws while $work/break exists.
 digest=$(index "guard:$payload_b")
 start six -Dtest.break="$work/break" -javaagent:"$run/java-agent.jar=2:shirudo.agent=$digest"
@@ -374,8 +401,8 @@ prop_becomes() {
 }
 
 # JVM eight starts with the agent and refuses an agent loaded later, so
-# the watch of apply is how it takes another index. JVM four, which did
-# not start, leaves its descriptor.
+# the watch of apply is how it takes another index. JVM eleven leaves its
+# descriptor.
 exec 6>&-
 digest=$(index)
 start eight -XX:-EnableDynamicAgentLoading -javaagent:"$run/java-agent.jar=2:shirudo.agent=$digest"
