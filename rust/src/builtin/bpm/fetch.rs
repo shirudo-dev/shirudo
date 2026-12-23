@@ -23,7 +23,7 @@ use crate::util::bpm_oci::{
     digest_matches, manifest_layers, name_ok, package_name_ok, sha256_hex, trim,
 };
 use crate::util::bpm_package::{IndexEntry, index_parse, semver_compare};
-use crate::util::bpm_tree::TreeOperation;
+use crate::util::bpm_tree::{TreeArtifact, TreeOperation};
 use crate::util::crypto_openssl::{
     Sha256Ctx, sha256_final, sha256_free, sha256_init, sha256_update,
 };
@@ -419,29 +419,26 @@ fn artifact_cached(path: &CStr, hex: &[u8]) -> bool {
     intact
 }
 
-/// The artifact of a tree operation: cached by the digest of the blob as
-/// fetched, which names it as the payload digest would not, since
-/// equally built upatches published under different names share that.
-pub(super) fn tree_artifact(op: &TreeOperation) -> Result<CString> {
-    let a = &op.artifact;
+/// Where the cache holds the artifact `a` names, and the hex of its layer
+/// digest. The cache holds the blob exactly as fetched, so its content
+/// address names it. The payload digest would not: equally built upatches
+/// published under different names share it.
+pub(super) fn artifact_path(a: &TreeArtifact) -> Result<(CString, Vec<u8>)> {
     let layer_digest = cstr(&a.layer_digest);
-    let unload = cstr(&op.op) == b"delete";
 
     if crate::util::bpm_tree::digest_bytes(&a.layer_digest).is_none() {
         return Err(-EINVAL);
     }
-    let cache = path(&[
-        TREE_ARTIFACTS_DIR.as_bytes(),
-        b"/",
-        &layer_digest[b"sha256:".len()..],
-        b".upatch",
-    ])?;
-    let expected = cstr(&a.payload_sha256);
-    let id = Some(cstr(&op.id));
-    if artifact_cached(&cache, &layer_digest[b"sha256:".len()..]) {
-        verify_upatch(&cache, expected, id, unload)?;
-        return Ok(cache);
-    }
+    let layer = layer_digest[b"sha256:".len()..].to_vec();
+    let cache = path(&[TREE_ARTIFACTS_DIR.as_bytes(), b"/", &layer, b".upatch"])?;
+    Ok((cache, layer))
+}
+
+/// Fetch the artifact `a` names from its repository into the cache, as
+/// the bytes its layer digest addresses, over what the cache holds at
+/// `cache`.
+pub(super) fn artifact_fetch(a: &TreeArtifact, cache: &CStr) -> Result {
+    let layer_digest = cstr(&a.layer_digest);
     let mut c = Client::new();
     let repository = c.parse_tree_repo(cstr(&a.repository))?;
     let body = manifest(&mut c, &repository, cstr(&a.manifest_digest))?;
@@ -464,8 +461,23 @@ pub(super) fn tree_artifact(op: &TreeOperation) -> Result<CString> {
         return Err(-EKEYREJECTED);
     }
     seal::mkdir_p(TREE_ARTIFACTS_DIR.as_bytes(), 0o700)?;
-    seal::write_file(cache.to_bytes(), data, 0o600)?;
-    verify_upatch(&cache, expected, id, unload)?;
+    seal::write_file(cache.to_bytes(), data, 0o600)
+}
+
+/// The artifact of a tree operation, from the cache or fetched into it.
+pub(super) fn tree_artifact(op: &TreeOperation) -> Result<CString> {
+    let a = &op.artifact;
+    let (cache, layer) = artifact_path(a)?;
+
+    if !artifact_cached(&cache, &layer) {
+        artifact_fetch(a, &cache)?;
+    }
+    verify_upatch(
+        &cache,
+        cstr(&a.payload_sha256),
+        Some(cstr(&op.id)),
+        cstr(&op.op) == b"delete",
+    )?;
     Ok(cache)
 }
 
