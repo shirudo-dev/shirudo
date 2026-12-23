@@ -812,11 +812,13 @@ fn expected_check(p: &TreePublication, cfg: &super::source::TreeConfig) -> c_int
     ret
 }
 
-/// A node that has applied nothing takes a publication from its first
-/// operation. Without a state it has nothing to hold an older one
-/// against, and with the state a leave wrote only that tree's first
-/// segment. For a tree it left, the record of that leave is what refuses
-/// a publication from before it.
+/// A node that joins a tree again takes it from its first operation.
+/// Until it is back where it left, its state holds nothing to refuse an
+/// older publication with: none at first, then the first segment a leave
+/// wrote, then each sealed segment of the walk in turn, all of a lower
+/// generation than the one it left at. The record of the leave refuses a
+/// publication from before it, at every sync: past the leave it refuses
+/// nothing the state would take.
 fn rejoin_check(p: &TreePublication) -> Result {
     left_allows(&left_read()?, p)
 }
@@ -881,9 +883,7 @@ fn sync(cfg: &super::source::TreeConfig, dry_run: bool, report: Option<&[u8]>) -
     }
     strscpy(&mut sync.state.endpoint, cstr(&cfg.endpoint)).map_err(|_| -EINVAL)?;
     strscpy(&mut sync.state.reference, cstr(&cfg.reference)).map_err(|_| -EINVAL)?;
-    if sync.state.last_seq == 0
-        && let Err(err) = rejoin_check(p)
-    {
+    if let Err(err) = rejoin_check(p) {
         error(&[
             b"bpm tree sync: the node left tree ",
             cstr(&p.tree_id),
