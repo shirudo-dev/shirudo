@@ -10,9 +10,13 @@ use std::os::fd::{AsFd, BorrowedFd};
 use std::sync::OnceLock;
 
 use super::{
-    OUTCOME_LINE_MAX, Outcomes, event_replay_at, eventlog_matches_at, kconfig_read, outcome_emit,
-    outcome_parse, outcome_valid, read_config_file, state_read_at,
+    OUTCOME_LINE_MAX, Outcomes, event_replay_at, eventlog_matches_at, kconfig_read, leaving_parse,
+    outcome_emit, outcome_parse, outcome_valid, read_config_file, state_read_at,
 };
+
+use crate::text::cstr;
+use crate::util::bpm_oci::package_name_ok;
+use crate::util::hex;
 
 use crate::util::bpm_tree::{MAX_LABELS, TreeSelector, TreeSelectorKv};
 
@@ -55,10 +59,27 @@ fn check_file(path: &CStr, fd: BorrowedFd<'_>, size: usize) {
     let _ = o.close();
 }
 
+/// A record of a leave names two trees and where the first was left.
+fn leaving_names_two_trees(data: &[u8]) {
+    let Ok(l) = leaving_parse(data) else {
+        return;
+    };
+    if !package_name_ok(cstr(&l.tree_id))
+        || !package_name_ok(cstr(&l.to))
+        || cstr(&l.tree_id) == cstr(&l.to)
+        || l.generation < 0
+        || l.last_seq < 0
+        || hex::decode(cstr(&l.projection_root), &mut [0; 32]).is_err()
+    {
+        std::process::abort();
+    }
+}
+
 fuzz_target!(
     shirudo_fuzz_tree_state,
     shirudo_fuzz_tree_state_init,
     |data| {
+        leaving_names_two_trees(data);
         if let Some(input) = input_file(data) {
             check_file(&input.path, input.fd.as_fd(), data.len());
         }
