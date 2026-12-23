@@ -779,15 +779,10 @@ fn write_report(path: Option<&[u8]>, sync: &Sync, tpm: bool) -> Result {
 
 /// The sync, a dry run that changes nothing or one that applies, and
 /// its report to `report`, standard output for none or "-".
-fn sync(dry_run: bool, report: Option<&[u8]>) -> Result {
+fn sync(cfg: &super::source::TreeConfig, dry_run: bool, report: Option<&[u8]>) -> Result {
     if report.is_some_and(|r| r.len() >= crate::sys::libc::PATH_MAX) {
         return Err(-ENAMETOOLONG);
     }
-    // Optional integration: manual `shirudo upatch` remains valid.
-    let cfg = match super::source::load_tree() {
-        Err(err) if err == -ENOENT => return Ok(()),
-        cfg => cfg?,
-    };
     let mut sync = Sync {
         state: TreeState::default(),
         have_state: false,
@@ -804,7 +799,7 @@ fn sync(dry_run: bool, report: Option<&[u8]>) -> Result {
         Err(err) if err == -ENOENT => {}
         Err(err) => return Err(err),
     }
-    let mut src = Source::open(&cfg)?;
+    let mut src = Source::open(cfg)?;
     let against = if src.trusted.is_some() {
         "the config image's keys"
     } else {
@@ -851,6 +846,15 @@ fn sync(dry_run: bool, report: Option<&[u8]>) -> Result {
     write_report(to, &sync, chain::bound())
 }
 
+/// The subscription, then the sync that follows it.
+fn follow(dry_run: bool, report: Option<&[u8]>) -> Result {
+    // Optional integration: manual `shirudo upatch` remains valid.
+    match super::source::load_tree() {
+        Err(err) if err == -ENOENT => Ok(()),
+        cfg => sync(&cfg?, dry_run, report),
+    }
+}
+
 /// `shirudo bpm tree sync`, which takes the bpm lock only once a tree is
 /// configured, so that a node without one needs no writable state.
 pub(super) fn sync_cmd(dry_run: bool, report: Option<&[u8]>) -> c_int {
@@ -877,11 +881,11 @@ pub(super) fn sync_cmd(dry_run: bool, report: Option<&[u8]>) -> c_int {
                 ]);
                 Err(-EINPROGRESS)
             }
-            Ok(None) => sync(dry_run, report),
+            Ok(None) => follow(dry_run, report),
             Err(err) => Err(err),
         }
     } else {
-        sync(dry_run, report)
+        follow(dry_run, report)
     };
     finish(Some(held), ret, b"tree sync")
 }
