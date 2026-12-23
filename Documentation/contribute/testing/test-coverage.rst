@@ -1770,9 +1770,10 @@ unit tests offline with the pinned Rust toolchain.
        a JVM started with the options of the node runs both shields and
        one started without runs no agent. ``image update`` of
        ``config-revoke`` purges the boot signer's shield and then
-       ``java-agent`` and keeps the operator's shield: the first JVM
-       takes out the revoked shield and only that one, the second is
-       left alone, and another load of the revoked shield is refused.
+       ``java-agent`` and keeps the operator's shield loaded. The first
+       JVM is asked once, for the revoked shield, and takes the
+       operator's shield out too once ``java-agent`` is gone; the second
+       is left alone, and another load of the revoked shield is refused.
    * - ``t9130-java-revocation-two``
      - Two keys revoked by one config under a running JVM, run by
        ``host.sh`` last in the java shard, on a fresh edge node booted

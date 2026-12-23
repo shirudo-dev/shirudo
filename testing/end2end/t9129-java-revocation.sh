@@ -12,8 +12,9 @@
 #
 # - the node purges that signer's shield and then java-agent, and keeps
 #   the operator's shield;
-# - the JVM with the agent is asked before java-agent goes and takes the
-#   revoked shield out, and only that one;
+# - the JVM with the agent is asked while java-agent is still loaded, for
+#   the revoked shield alone, and takes the operator's shield out too
+#   once java-agent is gone;
 # - the JVM without the agent is left alone;
 # - the node refuses another load of what the revoked key signed.
 #
@@ -88,13 +89,15 @@ test_expect_success 'the config that revokes the boot signer purges its shield a
 		test -e $ARCHIVES/$KEPT.upatch" &&
 	grep -n "^keys revoke: .* unloaded and purged" "$W/revoke.log" >"$W/purged" &&
 	test "$(wc -l <"$W/purged")" = 2 &&
-	sed -n "\$p" "$W/purged" | grep -q "keys revoke: java-agent " ||
+	sed -n "\$p" "$W/purged" | grep -q "keys revoke: java-agent " &&
+	test "$(grep -c "^upatch keys revoke: .* running JVMs applied the Java shields" "$W/revoke.log")" = 1 &&
+	grep -q "^upatch keys revoke: 1 Java upatch: 1 running JVMs applied the Java shields" "$W/revoke.log" ||
 	{ cat "$W/revoke.log" >&2; false; }
 '
 
-test_expect_success 'the JVM with the agent takes the revoked shield out, and only that one' '
+test_expect_success 'the JVM with the agent takes the revoked shield out, then the other without java-agent' '
 	on edge "$HELPER said rev 20 20 uninstalled" &&
-	on edge "$HELPER none rev 1 1 uninstalled" &&
+	on edge "$HELPER said rev 1 1 uninstalled" &&
 	on edge "$HELPER alive rev revplain" >&2
 '
 
