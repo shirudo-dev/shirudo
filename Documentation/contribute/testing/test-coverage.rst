@@ -1542,7 +1542,9 @@ unit tests offline with the pinned Rust toolchain.
        the shield. The next sync finds no publication and fails, but
        asks the JVM first, which takes the shield out, and the sync
        after that asks no JVM. A sync of the whole tree then unloads
-       the other shield.
+       the other shield. A last sync adds a shield, replaces
+       ``java-agent`` and adds the other shield: stopped before that
+       last add, it has the JVM run the first shield already.
 
 ``otel`` (8)
 ~~~~~~~~~~~~

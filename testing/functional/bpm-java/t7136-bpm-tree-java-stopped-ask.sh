@@ -10,7 +10,10 @@
 # /run/shirudo-java/unasked says so. The next sync finds no publication,
 # as the registry no longer serves the reference, and fails, but asks the
 # JVM first: the JVM takes the shield out. A sync of the whole tree then
-# unloads the other shield. After t7135, on java-empty, where it leaves
+# unloads the other shield. The last four operations replace java-agent
+# between the adds of the two shields: the sync is stopped once
+# /run/shirudo-java/apply is back, with the second shield still to come,
+# and the JVM runs the first. After t7135, on java-empty, where it leaves
 # the node again: the last test of the family.
 
 cd "$(dirname "$0")/../.."
@@ -23,9 +26,10 @@ WORK=$(mktemp -d)
 . ./functional/bpm-java/java-tree-lib.sh
 JVM=
 UNASKED=/run/shirudo-java/unasked
+APPLY=/run/shirudo-java/apply
 REFERENCE="$SERVED/shirudo/java-stop/manifests/java-stop"
 
-for fixture in "$SOURCE/port" "$SOURCE/shirudo/java-stop/manifests/g5" \
+for fixture in "$SOURCE/port" "$SOURCE/shirudo/java-stop/manifests/g9" \
 	"$SOURCE/shirudo/java-empty/manifests/g1" \
 	"$SHIRUDO_TEST_FIXTURES_DIR/idle-shield.jar" \
 	"$SHIRUDO_TEST_KEY_FIXTURES/config-tree-java-stop.img" \
@@ -40,6 +44,15 @@ cleanup() {
 	rm -rf "$WORK"
 }
 trap cleanup EXIT
+
+# The last thing the JVM of variable $1 said of the shield many-<$2>.
+jvm_last_said() {
+	sed -n "s/^idle shield many-$2 \\(.*\\)/\\1/p" "$WORK/$1.log" | tail -1
+}
+
+jvm_runs() {
+	[ "$(jvm_last_said "$1" "$2")" = installed ]
+}
 
 java_registry_start || test_skip_all "the registry did not start"
 
@@ -112,6 +125,46 @@ test_expect_success 'a sync of the whole tree unloads the other shield' '
 	[ ! -e "$UNASKED" ] &&
 	eventually jvm_said JVM 027 uninstalled ||
 	{ cat "$WORK/finish.err" "$WORK/JVM.log" >&2; false; }
+'
+
+# The sync that replaces java-agent, stopped after the new one's load. The
+# unload removes apply, and only what follows the new load writes it again.
+serve java-stop 9
+BPM_OCI_SCHEME=http "$SHIRUDO_BIN" bpm tree sync >/dev/null 2>"$WORK/replace.err" &
+SYNC_PID=$!
+GONE=
+STOPPED=
+for _ in $(seq 3000); do
+	kill -0 "$SYNC_PID" 2>/dev/null || break
+	if [ ! -e "$APPLY" ]; then
+		GONE=yes
+	elif [ -n "$GONE" ]; then
+		kill -STOP "$SYNC_PID" && STOPPED=yes
+		break
+	fi
+	sleep 0.01
+done
+
+test_expect_success 'a JVM runs its shields again before the sync that replaced java-agent ends' '
+	[ "$STOPPED" = yes ] &&
+	indexed shirudo-test-jstop-1 &&
+	! indexed shirudo-test-jstop-2 &&
+	sleep 3 &&
+	jvm_runs JVM 026 ||
+	{ cat "$WORK/replace.err" "$WORK/JVM.log" >&2; false; }
+'
+
+kill -CONT "$SYNC_PID" 2>/dev/null || :
+REPLACED=0
+wait "$SYNC_PID" 2>/dev/null || REPLACED=$?
+
+test_expect_success 'that sync ends with both shields in the JVM' '
+	[ "$REPLACED" = 0 ] &&
+	[ "$(tree_state_field last_seq)" = 9 ] &&
+	[ ! -e "$UNASKED" ] &&
+	eventually jvm_runs JVM 026 &&
+	eventually jvm_runs JVM 027 ||
+	{ cat "$WORK/replace.err" "$WORK/JVM.log" >&2; false; }
 '
 
 test_expect_success 'the node leaves for java-empty' '

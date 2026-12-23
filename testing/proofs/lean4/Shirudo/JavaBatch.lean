@@ -16,6 +16,9 @@ asks are deferred, and otherwise asks the JVMs. An unload of
 unloads `java-agent` whatever is pending (`always` true); the ask keeps
 the deferral. The flush asks only when something is pending. A
 `java-agent` load is a load of the agent, after which it is loaded; a
+deferred one also writes the index's digest to `apply`, from which the
+agents already in JVMs put their shields back: that asks no JVM and
+leaves the change pending, so it is no step here. A
 BPF operation and a failed one change nothing here, and an operation
 that stops the run ends the list: every theorem holds for every list,
 and so for every prefix of one.

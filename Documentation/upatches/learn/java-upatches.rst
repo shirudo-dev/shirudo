@@ -469,9 +469,9 @@ The load takes 64 of the processes ``/proc`` lists at a time and prepares
 the JVMs among them, so that their listeners start while it waits, up to
 five seconds for a batch with a JVM whose listener is not there yet. It
 waits up to ten seconds for the agents of a batch to apply the index, up
-to 30 seconds for the whole of an answer, and reads at most 4096 bytes of an answer
-and 256 KiB of the properties. It removes the file it created in the
-JVM's ``/tmp``.
+to 30 seconds for the whole of an answer, and reads at most 4096 bytes
+of an answer and 256 KiB of the properties. It removes the file it
+created in the JVM's ``/tmp``.
 
 Two commands that change the Java shields at the same time, such as an
 ``upatch load`` by hand during a tree sync, are allowed, but one of them
@@ -685,7 +685,9 @@ for the digest ``apply`` holds or by an attach, starts the
 implementation of the jar there and applies the index with it. An
 upgrade of ``java-agent`` unloads one release and loads the next, and a
 JVM whose thread looks in between runs without shields until the load
-asks it, a few seconds later.
+writes ``apply``, which its thread reads within a second. A ``bpm
+upgrade`` or a tree sync writes it with that load too, before its other
+operations, and asks the JVMs once at its end.
 
 At boot ``init`` writes the jars, the index and the options of the
 archived Java upatches before any JVM starts, and attaches to nothing.

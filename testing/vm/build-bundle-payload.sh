@@ -713,6 +713,11 @@ java_package()
 #   seq  1 java-agent add  2 jstop-1 add  3 jstop-2 add
 #        4 jstop-1 del     5 jstop-2 del
 #
+# and stops the sync of the next four once java-agent is loaded again:
+#
+#   seq  6 jstop-1 add     7 java-agent del
+#        8 java-agent add  9 jstop-2 add
+#
 # The package shirudo-test-jup in the package source jsrc, for t7133:
 # release 1.0.0 is the shield many-017 and 2.0.0 the shield many-018,
 # each pushed with the index bpm push signs, kept as i1 and i2 in
@@ -788,7 +793,8 @@ build_java_trees()
 		keep_publication "$registry/shirudo/java-late" "$k" || return 1
 	done
 
-	ops="java-agent:add jstop-1:add jstop-2:add jstop-1:delete jstop-2:delete"
+	ops="java-agent:add jstop-1:add jstop-2:add jstop-1:delete jstop-2:delete
+	     jstop-1:add java-agent:delete java-agent:add jstop-2:add"
 	k=0
 	for op in $ops; do
 		k=$((k + 1))

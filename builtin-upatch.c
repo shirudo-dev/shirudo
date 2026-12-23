@@ -4462,6 +4462,13 @@ static void java_shields_ask(const char *op, const char *name, __u32 loads,
 		return;
 	}
 	if (java_batch.deferred) {
+		/*
+		 * The unload of the java-agent before it had the JVMs take
+		 * every shield out: their agents put the shields back now,
+		 * by themselves, not after the operations still to come.
+		 */
+		if (!strcmp(name, JAVA_AGENT_NAME))
+			java_index_announced(op, name);
 		java_batch.pending++;
 		java_batch.loads += loads;
 		return;
