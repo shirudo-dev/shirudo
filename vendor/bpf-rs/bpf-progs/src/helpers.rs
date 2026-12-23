@@ -10,11 +10,130 @@
 
 pub mod raw;
 
+/// Whether a `bpf_loop!` callback continues or stops.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LoopControl {
+    /// Run the next iteration.
+    Continue,
+    /// Stop the loop.
+    Break,
+}
+
+/// Run a typed callback through `bpf_loop`.
+///
+/// The callback is a function taking `(u32, &mut T)` and returning
+/// [`LoopControl`]. The kernel calls it synchronously, at most `count`
+/// times, with indices starting at zero. The result is the helper's raw
+/// return value: the number of iterations or a negative error.
+///
+/// ```ignore
+/// fn visit(i: u32, sum: &mut u32) -> bpf_progs::helpers::LoopControl {
+///     *sum += i;
+///     bpf_progs::helpers::LoopControl::Continue
+/// }
+/// let mut sum = 0u32;
+/// let result = bpf_progs::bpf_loop!(10, &mut sum, visit, u32);
+/// ```
+///
+/// The callback must be a named function, so the verifier sees a direct
+/// call. `T` must be the type of the mutable context passed as argument.
+#[macro_export]
+macro_rules! bpf_loop {
+    ($count:expr, $context:expr, $callback:path, $context_type:ty $(,)?) => {{
+        unsafe extern "C" fn invoke(index: u32, context: *mut ::core::ffi::c_void) -> i64 {
+            // SAFETY: the helper calls synchronously with the pointer to the
+            // context supplied below, and never invokes the callback in parallel.
+            let context = unsafe { &mut *context.cast::<$context_type>() };
+            match $callback(index, context) {
+                $crate::helpers::LoopControl::Continue => 0,
+                $crate::helpers::LoopControl::Break => 1,
+            }
+        }
+        let count = $count;
+        let context: &mut $context_type = $context;
+        // SAFETY: invoke has the helper's callback ABI, and context remains
+        // exclusively borrowed until the synchronous helper call returns.
+        unsafe {
+            $crate::helpers::__loop_call(
+                count,
+                invoke,
+                (context as *mut $context_type).cast(),
+            )
+        }
+    }};
+}
+
+/// Calls `bpf_loop` with a typed callback ABI.
+///
+/// # Safety
+/// The callback and context must remain valid until the helper returns.
+#[doc(hidden)]
+#[inline(always)]
+#[cfg(not(test))]
+pub unsafe fn __loop_call(
+    count: u32,
+    callback: unsafe extern "C" fn(u32, *mut core::ffi::c_void) -> i64,
+    context: *mut core::ffi::c_void,
+) -> i64 {
+    // SAFETY: the caller supplies the callback and context expected by the helper.
+    unsafe { raw::bpf_loop(count, callback as *mut core::ffi::c_void, context, 0) }
+}
+
+#[cfg(test)]
+#[doc(hidden)]
+pub unsafe fn __loop_call(
+    count: u32,
+    callback: unsafe extern "C" fn(u32, *mut core::ffi::c_void) -> i64,
+    context: *mut core::ffi::c_void,
+) -> i64 {
+    if count > 1 << 23 {
+        return -7;
+    }
+    for index in 0..count {
+        // SAFETY: the caller supplies the callback and its context.
+        if unsafe { callback(index, context) } != 0 {
+            return i64::from(index) + 1;
+        }
+    }
+    i64::from(count)
+}
+
+#[cfg(test)]
+mod loop_tests {
+    use super::LoopControl;
+
+    fn sum(index: u32, state: &mut (u32, u32)) -> LoopControl {
+        state.0 += index;
+        if index == state.1 {
+            LoopControl::Break
+        } else {
+            LoopControl::Continue
+        }
+    }
+
+    #[test]
+    fn callback_updates_context_and_can_stop() {
+        let mut state = (0, 3);
+        assert_eq!(crate::bpf_loop!(10, &mut state, sum, (u32, u32)), 4);
+        assert_eq!(state.0, 6);
+        assert_eq!(crate::bpf_loop!(0, &mut state, sum, (u32, u32)), 0);
+        assert_eq!(crate::bpf_loop!(1 << 24, &mut state, sum, (u32, u32)), -7);
+        assert_eq!(crate::bpf_loop!(state.1, &mut state, sum, (u32, u32)), 3);
+    }
+}
+
 /// Nanoseconds since boot, not counting suspend (`bpf_ktime_get_ns`).
 #[inline(always)]
 pub fn ktime_get_ns() -> u64 {
     // SAFETY: takes no arguments.
     unsafe { raw::bpf_ktime_get_ns() }
+}
+
+/// Nanoseconds since boot, including suspend (`bpf_ktime_get_boot_ns`).
+#[inline(always)]
+pub fn ktime_get_boot_ns() -> u64 {
+    // SAFETY: takes no arguments.
+    unsafe { raw::bpf_ktime_get_boot_ns() }
 }
 
 /// The current task's thread group ID in the upper 32 bits and its thread
@@ -23,6 +142,33 @@ pub fn ktime_get_ns() -> u64 {
 pub fn get_current_pid_tgid() -> u64 {
     // SAFETY: takes no arguments.
     unsafe { raw::bpf_get_current_pid_tgid() }
+}
+
+/// A token selecting the task running the current BPF program.
+///
+/// Operations using this token obtain the current task at the time of the
+/// operation. The token contains no pointer and cannot be used to address a
+/// different task.
+#[derive(Clone, Copy)]
+pub struct CurrentTask(());
+
+impl CurrentTask {
+    /// Obtains the current task for the duration of this RCU guard.
+    #[inline(always)]
+    pub fn as_kptr<'a, T: crate::kernel::TaskType>(
+        self,
+        _guard: &'a crate::iter::RcuGuard,
+    ) -> crate::Kptr<'a, T> {
+        // SAFETY: this helper returns the running task, which remains live
+        // for the program invocation; T names struct task_struct.
+        unsafe { crate::Kptr::from_raw(raw::bpf_get_current_task_btf().cast()) }
+    }
+}
+
+/// Selects the task running the current BPF program.
+#[inline(always)]
+pub const fn current_task() -> CurrentTask {
+    CurrentTask(())
 }
 
 /// The ID of the CPU the program runs on (`bpf_get_smp_processor_id`).

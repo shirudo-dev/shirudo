@@ -26,6 +26,7 @@
 #include <bpf/libbpf.h>
 
 #include <shirudo/compiler.h>
+#include <shirudo/string.h>
 
 #define KFUNC_DECL_TAG		"bpf_kfunc"
 #define FASTCALL_DECL_TAG	"bpf_fastcall"
@@ -382,14 +383,71 @@ out:
 	return err;
 }
 
+static int dump_lsm_hooks(struct btf *btf)
+{
+	struct ptr_array hooks = {};
+	const struct btf_type *func, *proto;
+	const struct btf_param *param;
+	const char *name, *arg;
+	__u32 count, i, j;
+	int err = 0;
+	size_t len;
+
+	count = btf__type_cnt(btf);
+	for (i = 1; i < count; i++) {
+		func = btf__type_by_id(btf, i);
+		if (!btf_is_func(func))
+			continue;
+		name = btf__name_by_offset(btf, func->name_off);
+		if (!name || !str_has_prefix(name, "bpf_lsm_"))
+			continue;
+		err = ptr_array_push(func, &hooks);
+		if (err)
+			goto out;
+	}
+	if (hooks.cnt)
+		qsort_r(hooks.elems, hooks.cnt, sizeof(*hooks.elems), cmp_kfuncs, btf);
+	for (i = 0; i < hooks.cnt; i++) {
+		func = hooks.elems[i];
+		proto = btf__type_by_id(btf, func->type);
+		if (!proto || !btf_is_func_proto(proto)) {
+			err = -EINVAL;
+			goto out;
+		}
+		name = btf__name_by_offset(btf, func->name_off);
+		name = name ? str_after_prefix(name, "bpf_lsm_") : NULL;
+		if (!name) {
+			err = -EINVAL;
+			goto out;
+		}
+		printf("%s %s", name, proto->type ? "result" : "void");
+		param = btf_params(proto);
+		for (j = 0; j < btf_vlen(proto); j++) {
+			arg = btf__name_by_offset(btf, param[j].name_off);
+			if (!arg || !*arg)
+				arg = "_";
+			len = strlen(arg);
+			if (len > 10 && !strcmp(arg + len - 10, "__nullable"))
+				len -= 10;
+			printf(" %.*s", (int)len, arg);
+		}
+		putchar('\n');
+	}
+out:
+	free(hooks.elems);
+	return err;
+}
+
 int main(int argc, char **argv)
 {
-	const char *path = argc > 1 ? argv[1] : "/sys/kernel/btf/vmlinux";
+	bool lsm_hooks = argc > 1 && !strcmp(argv[1], "--lsm-hooks");
+	const char *path = argc > 1 + lsm_hooks ? argv[1 + lsm_hooks] :
+			   "/sys/kernel/btf/vmlinux";
 	struct btf *btf;
 	int err;
 
-	if (argc > 2 || (argc == 2 && strcmp(argv[1], "--help") == 0)) {
-		fprintf(stderr, "usage: %s [vmlinux.btf | ELF with .BTF] > vmlinux.h\n",
+	if (argc > 2 + lsm_hooks || (argc == 2 && strcmp(argv[1], "--help") == 0)) {
+		fprintf(stderr, "usage: %s [--lsm-hooks] [vmlinux.btf | ELF with .BTF]\n",
 			argv[0]);
 		return 2;
 	}
@@ -399,7 +457,7 @@ int main(int argc, char **argv)
 			argv[0], path, strerror(errno));
 		return 1;
 	}
-	err = dump_c(btf);
+	err = lsm_hooks ? dump_lsm_hooks(btf) : dump_c(btf);
 	btf__free(btf);
 	if (err) {
 		fprintf(stderr, "%s: BTF dump failed: %s\n", argv[0], strerror(-err));
