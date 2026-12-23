@@ -64,6 +64,8 @@ KEYS=$END2END_KEYS
 command -v docker >/dev/null 2>&1 || test_skip_all "no docker"
 command -v python3 >/dev/null 2>&1 || test_skip_all "no python3"
 [ -s "$E2E/ca.pem" ] || test_skip_all "no registry and collector CA in $E2E"
+[ -s "${TEST_VM_HOST_BUNDLE-}/fixtures/idle-shield.jar" ] ||
+	test_skip_all "the bundle has no idle-shield.jar"
 for jar in "$JAVA_AGENT.jar" "$SHIELD.jar" "$PQC.jar" badDecoder.jar pqcTlsProbe.jar pqcTlsServer.jar; do
 	[ -s "$E2E/shield/$jar" ] ||
 		test_skip_all "the operator VM built no $jar in $E2E/shield"
@@ -73,11 +75,14 @@ done
 . ./end2end/pipeline-lib.sh
 node_wait edge 0 || test_skip_all "the fresh edge node is not up"
 W=$(mktemp -d)
-trap 'rm -rf "$W"' EXIT
+PLAIN_JVM="sh /workspace/shirudo/testing/end2end/java_full_jvm.sh"
+trap 'on edge "$PLAIN_JVM stop" >/dev/null 2>&1 || :; rm -rf "$W"' EXIT
 # The node mounts the checkout, and E2E with it.
 NODE_JAR=/mnt/shirudo-src/${E2E#"$REPO"/}/shield/badDecoder.jar
 NODE_PROBE=/mnt/shirudo-src/${E2E#"$REPO"/}/shield/pqcTlsProbe.jar
 NODE_SERVER=/mnt/shirudo-src/${E2E#"$REPO"/}/shield/pqcTlsServer.jar
+# The idle JVM of the bundle, which sleeps.
+NODE_IDLE=/mnt/shirudo-src/${TEST_VM_HOST_BUNDLE#"$REPO"/}/fixtures/idle-shield.jar
 
 # The SHA-256 of the jar the node has installed for the shield $1, by
 # default java-base64.
@@ -267,6 +272,14 @@ test_expect_success 'the backend sees the node at the head of the tree, java-age
 	head_report 2 2
 '
 
+# A delete loads nothing, so it has nothing to take out of a JVM that
+# runs no agent, and does not hand it one.
+test_expect_success 'a JVM starts on the node without the agent' '
+	on edge "$PLAIN_JVM start plain $NODE_IDLE" &&
+	on edge "$PLAIN_JVM ready plain" &&
+	on edge "$PLAIN_JVM plain plain"
+'
+
 test_expect_success 'the operator deletes the shield from the tree' '
 	tree_append_pushed delete &&
 	tree_ingest &&
@@ -282,6 +295,11 @@ test_expect_success 'the node pulls the delete and retires the shield' '
 	retired=$(agent_sha256) &&
 	test -n "$retired" && test "$retired" != "$(cat "$W/jar")" &&
 	! indexed "$SHIELD"
+'
+
+test_expect_success 'the delete left the JVM without the agent alone' '
+	on edge "$PLAIN_JVM plain plain" &&
+	on edge "$PLAIN_JVM stop"
 '
 
 test_expect_success 'a JVM started after it runs without the guard' '

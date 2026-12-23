@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# end2end/java_full_jvm.sh -- the idle JVMs t9128 runs on the node, as
-# root, each the class shirudo.test.Sleep of idle-shield.jar. A JVM's
+# end2end/java_full_jvm.sh -- the idle JVMs t9113 and t9128 run on the
+# node, as root, each the class shirudo.test.Sleep of idle-shield.jar. A JVM's
 # output, with what the agent and the idle shields print, goes to
 # /run/java-full/<name>.log.
 #
@@ -11,6 +11,7 @@
 #   java_full_jvm.sh ready <name>
 #   java_full_jvm.sh said <name> <first> <last> installed|uninstalled
 #   java_full_jvm.sh none <name> <first> <last> installed|uninstalled
+#   java_full_jvm.sh plain <name>
 #   java_full_jvm.sh alive <name>...
 #   java_full_jvm.sh stop
 #
@@ -20,7 +21,8 @@
 # ready waits up to 60 s for it to catch SIGQUIT, which it does once it
 # has started. said waits up to 120 s for it to say "idle shield many-<n>
 # installed", or uninstalled, for each <n> from <first> to <last>; none
-# checks that it said that for none of them. alive fails when a JVM named
+# checks that it said that for none of them. plain checks that it runs
+# and that no agent started in it or was handed to it. alive fails when a JVM named
 # has exited, and prints for each such JVM the end of its log, with the
 # kernel's lines about the OOM killer and the memory of the node. stop
 # kills every JVM start started.
@@ -83,6 +85,11 @@ said)
 none)
 	[ "$(missing "$2" "$3" "$4" "$5" | wc -l)" -eq $(($4 - $3 + 1)) ]
 	;;
+plain)
+	kill -0 "$(cat "$DIR/$2.pid")" 2>/dev/null || die "JVM $2 exited"
+	! grep -E 'shirudo agent|A Java agent has been loaded dynamically' \
+		"$DIR/$2.log" >&2 || die "JVM $2 runs an agent"
+	;;
 alive)
 	shift
 	dead=
@@ -107,7 +114,7 @@ stop)
 	done
 	;;
 *)
-	echo "usage: $0 start|ready|said|none|stop ..." >&2
+	echo "usage: $0 start|ready|said|none|plain|alive|stop ..." >&2
 	exit 2
 	;;
 esac

@@ -140,6 +140,21 @@ jvm_said() {
 	grep -qx "idle shield many-$2 $3" "$WORK/$1.log"
 }
 
+# no_agent_of <file> <command>: how many JVMs the one ask of <command>
+# in <file> left alone because they run no agent.
+no_agent_of() {
+	sed -n "s/^upatch $2: [0-9]* Java upatch[es]*: .* not reached, \([0-9]*\) run no agent\$/\1/p" "$1"
+}
+
+# runs_no_agent <var>: JVM <var> runs, and neither started the agent nor
+# was handed one.
+runs_no_agent() {
+	eval "pid=\$$1" &&
+	kill -0 "$pid" 2>/dev/null &&
+	! grep -q "shirudo agent" "$WORK/$1.log" &&
+	! grep -q "A Java agent has been loaded dynamically" "$WORK/$1.log"
+}
+
 # indexed <name>: the index of shields names the Java upatch <name>.
 indexed() {
 	grep -q "^shield $1 " "$INDEX"

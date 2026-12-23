@@ -9,8 +9,10 @@
 # install has the JVM take 1.0.0; the upgrade has it take 1.0.0 out and
 # 2.0.0 in, and the uninstall takes 2.0.0 out. Each command asks the JVM
 # once, after all its loads and unloads, the upgrade once for the unload
-# and the load together. After t7132, on java-seg, whose tree loads
-# java-agent.
+# and the load together. A JVM started without the agent before the
+# upgrade is asked, as the upgrade loads, and takes 2.0.0; one started
+# before the uninstall, which only unloads, is left alone. After t7132,
+# on java-seg, whose tree loads java-agent.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -21,6 +23,8 @@ command -v java >/dev/null 2>&1 || test_skip_all "no java"
 WORK=$(mktemp -d)
 . ./functional/bpm-java/java-tree-lib.sh
 JVM=
+FRESH=
+PLAIN=
 PKG=shirudo-test-jup
 INDEXES=$SERVED/jsrc/bpm-index/manifests
 
@@ -82,7 +86,11 @@ test_expect_success 'bpm install of 1.0.0 has the JVM take its shield' '
 	{ cat "$WORK/update1.err" "$WORK/install.out" >&2; false; }
 '
 
+# An upgrade unloads and loads, and the load has it ask every JVM.
+idle_jvm FRESH
+
 test_expect_success 'bpm upgrade to 2.0.0 swaps the shield in the JVM in one ask' '
+	eventually catches_quit "$FRESH" &&
 	cp "$INDEXES/i2" "$INDEXES/stable" &&
 	bpm repo update jsrc >/dev/null 2>&1 &&
 	before=$(wc -l </var/lib/shirudo/eventlog) &&
@@ -97,17 +105,36 @@ test_expect_success 'bpm upgrade to 2.0.0 swaps the shield in the JVM in one ask
 	{ cat "$WORK/upgrade.out" >&2; false; }
 '
 
+test_expect_success 'the upgrade hands a JVM without the agent the new shield' '
+	[ "$(no_agent_of "$WORK/upgrade.out" "bpm upgrade")" = 0 ] &&
+	eventually jvm_said FRESH 018 installed &&
+	! jvm_said FRESH 017 installed ||
+	{ cat "$WORK/upgrade.out" "$WORK/FRESH.log" >&2; false; }
+'
+
 test_expect_success 'a second bpm upgrade finds nothing newer' '
 	bpm upgrade >"$WORK/again.out" 2>&1 &&
 	! grep -q "upgraded from" "$WORK/again.out" &&
 	! grep -q "Java upatch" "$WORK/again.out"
 '
 
+# An uninstall only unloads: it has nothing to take out of a JVM that
+# runs no agent.
+idle_jvm PLAIN
+
 test_expect_success 'bpm uninstall takes the shield out of the JVM' '
+	eventually catches_quit "$PLAIN" &&
 	bpm uninstall "$PKG" >"$WORK/uninstall.out" 2>&1 &&
 	asked_once "$WORK/uninstall.out" "bpm uninstall" 1 &&
 	! indexed "$PKG" &&
-	eventually jvm_said JVM 018 uninstalled
+	eventually jvm_said JVM 018 uninstalled &&
+	eventually jvm_said FRESH 018 uninstalled
+'
+
+test_expect_success 'the uninstall leaves a JVM without the agent alone' '
+	[ "$(no_agent_of "$WORK/uninstall.out" "bpm uninstall")" = 1 ] &&
+	runs_no_agent PLAIN ||
+	{ cat "$WORK/uninstall.out" "$WORK/PLAIN.log" >&2; false; }
 '
 
 test_done

@@ -753,7 +753,8 @@ unit tests offline with the pinned Rust toolchain.
        and ``java-agent`` it signed, under ``java_unload``,
        ``java-agent`` last: a JVM running through the revocation is
        told before ``java-agent`` goes and takes the shield out, and
-       the index goes
+       the index goes. A JVM started without the agent after the loads
+       is left alone by the purge
    * - ``t5105-verity-interruption``
      - An interruption after measurement blocks changes and attestation
    * - ``t5106-verity-revocation-boot``
@@ -1500,7 +1501,10 @@ unit tests offline with the pinned Rust toolchain.
        ``java_load``, and the JVM takes the one out and the other in.
        Each command asks the JVM once, the upgrade once for both. A
        second ``bpm upgrade`` finds nothing newer and asks none, and
-       ``bpm uninstall`` takes 2.0.0 out of the JVM.
+       ``bpm uninstall`` takes 2.0.0 out of the JVM. A JVM started
+       without the agent before the upgrade, which loads, takes 2.0.0;
+       one started before the uninstall, which only unloads, is counted
+       as ``run no agent`` and left alone.
    * - ``t7134-bpm-tree-java-late-jvm``
      - After ``t7133``. The node leaves ``java-seg`` for ``java-late``,
        one segment of ``java-agent`` and four shields, and the registry
@@ -1511,6 +1515,16 @@ unit tests offline with the pinned Rust toolchain.
        for the five upatches, and both install the four shields: the
        first through an attach, the second through the ``apply`` file,
        each shield once.
+   * - ``t7135-bpm-tree-java-plain-jvm``
+     - After ``t7134``, on ``java-late``, with a JVM started with the
+       agent and one started without. A sync of one ``delete`` asks
+       once: the first takes the shield out, the second is counted as
+       ``run no agent`` and neither signalled into the agent nor handed
+       a shield. A sync of an ``add`` and a ``delete`` counts a load
+       and asks that JVM too, which takes the agent and the shields of
+       the index. The node then leaves for ``java-empty`` with another
+       JVM that runs no agent: one ask for the three shields, before
+       ``java-agent`` goes, and that JVM is left alone.
 
 ``otel`` (8)
 ~~~~~~~~~~~~
@@ -1669,8 +1683,9 @@ unit tests offline with the pinned Rust toolchain.
        ``java-base64`` in ``shield_catalog``, the node installing the
        shield at seq 2 and naming it in the index, a JVM its user
        manager starts refusing ``badDecoder.jar``'s input by the guard,
-       then ``--op delete``, the shield retired at seq 3 and a JVM
-       started after it without the guard, then ``java-pqc-tls`` the
+       then ``--op delete``, the shield retired at seq 3, a JVM that
+       ran without the agent through the delete left without one, and a
+       JVM started after it without the guard, then ``java-pqc-tls`` the
        same way at seq 4 and 5: while
        the node has it, a JVM client, pinned to ``SunJSSE`` or not, and
        a JVM server doing their TLS on BouncyCastle and completing a
@@ -1717,8 +1732,11 @@ unit tests offline with the pinned Rust toolchain.
        takes out every shield, a JVM started with the options of
        ``/run/environment.d`` runs them all from its start, and a JVM
        started with ``-XX:-EnableDynamicAgentLoading`` runs none while
-       no sync fails. It prints how long each sync took and how long a
-       JVM took to start with every shield.
+       no sync fails. That JVM and one started without the agent once
+       the shields are in run no agent: each sync of deletes and the
+       leave count both as ``run no agent`` and hand neither one. It
+       prints how long each sync took and how long a JVM took to start
+       with every shield.
    * - ``t9114-app-sandbox``
      - The ``app-sandbox`` upatch and its rules, the config upatch
        ``app-sandbox-policy``, from their sources to a node and back,

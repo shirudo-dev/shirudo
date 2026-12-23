@@ -20,6 +20,7 @@
 #   every shield from its start;
 # - an add and a delete of one more shield in one sync: the JVMs are
 #   asked once, and never install it;
+# - a JVM started without the agent once the shields are in;
 # - the first shields deleted, four in each sync, at most eight and at
 #   most half of them: one pass a sync, and every JVM takes them out;
 # - a tree service, which the config-assign image names, then names
@@ -28,7 +29,9 @@
 #   every JVM takes those shields out.
 #
 # The JVM that refuses the agent installs no shield, and no sync fails
-# for it. The test prints how long each sync took and how long a JVM
+# for it. Neither it nor the JVM started later runs the agent, so the
+# deletes and the leave, which load nothing, count both and ask neither.
+# The test prints how long each sync took and how long a JVM
 # took to start with every shield.
 #
 # end2end/host.sh runs it alone, with END2END_SHARD=java, against a lone
@@ -151,29 +154,32 @@ passes() {
 	grep -E "^upatch tree sync: [0-9]+ Java upatch(es)?: " "$W/$1.log" || :
 }
 
-# pass_of <name> <n> <m>: sync_as <name> asked the JVMs once, for <n> Java
-# upatches, and at least <m> JVMs were reached, as pass_line says.
+# pass_of <name> <n> <m> [<k>]: sync_as <name> asked the JVMs once, for
+# <n> Java upatches, and at least <m> JVMs were reached, as pass_line says.
 pass_of() {
 	passes "$1" >"$W/$1.passes" &&
 	test "$(wc -l <"$W/$1.passes")" = 1 &&
-	pass_line "$W/$1.passes" "$2" "$3" ||
+	pass_line "$W/$1.passes" "$2" "$3" ${4:+"$4"} ||
 	{ cat "$W/$1.log" >&2; false; }
 }
 
-# pass_line <file> <n> <m>: the pass in <file> was for <n> Java upatches,
-# and at least <m> JVMs applied the shields, took them from an attach or
-# had them already, as after an add and a delete of one shield.
+# pass_line <file> <n> <m> [<k>]: the pass in <file> was for <n> Java
+# upatches, and at least <m> JVMs applied the shields, took them from an
+# attach or had them already, as after an add and a delete of one shield;
+# with <k>, it left <k> JVMs alone that run no agent.
 pass_line() {
 	python3 - "$1" "$2" "$3" <<-'PY'
 	import re, sys
 	line = open(sys.argv[1]).read()
 	m = re.match(r"upatch tree sync: (\d+) Java upatch(?:es)?: (\d+) running JVMs "
 	             r"applied the Java shields, (\d+) took them from an attach, "
-	             r"(\d+) had them, (\d+) not reached", line)
+	             r"(\d+) had them, (\d+) not reached, (\d+) run no agent$", line)
 	assert m, line
 	pending, reached = int(m[1]), int(m[2]) + int(m[3]) + int(m[4])
 	assert pending == int(sys.argv[2]), line
 	assert reached >= int(sys.argv[3]), line
+	if len(sys.argv) > 4:
+	    assert int(m[6]) == int(sys.argv[4]), line
 	PY
 }
 
@@ -285,6 +291,14 @@ test_expect_success 'an add and a delete of one more shield in one sync: asked, 
 	done
 '
 
+# The add of the case above is a load, which asks every JVM: this one
+# starts after it.
+test_expect_success 'a JVM started without the agent, after the shields, runs none' '
+	on edge "$HELPER start plain $IDLE" &&
+	on edge "$HELPER ready plain" &&
+	on edge "$HELPER plain plain"
+'
+
 test_expect_success "the first $DEL shields deleted, $BATCH at a time, one ask a sync" '
 	n=1 && k=0 && total=0 &&
 	while [ "$n" -le "$DEL" ]; do
@@ -295,8 +309,8 @@ test_expect_success "the first $DEL shields deleted, $BATCH at a time, one ask a
 		done &&
 		k=$((k + 1)) &&
 		sync_as "delete-$k" &&
-		on edge "$HELPER alive $JVMS nodyn" >&2 &&
-		pass_of "delete-$k" $((last - n + 1)) "$M" &&
+		on edge "$HELPER alive $JVMS nodyn plain" >&2 &&
+		pass_of "delete-$k" $((last - n + 1)) "$M" 2 &&
 		total=$(python3 -c "import sys; print(\"%.1f\" % (float(sys.argv[1]) + float(sys.argv[2])))" \
 			"$total" "$(cat "$W/delete-$k.time")") &&
 		n=$((last + 1)) || return 1
@@ -323,7 +337,7 @@ print(json.load(open(sys.argv[1]))[\"tree_id\"])" "$W/state.json")" = "$NEXT_ID"
 	grep -E "^upatch tree leave: [0-9]+ Java upatch(es)?: " "$W/leave.log" >"$W/leave.passes" &&
 	test "$(wc -l <"$W/leave.passes")" = 1 &&
 	sed "s/^upatch tree leave: /upatch tree sync: /" "$W/leave.passes" >"$W/leave.pass" &&
-	pass_line "$W/leave.pass" $((N - DEL)) "$M" &&
+	pass_line "$W/leave.pass" $((N - DEL)) "$M" 2 &&
 	test -z "$(passes leave)" &&
 	! on edge "test -e $INDEX" ||
 	{ cat "$W/leave.log" >&2; false; } &&
@@ -334,6 +348,11 @@ print(json.load(open(sys.argv[1]))[\"tree_id\"])" "$W/state.json")" = "$NEXT_ID"
 test_expect_success 'the JVM that refuses the agent still runs, and ran no shield' '
 	on edge "$HELPER none nodyn 1 $N installed" &&
 	on edge "kill -0 \$(cat /run/java-full/nodyn.pid)"
+'
+
+test_expect_success 'the deletes and the leave left the JVM without the agent alone' '
+	on edge "$HELPER plain plain" &&
+	on edge "$HELPER none plain 1 $N installed"
 '
 
 [ ! -s "$W/notes" ] || cat "$W/notes"
