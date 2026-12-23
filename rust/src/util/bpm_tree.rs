@@ -141,6 +141,8 @@ pub(crate) struct TreePublication {
     pub(crate) tree_id: Text,
     pub(crate) generation: i64,
     pub(crate) parent_manifest_digest: [u8; 128],
+    /// The trees whose nodes may leave theirs for this one.
+    pub(crate) accepts: Vec<Vec<u8>>,
     pub(crate) base_seq: i64,
     /// Past the first segment: its sealed predecessor, and the history
     /// at the base.
@@ -289,6 +291,7 @@ impl Default for TreePublication {
             tree_id: [0; STRING_MAX],
             generation: 0,
             parent_manifest_digest: [0; 128],
+            accepts: Vec::new(),
             base_seq: 0,
             segment_manifest_digest: [0; 128],
             history_root: [0; 65],
@@ -436,6 +439,7 @@ impl TreePublication {
         let pair_value = JsonField::array(c"", &value, &add_pair_value);
         let add_release =
             |r: &mut Reader| list_add(&mut r.op.selector.kernel_release_prefix, &r.value);
+        let add_accept = |r: &mut Reader| list_add(&mut r.publication.accepts, &r.value);
         let add_build_id = |r: &mut Reader| list_add(&mut r.op.selector.kernel_build_id, &r.value);
         let add_architecture = |r: &mut Reader| list_add(&mut r.op.selector.architecture, &r.value);
         let kconfig_pair = |r: &mut Reader, key: &CStr| map_pair(r, SelectorMap::Kconfig, key);
@@ -485,6 +489,7 @@ impl TreePublication {
             JsonField::object(c"base", &base),
             JsonField::array(c"operations", &operation, &take),
             JsonField::object(c"head", &head),
+            JsonField::array(c"accepts", &value, &add_accept),
         ];
 
         let mut ret = parse_schema(body, &root, &mut reader).err().unwrap_or(0);
@@ -680,7 +685,8 @@ pub(crate) fn operation_digest(op: &TreeOperation) -> Result<[u8; 72], c_int> {
 }
 
 /// The publication in the field order every publisher has used: schema,
-/// tree_id, generation, parent_manifest_digest when it names one, base
+/// tree_id, generation, parent_manifest_digest when it names one, accepts
+/// when it has any, base
 /// with its segment keys when it has them, operations, head. `extra`
 /// adds a publisher's keys to each operation.
 pub(crate) fn emit_publication(
@@ -699,6 +705,7 @@ pub(crate) fn emit_publication(
     if p.parent_manifest_digest[0] != 0 {
         e.kv_string(b"parent_manifest_digest", cstr(&p.parent_manifest_digest));
     }
+    emit_list(&mut e, b"accepts", &p.accepts);
     e.obj_open_key(b"base");
     e.kv_int(b"seq", p.base_seq);
     if p.segment_manifest_digest[0] != 0 {
@@ -792,11 +799,39 @@ fn base_valid(p: &TreePublication) -> bool {
     }
 }
 
+/// Each tree the publication accepts nodes from is a tree ID, another
+/// one, named once.
+fn accepts_valid(p: &TreePublication) -> bool {
+    if p.accepts.len() > MAX_VALUES {
+        return false;
+    }
+    p.accepts
+        .iter()
+        .enumerate()
+        .all(|(i, a)| package_name_ok(a) && a != cstr(&p.tree_id) && !p.accepts[..i].contains(a))
+}
+
+/// The tree `tree_id` joins the trees `p` accepts nodes from: -EINVAL for
+/// a name that is no tree ID or the tree's own, -E2BIG past
+/// [`MAX_VALUES`] trees. One already named stays as it is.
+pub(crate) fn accepts_add(p: &mut TreePublication, tree_id: &[u8]) -> Result<(), c_int> {
+    if !package_name_ok(tree_id) || tree_id == cstr(&p.tree_id) {
+        return Err(-EINVAL);
+    }
+    if p.accepts.iter().any(|a| a == tree_id) {
+        return Ok(());
+    }
+    push_within(&mut p.accepts, tree_id.to_vec(), MAX_VALUES)
+}
+
 /// A publication names a well-formed parent digest if any, and its
 /// operations run from base_seq + 1 to head_seq, or head_seq is base_seq
 /// without them, past a base as [`base_valid`] has it: -EINVAL if not.
 pub(crate) fn publication_check(p: &TreePublication) -> Result<(), c_int> {
     if p.parent_manifest_digest[0] != 0 && digest_bytes(&p.parent_manifest_digest).is_none() {
+        return Err(-EINVAL);
+    }
+    if !accepts_valid(p) {
         return Err(-EINVAL);
     }
     if !base_valid(p) {

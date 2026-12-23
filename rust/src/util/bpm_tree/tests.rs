@@ -420,6 +420,48 @@ fn publication_is_of_the_expected_tree() {
     assert_eq!(publication_expected(&p, b"Fleet-base\0"), -EINVAL);
 }
 
+/// The trees a publication accepts nodes from: written when there are
+/// any, read back in order, each a tree ID, another tree's, named once.
+#[test]
+fn accepted_trees_read_back() {
+    let mut p = TreePublication {
+        schema: 1,
+        generation: 1,
+        ..TreePublication::default()
+    };
+    set(&mut p.tree_id, "moved");
+    let doc = emit_publication(&p, None).unwrap();
+    assert!(!doc.windows(7).any(|w| w == b"accepts"));
+
+    assert_eq!(accepts_add(&mut p, b"fleet-base"), Ok(()));
+    assert_eq!(accepts_add(&mut p, b"fleet-canary"), Ok(()));
+    assert_eq!(accepts_add(&mut p, b"fleet-base"), Ok(()));
+    assert_eq!(p.accepts.len(), 2);
+    assert_eq!(accepts_add(&mut p, b"moved"), Err(-EINVAL));
+    assert_eq!(accepts_add(&mut p, b"no/tree"), Err(-EINVAL));
+    assert_eq!(accepts_add(&mut p, b""), Err(-EINVAL));
+    let doc = emit_publication(&p, None).unwrap();
+    let mut back = TreePublication::parse(&doc).unwrap();
+    assert_eq!(
+        back.accepts,
+        [b"fleet-base".to_vec(), b"fleet-canary".to_vec()]
+    );
+    assert_eq!(publication_check(&back), Ok(()));
+
+    back.accepts[1] = b"fleet-base".to_vec();
+    assert_eq!(publication_check(&back), Err(-EINVAL));
+    back.accepts[1] = b"moved".to_vec();
+    assert_eq!(publication_check(&back), Err(-EINVAL));
+    back.accepts[1] = b"no/tree".to_vec();
+    assert_eq!(publication_check(&back), Err(-EINVAL));
+
+    for i in p.accepts.len()..MAX_VALUES {
+        assert_eq!(accepts_add(&mut p, format!("tree-{i}").as_bytes()), Ok(()));
+    }
+    assert_eq!(accepts_add(&mut p, b"one-more"), Err(-E2BIG));
+    assert_eq!(accepts_add(&mut p, b"tree-3"), Ok(()));
+}
+
 /// A node never goes back to an older tree, or skips past its cursor.
 #[test]
 fn publication_follows_the_recorded_state() {
