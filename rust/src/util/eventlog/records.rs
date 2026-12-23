@@ -266,7 +266,8 @@ struct TreeOpLine {
 }
 
 /// Whether this boot measured the tree operation of sequence `seq` and
-/// digest `digest`: 1, 0, or a negative errno.
+/// digest `digest` since the last tree_leave record, if there is one: 1,
+/// 0, or a negative errno.
 pub(crate) fn tree_op_measured(seq: i64, digest: &[u8]) -> c_int {
     let mut found = false;
     let ret = walk_boot(&mut |line, _| {
@@ -287,8 +288,13 @@ pub(crate) fn tree_op_measured(seq: i64, digest: &[u8]) -> c_int {
         if parse_schema(line.to_bytes(), &f, &mut op).is_err() {
             return -EINVAL;
         }
-        if f[0].seen()
-            && cstr(&op.ty) == b"tree_op"
+        if !f[0].seen() {
+            return 0;
+        }
+        // What the node measured for a tree it has left is not this tree's.
+        if cstr(&op.ty) == b"tree_leave" {
+            found = false;
+        } else if cstr(&op.ty) == b"tree_op"
             && tree[0].seen()
             && tree[1].seen()
             && op.seq == seq

@@ -373,7 +373,7 @@ static PREDICT_OPTS: [OptSpec; 8] = [
         0,
         OPT_REPEAT,
         Some(c"<kind>:<name>=<hex>"),
-        c"a load, unload, java-load, java-unload, tree:<seq> or revoke:<fingerprint> event after boot",
+        c"a load, unload, java-load, java-unload, tree:<seq>, tree-leave:<tree-id>@<seq> or revoke:<fingerprint> event after boot",
     ),
     OptSpec::new(
         c"--bind-pcr",
@@ -627,6 +627,18 @@ fn apply_event(spec: &[u8], register: &mut [u8; 32]) -> Result<(), c_int> {
                     .filter(|&s| s >= 1)
                     .ok_or(-EINVAL)?;
                 chain::tree_event(seq, &digest)
+            }
+            b"tree-leave" => {
+                // <tree-id>@<seq>: the tree and the cursor it was left at.
+                let at = name.iter().rposition(|&c| c == b'@').ok_or(-EINVAL)?;
+                let seq = parse_u64(&name[at + 1..], i64::MAX as u64)
+                    .ok()
+                    .and_then(|s| i64::try_from(s).ok())
+                    .ok_or(-EINVAL)?;
+                if at == 0 || at > chain::TREE_ID_MAX {
+                    return Err(-EINVAL);
+                }
+                chain::tree_leave_event(&name[..at], seq, &digest)
             }
             b"revoke" => chain::key_event(c"shirudo-key-revoke", &digest),
             _ => return Err(-EINVAL),

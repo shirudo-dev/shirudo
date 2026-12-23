@@ -224,6 +224,9 @@ struct Parse {
     /// `sizeof("sha256:") + 64`.
     tree_digest_hex: [u8; 8 + 64],
     tree_seq: i64,
+    left_tree: [u8; chain::TREE_ID_MAX + 1],
+    left_root_hex: [u8; 65],
+    left_seq: i64,
     key_fingerprint: [u8; 65],
     key_sha_hex: [u8; 65],
     recs: Vec<Record>,
@@ -284,6 +287,9 @@ impl Parse {
             tree_op: [0; 16],
             tree_digest_hex: [0; 8 + 64],
             tree_seq: 0,
+            left_tree: [0; chain::TREE_ID_MAX + 1],
+            left_root_hex: [0; 65],
+            left_seq: 0,
             key_fingerprint: [0; 65],
             key_sha_hex: [0; 65],
             recs: Vec::new(),
@@ -907,6 +913,33 @@ fn derive_tree_op(p: &Parse, r: &mut Record) {
     }
 }
 
+/// A tree ID as the report may print it: the bytes of a package name.
+fn tree_id_word(s: &[u8]) -> bool {
+    !s.is_empty()
+        && s.iter()
+            .all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+}
+
+/// Whether the digest of the leave `r` follows from the tree, the cursor
+/// and the root the record names.
+fn derive_tree_leave(p: &Parse, r: &mut Record) {
+    let mut root = [0u8; 32];
+
+    if tree_id_word(cstr(&p.left_tree))
+        && p.left_seq >= 0
+        && hex_into(&p.left_root_hex, &mut root)
+        && let Ok(event) = chain::tree_leave_event(&p.left_tree, p.left_seq, &root)
+    {
+        r.derived = !memneq_explicit(&event, &r.digest);
+        r.label = format!(
+            "tree {} at seq {}",
+            String::from_utf8_lossy(cstr(&p.left_tree)),
+            p.left_seq
+        )
+        .into_bytes();
+    }
+}
+
 /// Whether the digest of the revocation `r` follows from the
 /// certificate's digest.
 fn derive_key_revoke(p: &Parse, r: &mut Record) {
@@ -946,6 +979,7 @@ fn on_record(p: &mut Parse) -> Result<(), c_int> {
             p.recs.clear();
         }
         b"tree_op" => derive_tree_op(p, &mut r),
+        b"tree_leave" => derive_tree_leave(p, &mut r),
         b"key_revoke" => derive_key_revoke(p, &mut r),
         _ => {
             if let Some((payload_type, load)) = eventlog::upatch_record_parse(&ty) {
@@ -968,12 +1002,15 @@ fn on_record(p: &mut Parse) -> Result<(), c_int> {
     p.tree_id[0] = 0;
     p.tree_op[0] = 0;
     p.tree_digest_hex[0] = 0;
+    p.left_tree[0] = 0;
+    p.left_root_hex[0] = 0;
     p.key_fingerprint[0] = 0;
     p.key_sha_hex[0] = 0;
     p.anchor[0] = 0;
     p.writer_public_hex[0] = 0;
     p.bound_in[0] = 0;
     p.tree_seq = 0;
+    p.left_seq = 0;
     p.rec_pcr = -1;
     p.rec_phase_pcr = -1;
     p.rec_reset = -1;
@@ -1262,6 +1299,11 @@ fn parse_evidence(p: &mut Parse, evidence: &[u8]) -> Result<(bool, bool, bool), 
         JsonField::string(c"id", |p| &mut p.tree_id),
         JsonField::string(c"operation_digest", |p| &mut p.tree_digest_hex),
     ];
+    let leave_sub = [
+        JsonField::string(c"tree_id", |p: &mut Parse| &mut p.left_tree),
+        JsonField::int(c"last_seq", |p| &mut p.left_seq),
+        JsonField::string(c"projection_root", |p| &mut p.left_root_hex),
+    ];
     let rec_sub = [
         JsonField::string(c"type", |p: &mut Parse| &mut p.ty),
         JsonField::string(c"digest", |p| &mut p.digest_hex),
@@ -1278,6 +1320,7 @@ fn parse_evidence(p: &mut Parse, evidence: &[u8]) -> Result<(bool, bool, bool), 
         JsonField::string(c"chain", |p| &mut p.chain_hex),
         JsonField::object(c"upatch", &upatch_sub),
         JsonField::object(c"tree", &tree_sub),
+        JsonField::object(c"leave", &leave_sub),
         JsonField::object(c"key", &key_sub),
     ];
     let top = [
