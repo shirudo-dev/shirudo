@@ -28,6 +28,10 @@ shield is installed and a no-op after. The shield retransforms the
 covers the driver of a JVM that ran queries before it. An unload resets
 Byte Buddy's transformer, which retransforms those classes back.
 
+The shield is built for Java 11, and its manifest says so with
+`Shirudo-Shield-Affects: 11..`: on a Java 8 JVM the agent skips it and
+prints that it did, so such a JVM is not protected.
+
 ## Build
 
 The build needs a JDK of release 11 or newer, `upatches/java-agent`

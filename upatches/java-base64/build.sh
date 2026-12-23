@@ -13,6 +13,9 @@
 
 set -eu
 
+# The oldest Java the shield runs on: the agent skips it on an older JVM.
+release=24
+
 jar_only=0
 if [ "${1:-}" = --jar-only ]; then jar_only=1; shift; fi
 if [ "$jar_only" -eq 0 ]; then
@@ -27,10 +30,11 @@ cd "$pkg"
 rm -rf target
 mkdir -p target/api target/classes
 javac --release 8 -Xlint:-options -d target/api ../java-agent/src/com/shirudo/agent/api/v1/*.java
-javac --release 24 -cp target/api -d target/classes src/com/shirudo/base64guard/*.java
-cat > target/MANIFEST.MF <<'MF'
+javac --release "$release" -cp target/api -d target/classes src/com/shirudo/base64guard/*.java
+cat > target/MANIFEST.MF <<MF
 Manifest-Version: 1.0
 Shirudo-Shield-Class: com.shirudo.base64guard.Base64Guard
+Shirudo-Shield-Affects: $release..
 Shirudo-Agent-Version: 2
 MF
 jar cfm java-base64.jar target/MANIFEST.MF -C target/classes .

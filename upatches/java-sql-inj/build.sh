@@ -15,6 +15,9 @@
 
 set -eu
 
+# The oldest Java the shield runs on: the agent skips it on an older JVM.
+release=11
+
 jar_only=0
 if [ "${1:-}" = --jar-only ]; then jar_only=1; shift; fi
 if [ "$jar_only" -eq 0 ]; then
@@ -40,7 +43,7 @@ mkdir -p target/api target/classes target/stage
 javac --release 8 -Xlint:-options -d target/api \
 	"$agent"/src/com/shirudo/agent/api/v1/*.java \
 	"$agent"/hooks/com/shirudo/agent/hooks/v1/ShirudoHooks.java
-javac --release 11 -cp "target/api:$bytebuddy" -d target/classes \
+javac --release "$release" -cp "target/api:$bytebuddy" -d target/classes \
 	agent/src/main/java/com/security/rasp/*.java
 
 # Byte Buddy rides in the jar as its own classes: the agent loads each
@@ -48,9 +51,10 @@ javac --release 11 -cp "target/api:$bytebuddy" -d target/classes \
 # the application.
 (cd target/stage && jar xf "$bytebuddy" && rm -r META-INF/MANIFEST.MF META-INF/maven)
 cp -r target/classes/com target/stage/
-cat > target/MANIFEST.MF <<'MF'
+cat > target/MANIFEST.MF <<MF
 Manifest-Version: 1.0
 Shirudo-Shield-Class: com.security.rasp.SqlInjectionShield
+Shirudo-Shield-Affects: $release..
 Shirudo-Agent-Version: 2
 MF
 jar cfm java-sql-inj.jar target/MANIFEST.MF -C target/stage .

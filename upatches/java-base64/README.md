@@ -11,12 +11,17 @@ bytes, so a patched JVM is the durable fix and this is a mitigation in
 front of it.
 
 The guard is written with the JDK Class-File API alone, with no
-third-party dependency. The `java-agent` upatch of `upatches/java-agent`
-runs it, and a target runs no Java shield without it. The instrumented
-`java.base` code calls `GuardCheck` through a `ShirudoHooks` slot,
-which the agent puts on the bootstrap class path once for every shield.
-When the target unloads the shield, the slot holds a no-op and the agent
-restores `decode0` in the running JVMs.
+third-party dependency. That API is in Java 24 and later, and the
+manifest says so with `Shirudo-Shield-Affects: 24..`: on an older JVM the
+agent skips the shield and prints that it did, so such a JVM is not
+protected and needs a patched JDK.
+
+The `java-agent` upatch of `upatches/java-agent` runs the shield, and a
+target runs no Java shield without it. The instrumented `java.base` code
+calls `GuardCheck` through a `ShirudoHooks` slot, which the agent puts on
+the bootstrap class path once for every shield. When the target unloads
+the shield, the slot holds a no-op and the agent restores `decode0` in
+the running JVMs.
 
 The agent reaches the JVMs that a systemd user manager starts after it
 is loaded, through the `JAVA_TOOL_OPTIONS` that

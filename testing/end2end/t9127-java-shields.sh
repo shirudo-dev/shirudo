@@ -146,10 +146,12 @@ affects_jar() {
 	    for info in zin.infolist():
 	        data = zin.read(info)
 	        if info.filename == "META-INF/MANIFEST.MF":
-	            eol = b"\r\n" if b"\r\n" in data else b"\n"
-	            at = data.index(eol) + len(eol)
-	            line = b"Shirudo-Shield-Affects: " + value.encode() + eol
-	            data = data[:at] + line + data[at:]
+	            head = b"Shirudo-Shield-Affects: "
+	            lines = data.splitlines(keepends=True)
+	            at = [i for i, l in enumerate(lines) if l.startswith(head)][0]
+	            eol = lines[at][len(lines[at].rstrip()):]
+	            lines[at] = head + value.encode() + eol
+	            data = b"".join(lines)
 	        zout.writestr(info, data)
 	PY
 }
