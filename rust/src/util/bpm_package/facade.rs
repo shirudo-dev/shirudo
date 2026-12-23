@@ -126,6 +126,28 @@ pub(crate) fn fetch_document(
     cert_path: Option<&CStr>,
     trusted: Option<&crate::util::keys::TrustedSet>,
 ) -> core::result::Result<(Vec<u8>, Vec<u8>), c_int> {
+    fetch_document_noting(
+        client,
+        repository,
+        reference,
+        cert_path,
+        trusted,
+        &mut Vec::new(),
+    )
+}
+
+/// [`fetch_document`], with the digest of the manifest in `manifest`
+/// once the manifest has come back, whether the fetch then succeeds or
+/// not: it tells a reference with no manifest from one whose manifest
+/// holds no layer the registry serves.
+pub(crate) fn fetch_document_noting(
+    client: &mut Client,
+    repository: &[u8],
+    reference: &[u8],
+    cert_path: Option<&CStr>,
+    trusted: Option<&crate::util::keys::TrustedSet>,
+    manifest: &mut Vec<u8>,
+) -> core::result::Result<(Vec<u8>, Vec<u8>), c_int> {
     let mut payload = crate::util::bpm_oci::BpmBuffer::new();
     let mut digest = [0u8; 128];
     let ret = publication::fetch_document(
@@ -137,6 +159,7 @@ pub(crate) fn fetch_document(
         &mut payload,
         &mut digest,
     );
+    *manifest = crate::text::cstr(&digest).to_vec();
     if ret != 0 {
         return Err(ret);
     }
