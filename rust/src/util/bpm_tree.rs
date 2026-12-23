@@ -161,13 +161,18 @@ pub(crate) struct TreePending {
 
 /// A leave in progress, the record of the leaving path: the tree the node
 /// is leaving, with the generation, cursor and projection root it left it
-/// at, and the tree it leaves it for.
+/// at, and the tree it leaves it for, with the generation, the manifest
+/// and the head of that tree's first segment as the leave checked it,
+/// which the node records as its state once the left tree's is gone.
 pub(crate) struct TreeLeaving {
     pub(crate) tree_id: Text,
     pub(crate) generation: i64,
     pub(crate) last_seq: i64,
     pub(crate) projection_root: [u8; 65],
     pub(crate) to: Text,
+    pub(crate) join_generation: i64,
+    pub(crate) join_manifest_digest: [u8; 72],
+    pub(crate) join_head_seq: i64,
 }
 
 /// The most trees the record of the trees a node left holds.
@@ -329,6 +334,9 @@ impl Default for TreeLeaving {
             last_seq: 0,
             projection_root: [0; 65],
             to: [0; STRING_MAX],
+            join_generation: 0,
+            join_manifest_digest: [0; 72],
+            join_head_seq: 0,
         }
     }
 }
