@@ -274,7 +274,20 @@ unit tests offline with the pinned Rust toolchain.
        build ID, and the uprobe forms the builder refuses; ``build`` and
        ``bpm build`` read the binary from ``--uprobe-file`` or inside
        ``--sysroot``, an absolute link resolved there, and refuse a
-       ``--uprobe-file`` no section reads.
+       ``--uprobe-file`` no section reads; the functions of a stripped
+       binary come from its debug file, and a debug file of another
+       build or given as the binary is refused; ``--replace-lib`` ships
+       a library in the ``SLIB`` section, without a ``UPBI`` section,
+       writes its ``DT_SONAME`` and installed path to rodata, and refuses
+       a library without a ``DT_SONAME`` or with one the rodata does not
+       hold and a upatch name the rodata does not hold; ``--replace-func``
+       given twice ships one library and requires one libc for two
+       functions, and refuses a function the program does not declare
+       and a declared one no option names; ``--replace-func`` without
+       its three parts, with another library or libc than the first
+       one's, with a function given before or with ``--replace-lib``,
+       and either of the two with ``--unload``, a ``.jar`` input or
+       ``--bpf``, is a usage error.
    * - ``t3008-override-metadata``
      - kprobe override and ``fmod_ret`` attach metadata.
    * - ``t3009-netfilter-metadata``
@@ -507,6 +520,38 @@ unit tests offline with the pinned Rust toolchain.
        restore, the ``upatch`` unit cases cover it and that of the key
        purge, and the ``bpm_install`` and ``bpm_cleanup`` ones that of
        ``bpm``.
+   * - ``t3129-func-replace-openssl``
+     - A ``uprobe.multi.s`` upatch built with ``--replace-func`` on
+       ``OpenSSL_version`` of the runtime image's ``libcrypto.so.3``
+       installs its library sealed in ``/run/shirudo-so``. ``ssh -V``,
+       ``openssl version`` and ``ssl.OPENSSL_VERSION`` of ``python3``
+       then print the string of the library's function, and after the
+       unload the version of libcrypto again and the library is gone.
+   * - ``t3126-lib-replace-zlib``
+     - A ``uprobe.multi.s`` upatch on the dynamic linker built with
+       ``--replace-lib`` ships a zlib linked from the distribution's
+       ``libz.a`` whose ``zlibVersion()`` returns its own string.
+       ``python3`` then maps ``/run/shirudo-so`` in place of the runtime
+       image's ``libz.so.1``, reports that string and compresses and
+       decompresses with the library, ``git`` commits and checks a
+       repository and ``ssh`` starts, and after the unload ``python3``
+       loads the zlib of the distribution again.
+   * - ``t3127-func-replace-many``
+     - A upatch built with two ``--replace-func`` attaches one
+       ``uprobe.multi.s`` program to a test program and one to the
+       library it links. The program then runs the two functions of the
+       one shipped library in place of its own and the linked
+       library's, on a thread that calls the first one first and on a
+       thread that calls the second one first, and after the unload it
+       runs the originals again and the library is gone.
+   * - ``t3128-lib-replace``
+     - A ``uprobe.multi.s`` upatch on the dynamic linker built with
+       ``--replace-lib`` installs its library sealed in
+       ``/run/shirudo-so``. A program then loads it in place of the
+       original for its ``DT_NEEDED`` entry and for ``dlopen()`` of the
+       soname and of an absolute path, with ``LD_LIBRARY_PATH`` or
+       ``LD_PRELOAD`` naming the original too, and after the unload it
+       loads the original again and the library is gone.
    * - ``t3131-plain-bpf-refused``
      - ``upatch load`` refuses an unsigned BPF object from ``build
        --bpf`` in its parse phase as ``parser_rejected`` with
@@ -520,6 +565,12 @@ unit tests offline with the pinned Rust toolchain.
        load and unload events carry the signed payload digests.
        When supplied with ``rust-core-e2e.bpf.o``, it also checks Rust
        CO-RE field reads, a helper, a kfunc and the signed event chain.
+   * - ``t3132-func-replace``
+     - A ``uprobe`` upatch built with ``--replace-func`` installs its
+       library sealed in ``/run/shirudo-so``, a program then runs the
+       library's ``fooFunc`` in place of its own on the main thread and
+       on a second one, and after the unload it runs its own again and
+       the library is gone.
 
 ``tpm`` (4)
 ~~~~~~~~~~~
