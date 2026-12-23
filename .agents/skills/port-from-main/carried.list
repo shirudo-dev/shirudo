@@ -70,3 +70,4 @@ Ports main's b1191e772 (keys: clear the pointer to the JSON emitter whether or n
 Ports main's ebb03286c (build(deps): Bump cilium/little-vm-helper in /.github/actions/lvh): carried as 1a189ceeb.
 Ports main's 4df0eecd2 (bpm: take a slot of tree-left.json only for a mark that is whole): no Rust change, because left_add() fills the mark, with the tree ID copied in, before it pushes it, so a tree ID that does not fit leaves the list as it was.
 Ports main's 6fdd8b4ed (proofs: give the sync models a body for the fetch of an artifact): no Rust change, because the CBMC models of tree sync cover the C builtin-bpm.c, which this tree no longer has.
+Ports main's 2d0e76a41 (proofs: include <gelf.h> above proof.h in the upatch writer harnesses): no Rust change, because the CBMC harnesses of the C upatch writer, which it edits, do not exist in this tree.
