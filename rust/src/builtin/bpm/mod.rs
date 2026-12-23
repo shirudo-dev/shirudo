@@ -45,6 +45,7 @@ const REPOS_DIR: &str = "/var/lib/shirudo/bpm/repos";
 const PACKAGES_DIR: &str = "/var/lib/shirudo/bpm/packages";
 const STAGING_DIR: &str = "/var/lib/shirudo/bpm/staging";
 const TREE_ETC_PATH: &CStr = c"/etc/shirudo/bpm/upatch-tree.conf";
+const TREE_VAR_DIR: &str = "/var/lib/shirudo/bpm/upatch-tree";
 const TREE_PENDING_PATH: &CStr = c"/var/lib/shirudo/bpm/upatch-tree/pending.json";
 const TREE_ARTIFACTS_DIR: &str = "/var/lib/shirudo/bpm/upatch-tree/artifacts";
 const TREE_STATUS_DIR: &str = "/var/lib/shirudo/bpm/upatch-tree/status";

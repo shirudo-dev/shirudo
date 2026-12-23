@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::testutil::TempDir;
-use crate::util::bpm_tree::SelectorMap;
+use crate::util::bpm_tree::{SelectorMap, Text};
 use crate::util::gzip::crc32;
 
 /// `text` as one gzip member of stored blocks, as gzip -0 writes it.
@@ -195,6 +195,131 @@ fn leaving_is_a_leave_in_progress() {
         String::new(),
     ] {
         assert!(leaving_parse(bad.as_bytes()).is_err(), "{bad}");
+    }
+}
+
+/// The tree `id` with `strscpy`'s terminator.
+fn text(id: &str) -> Text {
+    let mut t = [0; STRING_MAX];
+    t[..id.len()].copy_from_slice(id.as_bytes());
+    t
+}
+
+#[test]
+fn leaving_reads_back_as_written() {
+    let dir = TempDir::new();
+    use_tree(&dir);
+    let mut l = TreeLeaving {
+        generation: 5,
+        last_seq: 12,
+        tree_id: text("fleet-base"),
+        to: text("fleet-canary"),
+        ..TreeLeaving::default()
+    };
+
+    assert_eq!(leaving_read().err(), Some(-ENOENT));
+    l.projection_root[..64].copy_from_slice(LEAVING_ROOT.as_bytes());
+    assert_eq!(leaving_write(&l), Ok(()));
+    let back = leaving_read().unwrap();
+    assert_eq!(cstr(&back.tree_id), b"fleet-base");
+    assert_eq!((back.generation, back.last_seq), (5, 12));
+    assert_eq!(cstr(&back.projection_root), LEAVING_ROOT.as_bytes());
+    assert_eq!(cstr(&back.to), b"fleet-canary");
+}
+
+fn publication_of(tree_id: &str, generation: i64, head_seq: i64) -> TreePublication {
+    TreePublication {
+        tree_id: text(tree_id),
+        generation,
+        head_seq,
+        ..TreePublication::default()
+    }
+}
+
+/// A node that joins a tree again has no state to hold an older
+/// publication against: the mark of its leave refuses one.
+#[test]
+fn left_tree_refuses_an_older_rejoin() {
+    let dir = TempDir::new();
+    use_tree(&dir);
+    let mut left = left_read().unwrap();
+    let mut l = TreeLeaving {
+        generation: 5,
+        last_seq: 12,
+        tree_id: text("fleet-base"),
+        ..TreeLeaving::default()
+    };
+
+    assert!(left.marks.is_empty());
+    assert_eq!(
+        left_allows(&left, &publication_of("fleet-base", 1, 0)),
+        Ok(())
+    );
+    assert_eq!(left_add(&mut left, &l), Ok(()));
+    assert_eq!(left_write(&left), Ok(()));
+    let back = left_read().unwrap();
+    assert_eq!(back.marks.len(), 1);
+    assert_eq!(cstr(&back.marks[0].tree_id), b"fleet-base");
+    assert_eq!((back.marks[0].generation, back.marks[0].last_seq), (5, 12));
+
+    let allows =
+        |tree: &str, generation, head| left_allows(&back, &publication_of(tree, generation, head));
+    assert_eq!(allows("fleet-base", 5, 12), Ok(()));
+    assert_eq!(allows("fleet-base", 9, 40), Ok(()));
+    assert_eq!(allows("fleet-base", 4, 12), Err(-ERANGE));
+    assert_eq!(allows("fleet-base", 5, 11), Err(-ERANGE));
+    assert_eq!(allows("fleet-canary", 1, 0), Ok(()));
+
+    // A second leave of the tree raises its mark and never lowers it.
+    let mut back = back;
+    l.generation = 3;
+    l.last_seq = 20;
+    assert_eq!(left_add(&mut back, &l), Ok(()));
+    assert_eq!(back.marks.len(), 1);
+    assert_eq!((back.marks[0].generation, back.marks[0].last_seq), (5, 20));
+}
+
+#[test]
+fn left_trees_fill_up() {
+    let mut left = TreeLeft::default();
+    let mut l = TreeLeaving::default();
+
+    for i in 0..LEFT_MAX {
+        l.tree_id = text(&format!("tree-{i}"));
+        assert_eq!(left_room(&left, cstr(&l.tree_id)), Ok(()));
+        assert_eq!(left_add(&mut left, &l), Ok(()));
+    }
+    assert_eq!(left_room(&left, b"tree-0"), Ok(()));
+    assert_eq!(left_room(&left, b"one-more"), Err(-ENOSPC));
+    l.tree_id = text("one-more");
+    assert_eq!(left_add(&mut left, &l), Err(-ENOSPC));
+    l.tree_id = text("tree-0");
+    assert_eq!(left_add(&mut left, &l), Ok(()));
+    assert_eq!(left.marks.len(), LEFT_MAX);
+}
+
+#[test]
+fn left_record_names_each_tree_once() {
+    let mark = |id: &str, generation: i64, seq: i64| {
+        format!(r#"{{"tree_id":"{id}","generation":{generation},"last_seq":{seq}}}"#)
+    };
+    let doc = |schema: i64, marks: &[String]| {
+        format!(r#"{{"schema":{schema},"trees":[{}]}}"#, marks.join(","))
+    };
+
+    assert!(left_parse(doc(1, &[]).as_bytes()).unwrap().marks.is_empty());
+    let two = left_parse(doc(1, &[mark("a", 1, 2), mark("b", 0, 0)]).as_bytes()).unwrap();
+    assert_eq!(two.marks.len(), 2);
+    assert_eq!(cstr(&two.marks[1].tree_id), b"b");
+    for bad in [
+        doc(2, &[]),
+        r#"{"schema":1}"#.to_string(),
+        doc(1, &[mark("a", 1, 2), mark("a", 3, 4)]),
+        doc(1, &[mark("../a", 1, 2)]),
+        doc(1, &[mark("a", -1, 2)]),
+        r#"{"schema":1,"trees":[{"tree_id":"a","generation":1}]}"#.to_string(),
+    ] {
+        assert_eq!(left_parse(bad.as_bytes()).err(), Some(-EINVAL), "{bad}");
     }
 }
 

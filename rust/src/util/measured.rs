@@ -20,7 +20,7 @@ use crate::util::upatch::{
 };
 
 /// `MEASURED_MAX`: the most upatches a set holds.
-const MEASURED_MAX: usize = 4096;
+pub(crate) const MEASURED_MAX: usize = 4096;
 /// `BPFFS_UPATCHES_DIR` of util/paths.h: the pins of the upatches loaded.
 const BPFFS_UPATCHES_DIR: &CStr = c"/run/shirudo/bpffs/upatches";
 /// `UPATCHES_DIR` of util/paths.h: the archives of the upatches loaded.

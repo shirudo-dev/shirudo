@@ -51,7 +51,7 @@ use crate::util::seal;
 use crate::util::upatch::{TYPE_JAVA, TYPE_SIGNED_BPF, Upatch, name_valid, pin_name};
 use crate::util::upatch_files;
 use crate::util::upatch_resolve::XATTR_PAYLOAD;
-use crate::util::upatch_verify::{archive_verify, loaded_payload};
+use crate::util::upatch_verify::{self, archive_verify, loaded_payload};
 
 /// LSM_LINK_PIN and XATTR_PAYLOAD of util/paths.h, and the most a
 /// .upatch file holds.
@@ -1731,6 +1731,53 @@ pub(crate) fn purge(name: &CStr, signer: &Cert, reason: &CStr) -> c_int {
     purge_locked(name.to_bytes(), signer, reason.to_bytes())
 }
 
+/// Detaches, unpins and unarchives upatch `name` of this type and payload
+/// without a directive, because the node leaves the upatch tree that
+/// loaded it: 1 when the unload was measured, 0 when the name holds
+/// another payload or none, which the tree did not load, or only an
+/// archive of this payload, which goes without an unload, -errno on
+/// failure, as when what the name holds cannot be read. What this boot's
+/// records do not cover is undone first, as a load and an unload do it,
+/// so that a leave stopped between an unload's event and its detach does
+/// not measure that unload twice.
+pub(crate) fn leave(name: &[u8], payload_type: u32, payload: &[u8; DIGEST_LEN]) -> c_int {
+    if !name_valid(Some(name)) {
+        return -EINVAL;
+    }
+    let _lock = match eventlog::lock() {
+        Ok(lock) => lock,
+        Err(err) => {
+            log_err(
+                &[
+                    b"upatch leave: cannot take the register lock: ",
+                    strerr(-err),
+                    b" (category: tpm_error); nothing measured or detached",
+                ]
+                .concat(),
+            );
+            return err;
+        }
+    };
+    let mut rep = OpReport::new(c"upatch_leave");
+    if undo_unmeasured(&mut rep, b"leave").is_err() {
+        return -rep.err;
+    }
+    let loaded = match upatch_verify::loaded_as(name, payload_type, payload) {
+        Ok(loaded) => loaded,
+        Err(err) => return err,
+    };
+    // An archive the eventlog records as loaded comes back at the next
+    // boot, on a node that has left the tree by then.
+    if !loaded {
+        match upatch_verify::archived_as(name, payload) {
+            Ok(true) => {}
+            Ok(false) => return 0,
+            Err(err) => return err,
+        }
+    }
+    purge_remove_locked(b"leave", name, payload_type, payload, loaded, b"tree_leave")
+}
+
 fn purge_is_loaded(name: &[u8], payload_type: u32) -> Result<bool, c_int> {
     if payload_type != TYPE_JAVA {
         return pinned(name);
@@ -1830,12 +1877,14 @@ fn purge_locked(name: &[u8], signer: &Cert, reason: &[u8]) -> c_int {
         Ok(loaded) => loaded,
         Err(err) => return err,
     };
-    purge_remove_locked(name, payload_type, &payload, loaded, reason)
+    purge_remove_locked(b"purge", name, payload_type, &payload, loaded, reason)
 }
 
 /// Take `name` away under the register lock: detach it when it is
-/// loaded, then remove its archive. 1 when it detached something.
+/// loaded, then remove its archive. 1 when it detached something. `op`
+/// names what takes it away in the messages, "purge" or "leave".
 fn purge_remove_locked(
+    op: &[u8],
     name: &[u8],
     payload_type: u32,
     payload: &[u8; DIGEST_LEN],
@@ -1848,15 +1897,7 @@ fn purge_remove_locked(
     }
     // As for unload: the event first, then the detach it describes.
     if loaded {
-        let (ret, _) = measure(
-            payload_type,
-            false,
-            b"purge",
-            name,
-            payload,
-            Some(reason),
-            None,
-        );
+        let (ret, _) = measure(payload_type, false, op, name, payload, Some(reason), None);
         if ret != 0 {
             return ret;
         }
@@ -1868,7 +1909,9 @@ fn purge_remove_locked(
         if ret != 0 {
             log_err(
                 &[
-                    b"upatch purge: measured, but failed to remove the pin for ",
+                    b"upatch ",
+                    op,
+                    b": measured, but failed to remove the pin for ",
                     name,
                     b": ",
                     strerr(-ret),
@@ -1884,7 +1927,9 @@ fn purge_remove_locked(
         let err = io_err(&e);
         log_err(
             &[
-                b"upatch purge: could not remove ",
+                b"upatch ",
+                op,
+                b": could not remove ",
                 archived.to_bytes(),
                 b": ",
                 strerr(-err),
@@ -1894,10 +1939,22 @@ fn purge_remove_locked(
         return err;
     }
     if payload_type == TYPE_JAVA {
-        java_options_sync(b"purge");
+        java_options_sync(op);
     }
     let how: &[u8] = if loaded { b"detached" } else { b"archive_only" };
-    log_audit(&[b"upatch purge: name=", name, b" reason=", reason, b" ", how].concat());
+    log_audit(
+        &[
+            b"upatch ",
+            op,
+            b": name=",
+            name,
+            b" reason=",
+            reason,
+            b" ",
+            how,
+        ]
+        .concat(),
+    );
     c_int::from(loaded)
 }
 

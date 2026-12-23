@@ -10,6 +10,8 @@
 
 use core::ffi::c_int;
 
+mod leave;
+
 use super::{
     Result, TREE_PENDING_PATH, TREE_STATUS_DIR, curl_ready, error, fail, finish, lock, message,
     path, print, remove, status, warn,
@@ -26,8 +28,8 @@ use crate::util::bpm_tree::{
 };
 use crate::util::bpm_tree_state::{
     OUTCOME_APPLIED, OUTCOME_MODULE_ABSENT, OUTCOME_UNMATCHED, configured, event_append,
-    event_replay, outcome_append, outcome_roots, outcomes_resume, pending_read, pending_write,
-    selector_matches, state_read, state_write,
+    event_replay, left_allows, left_read, outcome_append, outcome_roots, outcomes_resume,
+    pending_read, pending_write, selector_matches, state_read, state_write, tree_leaving_exists,
 };
 use crate::util::chain::{self, history_step, memneq_explicit, sha256_parts};
 use crate::util::eventlog;
@@ -778,12 +780,32 @@ fn write_report(path: Option<&[u8]>, sync: &Sync, tpm: bool) -> Result {
     Output::create(message(&[path]).to_bytes(), 0o600)?.commit(body)
 }
 
+/// The publication is of the tree the subscription names, if it names
+/// one: 0, or -EINVAL with the trees in the log.
+fn expected_check(p: &TreePublication, cfg: &super::source::TreeConfig) -> c_int {
+    let ret = publication_expected(p, &cfg.tree_id);
+
+    if ret != 0 {
+        error(&[
+            b"bpm tree sync: the publication is of tree ",
+            cstr(&p.tree_id),
+            b", the subscription names ",
+            cstr(&cfg.tree_id),
+        ]);
+    }
+    ret
+}
+
+/// A node without a state takes a publication from its first operation,
+/// with nothing to hold an older one against. For a tree it left, the
+/// record of that leave is what refuses a publication from before it.
+fn rejoin_check(p: &TreePublication) -> Result {
+    left_allows(&left_read()?, p)
+}
+
 /// The sync, a dry run that changes nothing or one that applies, and
 /// its report to `report`, standard output for none or "-".
 fn sync(cfg: &super::source::TreeConfig, dry_run: bool, report: Option<&[u8]>) -> Result {
-    if report.is_some_and(|r| r.len() >= crate::sys::libc::PATH_MAX) {
-        return Err(-ENAMETOOLONG);
-    }
     let mut sync = Sync {
         state: TreeState::default(),
         have_state: false,
@@ -816,23 +838,25 @@ fn sync(cfg: &super::source::TreeConfig, dry_run: bool, report: Option<&[u8]>) -
         refuse(what, b"publication_fetch", err)
     })?;
     let p = &tag;
-    let expected = publication_expected(p, &cfg.tree_id);
+    let expected = expected_check(p, cfg);
     if expected != 0 {
-        return Err(refuse(
-            format!(
-                "the publication is of tree {}, the subscription names {}",
-                lossy(cstr(&p.tree_id)),
-                lossy(cstr(&cfg.tree_id)),
-            ),
-            b"tree_identity",
-            expected,
-        ));
+        report_error(b"tree_identity", None, expected);
+        return Err(expected);
     }
     let follows = publication_follows(p, sync.have_state.then_some(&sync.state), &tag_digest);
     if follows < 0 {
         return Err(follows);
     }
     if !sync.have_state {
+        if let Err(err) = rejoin_check(p) {
+            error(&[
+                b"bpm tree sync: the node left tree ",
+                cstr(&p.tree_id),
+                b" at a later generation or cursor than this publication holds",
+            ]);
+            report_error(b"tree_rejoin", None, err);
+            return Err(err);
+        }
         let st = &mut sync.state;
         st.schema = 1;
         let _ = strscpy(&mut st.tree_id, cstr(&p.tree_id));
@@ -859,19 +883,32 @@ fn sync(cfg: &super::source::TreeConfig, dry_run: bool, report: Option<&[u8]>) -
     write_report(to, &sync, chain::bound())
 }
 
-/// The subscription, then the sync that follows it.
+/// A sync of the tree the node is told to follow: a leave an earlier
+/// sync recorded first, with or without a subscription by now, then the
+/// leave the subscription asks for, then the sync.
 fn follow(dry_run: bool, report: Option<&[u8]>) -> Result {
-    // Optional integration: manual `shirudo upatch` remains valid.
-    match super::source::load_tree() {
-        Err(err) if err == -ENOENT => Ok(()),
-        cfg => sync(&cfg?, dry_run, report),
+    // Before a leave, which a sync refused for its report would follow.
+    if report.is_some_and(|r| r.len() >= crate::sys::libc::PATH_MAX) {
+        return Err(-ENAMETOOLONG);
     }
+    if leave::resume(dry_run)? {
+        return Ok(());
+    }
+    // Optional integration: manual `shirudo upatch` remains valid.
+    let cfg = match super::source::load_tree() {
+        Err(err) if err == -ENOENT => return Ok(()),
+        cfg => cfg?,
+    };
+    if leave::told(&cfg, dry_run)? {
+        return Ok(());
+    }
+    sync(&cfg, dry_run, report)
 }
 
 /// `shirudo bpm tree sync`, which takes the bpm lock only once a tree is
 /// configured, so that a node without one needs no writable state.
 pub(super) fn sync_cmd(dry_run: bool, report: Option<&[u8]>) -> c_int {
-    if !configured() {
+    if !configured() && !tree_leaving_exists() {
         return 0;
     }
     if !curl_ready() {

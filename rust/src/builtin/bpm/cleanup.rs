@@ -68,6 +68,11 @@ fn remove_dir(parent: BorrowedFd<'_>, name: &CStr, dir: OwnedFd, depth: u32) -> 
     unlink(parent, name, AT_REMOVEDIR)
 }
 
+/// Remove the directory `name` below `parent`, with what it holds.
+pub(super) fn remove_at(parent: BorrowedFd<'_>, name: &CStr) -> Result {
+    remove_entry(parent, name, 0)
+}
+
 /// Remove a failed install's version below the package directory held
 /// throughout that install.
 pub(super) fn remove_partial_version_at(package: BorrowedFd<'_>, version: &CStr) -> Result {

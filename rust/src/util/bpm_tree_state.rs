@@ -13,13 +13,16 @@ use std::os::fd::{AsFd, IntoRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::FileExt;
 
-use crate::errno::{E2BIG, EBADMSG, EINTR, EINVAL, EIO, ENAMETOOLONG, ENOENT, ENOSPC, text};
+use crate::errno::{
+    E2BIG, EBADMSG, EINTR, EINVAL, EIO, ENAMETOOLONG, ENOENT, ENOSPC, ERANGE, text,
+};
 use crate::sys::libc::{O_RDONLY, PATH_MAX, R_OK, Utsname, Zeroed, access, bytes, uname};
-use crate::text::cstr;
+use crate::text::{cstr, strscpy};
 use crate::util::bpm_oci::package_name_ok;
 use crate::util::bpm_tree::{
-    MAX_KCONFIG, MAX_LABELS, STRING_MAX, TreeLeaving, TreeOperation, TreePending, TreeSelector,
-    TreeSelectorKv, TreeState, digest_bytes,
+    LEFT_MAX, MAX_KCONFIG, MAX_LABELS, STRING_MAX, TreeLeaving, TreeLeft, TreeLeftMark,
+    TreeOperation, TreePending, TreePublication, TreeSelector, TreeSelectorKv, TreeState,
+    digest_bytes,
 };
 use crate::util::crypto_openssl::sha256_into;
 use crate::util::hex;
@@ -44,9 +47,12 @@ const STATE: &[u8] = b"state.json";
 const EVENTLOG: &[u8] = b"tree-eventlog";
 const OUTCOMES: &[u8] = b"outcomes";
 const PENDING: &[u8] = b"pending.json";
-/// BPM_TREE_LEAVING_PATH: outside the tree's directory, so that the
-/// record of a leave outlives it.
-const LEAVING_PATH: &CStr = c"/var/lib/shirudo/bpm/tree-leaving.json";
+/// BPM_VAR_DIR, which holds the tree's directory and, outside it, the
+/// record of a leave in progress and the one of the trees left, so that
+/// they outlive it.
+const BPM_VAR_DIR: &CStr = c"/var/lib/shirudo/bpm";
+const LEAVING: &[u8] = b"tree-leaving.json";
+const LEFT: &[u8] = b"tree-left.json";
 
 #[cfg(test)]
 std::thread_local! {
@@ -70,13 +76,29 @@ fn tree_path(name: &[u8]) -> CString {
     CString::new(path).unwrap_or_default()
 }
 
+/// BPM_VAR_DIR. A test keeps it as the parent of its tree's directory.
+pub(crate) fn bpm_dir() -> CString {
+    #[cfg(test)]
+    if let Some(tree) = TEST_DIR.with_borrow(Clone::clone) {
+        let tree = std::path::Path::new(OsStr::from_bytes(tree.to_bytes()));
+        return CString::new(tree.parent().unwrap_or(tree).as_os_str().as_bytes())
+            .unwrap_or_default();
+    }
+    BPM_VAR_DIR.to_owned()
+}
+
+/// The file `name` of BPM_VAR_DIR.
+fn bpm_path(name: &[u8]) -> CString {
+    let mut path = bpm_dir().into_bytes();
+
+    path.push(b'/');
+    path.extend_from_slice(name);
+    CString::new(path).unwrap_or_default()
+}
+
 /// Where a leave in progress is recorded.
 fn leaving_path() -> CString {
-    #[cfg(test)]
-    if let Some(dir) = TEST_DIR.with_borrow(Clone::clone) {
-        return CString::new([dir.to_bytes(), b"/tree-leaving.json"].concat()).unwrap_or_default();
-    }
-    LEAVING_PATH.to_owned()
+    bpm_path(LEAVING)
 }
 
 const NODE_LABELS_PATH: &CStr = c"/etc/shirudo/node.labels";
@@ -548,6 +570,159 @@ fn leaving_parse(body: &[u8]) -> Result<TreeLeaving, c_int> {
 /// no tree.
 pub(crate) fn leaving_read() -> Result<TreeLeaving, c_int> {
     leaving_parse(&read(&leaving_path(), 64 * 1024)?)
+}
+
+/// The record of a leave in progress written whole to its place, beside
+/// the tree's directory: -errno.
+pub(crate) fn leaving_write(l: &TreeLeaving) -> Result<(), c_int> {
+    let mut buf = [0u8; 1024];
+    let mut e = JsonEmit::fixed(&mut buf);
+
+    e.obj_open();
+    e.kv_int(b"schema", 1);
+    e.kv_string(b"tree_id", cstr(&l.tree_id));
+    e.kv_int(b"generation", l.generation);
+    e.kv_int(b"last_seq", l.last_seq);
+    e.kv_string(b"projection_root", cstr(&l.projection_root));
+    e.kv_string(b"to", cstr(&l.to));
+    e.obj_close();
+    if e.err() != 0 {
+        return Err(e.err());
+    }
+    seal::mkdir_p(bpm_dir().to_bytes(), 0o700)?;
+    seal::write_file(leaving_path().to_bytes(), e.output(), 0o600)
+}
+
+/// What one element of "trees" is parsed into.
+struct LeftParse {
+    schema: i64,
+    left: TreeLeft,
+    mark: TreeLeftMark,
+}
+
+/// Where `left` holds `tree_id`.
+fn left_find(left: &TreeLeft, tree_id: &[u8]) -> Option<usize> {
+    left.marks
+        .iter()
+        .position(|m| cstr(&m.tree_id) == cstr(tree_id))
+}
+
+/// The record of the trees left that `body` holds: -EINVAL for a schema
+/// that is not 1, a mark that lacks a field, a negative number, names a
+/// tree that is no package name or a tree twice, -E2BIG for more than
+/// LEFT_MAX trees. Nothing of the record where it fails.
+fn left_parse(body: &[u8]) -> Result<TreeLeft, c_int> {
+    let mut parse = LeftParse {
+        schema: 0,
+        left: TreeLeft::default(),
+        mark: TreeLeftMark::default(),
+    };
+    let mark = [
+        JsonField::string(c"tree_id", |p: &mut LeftParse| &mut p.mark.tree_id),
+        JsonField::int(c"generation", |p| &mut p.mark.generation),
+        JsonField::int(c"last_seq", |p| &mut p.mark.last_seq),
+    ];
+    let element = |p: &mut LeftParse| -> Result<(), c_int> {
+        let m = core::mem::take(&mut p.mark);
+        if !mark.iter().all(JsonField::seen)
+            || !package_name_ok(cstr(&m.tree_id))
+            || m.generation < 0
+            || m.last_seq < 0
+            || left_find(&p.left, &m.tree_id).is_some()
+        {
+            return Err(-EINVAL);
+        }
+        if p.left.marks.len() == LEFT_MAX {
+            return Err(-E2BIG);
+        }
+        p.left.marks.push(m);
+        Ok(())
+    };
+    let fields = [
+        JsonField::int(c"schema", |p: &mut LeftParse| &mut p.schema),
+        JsonField::array(c"trees", &mark, &element),
+    ];
+
+    parse_schema(body, &fields, &mut parse)?;
+    if parse.schema != 1 || !fields[1].seen() {
+        return Err(-EINVAL);
+    }
+    Ok(parse.left)
+}
+
+/// The record of the trees left, empty without the file.
+pub(crate) fn left_read() -> Result<TreeLeft, c_int> {
+    match read(&bpm_path(LEFT), 64 * 1024) {
+        Err(err) if err == -ENOENT => Ok(TreeLeft::default()),
+        body => left_parse(&body?),
+    }
+}
+
+/// The record of the trees left written whole to its place.
+pub(crate) fn left_write(left: &TreeLeft) -> Result<(), c_int> {
+    let mut e = JsonEmit::growing(64 * 1024);
+
+    e.obj_open();
+    e.kv_int(b"schema", 1);
+    e.arr_open(b"trees");
+    for m in &left.marks {
+        e.obj_value_open();
+        e.kv_string(b"tree_id", cstr(&m.tree_id));
+        e.kv_int(b"generation", m.generation);
+        e.kv_int(b"last_seq", m.last_seq);
+        e.obj_close();
+    }
+    e.arr_close();
+    e.obj_close();
+    if e.err() != 0 {
+        return Err(e.err());
+    }
+    seal::mkdir_p(bpm_dir().to_bytes(), 0o700)?;
+    seal::write_file(bpm_path(LEFT).to_bytes(), e.output(), 0o600)
+}
+
+/// Whether the record can take a leave of `tree_id`: -ENOSPC when it
+/// holds LEFT_MAX other trees.
+pub(crate) fn left_room(left: &TreeLeft, tree_id: &[u8]) -> Result<(), c_int> {
+    if left.marks.len() < LEFT_MAX || left_find(left, tree_id).is_some() {
+        Ok(())
+    } else {
+        Err(-ENOSPC)
+    }
+}
+
+/// The leave `l` added to the record, or the mark of a tree left before
+/// raised to it.
+pub(crate) fn left_add(left: &mut TreeLeft, l: &TreeLeaving) -> Result<(), c_int> {
+    let i = match left_find(left, &l.tree_id) {
+        Some(i) => i,
+        None => {
+            if left.marks.len() == LEFT_MAX {
+                return Err(-ENOSPC);
+            }
+            let mut mark = TreeLeftMark::default();
+            strscpy(&mut mark.tree_id, cstr(&l.tree_id)).map_err(|_| -EINVAL)?;
+            left.marks.push(mark);
+            left.marks.len() - 1
+        }
+    };
+    let mark = &mut left.marks[i];
+    mark.generation = mark.generation.max(l.generation);
+    mark.last_seq = mark.last_seq.max(l.last_seq);
+    Ok(())
+}
+
+/// Whether a node may join the publication `p`: -ERANGE for one of a
+/// tree it left at a later generation or past its head.
+pub(crate) fn left_allows(left: &TreeLeft, p: &TreePublication) -> Result<(), c_int> {
+    match left_find(left, &p.tree_id) {
+        Some(i)
+            if p.generation < left.marks[i].generation || p.head_seq < left.marks[i].last_seq =>
+        {
+            Err(-ERANGE)
+        }
+        _ => Ok(()),
+    }
 }
 
 /// Where a sync records the operation it started.

@@ -314,6 +314,64 @@ pub(crate) fn tree_op_measured(seq: i64, digest: &[u8]) -> c_int {
     c_int::from(found)
 }
 
+/// What the line of a tree record gives of a leave.
+struct LeaveLine {
+    ty: [u8; 32],
+    tree_id: [u8; 128],
+    root: [u8; 65],
+    seq: i64,
+}
+
+/// Whether the last tree record of this boot, a tree_op or a tree_leave,
+/// is the leave of `tree_id` at `last_seq` and `projection_root`, 64 hex
+/// digits: 1, 0, or a negative errno when the log cannot be read. A leave
+/// of the same tree at the same cursor measured before a later tree
+/// record is another one.
+pub(crate) fn tree_leave_last(tree_id: &[u8], last_seq: i64, projection_root: &[u8]) -> c_int {
+    let mut last = false;
+    let ret = walk_boot(&mut |line, _| {
+        let mut l = LeaveLine {
+            ty: [0; 32],
+            tree_id: [0; 128],
+            root: [0; 65],
+            seq: -1,
+        };
+        let leave = [
+            JsonField::string(c"tree_id", |l: &mut LeaveLine| &mut l.tree_id),
+            JsonField::int(c"last_seq", |l| &mut l.seq),
+            JsonField::string(c"projection_root", |l| &mut l.root),
+        ];
+        let f = [
+            JsonField::string(c"type", |l: &mut LeaveLine| &mut l.ty),
+            JsonField::object(c"leave", &leave),
+        ];
+
+        if parse_schema(line.to_bytes(), &f, &mut l).is_err() {
+            return -EINVAL;
+        }
+        if !f[0].seen() {
+            return 0;
+        }
+        if cstr(&l.ty) == b"tree_op" {
+            last = false;
+        } else if cstr(&l.ty) == b"tree_leave" {
+            last = leave.iter().all(JsonField::seen)
+                && l.seq == last_seq
+                && cstr(&l.tree_id) == cstr(tree_id)
+                && cstr(&l.root) == cstr(projection_root);
+        }
+        0
+    });
+
+    if ret == -ENOENT {
+        return 0;
+    }
+    if ret != 0 {
+        return ret;
+    }
+    c_int::from(last)
+}
+
 /// The upatch walk's state: the caller's callback, what the schema fills
 /// of each record, and the callback's last result.
 struct UpatchSink<'a> {
