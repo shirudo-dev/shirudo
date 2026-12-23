@@ -353,23 +353,48 @@ fn left_tree_refuses_an_older_rejoin() {
     assert_eq!((back.marks[0].generation, back.marks[0].last_seq), (5, 20));
 }
 
+/// A full record drops the tree left longest ago, never the leave.
 #[test]
-fn left_trees_fill_up() {
+fn left_trees_drop_the_oldest() {
     let mut left = TreeLeft::default();
-    let mut l = TreeLeaving::default();
+    let mut l = TreeLeaving {
+        generation: 5,
+        last_seq: 12,
+        ..TreeLeaving::default()
+    };
 
     for i in 0..LEFT_MAX {
         l.tree_id = text(&format!("tree-{i}"));
-        assert_eq!(left_room(&left, cstr(&l.tree_id)), Ok(()));
         assert_eq!(left_add(&mut left, &l), Ok(()));
     }
-    assert_eq!(left_room(&left, b"tree-0"), Ok(()));
-    assert_eq!(left_room(&left, b"one-more"), Err(-ENOSPC));
-    l.tree_id = text("one-more");
-    assert_eq!(left_add(&mut left, &l), Err(-ENOSPC));
+    assert_eq!(left.marks.len(), LEFT_MAX);
+    assert_eq!(cstr(&left.marks[0].tree_id), b"tree-0");
+    // A tree left again is the one left last, with its mark raised.
     l.tree_id = text("tree-0");
+    l.generation = 7;
+    l.last_seq = 3;
     assert_eq!(left_add(&mut left, &l), Ok(()));
     assert_eq!(left.marks.len(), LEFT_MAX);
+    assert_eq!(cstr(&left.marks[0].tree_id), b"tree-1");
+    let last = &left.marks[LEFT_MAX - 1];
+    assert_eq!(cstr(&last.tree_id), b"tree-0");
+    assert_eq!((last.generation, last.last_seq), (7, 12));
+    // One more tree takes the place of tree-1, which is forgotten.
+    l.tree_id = text("one-more");
+    assert_eq!(left_add(&mut left, &l), Ok(()));
+    assert_eq!(left.marks.len(), LEFT_MAX);
+    assert_eq!(cstr(&left.marks[0].tree_id), b"tree-2");
+    assert_eq!(cstr(&left.marks[LEFT_MAX - 2].tree_id), b"tree-0");
+    assert_eq!(cstr(&left.marks[LEFT_MAX - 1].tree_id), b"one-more");
+    assert_eq!(left_allows(&left, &publication_of("tree-1", 1, 0)), Ok(()));
+    assert_eq!(
+        left_allows(&left, &publication_of("tree-0", 6, 12)),
+        Err(-ERANGE)
+    );
+    assert_eq!(
+        left_allows(&left, &publication_of("tree-2", 4, 12)),
+        Err(-ERANGE)
+    );
 }
 
 #[test]

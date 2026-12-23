@@ -23,8 +23,8 @@ use crate::text::{cstr, strscpy};
 use crate::util::bpm_oci::MAX_PACKAGE_BYTES;
 use crate::util::bpm_tree::{TreeLeaving, TreeLeft, TreeState, digest_bytes, publication_accepts};
 use crate::util::bpm_tree_state::{
-    event_replay, leaving_read, leaving_write, left_add, left_allows, left_read, left_room,
-    left_write, pending_read, state_read, state_write,
+    event_replay, leaving_read, leaving_write, left_add, left_allows, left_read, left_write,
+    pending_read, state_read, state_write,
 };
 use crate::util::chain::{self, memneq_explicit, sha256_parts};
 use crate::util::crypto_openssl::sha256;
@@ -392,7 +392,6 @@ fn check(cfg: &TreeConfig, state: &TreeState) -> Result<Segment> {
         return Err(-EPERM);
     }
     let left: TreeLeft = left_read()?;
-    left_room(&left, cstr(&state.tree_id))?;
     left_allows(&left, &p)?;
     walk_back(&mut src, &p, &digest, 0)?.pop().ok_or(-EINVAL)
 }
