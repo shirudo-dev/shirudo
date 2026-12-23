@@ -63,12 +63,13 @@ const APPEND_TREE_ID: c_int = 4;
 const APPEND_PARENT_DIGEST: c_int = 5;
 const APPEND_REFERENCE: c_int = 6;
 const APPEND_OP: c_int = 7;
-const APPEND_SEGMENT_OPS: c_int = 8;
-const APPEND_PACKAGE_DIGEST: c_int = 9;
-const APPEND_ACCEPT_FROM: c_int = 10;
-const APPEND_ACCEPT_NONE: c_int = 11;
+const APPEND_ENTRY: c_int = 8;
+const APPEND_SEGMENT_OPS: c_int = 9;
+const APPEND_PACKAGE_DIGEST: c_int = 10;
+const APPEND_ACCEPT_FROM: c_int = 11;
+const APPEND_ACCEPT_NONE: c_int = 12;
 
-static APPEND_OPTS: [OptSpec; 12] = [
+static APPEND_OPTS: [OptSpec; 13] = [
     OptSpec::new(
         c"--keys-dir",
         0,
@@ -124,6 +125,13 @@ static APPEND_OPTS: [OptSpec; 12] = [
         0,
         Some(c"add|delete"),
         c"add the entries, or delete them (default add)",
+    ),
+    OptSpec::new(
+        c"--entry",
+        0,
+        0,
+        Some(c"<id>"),
+        c"take the [upatches.tree] entry of this id alone (default all)",
     ),
     OptSpec::new(
         c"--segment-ops",
@@ -691,6 +699,7 @@ struct Append<'a> {
     parent_digest: Option<&'a [u8]>,
     reference: &'a [u8],
     segment_ops: i64,
+    entry: Option<&'a [u8]>,
     accept_from: Vec<&'a [u8]>,
     accept_none: bool,
     unload: bool,
@@ -713,6 +722,12 @@ struct Append<'a> {
     sig: Vec<u8>,
 }
 
+/// Whether an append takes the upatch: each tree entry, or the one of
+/// --entry.
+fn takes(entry: Option<&[u8]>, u: &BuildUpatch) -> bool {
+    u.tree.present && entry.is_none_or(|id| u.tree.id == id)
+}
+
 impl<'a> Append<'a> {
     /// An append or create of `cmd`, with nothing read yet.
     fn new(cmd: &'static str) -> Self {
@@ -730,6 +745,7 @@ impl<'a> Append<'a> {
             parent_digest: None,
             reference: b"stable",
             segment_ops: SEGMENT_OPS,
+            entry: None,
             accept_from: Vec::new(),
             accept_none: false,
             unload: false,
@@ -826,6 +842,13 @@ fn parse_options<'a>(args: &'a [&'a CStr]) -> Result<Append<'a>, c_int> {
                 Ok(delete) => a.unload = delete != 0,
                 Err(_) => return Err(EXIT_USAGE),
             },
+            APPEND_ENTRY => {
+                if !upatch::name_valid(Some(bytes)) {
+                    p.usage(&[b"invalid --entry ", bytes].concat());
+                    return Err(EXIT_USAGE);
+                }
+                a.entry = Some(bytes);
+            }
             APPEND_SEGMENT_OPS => match p.number(1, MAX_OPS as u64) {
                 Ok(n) => a.segment_ops = n as i64,
                 Err(_) => return Err(EXIT_USAGE),
@@ -1000,7 +1023,12 @@ impl Append<'_> {
                 lossy(self.package.to_bytes())
             ));
         })?;
-        self.entries = self.spec.upatches.iter().filter(|u| u.tree.present).count();
+        self.entries = self
+            .spec
+            .upatches
+            .iter()
+            .filter(|u| takes(self.entry, u))
+            .count();
         Ok(())
     }
 
@@ -1395,13 +1423,24 @@ impl Append<'_> {
 
     fn operations(&mut self) -> Result<(), c_int> {
         let spec = core::mem::take(&mut self.spec);
+        let entry = self.entry;
         let ret = spec
             .upatches
             .iter()
-            .filter(|u| u.tree.present)
+            .filter(|u| takes(entry, u))
             .try_for_each(|u| self.entry(u));
         self.spec = spec;
         ret?;
+        if self.uploads.is_empty()
+            && let Some(id) = self.entry
+        {
+            err(format!(
+                "bpm tree append: {} has no [upatches.tree] entry {}",
+                lossy(self.package.to_bytes()),
+                lossy(id)
+            ));
+            return Err(-ENOENT);
+        }
         if self.uploads.is_empty() {
             err(format!(
                 "bpm tree append: {} has no [upatches.tree] entries",
