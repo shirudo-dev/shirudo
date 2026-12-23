@@ -3,6 +3,7 @@
 
 use super::*;
 
+const TOKEN: &str = "YWNtZS10ZW5hbnQtdG9rZW4tMDE";
 const AK_HEX: &str = "000b1111111111111111111111111111111111111111111111111111111111111111";
 const DIGEST: &str = "sha256:00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
@@ -73,17 +74,29 @@ fn url_is_https_with_the_query_path() {
 }
 
 #[test]
-fn query_names_the_attestation_key() {
+fn query_names_the_attestation_key_and_the_tenant() {
     let mut ak = [0x11u8; NAME_LEN];
     ak[0] = 0x00;
     ak[1] = 0x0b;
-    let q = query_emit(&ak, QUERY_MAX).unwrap();
+    let q = query_emit(&ak, TOKEN.as_bytes(), QUERY_MAX).unwrap();
     assert!(q.len() < QUERY_MAX);
     assert_eq!(
         q,
-        format!("{{\"schema\":\"shirudo.tree.query/1\",\"ak_name\":\"{AK_HEX}\"}}").as_bytes()
+        format!(
+            "{{\"schema\":\"shirudo.tree.query/1\",\"ak_name\":\"{AK_HEX}\",\"tenant_token\":\"{TOKEN}\"}}"
+        )
+        .as_bytes()
     );
-    assert!(query_emit(&ak, 16).is_err());
+    assert!(query_emit(&ak, TOKEN.as_bytes(), 16).is_err());
+    assert_eq!(query_emit(&ak, b"", QUERY_MAX), Err(-EINVAL));
+    assert_eq!(
+        query_emit(&ak, b"YWNtZS10ZW5hbnQ\"dG9rZW4tMDE", QUERY_MAX),
+        Err(-EINVAL)
+    );
+
+    // The longest token fits.
+    let longest = vec![b'A'; tenant::TOKEN_MAX];
+    assert!(query_emit(&ak, &longest, QUERY_MAX).is_ok());
 }
 
 #[test]

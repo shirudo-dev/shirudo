@@ -13,11 +13,12 @@ use crate::text::cstr;
 use crate::util::bpm_oci::{MAX_DIGEST, MAX_ENDPOINT, MAX_NAME, package_name_ok};
 use crate::util::hex;
 use crate::util::json::{JsonEmit, JsonField, parse_schema};
+use crate::util::tenant;
 use crate::util::tpm_wire::NAME_LEN;
 
 pub(crate) const SCHEME: &[u8] = b"shirudo://";
 pub(crate) const URL_MAX: usize = 1024;
-pub(crate) const QUERY_MAX: usize = 256;
+pub(crate) const QUERY_MAX: usize = 512;
 /// The largest assignment a node reads; a service writes far less.
 pub(crate) const ASSIGNMENT_MAX: usize = 4096;
 
@@ -81,13 +82,22 @@ pub(crate) fn url(endpoint: &[u8], max: usize) -> Result<Vec<u8>, c_int> {
     Ok(url)
 }
 
-/// The query of the node whose attestation key has the name `ak_name`.
-pub(crate) fn query_emit(ak_name: &[u8; NAME_LEN], cap: usize) -> Result<Vec<u8>, c_int> {
+/// The query of the node whose attestation key has the name `ak_name`,
+/// with the token of its tenant. -EINVAL for a token that is not one.
+pub(crate) fn query_emit(
+    ak_name: &[u8; NAME_LEN],
+    tenant_token: &[u8],
+    cap: usize,
+) -> Result<Vec<u8>, c_int> {
     let mut e = JsonEmit::growing(cap);
 
+    if !tenant::token_valid(tenant_token) {
+        return Err(-EINVAL);
+    }
     e.obj_open();
     e.kv_string(b"schema", SCHEMA_QUERY);
     e.kv_string(b"ak_name", &hex::encode(ak_name));
+    e.kv_string(b"tenant_token", tenant_token);
     e.obj_close();
     e.finish()
 }

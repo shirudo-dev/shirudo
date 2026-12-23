@@ -34,12 +34,14 @@ use crate::util::bpm_tree_state::{
     pending_read, pending_write, selector_matches, state_read, state_write, tree_leaving_exists,
 };
 use crate::util::chain::{self, history_step, memneq_explicit, sha256_parts};
+use crate::util::config::{self, Scrubbed};
 use crate::util::eventlog;
 use crate::util::hex::sha256_digest_encode;
 use crate::util::http::post_json;
 use crate::util::json::JsonEmit;
 use crate::util::keys::{self, TrustedSet, load_image_root};
 use crate::util::seal::{self, Output};
+use crate::util::tenant;
 use crate::util::tpm::Tpm;
 use crate::util::tpm_wire::NAME_LEN;
 use crate::util::tree_service::{self, TreeAssignment};
@@ -896,12 +898,66 @@ fn node_name() -> Result<[u8; NAME_LEN]> {
     Tpm::open()?.ak_name()
 }
 
+/// The token of this node's tenant, from the file tenant.token_file of
+/// shirudo.conf names: a tree service answers a node only with it.
+fn tenant_token() -> Result<Vec<u8>> {
+    let mut cfg = Scrubbed::new();
+    let ret = config::load(&mut cfg);
+    if ret != 0 {
+        error(&[b"bpm tree sync: settings: ", super::strerr(-ret)]);
+        return Err(ret);
+    }
+    let path = cstr(&cfg.tenant_token_file);
+    if !cfg.tenant_valid || path.is_empty() {
+        error(&[
+            b"bpm tree sync: tenant.token_file is ",
+            if cfg.tenant_valid {
+                b"not set"
+            } else {
+                b"invalid"
+            },
+            b"; a tree service answers a node only with its tenant's token",
+        ]);
+        return Err(-EINVAL);
+    }
+    tenant::token_read(&message(&[path])).inspect_err(|&err| {
+        let from: &[u8] = if image_config::active() {
+            b" from the config image"
+        } else {
+            b""
+        };
+        error(&[
+            b"bpm tree sync: tenant.token_file ",
+            path,
+            b" cannot be read",
+            from,
+            b": ",
+            if err == -EINVAL {
+                b"it holds no tenant token"
+            } else {
+                super::strerr(-err)
+            },
+        ]);
+    })
+}
+
+/// The query of this node: the name of its key and its tenant's token.
+fn tree_query() -> Result<Vec<u8>> {
+    let ak_name = node_name()?;
+    let mut token = tenant_token()?;
+    let query = tree_service::query_emit(&ak_name, &token, tree_service::QUERY_MAX);
+    token.fill(0);
+    query
+}
+
 /// One query of the service at `url`: its answer, parsed.
 fn assignment_query(url: &CStr, ca: Option<&X509>) -> Result<TreeAssignment> {
-    let ak_name =
-        node_name().inspect_err(|&err| report_error(b"assignment_identity", None, err))?;
-    let reply = tree_service::query_emit(&ak_name, tree_service::QUERY_MAX).and_then(|query| {
-        post_json(url, ca, &query, tree_service::ASSIGNMENT_MAX).and_then(|reply| {
+    let mut query =
+        tree_query().inspect_err(|&err| report_error(b"assignment_identity", None, err))?;
+    let reply = post_json(url, ca, &query, tree_service::ASSIGNMENT_MAX);
+    query.fill(0);
+    let reply = reply
+        .and_then(|reply| {
             if reply.status == 200 {
                 return Ok(reply);
             }
@@ -913,8 +969,7 @@ fn assignment_query(url: &CStr, ca: Option<&X509>) -> Result<TreeAssignment> {
             ]);
             Err(-EPROTO)
         })
-    });
-    let reply = reply.inspect_err(|&err| report_error(b"assignment_fetch", None, err))?;
+        .inspect_err(|&err| report_error(b"assignment_fetch", None, err))?;
     tree_service::assignment_parse(&reply.body)
         .inspect_err(|&err| report_error(b"assignment_parse", None, err))
 }
