@@ -5,7 +5,8 @@
 //! state names takes away what the old tree loaded, measures that it
 //! left and drops the old tree's state, so that the sync after it joins
 //! the new tree as a node without a state does. The leaving record
-//! names the leave before the first of these steps and goes after the
+//! names the leave before the first of these steps, once a scan has
+//! shown that the node can tell what the tree loaded, and goes after the
 //! last, and a sync that finds it finishes that leave before anything
 //! else, whatever the node is told to follow by then.
 
@@ -396,6 +397,14 @@ fn check(cfg: &TreeConfig, state: &TreeState) -> Result<Segment> {
     walk_back(&mut src, &p, &digest, 0)?.pop().ok_or(-EINVAL)
 }
 
+/// Whether the leave can tell what the tree loaded. Asked before the
+/// leave is recorded: a recorded leave is finished before anything else,
+/// so one whose scan fails would keep the node from its tree and from
+/// any other.
+fn scan() -> Result {
+    items().map(drop)
+}
+
 /// Leave the tree of `state` for the one `cfg` names. The bool is set
 /// when a dry run finds the leave to make and makes none; its sync then
 /// has no tree to report on.
@@ -415,6 +424,14 @@ fn leave(cfg: &TreeConfig, state: &TreeState, dry_run: bool) -> Result<bool> {
         }
     };
     let mut l = point(state).inspect_err(|&err| report_error(b"leave_pending", None, err))?;
+    scan().inspect_err(|&err| {
+        error(&[
+            b"bpm tree sync: cannot tell what tree ",
+            cstr(&state.tree_id),
+            b" loaded; the node stays on it",
+        ]);
+        report_error(b"leave_unload", None, err);
+    })?;
     strscpy(&mut l.to, cstr(&cfg.tree_id)).map_err(|_| -EINVAL)?;
     l.join_generation = first.generation;
     l.join_head_seq = first.head_seq;
