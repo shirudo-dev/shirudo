@@ -24,71 +24,81 @@
 
 typedef int (*revoke_fn)(const __u8 *der, size_t size, bool boot);
 
-/* Every record of the directory checked, and handed to @revoke when given. */
+/* The fingerprint that a record's file name, "<64 lowercase hex>.der", spells. */
+static int record_name_parse(const char *file, __u8 fingerprint[32])
+{
+	char hex[65];
+
+	if (strlen(file) != 68 || strcmp(file + 64, ".der") ||
+	    !hex_is_lower(file, 64))
+		return -EINVAL;
+	memcpy(hex, file, 64);
+	hex[64] = '\0';
+	return hex_decode(hex, fingerprint, 32);
+}
+
+/* The certificate in the record, a regular file on the image itself. */
+static int record_read(int dir_fd, const char *file, const struct stat *root,
+		       __u8 **der, size_t *size)
+{
+	struct stat st;
+	int fd, ret;
+
+	fd = openat(dir_fd, file, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+	if (fd < 0)
+		return -errno;
+	ret = fstat(fd, &st) ? -errno : 0;
+	if (!ret && (!S_ISREG(st.st_mode) || st.st_dev != root->st_dev ||
+		     st.st_size <= 0 || st.st_size > KEYS_DER_MAX))
+		ret = -EINVAL;
+	if (!ret)
+		ret = keys_read_der_fd(fd, der, size);
+	close(fd);
+	return ret;
+}
+
+/* One record checked, and its certificate handed to @revoke when given. */
+static int revocation_record(int dir_fd, const char *file, const struct stat *root,
+			     revoke_fn revoke, bool boot)
+{
+	__u8 digest[32], fingerprint[32], expected[32];
+	__u8 *der = NULL;
+	size_t size = 0;
+	int ret;
+
+	ret = record_name_parse(file, expected);
+	if (ret)
+		return ret;
+	ret = record_read(dir_fd, file, root, &der, &size);
+	if (!ret)
+		ret = keys_digest_der(der, size, digest, fingerprint);
+	if (!ret && memcmp(expected, fingerprint, sizeof(expected)))
+		ret = -EKEYREJECTED;
+	if (!ret && revoke)
+		ret = revoke(der, size, boot);
+	xfree(der, size);
+	return ret;
+}
+
+/* Every record of the directory, up to the first that fails. */
 static int revocation_records(DIR *dir, int dir_fd, const struct stat *root,
 			      revoke_fn revoke, bool boot, size_t *records)
 {
 	struct dirent *entry;
-	struct stat st;
-	int ret = 0;
+	int ret;
 
-	errno = 0;
-	while ((entry = readdir(dir)) != NULL) {
-		__u8 *der = NULL;
-		__u8 digest[32], fingerprint[32], expected[32];
-		char canonical[69], name[65];
-		size_t size = 0;
-		int fd;
-
+	for (;;) {
+		errno = 0;
+		entry = readdir(dir);
+		if (!entry)
+			return -errno;
 		if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."))
 			continue;
-		if (strlen(entry->d_name) != 68 ||
-		    strcmp(entry->d_name + 64, ".der")) {
-			ret = -EINVAL;
-			break;
-		}
-		memcpy(name, entry->d_name, 64);
-		name[64] = 0;
-		ret = hex_decode(name, expected, 32);
+		ret = revocation_record(dir_fd, entry->d_name, root, revoke, boot);
 		if (ret)
-			break;
-		hex_encode(expected, 32, canonical);
-		memcpy(canonical + 64, ".der", 5);
-		if (strcmp(canonical, entry->d_name)) {
-			ret = -EINVAL;
-			break;
-		}
-		fd = openat(dir_fd, entry->d_name,
-			    O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
-		if (fd < 0) {
-			ret = -errno;
-			break;
-		}
-		ret = fstat(fd, &st) ? -errno : 0;
-		if (!ret && (!S_ISREG(st.st_mode) || st.st_dev != root->st_dev ||
-			     st.st_size <= 0 ||
-			     st.st_size > KEYS_DER_MAX))
-			ret = -EINVAL;
-		if (!ret)
-			ret = keys_read_der_fd(fd, &der, &size);
-		close(fd);
-		if (!ret)
-			ret = keys_digest_der(der, size, digest,
-					      fingerprint);
-		if (!ret && memcmp(expected, fingerprint, 32))
-			ret = -EKEYREJECTED;
-		if (!ret && revoke)
-			ret = revoke(der, size, boot);
-		if (!ret)
-			(*records)++;
-		xfree(der, size);
-		if (ret)
-			break;
-		errno = 0;
+			return ret;
+		(*records)++;
 	}
-	if (!entry && errno && !ret)
-		ret = -errno;
-	return ret;
 }
 
 /*
