@@ -948,8 +948,6 @@ static int purge_signed_by(const __u8 *der, size_t der_sz, bool boot,
 		cert_free(&cert);
 		return ret;
 	}
-	/* The running JVMs are asked once, after the purges. */
-	upatch_java_defer();
 	for (i = 0; i < n; i++) {
 		char name[UPATCH_NAME_MAX + 1];
 		int prc;
@@ -988,11 +986,6 @@ static int purge_signed_by(const __u8 *der, size_t der_sz, bool boot,
 		purged++;
 		*unloaded += prc;
 	}
-	/* At boot no JVM runs yet. */
-	if (boot)
-		upatch_java_drop();
-	else
-		upatch_java_flush("keys revoke");
 	for (i = 0; i < n; i++)
 		libc_free(names[i]);
 	libc_free(names);
@@ -1038,6 +1031,19 @@ int keys_revoke_agent(const __u8 *der, size_t size, bool boot)
 	size_t unloaded;
 
 	return min(purge_signed_by(der, size, boot, true, &unloaded), 0);
+}
+
+void keys_revoke_defer(void)
+{
+	upatch_java_defer();
+}
+
+void keys_revoke_ask(bool boot)
+{
+	if (boot)
+		upatch_java_drop();
+	else
+		upatch_java_flush("keys revoke");
 }
 
 static int keys_revoke(int argc, const char **argv)

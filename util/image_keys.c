@@ -94,7 +94,10 @@ static int revocation_records(DIR *dir, int dir_fd, const struct stat *root,
 /*
  * java-agent goes in a pass of its own, after what every revoked key
  * signed: the running JVMs are told of a shield's purge only while the
- * agent is loaded, whichever key signed it.
+ * agent is loaded, whichever key signed it. They are asked once, after
+ * every key left the keyring, so that no key waits for their answers,
+ * and java-agent goes whatever failed before it: a JVM that starts
+ * must not load the agent of a revoked key.
  */
 static int revocations(int root_fd, bool apply, bool boot, size_t *records)
 {
@@ -121,12 +124,17 @@ static int revocations(int root_fd, bool apply, bool boot, size_t *records)
 		close(dir_fd);
 		return ret;
 	}
+	if (apply)
+		keys_revoke_defer();
 	ret = revocation_records(dir, dir_fd, &root,
 				 apply ? keys_revoke_image : NULL, boot, records);
-	if (!ret && apply) {
+	if (apply) {
+		keys_revoke_ask(boot);
 		rewinddir(dir);
-		ret = revocation_records(dir, dir_fd, &root, keys_revoke_agent,
+		err = revocation_records(dir, dir_fd, &root, keys_revoke_agent,
 					 boot, &again);
+		if (!ret)
+			ret = err;
 	}
 	closedir(dir);
 	return ret;

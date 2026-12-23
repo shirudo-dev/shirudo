@@ -82,6 +82,16 @@ int keys_revoke_agent(const __u8 *der, size_t size, bool boot)
 	abort();
 }
 
+void keys_revoke_defer(void)
+{
+	abort();
+}
+
+void keys_revoke_ask(bool boot)
+{
+	abort();
+}
+
 int keys_revoke_check(void)
 {
 	abort();

@@ -4542,6 +4542,9 @@ void upatch_java_ask(const char *op, bool always)
 
 void upatch_java_drop(void)
 {
+	/* The mark of what was deferred: nothing is left to ask for it. */
+	if (!java_batch.unasked)
+		java_unasked_clear();
 	java_batch.deferred = false;
 	java_batch.unasked = false;
 	java_batch.pending = 0;

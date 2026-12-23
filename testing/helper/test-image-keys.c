@@ -72,12 +72,26 @@ static int purge_pass(const char *what)
 
 int keys_revoke_image(const __u8 *der, size_t size, bool boot)
 {
-	return purge_pass("all but java-agent");
+	int ret = purge_pass("all but java-agent");
+
+	if (!ret && getenv("SHIRUDO_TEST_IMAGE_PURGE_FAILS"))
+		ret = -EBUSY;
+	return ret;
 }
 
 int keys_revoke_agent(const __u8 *der, size_t size, bool boot)
 {
 	return purge_pass("java-agent");
+}
+
+void keys_revoke_defer(void)
+{
+	printf("defer\n");
+}
+
+void keys_revoke_ask(bool boot)
+{
+	printf("ask\n");
 }
 
 int keys_revoke_check(void)

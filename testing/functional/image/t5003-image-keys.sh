@@ -206,12 +206,29 @@ test_expect_success 'java-agent is purged after everything else every revoked ke
 	SHIRUDO_TEST_IMAGE_APPLY=1 "$H" "$W/a/cert.der" "$W/two-revoked" \
 		>"$W/result" &&
 	cat >"$W/want" <<-\EOF &&
+	defer
 	purge all but java-agent
 	purge all but java-agent
+	ask
 	purge java-agent
 	purge java-agent
 	records=2
 	rc=0 mutations=0 signers=1
+	EOF
+	cmp "$W/result" "$W/want" || { cat "$W/result" >&2; false; }
+'
+
+test_expect_success 'a purge that fails still has the JVMs asked and java-agent purged' '
+	! SHIRUDO_TEST_IMAGE_APPLY=1 SHIRUDO_TEST_IMAGE_PURGE_FAILS=1 \
+		"$H" "$W/a/cert.der" "$W/two-revoked" >"$W/result" &&
+	cat >"$W/want" <<-\EOF &&
+	defer
+	purge all but java-agent
+	ask
+	purge java-agent
+	purge java-agent
+	records=0
+	rc=-16 mutations=0 signers=1
 	EOF
 	cmp "$W/result" "$W/want" || { cat "$W/result" >&2; false; }
 '

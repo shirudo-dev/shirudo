@@ -16,8 +16,8 @@
 #
 # - the node purges the two shields first and java-agent last, though
 #   the records of the two keys come in the order the directory gives;
-# - the JVM with the agent takes both shields out: it is told of the
-#   shield of each key while java-agent is still loaded;
+# - the JVM with the agent takes both shields out: it is told once of
+#   the shields of both keys, while java-agent is still loaded;
 # - the JVM without the agent is left alone;
 # - the node refuses another load of what either key signed.
 #
@@ -93,7 +93,8 @@ test_expect_success 'the config that revokes both signers purges the two shields
 	grep "^keys revoke: .* unloaded and purged" "$W/revoke.log" >"$W/purged" &&
 	test "$(wc -l <"$W/purged")" = 3 &&
 	sed -n "\$p" "$W/purged" | grep -q "^keys revoke: java-agent " &&
-	test "$(grep -c "^upatch keys revoke: 1 Java upatch: 1 running JVMs applied the Java shields" "$W/revoke.log")" = 2 ||
+	test "$(grep -c "^upatch keys revoke: .* running JVMs applied the Java shields" "$W/revoke.log")" = 1 &&
+	grep -q "^upatch keys revoke: 2 Java upatches: 1 running JVMs applied the Java shields" "$W/revoke.log" ||
 	{ cat "$W/revoke.log" >&2; false; }
 '
 

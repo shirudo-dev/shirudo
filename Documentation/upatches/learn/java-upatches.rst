@@ -424,11 +424,14 @@ unloads, in the same way. When the tree loaded ``java-agent``, the leave
 unloads it last and goes to the JVMs just before, as a JVM is told
 nothing once ``java-agent`` has gone; a leave that a stopped sync left
 and the next sync finishes goes to them there too, though it has no
-shield left to unload. A signed config that revokes a key purges the
-Java upatches it signed the same way, once after the purges of each
-key. A config that revokes several keys purges ``java-agent`` after
-everything else they signed, whichever of them signed it, so the JVMs
-are told of every shield that goes.
+shield left to unload. A signed config that revokes keys takes every
+one of them out of the keyring and purges what they signed, then goes
+to the JVMs once: no key stays enrolled while a JVM answers for
+another. It purges ``java-agent`` after everything else the keys
+signed, whichever of them signed it, so the JVMs are told of every
+shield that goes, and it purges ``java-agent`` also when a purge
+before it failed: a JVM that starts does not load the agent of a
+revoked key.
 
 A command writes ``/run/shirudo-java/unasked`` before it changes the
 index, and removes it once the JVMs were asked.

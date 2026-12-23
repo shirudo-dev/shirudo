@@ -712,7 +712,8 @@ unit tests offline with the pinned Rust toolchain.
        certificate or a vouched signer whose key is not ML-DSA-87
        refused, at validation and for a live update; a config that
        revokes two keys purges ``java-agent`` only after everything
-       else both signed
+       else both signed and one ask of the JVMs, also when a purge
+       before it failed
    * - ``t5004-image-cli``
      - Local key and repository changes refused, ``config`` output,
        repository certificates inside the image, tree trust
@@ -1771,7 +1772,7 @@ unit tests offline with the pinned Rust toolchain.
        node loads ``java-agent`` and a shield of the boot signer and a
        shield of the live signer. ``image update`` of
        ``config-revoke-two`` purges the two shields first and
-       ``java-agent`` last, asking the JVMs once for each key: the JVM
+       ``java-agent`` last, asking the JVMs once for both keys: the JVM
        with the agent takes both shields out, the one without is left
        alone, and a load of either shield is then refused.
    * - ``t9114-app-sandbox``
