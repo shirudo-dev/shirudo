@@ -210,9 +210,10 @@ Build the shirudo-build helper
 
 The core binary never compiles or signs. ``shirudo build``, ``shirudo
 image build``, ``shirudo image verify``, ``shirudo keys vouch`` and the
-operator ``bpm`` subcommands (``build``, ``push``, ``tree append``,
-``tree show`` and ``config update``) execute the separate ``shirudo-build`` helper, which
-is the only binary that links the signer.
+operator ``bpm`` subcommands (``build``, ``push``, ``tree create``,
+``tree append``, ``tree show`` and ``config update``) execute the
+separate ``shirudo-build`` helper, which is the only binary that links
+the signer.
 
 1. Build the helper:
 
@@ -464,7 +465,8 @@ Project layout
      - The ``main()`` of the operator-only helper, whose commands are in
        :src:`rust/src/shirudo_build/`: compile, sign, unload directives,
        image signing, ``keys vouch``, ``bpm build``, ``push``,
-       ``tree append``, ``tree show`` and ``config update``.
+       ``tree create``, ``tree append``, ``tree show`` and ``config
+       update``.
    * - :src:`tools/quote-check/`
      - The ``main()`` of ``shirudo-quote-check``, a program of its own
        that checks keepalive quotes with the TPM parsers of

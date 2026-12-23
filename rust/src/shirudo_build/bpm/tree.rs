@@ -22,10 +22,10 @@ use super::publish::{
 use super::show::{self, Signer, fetch_sealed};
 use super::{error, print};
 use crate::errno::{
-    E2BIG, EACCES, EBUSY, EINVAL, EIO, EKEYREJECTED, ENAMETOOLONG, ENOENT, EOVERFLOW,
+    E2BIG, EACCES, EBUSY, EEXIST, EINVAL, EIO, EKEYREJECTED, ENAMETOOLONG, ENOENT, EOVERFLOW,
 };
 use crate::shirudo_build::check_keys;
-use crate::text::cstr;
+use crate::text::{cstr, strscpy};
 use crate::util::bpm_oci::{
     Client, Descriptor, MANIFEST_MEDIA, digest_matches, package_name_ok, trim,
 };
@@ -146,6 +146,72 @@ static APPEND_OPTS: [OptSpec; 11] = [
         c"drop the trees accepted so far, before --accept-from",
     ),
 ];
+
+const CREATE_KEYS_DIR: c_int = 0;
+const CREATE_KEY: c_int = 1;
+const CREATE_CERT: c_int = 2;
+const CREATE_TREE_ID: c_int = 3;
+const CREATE_REFERENCE: c_int = 4;
+const CREATE_ACCEPT_FROM: c_int = 5;
+
+static CREATE_OPTS: [OptSpec; 6] = [
+    OptSpec::new(
+        c"--keys-dir",
+        0,
+        0,
+        Some(c"<dir>"),
+        c"read signing_key.pem and cert.der from <dir>",
+    ),
+    OptSpec::new(
+        c"--key",
+        0,
+        0,
+        Some(c"<signing_key.pem>"),
+        c"the signing key, over --keys-dir",
+    ),
+    OptSpec::new(
+        c"--cert",
+        0,
+        0,
+        Some(c"<cert.der>"),
+        c"the certificate, over --keys-dir",
+    ),
+    OptSpec::new(c"--tree-id", 0, 0, Some(c"<id>"), c"the tree's ID"),
+    OptSpec::new(
+        c"--reference",
+        0,
+        0,
+        Some(c"<ref>"),
+        c"the tag of the publication (default stable)",
+    ),
+    OptSpec::new(
+        c"--accept-from",
+        0,
+        OPT_REPEAT,
+        Some(c"<tree-id>"),
+        c"a tree whose nodes may leave it for this one (repeatable)",
+    ),
+];
+
+static CREATE_SECTIONS: [HelpSection; 1] = [HelpSection::options(c"options:", &CREATE_OPTS)];
+
+static CREATE_HELP: Help = Help::new(
+    c"shirudo bpm tree create <repository> --tree-id <id> [options]",
+    Some(
+        c"Publish the first generation of a signed tree at <repository>:<ref>,\n\
+          without operations: a target that follows it loads nothing until bpm tree\n\
+          append adds one. A reference that holds a publication is refused. The key\n\
+          defaults to --keys-dir, SHIRUDO_KEYS_DIR or /var/lib/shirudo/keys.",
+    ),
+    &CREATE_SECTIONS,
+    Some(
+        c"Examples:\n  \
+          shirudo bpm tree create oci://quay.io/namespace/fleet-base \\\n      \
+          --tree-id fleet-base\n  \
+          shirudo bpm tree create oci://quay.io/namespace/fleet-canary \\\n      \
+          --tree-id fleet-canary --accept-from fleet-base",
+    ),
+);
 
 static APPEND_SECTIONS: [HelpSection; 1] = [HelpSection::options(c"options:", &APPEND_OPTS)];
 
@@ -638,6 +704,46 @@ struct Append<'a> {
     sig: Vec<u8>,
 }
 
+impl<'a> Append<'a> {
+    /// An append or create of `cmd`, with nothing read yet.
+    fn new(cmd: &'static str) -> Self {
+        Append {
+            cmd,
+            package: c"",
+            package_digest: None,
+            download: None,
+            raw_repository: c"",
+            keys_dir_arg: None,
+            key: None,
+            cert: None,
+            previous_cert: None,
+            tree_id: None,
+            reference: b"stable",
+            segment_ops: SEGMENT_OPS,
+            accept_from: Vec::new(),
+            accept_none: false,
+            unload: false,
+            repo_ref: Vec::new(),
+            info: None,
+            spec: Spec::default(),
+            package_dir: Vec::new(),
+            entries: 0,
+            c: Client::new(),
+            repository: Vec::new(),
+            previous: None,
+            parent: Vec::new(),
+            publication: TreePublication::default(),
+            sealed: None,
+            fixes: Vec::new(),
+            op: TreeOperation::default(),
+            seen: Seen::new(),
+            uploads: Vec::new(),
+            payload: Vec::new(),
+            sig: Vec::new(),
+        }
+    }
+}
+
 /// --tree-id: EXIT_USAGE, reported, for a value that is no tree ID.
 fn opt_tree_id<'a>(p: &mut OptParser, a: &mut Append<'a>, value: &'a [u8]) -> Result<(), c_int> {
     if !package_name_ok(value) {
@@ -677,40 +783,7 @@ fn parse_options<'a>(args: &'a [&'a CStr]) -> Result<Append<'a>, c_int> {
         args,
         2,
     );
-    let mut a = Append {
-        cmd: "bpm tree append",
-        package: c"",
-        package_digest: None,
-        download: None,
-        raw_repository: c"",
-        keys_dir_arg: None,
-        key: None,
-        cert: None,
-        previous_cert: None,
-        tree_id: None,
-        reference: b"stable",
-        segment_ops: SEGMENT_OPS,
-        accept_from: Vec::new(),
-        accept_none: false,
-        unload: false,
-        repo_ref: Vec::new(),
-        info: None,
-        spec: Spec::default(),
-        package_dir: Vec::new(),
-        entries: 0,
-        c: Client::new(),
-        repository: Vec::new(),
-        previous: None,
-        parent: Vec::new(),
-        publication: TreePublication::default(),
-        sealed: None,
-        fixes: Vec::new(),
-        op: TreeOperation::default(),
-        seen: Seen::new(),
-        uploads: Vec::new(),
-        payload: Vec::new(),
-        sig: Vec::new(),
-    };
+    let mut a = Append::new("bpm tree append");
     let (mut package, mut raw_repository) = (None, None);
 
     loop {
@@ -773,6 +846,50 @@ fn parse_options<'a>(args: &'a [&'a CStr]) -> Result<Append<'a>, c_int> {
         return Err(EXIT_USAGE);
     }
     a.package = package;
+    a.raw_repository = raw_repository;
+    Ok(a)
+}
+
+/// The options of tree create, or EXIT_USAGE for a usage error, reported,
+/// or OPT_DONE where help or the option list was printed.
+fn parse_create<'a>(args: &'a [&'a CStr]) -> Result<Append<'a>, c_int> {
+    let mut p = OptParser::new(
+        c"bpm tree create",
+        &CREATE_OPTS,
+        Some(&CREATE_HELP),
+        args,
+        2,
+    );
+    let mut a = Append::new("bpm tree create");
+    let mut raw_repository = None;
+
+    loop {
+        let opt = p.next();
+        let value = p.value();
+        let bytes = value.map_or(&b""[..], CStr::to_bytes);
+        match opt {
+            OPT_END => break,
+            CREATE_KEYS_DIR => a.keys_dir_arg = value,
+            CREATE_KEY => a.key = Some(cstring(bytes)),
+            CREATE_CERT => a.cert = Some(cstring(bytes)),
+            CREATE_TREE_ID => opt_tree_id(&mut p, &mut a, bytes)?,
+            CREATE_REFERENCE => a.reference = bytes,
+            CREATE_ACCEPT_FROM => opt_accept_from(&mut p, &mut a, bytes)?,
+            OPT_ARG => {
+                if raw_repository.is_some() {
+                    p.usage_arg(b"unexpected argument ");
+                    return Err(EXIT_USAGE);
+                }
+                raw_repository = value;
+            }
+            OPT_DONE => return Err(OPT_DONE),
+            _ => return Err(EXIT_USAGE),
+        }
+    }
+    let Some(raw_repository) = raw_repository.filter(|_| a.tree_id.is_some()) else {
+        p.usage(b"takes <repository> and --tree-id <id>");
+        return Err(EXIT_USAGE);
+    };
     a.raw_repository = raw_repository;
     Ok(a)
 }
@@ -1291,6 +1408,41 @@ impl Append<'_> {
         Ok(())
     }
 
+    /// A first generation without operations, where the reference holds
+    /// none.
+    fn create_head(&mut self) -> Result<(), c_int> {
+        if !self.fetch_head()? {
+            err(format!(
+                "{}: {}:{} already holds tree {}",
+                self.cmd,
+                lossy(&self.repo_ref),
+                lossy(self.reference),
+                lossy(cstr(&self.publication.tree_id))
+            ));
+            return Err(-EEXIST);
+        }
+        self.publication = TreePublication {
+            schema: 1,
+            generation: 1,
+            ..TreePublication::default()
+        };
+        strscpy(
+            &mut self.publication.tree_id,
+            self.tree_id.unwrap_or_default(),
+        )
+        .map_err(|_| -E2BIG)?;
+        self.accepts()
+    }
+
+    fn run_create(&mut self) -> Result<(), c_int> {
+        self.signing_keys()?;
+        self.trim_repository()?;
+        self.parse_repository()?;
+        self.create_head()?;
+        self.sign()?;
+        self.push_document()
+    }
+
     fn run(&mut self) -> Result<(), c_int> {
         self.signing_keys()?;
         self.trim_repository()?;
@@ -1314,12 +1466,21 @@ fn append(args: &[&CStr]) -> c_int {
     }
 }
 
+fn create(args: &[&CStr]) -> c_int {
+    match parse_create(args) {
+        Ok(mut a) => a.run_create().err().unwrap_or(0),
+        Err(OPT_DONE) => 0,
+        Err(e) => e,
+    }
+}
+
 /// `bpm tree`, from `tree` on.
 pub(super) fn run(args: &[&CStr]) -> c_int {
     if args.get(1).map(|a| a.to_bytes()) == Some(b"show") {
         return show::run(&args[1..]);
     }
-    if args.get(1).map(|a| a.to_bytes()) != Some(b"append") {
+    let create_cmd = args.get(1).map(|a| a.to_bytes()) == Some(b"create");
+    if !create_cmd && args.get(1).map(|a| a.to_bytes()) != Some(b"append") {
         print_help(&APPEND_HELP);
         return if args.len() >= 2 && is_help(Some(args[1].to_bytes())) {
             0
@@ -1330,13 +1491,24 @@ pub(super) fn run(args: &[&CStr]) -> c_int {
     let Ok(curl) = super::Curl::init() else {
         return fail("initialize curl", -EIO);
     };
-    let ret = append(args);
+    let ret = if create_cmd {
+        create(args)
+    } else {
+        append(args)
+    };
     drop(curl);
     if ret == EXIT_USAGE {
         return EXIT_USAGE;
     }
     if ret != 0 {
-        fail("tree append", ret)
+        fail(
+            if create_cmd {
+                "tree create"
+            } else {
+                "tree append"
+            },
+            ret,
+        )
     } else {
         0
     }
