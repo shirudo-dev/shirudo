@@ -707,6 +707,12 @@ java_package()
 #        6 jlate-1 del
 #        7 jlate-5 add     8 jlate-2 del
 #
+# java-stop, one segment, the shields many-026 and many-027. t7136 kills
+# the sync of the two deletes after its first unload:
+#
+#   seq  1 java-agent add  2 jstop-1 add  3 jstop-2 add
+#        4 jstop-1 del     5 jstop-2 del
+#
 # The package shirudo-test-jup in the package source jsrc, for t7133:
 # release 1.0.0 is the shield many-017 and 2.0.0 the shield many-018,
 # each pushed with the index bpm push signs, kept as i1 and i2 in
@@ -731,6 +737,10 @@ build_java_trees()
 	for n in 1 2 3 4 5; do
 		java_package "$work" "shirudo-test-jlate-$n" \
 			"$many/02$n.jar" || return 1
+	done
+	for n in 1 2; do
+		java_package "$work" "shirudo-test-jstop-$n" \
+			"$many/02$((5 + n)).jar" || return 1
 	done
 	ops="jops-1:add java-agent:add jops-2:add jops-3:add jops-4:add
 	     jops-2:delete jops-3:delete jops-5:add jops-5:delete
@@ -776,6 +786,20 @@ build_java_trees()
 			--tree-id shirudo-test-java-late --op "${op#*:}" \
 			>/dev/null || return 1
 		keep_publication "$registry/shirudo/java-late" "$k" || return 1
+	done
+
+	ops="java-agent:add jstop-1:add jstop-2:add jstop-1:delete jstop-2:delete"
+	k=0
+	for op in $ops; do
+		k=$((k + 1))
+		name=${op%%:*}
+		[ "$name" = java-agent ] || name=shirudo-test-$name
+		"$@" append "$work/$name-1.0.0.bee" \
+			"oci://127.0.0.1:$port/shirudo/java-stop" \
+			--keys-dir "$FIXTURE_WORK/trusted" \
+			--tree-id shirudo-test-java-stop --op "${op#*:}" \
+			>/dev/null || return 1
+		keep_publication "$registry/shirudo/java-stop" "$k" || return 1
 	done
 
 	"$@" create "oci://127.0.0.1:$port/shirudo/java-empty" \

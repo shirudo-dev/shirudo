@@ -4139,6 +4139,20 @@ static int read_upatch(const char *src, int fd, __u8 **buf, size_t *len,
 	return ret;
 }
 
+static struct {
+	bool	deferred;
+	/*
+	 * A command stopped before its ask left the JVMs to be asked. What
+	 * it changed may have been a load, so the ask counts one.
+	 */
+	bool	unasked;
+	__u32	pending;
+	/* Of them, the loads. */
+	__u32	loads;
+	/* Outside a deferral: java_options_sync() has looked for that mark. */
+	bool	looked;
+} java_batch;
+
 /*
  * A failure here leaves the jars or the options a JVM started next reads
  * out of step with the agents loaded, which the next upatch command and
@@ -4147,7 +4161,14 @@ static int read_upatch(const char *src, int fd, __u8 **buf, size_t *len,
  */
 static void java_options_sync(const char *op)
 {
-	int ret = java_agents_sync();
+	int ret;
+
+	/* Before this command's own mark, which the sync may write. */
+	if (!java_batch.deferred && !java_batch.looked) {
+		java_batch.unasked = java_unasked();
+		java_batch.looked = true;
+	}
+	ret = java_agents_sync(true);
 
 	if (ret)
 		pr_warn("upatch %s: cannot update %s: %s; JVMs started now do not see the change",
@@ -4374,13 +4395,6 @@ static const char *java_index_announced(const char *op, const char *name)
 }
 
 /* Java loads and unloads that upatch_java_defer() holds back from the JVMs. */
-static struct {
-	bool	deferred;
-	__u32	pending;
-	/* Of them, the loads. */
-	__u32	loads;
-} java_batch;
-
 /*
  * A JVM that runs no agent runs no shield, so only a load has anything to
  * bring it: an unload asks only the JVMs whose agent runs.
@@ -4416,6 +4430,8 @@ static void java_jvms_ask(const char *op, const char *name, bool agents_only,
 		watch = java_index_announced(op, name);
 		ret = java_attach_running(path, property, watch, agents_only, jvm_attached, &a);
 	}
+	if (!ret)
+		java_unasked_clear();
 	if (ret)
 		pr_warn("upatch %s: %s: cannot ask the running JVMs to apply the Java shields: %s",
 			op, name, strerror(-ret));
@@ -4449,17 +4465,29 @@ static void java_shields_ask(const char *op, const char *name, __u32 loads,
 static void java_shields_attach(const char *op, const char *name, bool no_java_attach,
 				struct op_report *rep)
 {
+	bool stale;
+
 	if (no_java_attach && java_agent_loaded(JAVA_AGENT_NAME)) {
 		pr_info("upatch %s: %s: --no-java-attach was given; JVMs already running keep the Java shields they run",
 			op, name);
+		/* The mark of this load: nothing is left to ask for it. */
+		if (!java_batch.deferred && !java_batch.unasked)
+			java_unasked_clear();
 		return;
 	}
-	java_shields_ask(op, name, java_op_loads(op), rep);
+	/* What a stopped command left unasked may have been a load. */
+	stale = !java_batch.deferred && java_batch.unasked;
+	java_shields_ask(op, name, java_op_loads(op) + stale, rep);
+	if (!java_batch.deferred) {
+		java_batch.unasked = false;
+		java_batch.looked = false;
+	}
 }
 
 void upatch_java_defer(void)
 {
 	java_batch.deferred = true;
+	java_batch.unasked = java_unasked();
 	java_batch.pending = 0;
 	java_batch.loads = 0;
 }
@@ -4481,8 +4509,10 @@ static void java_batch_ask(const char *op, __u32 pending, __u32 loads)
 void upatch_java_flush(const char *op)
 {
 	__u32 pending = java_batch.pending, loads = java_batch.loads;
+	bool unasked = java_batch.unasked;
 
 	java_batch.deferred = false;
+	java_batch.unasked = false;
 	java_batch.pending = 0;
 	java_batch.loads = 0;
 	/*
@@ -4490,17 +4520,19 @@ void upatch_java_flush(const char *op)
 	 * started among them read the index as it was then, and its agent
 	 * applies only a digest in apply that changes.
 	 */
-	if (pending)
-		java_batch_ask(op, pending, loads);
+	if (pending || unasked)
+		java_batch_ask(op, pending, loads + unasked);
 }
 
 void upatch_java_ask(const char *op, bool always)
 {
-	__u32 pending = java_batch.pending, loads = java_batch.loads;
+	__u32 pending = java_batch.pending;
+	__u32 loads = java_batch.loads + java_batch.unasked;
 	bool deferred = java_batch.deferred;
 
-	if (!pending && !always)
+	if (!pending && !always && !java_batch.unasked)
 		return;
+	java_batch.unasked = false;
 	java_batch.deferred = false;
 	java_batch.pending = 0;
 	java_batch.loads = 0;
@@ -4511,6 +4543,7 @@ void upatch_java_ask(const char *op, bool always)
 void upatch_java_drop(void)
 {
 	java_batch.deferred = false;
+	java_batch.unasked = false;
 	java_batch.pending = 0;
 	java_batch.loads = 0;
 }

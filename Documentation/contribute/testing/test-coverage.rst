@@ -1527,6 +1527,15 @@ unit tests offline with the pinned Rust toolchain.
        the index. The node then leaves for ``java-empty`` with another
        JVM that runs no agent: one ask for the three shields, before
        ``java-agent`` goes, and that JVM is left alone.
+   * - ``t7136-bpm-tree-java-stopped-ask``
+     - After ``t7135``. The node joins ``java-stop`` with a JVM that
+       runs its two shields. A sync of two ``delete`` operations is
+       killed after its first unload, before it asks the JVM:
+       ``/run/shirudo-java/unasked`` is there and the JVM still runs
+       the shield. The next sync finds no publication and fails, but
+       asks the JVM first, which takes the shield out, and the sync
+       after that asks no JVM. A sync of the whole tree then unloads
+       the other shield.
 
 ``otel`` (8)
 ~~~~~~~~~~~~

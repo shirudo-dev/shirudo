@@ -1326,7 +1326,7 @@ next:
  */
 static void java_restore_options(void)
 {
-	int ret = java_agents_sync();
+	int ret = java_agents_sync(false);
 
 	if (ret)
 		pr_warn("boot-restore: cannot bring the Java agents and %s in line: %s",

@@ -558,6 +558,24 @@ int java_index_announce(void)
 	return seal_write_file_mode(JAVA_APPLY_PATH, line, len, 0644);
 }
 
+static int java_unasked_set(void)
+{
+	static const char mark[] = "unasked\n";
+
+	return seal_write_file_mode(JAVA_UNASKED_PATH, mark, sizeof(mark) - 1,
+				    0644);
+}
+
+bool java_unasked(void)
+{
+	return !access(JAVA_UNASKED_PATH, F_OK);
+}
+
+void java_unasked_clear(void)
+{
+	unlink(JAVA_UNASKED_PATH);
+}
+
 /* User managers read the directory as their user, whoever made it. */
 static int env_dir_prepare(void)
 {
@@ -589,7 +607,7 @@ static size_t index_shields(struct java_agents *a, size_t agent)
 }
 
 /* The index before the options: a JVM that starts in between applies the index there. */
-static int write_index_and_options(struct java_agents *a, size_t agent)
+static int write_index_and_options(struct java_agents *a, size_t agent, bool mark)
 {
 	char hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
 	__u8 agent_payload[UPATCH_PAYLOAD_HASH_LEN];
@@ -606,8 +624,13 @@ static int write_index_and_options(struct java_agents *a, size_t agent)
 	ret = min(len, 0);
 	if (!ret)
 		ret = digest_hex(buf, (size_t)len, hex);
-	if (!ret && !file_current(JAVA_INDEX_PATH, buf, (size_t)len))
-		ret = seal_write_file_mode(JAVA_INDEX_PATH, buf, (size_t)len, 0644);
+	if (!ret && !file_current(JAVA_INDEX_PATH, buf, (size_t)len)) {
+		/* First, so that a command stopped from here on leaves it. */
+		if (mark)
+			ret = java_unasked_set();
+		if (!ret)
+			ret = seal_write_file_mode(JAVA_INDEX_PATH, buf, (size_t)len, 0644);
+	}
 	if (!ret) {
 		len = java_tool_options(hex, buf, JAVA_INDEX_MAX);
 		ret = min(len, 0);
@@ -621,22 +644,24 @@ static int write_index_and_options(struct java_agents *a, size_t agent)
 	return ret;
 }
 
-static int write_options(struct java_agents *a)
+static int write_options(struct java_agents *a, bool mark)
 {
 	size_t i;
 	int ret;
 
 	for (i = 0; i < a->n; i++) {
 		if (a->archived[i] && !strcmp(a->names[i], JAVA_AGENT_NAME))
-			return write_index_and_options(a, i);
+			return write_index_and_options(a, i, mark);
 	}
 	ret = remove_file(JAVA_ENV_PATH);
 	if (!ret)
 		ret = remove_file(JAVA_INDEX_PATH);
+	if (!ret)
+		ret = remove_file(JAVA_UNASKED_PATH);
 	return ret ? ret : remove_file(JAVA_APPLY_PATH);
 }
 
-int java_agents_sync(void)
+int java_agents_sync(bool mark)
 {
 	struct java_agents a;
 	int ret, jar_err;
@@ -644,7 +669,7 @@ int java_agents_sync(void)
 	ret = agents_installed(&a, &jar_err);
 	if (ret)
 		return ret;
-	ret = write_options(&a);
+	ret = write_options(&a, mark);
 	agents_free(&a);
 	return jar_err ? jar_err : ret;
 }

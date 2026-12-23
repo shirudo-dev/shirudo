@@ -330,6 +330,14 @@ carries ``/run`` from the initrd into the root file system.
        reads it every second and applies the index when it changes.
        Rewritten only when that changes it, and removed with
        ``java-agent``. See :ref:`java-agents-running`.
+   * - ``/run/shirudo-java/unasked``
+     - ``upatch load``, ``upatch unload``
+     - seal, ``0644``
+     - Written before a Java load or unload changes the index, and
+       removed once the running JVMs were asked for that index. A
+       command stopped in between leaves it, and the next one that asks
+       the JVMs, or the next ``bpm tree sync``, asks them for the index
+       as it stands and removes it. Removed with ``java-agent``.
    * - ``/run/environment.d/shirudo.conf``
      - ``upatch load``, ``upatch unload``, ``init``
      - none, ``0644``

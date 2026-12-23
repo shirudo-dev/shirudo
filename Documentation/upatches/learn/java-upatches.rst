@@ -430,6 +430,14 @@ key. A config that revokes several keys purges ``java-agent`` after
 everything else they signed, whichever of them signed it, so the JVMs
 are told of every shield that goes.
 
+A command writes ``/run/shirudo-java/unasked`` before it changes the
+index, and removes it once the JVMs were asked.
+A command that is stopped in between, by a signal or a timeout, leaves
+the file, and the JVMs then still run the shields of before. The next
+command that goes to the JVMs asks them for the index as it stands,
+every JVM, and so does the next ``bpm tree sync``, which a timer runs,
+though it has nothing to apply.
+
 ``bpm install``, ``bpm upgrade`` and ``bpm uninstall`` go to the JVMs
 once, after every package they change. An upgrade unloads the old
 version of each member and then loads the new one, and the JVMs swap

@@ -5319,6 +5319,15 @@ static int tree_follow(bool dry_run, const char *report_path)
 	struct bpm_tree_config cfg;
 	int ret;
 
+	/*
+	 * A command stopped before it asked the running JVMs about its Java
+	 * changes may find nothing left to do when it runs again: the sync,
+	 * which a timer runs, asks them for it.
+	 */
+	if (!dry_run) {
+		upatch_java_defer();
+		upatch_java_flush("tree sync");
+	}
 	ret = tree_leave_resume(dry_run, &due);
 	if (ret)
 		return tree_follow_failed(report_path, dry_run, TREE_NOT_ASKED,

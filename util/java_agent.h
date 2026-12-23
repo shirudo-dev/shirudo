@@ -145,17 +145,28 @@ int java_agents_property(char *buf, size_t cap) __must_check;
 int __must_check java_index_announce(void);
 
 /*
+ * JAVA_UNASKED_PATH says that a command changed the index and has not
+ * asked the running JVMs yet: java_agents_sync() writes it before an
+ * index that differs. A command that is stopped before it asks leaves
+ * the file, and the next that asks them does so though it changed
+ * nothing itself.
+ */
+bool java_unasked(void);
+void java_unasked_clear(void);
+
+/*
  * The jars, the index and the options brought in line with the archive:
  * a jar whose archive is not a Java load is replaced with the
  * placeholder. While the agent is loaded, the index names every other
  * Java upatch loaded and the options name the agent with the index's
- * digest; without it neither file is there, nor JAVA_APPLY_PATH, which
- * this leaves alone while the agent is loaded. Each file is rewritten only
- * when that changes it. A jar whose archive cannot be read is kept, and
- * left out of the index. 0, or the first -errno, the rest still done;
- * the index and the options are left alone when the jar directory cannot
- * be read.
+ * digest; without it neither file is there, nor JAVA_APPLY_PATH and
+ * JAVA_UNASKED_PATH, which this leaves alone while the agent is loaded,
+ * but that with mark it writes JAVA_UNASKED_PATH before an index that
+ * differs. Each file is rewritten only when that changes it. A jar
+ * whose archive cannot be read is kept, and left out of the index. 0,
+ * or the first -errno, the rest still done; the index and the options
+ * are left alone when the jar directory cannot be read.
  */
-int __must_check java_agents_sync(void);
+int __must_check java_agents_sync(bool mark);
 
 #endif /* SHIRUDO_UTIL_JAVA_AGENT_H */

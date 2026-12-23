@@ -17,7 +17,7 @@
 #   Java upatch goes, with one ask for the three shields before
 #   java-agent goes, and that JVM is left alone.
 #
-# The last test of the family: it leaves the node on java-empty.
+# It leaves the node on java-empty.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh

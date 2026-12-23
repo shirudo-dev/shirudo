@@ -2654,7 +2654,8 @@ upatch format, metadata and writers
      - Each operation is a shield's load or unload, a ``java-agent``
        load or unload, or an operation that changes nothing here; one
        that stops the run ends the list. ``upatch_java_drop()``, which
-       ends a deferral at boot, where no JVM runs, is left out
+       ends a deferral at boot, where no JVM runs, is left out, and so
+       is the ask a flush makes for a command stopped before its own
      - Review
 
 Files without a proof
