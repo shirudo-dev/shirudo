@@ -16,11 +16,11 @@ use super::{
     UPATCH_MEDIA, curl_ready, fail, finish, identity, lock, os_err, path, status,
 };
 use crate::errno::{EINVAL, EIO, EKEYREJECTED, ENAMETOOLONG, ENOENT};
-use crate::sys::libc::{R_OK, access, pread};
+use crate::sys::libc::pread;
 use crate::text::{cstr, strscpy};
 use crate::util::bpm_oci::{
-    Buffer, Client, Descriptor, MANIFEST_MEDIA, MAX_ENTRIES, MAX_NAME, digest_matches,
-    manifest_layers, name_ok, package_name_ok, sha256_hex, trim,
+    Buffer, Client, Descriptor, MANIFEST_MEDIA, MAX_ENTRIES, MAX_NAME, MAX_PACKAGE_BYTES,
+    digest_matches, manifest_layers, name_ok, package_name_ok, sha256_hex, trim,
 };
 use crate::util::bpm_package::{IndexEntry, index_parse, semver_compare};
 use crate::util::bpm_tree::TreeOperation;
@@ -395,6 +395,30 @@ fn verify_upatch(path: &CStr, expected: &[u8], id: Option<&[u8]>, unload: bool) 
     Ok(())
 }
 
+/// Whether the cache holds at `path` the artifact whose layer digest is
+/// `hex`, as it was fetched. One that cannot be read, or is no longer the
+/// bytes its name addresses, is no artifact to load and is fetched again:
+/// the registry's copy is held to the same digest, and the write replaces
+/// the file.
+fn artifact_cached(path: &CStr, hex: &[u8]) -> bool {
+    let blob = match io::read(path, MAX_PACKAGE_BYTES as usize) {
+        Err(err) if err == -ENOENT => return false,
+        blob => blob,
+    };
+    let intact = blob
+        .as_ref()
+        .is_ok_and(|blob| sha256_of(blob).is_ok_and(|actual| actual == hex));
+
+    if !intact {
+        super::warn(&[
+            b"bpm tree sync: cached artifact ",
+            path.to_bytes(),
+            b" is not what was fetched under its name; fetching it again",
+        ]);
+    }
+    intact
+}
+
 /// The artifact of a tree operation: cached by the digest of the blob as
 /// fetched, which names it as the payload digest would not, since
 /// equally built upatches published under different names share that.
@@ -414,8 +438,7 @@ pub(super) fn tree_artifact(op: &TreeOperation) -> Result<CString> {
     ])?;
     let expected = cstr(&a.payload_sha256);
     let id = Some(cstr(&op.id));
-    // SAFETY: a C string.
-    if unsafe { access(cache.as_ptr(), R_OK) } == 0 {
+    if artifact_cached(&cache, &layer_digest[b"sha256:".len()..]) {
         verify_upatch(&cache, expected, id, unload)?;
         return Ok(cache);
     }
@@ -445,3 +468,6 @@ pub(super) fn tree_artifact(op: &TreeOperation) -> Result<CString> {
     verify_upatch(&cache, expected, id, unload)?;
     Ok(cache)
 }
+
+#[cfg(test)]
+mod tests;
