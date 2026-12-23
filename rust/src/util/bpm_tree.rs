@@ -824,6 +824,11 @@ pub(crate) fn accepts_add(p: &mut TreePublication, tree_id: &[u8]) -> Result<(),
     push_within(&mut p.accepts, tree_id.to_vec(), MAX_VALUES)
 }
 
+/// Whether `p` names `tree_id` among the trees it accepts nodes from.
+pub(crate) fn publication_accepts(p: &TreePublication, tree_id: &[u8]) -> bool {
+    p.accepts.iter().take(MAX_VALUES).any(|a| a == tree_id)
+}
+
 /// A publication names a well-formed parent digest if any, and its
 /// operations run from base_seq + 1 to head_seq, or head_seq is base_seq
 /// without them, past a base as [`base_valid`] has it: -EINVAL if not.

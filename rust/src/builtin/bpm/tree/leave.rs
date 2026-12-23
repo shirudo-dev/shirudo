@@ -16,11 +16,11 @@ use super::super::cleanup;
 use super::super::source::TreeConfig;
 use super::{Source, expected_check, hex_into, report_error, walk_back};
 use crate::builtin::bpm::{Result, TREE_ARTIFACTS_DIR, TREE_VAR_DIR, error, path, status, strerr};
-use crate::errno::{E2BIG, EINVAL, EKEYREJECTED, ENOENT, ENOMEM};
+use crate::errno::{E2BIG, EINVAL, EKEYREJECTED, ENOENT, ENOMEM, EPERM};
 use crate::sys::libc::{O_DIRECTORY, O_RDONLY, errno, fsync, renameat, unlinkat};
 use crate::text::{cstr, strscpy};
 use crate::util::bpm_oci::MAX_PACKAGE_BYTES;
-use crate::util::bpm_tree::{TreeLeaving, TreeLeft, TreeState, digest_bytes};
+use crate::util::bpm_tree::{TreeLeaving, TreeLeft, TreeState, digest_bytes, publication_accepts};
 use crate::util::bpm_tree_state::{
     event_replay, leaving_read, leaving_write, left_add, left_allows, left_read, left_room,
     left_write, pending_read,
@@ -346,6 +346,16 @@ fn check(cfg: &TreeConfig, state: &TreeState) -> Result {
     let (p, digest) = src.fetch_checked(cstr(&cfg.reference))?;
 
     status(expected_check(&p, cfg))?;
+    // A config that names the tree is signed; a service's answer is not.
+    if cfg.assigned && !publication_accepts(&p, cstr(&state.tree_id)) {
+        error(&[
+            b"bpm tree sync: tree ",
+            cstr(&p.tree_id),
+            b" does not accept nodes from tree ",
+            cstr(&state.tree_id),
+        ]);
+        return Err(-EPERM);
+    }
     let left: TreeLeft = left_read()?;
     left_room(&left, cstr(&state.tree_id))?;
     left_allows(&left, &p)?;

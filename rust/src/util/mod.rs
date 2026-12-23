@@ -79,7 +79,6 @@ pub(crate) mod timefmt;
 mod tls_openssl;
 pub(crate) mod tpm;
 pub(crate) mod tpm_wire;
-#[allow(dead_code)] // nothing calls it until a node asks a tree service
 pub(crate) mod tree_service;
 pub(crate) mod upatch;
 pub(crate) mod upatch_files;

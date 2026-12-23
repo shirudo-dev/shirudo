@@ -460,6 +460,15 @@ fn accepted_trees_read_back() {
     }
     assert_eq!(accepts_add(&mut p, b"one-more"), Err(-E2BIG));
     assert_eq!(accepts_add(&mut p, b"tree-3"), Ok(()));
+
+    assert!(publication_accepts(&p, b"fleet-base"));
+    assert!(publication_accepts(&p, b"tree-15"));
+    assert!(!publication_accepts(&p, b"fleet"));
+    assert!(!publication_accepts(&p, b"moved"));
+    assert!(!publication_accepts(&p, b"one-more"));
+    assert!(!publication_accepts(&p, b""));
+    p.accepts.clear();
+    assert!(!publication_accepts(&p, b"fleet-base"));
 }
 
 /// A node never goes back to an older tree, or skips past its cursor.
