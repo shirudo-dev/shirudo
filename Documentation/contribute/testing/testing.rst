@@ -2078,7 +2078,8 @@ JVM applied. The test:
    whose manifest says ``Shirudo-Shield-Affects: ..8``. The node indexes
    it. A JVM started then and the JVM that kept running both run the
    statement and report the digest of the index that names the shield,
-   and each user's journal has the agent's ``skipped:`` line for it
+   and each has the agent's ``skipped:`` line for it, the first in its
+   output and the second in its user's journal
    (:ref:`java-agents-affects`). ``seq 12 of 12`` and ``4 loaded``.
 
 .. _testing-sandbox:

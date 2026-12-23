@@ -75,8 +75,8 @@ NODE_PROBE=/mnt/shirudo-src/${E2E#"$REPO"/}/shield/javaShields.jar
 # and the shields as they install go to the journal or before the
 # probe's, and are left out.
 once() {
-	on edge "sh $JVM/guarded-jvm.sh $NODE_PROBE" |
-		grep -E '^(base64|tls|sql|agent) ' >"$W/jvm"
+	on edge "sh $JVM/guarded-jvm.sh $NODE_PROBE" >"$W/jvm.all" &&
+	grep -E '^(base64|tls|sql|agent) ' "$W/jvm.all" >"$W/jvm"
 }
 
 resident() {
@@ -312,11 +312,13 @@ test_expect_success 'the node syncs it and names it in the index' '
 '
 
 # The digest of the index that names java-sql-inj: the agent skipped
-# the shield and set it all the same.
+# the shield and set it all the same. guarded-jvm.sh keeps what this
+# JVM writes to stderr with its output, so the agent's line is there.
 test_expect_success 'a JVM started after it skips java-sql-inj and has the index' '
 	once &&
 	expect "base64 pqc" "$(index_digest)" | diff -u - "$W/jvm" >&2 &&
-	skipped_in_journal shirudo-e2e-guard
+	grep -q "^shirudo agent: skipped: java-sql-inj: Java .* is outside its Shirudo-Shield-Affects \.\.8\$" "$W/jvm.all" ||
+	{ cat "$W/jvm.all" >&2; false; }
 '
 
 test_expect_success 'the JVM that keeps running skips it too, and has the index' '
