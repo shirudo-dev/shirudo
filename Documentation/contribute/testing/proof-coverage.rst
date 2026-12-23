@@ -2698,7 +2698,9 @@ upatch format, metadata and writers
        (``mark_after_loses``)
      - ``java-agent`` stays loaded, and an ask always reaches the JVMs.
        A killed command is whole changes and at most one stopped
-       between its mark and its index
+       between its mark and its index. ``upatch load
+       --no-java-attach`` and the drop at boot, which remove the mark
+       without an ask, are left out
      - Review
 
 Files without a proof

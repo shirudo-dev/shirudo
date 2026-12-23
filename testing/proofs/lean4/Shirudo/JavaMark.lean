@@ -16,6 +16,17 @@ removes the mark (`java_jvms_ask()`). A command killed at any point
 loses what its process held, the pending count and what it read at its
 start, and leaves the files.
 
+A load or an unload outside a deferral, `java_options_sync()` with
+`java_shields_attach()`, is a command of one change: it reads the mark
+before its own write and asks at its end. `upatch_java_ask()`, the ask
+before `java-agent` leaves, is a flush that keeps the deferral, and is
+not modelled apart. Left out, each outside the invariant by design:
+`upatch load --no-java-attach`, which changes the index and removes
+its own mark without an ask, so that the JVMs keep what they run; and
+`upatch_java_drop()`, which does the same at boot, when no JVM runs.
+Two commands never overlap: each holds the config operation lock for
+its whole run.
+
 The model keeps the mark and `stale`, which says that the index changed
 and no JVM was asked since: what a kill leaves. `java-agent` stays
 loaded throughout; `Shirudo.JavaBatch` covers its unload, without the
