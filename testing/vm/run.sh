@@ -1353,6 +1353,9 @@ build_initrd()
 {
 	local kver gen unit seed trusted fp cert work_dir
 	local -a args
+	# A node boots from this config image of the bundle in place of
+	# config-boot-keys: the signers it enrolls are those it trusts.
+	local boot_config="${TEST_VM_BOOT_CONFIG:-}"
 	work_dir="${RUN_DIR}"
 	if [[ -n "${INITRD_CACHE_BUILD_DIR:-}" ]]; then
 		work_dir="$INITRD_CACHE_BUILD_DIR"
@@ -1391,8 +1394,14 @@ build_initrd()
 	# The runtime image names its boot config, and nothing but the
 	# signature binds the config's content to that name.
 	if [[ "$VM_SUITE" == signer-algorithm ]]; then
+		boot_config=config-rsa-signer
+	fi
+	if [[ -n "$boot_config" ]]; then
+		[[ "$boot_config" =~ ^config-[a-z0-9-]+$ &&
+		   -s "$TEST_VM_HOST_BUNDLE/verity/$boot_config.img" ]] ||
+			die "TEST_VM_BOOT_CONFIG names no config image of the bundle: $boot_config"
 		for suffix in img verity roothash p7s; do
-			cp "$TEST_VM_HOST_BUNDLE/verity/config-rsa-signer.$suffix" \
+			cp "$TEST_VM_HOST_BUNDLE/verity/$boot_config.$suffix" \
 				"$seed/shirudo-test-images/config-boot-keys.$suffix"
 		done
 	fi
@@ -1435,6 +1444,7 @@ initrd_cache_key()
 	{
 		printf '%s\n' "$kver" "$(dracut --version)"
 		[[ "$VM_SUITE" != signer-algorithm ]] || printf '%s\n' "$VM_SUITE"
+		[[ -z "${TEST_VM_BOOT_CONFIG:-}" ]] || printf '%s\n' "$TEST_VM_BOOT_CONFIG"
 		sha256sum "$KERNEL"
 		if [[ -n "$KERNEL_ARTIFACT_DIR" ]]; then
 			sha256sum "$KERNEL_ARTIFACT_DIR/${TEST_VM_ARCH_KIMAGE}.sha256sum"

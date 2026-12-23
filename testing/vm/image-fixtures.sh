@@ -13,6 +13,7 @@ output=
 segments_port=
 java_jar=
 java_agent_jar=
+java_live_jar=
 builtin_key=${TEST_VM_BUILTIN_SIGNING_KEY:-}
 builtin_cert=${TEST_VM_BUILTIN_SIGNING_CERT:-}
 while [ $# -gt 0 ]; do
@@ -23,8 +24,9 @@ while [ $# -gt 0 ]; do
 	--segments-port) segments_port=${2:?}; shift 2 ;;
 	--java-jar) java_jar=${2:?}; shift 2 ;;
 	--java-agent-jar) java_agent_jar=${2:?}; shift 2 ;;
+	--java-live-jar) java_live_jar=${2:?}; shift 2 ;;
 	*)
-		printf 'usage: %s --keys-dir <operator-keys> [--boot-keys-dir <operator-keys>] [--segments-port <port>] [--java-jar <jar>] [--java-agent-jar <jar>] --output <new-directory>\n' \
+		printf 'usage: %s --keys-dir <operator-keys> [--boot-keys-dir <operator-keys>] [--segments-port <port>] [--java-jar <jar>] [--java-agent-jar <jar>] [--java-live-jar <jar>] --output <new-directory>\n' \
 			"$0" >&2
 		exit 2
 		;;
@@ -135,7 +137,7 @@ sha256sum <"$output/public/tenant-token" | cut -d' ' -f1 \
 	>"$output/public/tenant-token.sha256"
 
 for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa-signer \
-	config-a config-b config-bad config-revoke \
+	config-a config-b config-bad config-revoke config-revoke-two \
 	config-tree-stable config-tree-updated config-tree-deleted config-tree-restored \
 	config-tree-kconfig config-tree-reloaded config-tree-outcomes \
 	config-tree-stopped config-tree-fetched config-tree-fixes \
@@ -363,7 +365,8 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 	"$builder" keys vouch "$output/public/boot.der" \
 		-o "$root/keys/trusted/$boot_fp.vouch" --keys-dir "$keys_dir" \
 		>"$output/$name-boot-vouch.log" 2>&1
-	if [[ "$name" == config-live-new-key || "$name" == config-live-revoke-a ]]; then
+	if [[ "$name" == config-live-new-key || "$name" == config-live-revoke-a ||
+	      "$name" == config-revoke-two ]]; then
 		cp "$output/public/live.der" "$root/keys/trusted/$live_fp.der"
 		"$builder" keys vouch "$output/public/live.der" \
 			-o "$root/keys/trusted/$live_fp.vouch" \
@@ -379,6 +382,11 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 		cp "$output/public/primary.der" "$root/keys/revoked/$primary_fp.der"
 	elif [[ "$name" == config-revoke || "$name" == config-interrupted ]]; then
 		cp "$output/public/boot.der" "$root/keys/revoked/$boot_fp.der"
+	elif [ "$name" = config-revoke-two ]; then
+		# For a node that enrolled the live signer at boot, from
+		# config-live-new-key: t9130 revokes it with the boot signer.
+		cp "$output/public/boot.der" "$root/keys/revoked/$boot_fp.der"
+		cp "$output/public/live.der" "$root/keys/revoked/$live_fp.der"
 	elif [ "$name" = config-bad ]; then
 		printf 'invalid certificate\n' >"$root/keys/revoked/$boot_fp.der"
 	fi
@@ -395,6 +403,7 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 		[[ "$name" != config-revoke && "$name" != config-interrupted ]] || expected=1
 		[ "$name" != config-live-new-key ] || expected=3
 		[ "$name" != config-live-revoke-a ] || expected=2
+		[ "$name" != config-revoke-two ] || expected=1
 		grep -q "signers=$expected" "$output/$name-validation.log"
 	fi
 	signing_keys="$output/private/config-c"
@@ -459,6 +468,14 @@ if [ -n "$java_agent_jar" ]; then
 		--name java-agent \
 		--key "$output/private/boot/signing_key.pem" \
 		--cert "$output/public/boot.der"
+fi
+
+# t9130 has a shield of the live signer beside those of the boot signer.
+if [ -n "$java_live_jar" ]; then
+	"$builder" "$java_live_jar" -o "$output/public/shirudo-test-live-java.upatch" \
+		--name shirudo-test-live-java \
+		--key "$output/private/live/signing_key.pem" \
+		--cert "$output/public/live.der"
 fi
 
 # These host checks validate the fixture graph before the real target test.

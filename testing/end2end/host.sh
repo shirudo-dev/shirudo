@@ -22,7 +22,8 @@
 # The trees shard runs t9122 to t9125 with its own registry and nodes.
 # The java shard, which all leaves out, runs t9128 against a lone edge
 # node, at the scale TEST_JAVA_FULL_SHIELDS and TEST_JAVA_FULL_JVMS set,
-# and t9129 against the same node after it.
+# and t9129 against the same node after it, then t9130 against another
+# lone edge node, which enrolled a third signer at boot.
 
 set -eu
 
@@ -374,6 +375,13 @@ if [ "$shard" = java ]; then
 	lone_node -11 java
 	host_test t9128-java-full
 	host_test t9129-java-revocation
+	node_down edge ""
+	node_clean edge
+	# A node that enrolls the bundle's live signer too, at boot.
+	export TEST_VM_BOOT_CONFIG=config-live-new-key
+	lone_node -12 "second java"
+	unset TEST_VM_BOOT_CONFIG
+	host_test t9130-java-revocation-two
 	node_down edge ""
 	node_clean edge
 	say "ok"

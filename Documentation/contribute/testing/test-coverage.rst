@@ -1764,6 +1764,16 @@ unit tests offline with the pinned Rust toolchain.
        ``java-agent`` and keeps the operator's shield: the first JVM
        takes out the revoked shield and only that one, the second is
        left alone, and another load of the revoked shield is refused.
+   * - ``t9130-java-revocation-two``
+     - Two keys revoked by one config under a running JVM, run by
+       ``host.sh`` last in the java shard, on a fresh edge node booted
+       from ``config-live-new-key``, which enrolls three signers. The
+       node loads ``java-agent`` and a shield of the boot signer and a
+       shield of the live signer. ``image update`` of
+       ``config-revoke-two`` purges the two shields first and
+       ``java-agent`` last, asking the JVMs once for each key: the JVM
+       with the agent takes both shields out, the one without is left
+       alone, and a load of either shield is then refused.
    * - ``t9114-app-sandbox``
      - The ``app-sandbox`` upatch and its rules, the config upatch
        ``app-sandbox-policy``, from their sources to a node and back,
