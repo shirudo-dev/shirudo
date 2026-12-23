@@ -91,27 +91,6 @@ sys.exit(1 if [j for j in d["jvms"] if j["pid"] == int(sys.argv[1])] else 0)
 ' "$1"
 }
 
-# A JVM takes an agent from a load once it handles SIGQUIT.
-catches_quit() {
-	python3 -c '
-import sys
-for line in open("/proc/%s/status" % sys.argv[1]):
-    if line.startswith("SigCgt:"):
-        sys.exit(0 if int(line.split()[1], 16) & (1 << 2) else 1)
-sys.exit(1)' "$1"
-}
-
-# A JVM maps libjvm.so and opens its agents before main() runs.
-eventually() {
-	i=0
-	while [ $i -lt 60 ]; do
-		"$@" && return 0
-		sleep 0.5
-		i=$((i + 1))
-	done
-	return 1
-}
-
 # Each test runs in a subshell: the JVMs start out here, so that their
 # pids outlive it.
 start_jvm EARLY

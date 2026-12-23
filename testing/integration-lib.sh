@@ -156,3 +156,26 @@ tree_sync() {
 foreign_keyring_errno() {
 	echo 1
 }
+
+# eventually <command>...: run it every half second until it succeeds, for
+# up to 60 seconds: a JVM starts slowly in a guest that is still booting.
+eventually() {
+	i=0
+	while [ $i -lt 120 ]; do
+		"$@" && return 0
+		sleep 0.5
+		i=$((i + 1))
+	done
+	return 1
+}
+
+# catches_quit <pid>: the process handles SIGQUIT. A JVM installs its
+# handler while it starts, and takes an agent from a load once it has.
+catches_quit() {
+	python3 -c '
+import sys
+for line in open("/proc/%s/status" % sys.argv[1]):
+    if line.startswith("SigCgt:"):
+        sys.exit(0 if int(line.split()[1], 16) & (1 << 2) else 1)
+sys.exit(1)' "$1"
+}

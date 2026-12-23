@@ -72,26 +72,6 @@ has_event() {
 	PY
 }
 
-# The JVM installs its SIGQUIT handler while it starts.
-catches_quit() {
-	python3 -c '
-import sys
-for line in open("/proc/%s/status" % sys.argv[1]):
-    if line.startswith("SigCgt:"):
-        sys.exit(0 if int(line.split()[1], 16) & (1 << 2) else 1)
-sys.exit(1)' "$1"
-}
-
-eventually() {
-	i=0
-	while [ $i -lt 120 ]; do
-		"$@" && return 0
-		sleep 0.5
-		i=$((i + 1))
-	done
-	return 1
-}
-
 # sync_asks_once <err>: the sync asked the JVMs once, for its one Java
 # operation, and that operation's load or unload did not.
 sync_asks_once() {

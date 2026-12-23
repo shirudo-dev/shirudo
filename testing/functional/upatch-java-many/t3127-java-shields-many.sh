@@ -82,26 +82,6 @@ idle_jvm() {
 	PIDS="$PIDS $!"
 }
 
-eventually() {
-	i=0
-	while [ $i -lt 120 ]; do
-		"$@" && return 0
-		sleep 0.5
-		i=$((i + 1))
-	done
-	return 1
-}
-
-# The JVM installs its SIGQUIT handler while it starts.
-catches_quit() {
-	python3 -c '
-import sys
-for line in open("/proc/%s/status" % sys.argv[1]):
-    if line.startswith("SigCgt:"):
-        sys.exit(0 if int(line.split()[1], 16) & (1 << 2) else 1)
-sys.exit(1)' "$1"
-}
-
 index_digest() {
 	sha256sum /run/shirudo-java/index | cut -d' ' -f1
 }

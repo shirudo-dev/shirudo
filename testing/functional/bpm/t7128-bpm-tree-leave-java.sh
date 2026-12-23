@@ -67,26 +67,6 @@ java_unloads_from() {
 	PY
 }
 
-# The JVM installs its SIGQUIT handler while it starts.
-catches_quit() {
-	python3 -c '
-import sys
-for line in open("/proc/%s/status" % sys.argv[1]):
-    if line.startswith("SigCgt:"):
-        sys.exit(0 if int(line.split()[1], 16) & (1 << 2) else 1)
-sys.exit(1)' "$1"
-}
-
-eventually() {
-	i=0
-	while [ $i -lt 120 ]; do
-		"$@" && return 0
-		sleep 0.5
-		i=$((i + 1))
-	done
-	return 1
-}
-
 tree_registry_start "$REGISTRY" "$WORK"
 env -u JAVA_TOOL_OPTIONS -u JDK_JAVA_OPTIONS \
 	java -cp "$FIXTURES/idle-shield.jar" shirudo.test.Sleep \
