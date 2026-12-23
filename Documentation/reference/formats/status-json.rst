@@ -539,12 +539,16 @@ java_shields
      - array of string
      - The names of the loaded Java upatches other than ``java-agent``,
        in name order.
+   * - ``held``
+     - array of string
+     - Those of ``shields`` loaded with ``--no-java-attach``, which the
+       JVMs that started before the load leave out, in name order.
    * - ``index_sha256``
      - string or ``null``
      - The SHA-256 of ``/run/shirudo-java/index``, the value a JVM that
        runs every shield of the index, but those whose
-       ``Shirudo-Shield-Affects`` leaves its Java version out, sets
-       ``shirudo.agent`` to.
+       ``Shirudo-Shield-Affects`` leaves its Java version out and those
+       held back from it, sets ``shirudo.agent`` to.
        ``null`` without an index, which is the case while ``java-agent``
        is not loaded, or when the index cannot be read.
 

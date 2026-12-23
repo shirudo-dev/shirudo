@@ -541,6 +541,8 @@ static const struct help status_help = {
 
 struct java_view {
 	struct upatch_table_row	*rows;
+	/* Beside each row: held back from the JVMs that ran before its load. */
+	bool			*held;
 	size_t			n;
 	bool			agent_loaded;
 	int			index_rc;
@@ -555,7 +557,16 @@ static int java_row(const char *name,
 	struct upatch_table_row *r;
 	char path[PATH_MAX];
 	struct stat st;
+	__u64 held_at;
+	bool *held;
 
+	held = xreallocarray(j->held, j->n, j->n + 1, sizeof(*held));
+	if (!held)
+		return -ENOMEM;
+	j->held = held;
+	if (java_shield_held_at(name, payload, &held_at))
+		pr_warn("status: cannot read whether the Java shield %s is held back", name);
+	held[j->n] = held_at;
 	r = xreallocarray(j->rows, j->n, j->n + 1, sizeof(*r));
 	if (!r)
 		return -ENOMEM;
@@ -1896,6 +1907,7 @@ static void status_view_free(struct status_view *v)
 		libc_free(v->ups[i]);
 	libc_free(v->ups);
 	xfree(v->java.rows, v->java.n * sizeof(*v->java.rows));
+	xfree(v->java.held, v->java.n * sizeof(*v->java.held));
 	xfree(v->tree_leaving, sizeof(*v->tree_leaving));
 	xfree(v, sizeof(*v));
 }
@@ -2011,17 +2023,24 @@ static void emit_upatches_json(struct json_emit *e,
 	xfree(rows, n_rows * sizeof(*rows));
 }
 
-static void emit_java_json(struct json_emit *e, const struct java_view *j)
+static void emit_java_names(struct json_emit *e, const char *key,
+			    const struct java_view *j, bool held_only)
 {
 	size_t i;
 
-	json_obj_open_key(e, "java_shields");
-	json_kv_bool(e, "agent_loaded", j->agent_loaded);
-	json_arr_open(e, "shields");
+	json_arr_open(e, key);
 	for (i = 0; i < j->n; i++)
-		if (strcmp(j->rows[i].name, JAVA_AGENT_NAME))
+		if (strcmp(j->rows[i].name, JAVA_AGENT_NAME) && (j->held[i] || !held_only))
 			json_str(e, j->rows[i].name);
 	json_arr_close(e);
+}
+
+static void emit_java_json(struct json_emit *e, const struct java_view *j)
+{
+	json_obj_open_key(e, "java_shields");
+	json_kv_bool(e, "agent_loaded", j->agent_loaded);
+	emit_java_names(e, "shields", j, false);
+	emit_java_names(e, "held", j, true);
 	if (!j->index_rc)
 		json_kv_string(e, "index_sha256", j->index_sha256);
 	else
@@ -2530,22 +2549,36 @@ static void print_folded(const char *const *folded, size_t nf)
 	printf(" (--show-full)\n");
 }
 
+/* The names on one line, how many there are returned. */
+static size_t print_java_names(const char *label, const struct java_view *j,
+			       bool held_only)
+{
+	size_t i, names = 0;
+
+	for (i = 0; i < j->n; i++) {
+		if (!strcmp(j->rows[i].name, JAVA_AGENT_NAME) || (held_only && !j->held[i]))
+			continue;
+		if (!names)
+			printf("  %-22s", label);
+		printf("%s %s", names++ ? "," : "", j->rows[i].name);
+	}
+	if (names)
+		printf("\n");
+	return names;
+}
+
 /* Shown only while a Java upatch is loaded. */
 static void print_java(const struct java_view *j)
 {
-	size_t i, shields = 0;
-
 	if (!j->n)
 		return;
 	printf("\nJava shields:\n");
 	printf("  %-22s %s\n", "Agent loaded:",
 	       j->agent_loaded ? "yes" :
 	       "no, JVMs run no Java shield until java-agent is loaded");
-	printf("  %-22s", "Shields:");
-	for (i = 0; i < j->n; i++)
-		if (strcmp(j->rows[i].name, JAVA_AGENT_NAME))
-			printf("%s %s", shields++ ? "," : "", j->rows[i].name);
-	printf("%s\n", shields ? "" : " none");
+	if (!print_java_names("Shields:", j, false))
+		printf("  %-22s none\n", "Shields:");
+	print_java_names("Held back:", j, true);
 	if (!j->index_rc)
 		printf("  %-22s %s\n", "Index sha256:", j->index_sha256);
 	else if (j->index_rc == -ENOENT)

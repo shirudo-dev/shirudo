@@ -519,7 +519,7 @@ unit tests offline with the pinned Rust toolchain.
        counted ``attached`` and no further dynamic load warning. A shield
        loaded with ``--no-java-attach`` stays out of the JVMs that ran
        before its load through the unload and the load of another shield,
-       a JVM started after the load
+       ``status`` lists it as held back, a JVM started after the load
        with the agent and one that takes the agent from an attach run it,
        and loaded again without the option it reaches them all. A JVM started
        with options of another version than ``2`` starts without the

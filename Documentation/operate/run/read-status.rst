@@ -529,10 +529,17 @@ Shown while a Java upatch is loaded.
     The Java shields loaded, ``none`` when ``java-agent`` is the only
     Java upatch.
 
+``Held back``
+    The shields loaded with ``--no-java-attach``. A JVM that started
+    before the load of such a shield does not run it until the JVM
+    restarts, or until the shield is unloaded and loaded again without
+    the option. Shown only when there is one.
+
 ``Index sha256``
     The SHA-256 of ``/run/shirudo-java/index``, the list of shields the
     agent runs. A JVM that runs every shield of it, but those whose
-    ``Shirudo-Shield-Affects`` leaves its Java version out, reports the
+    ``Shirudo-Shield-Affects`` leaves its Java version out and those held
+    back from it, reports the
     same value in its ``shirudo.agent`` system property, which
     ``jcmd <pid> VM.system_properties`` prints. ``none`` while
     ``java-agent`` is not loaded.

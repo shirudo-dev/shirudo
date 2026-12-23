@@ -323,13 +323,21 @@ held_back() {
 		"$WORK/$1.log"
 }
 
+java_held() {
+	"$SHIRUDO_BIN" status --json 2>/dev/null | python3 -c '
+import json, sys
+print(" ".join(json.load(sys.stdin)["java_shields"]["held"]))'
+}
+
 test_expect_success 'a shield loaded with --no-java-attach is held back from the running JVMs' '
 	"$SHIRUDO_BIN" upatch load "$FIXTURES/$OTHER_SHIELD.upatch" --no-java-attach \
 		>/dev/null 2>"$WORK/hold.err" &&
 	grep -q "$OTHER_SHIELD: --no-java-attach was given; JVMs already running do not take the shield until they restart" \
 		"$WORK/hold.err" &&
 	! announced &&
-	grep -qE "^shield $OTHER_SHIELD [0-9a-f]{64} [1-9][0-9]*\$" /run/shirudo-java/index
+	grep -qE "^shield $OTHER_SHIELD [0-9a-f]{64} [1-9][0-9]*\$" /run/shirudo-java/index &&
+	[ "$(java_held)" = "$OTHER_SHIELD" ] &&
+	"$SHIRUDO_BIN" status 2>/dev/null | grep -qx "  Held back:             $OTHER_SHIELD"
 '
 
 # One JVM started after that load with the agent, and one without it.
@@ -354,7 +362,8 @@ test_expect_success 'other loads and unloads leave the held shield out of the JV
 	held_back NODYN &&
 	[ "$(count "idle shield 1 installed" ROOT)" = 1 ] &&
 	[ "$(count "idle shield 1 installed" OTHER)" = 1 ] &&
-	[ "$(count "idle shield 1 installed" NODYN)" = 1 ]
+	[ "$(count "idle shield 1 installed" NODYN)" = 1 ] &&
+	[ "$(java_held)" = "$OTHER_SHIELD" ]
 '
 
 test_expect_success 'that load brings the held shield to a JVM started after its load' '
@@ -369,6 +378,7 @@ test_expect_success 'the shield loaded again without the option reaches every JV
 	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$OTHER_SHIELD.unload.upatch" >/dev/null 2>&1 &&
 	[ ! -e "/run/shirudo-java/$OTHER_SHIELD.held" ] &&
 	"$SHIRUDO_BIN" upatch load "$FIXTURES/$OTHER_SHIELD.upatch" >/dev/null 2>&1 &&
+	[ -z "$(java_held)" ] &&
 	[ "$(count "idle shield 1 installed" ROOT)" = 2 ] &&
 	[ "$(count "idle shield 1 installed" NODYN)" = 2 ] &&
 	[ "$(count "idle shield 1 installed" LATE)" = 2 ]

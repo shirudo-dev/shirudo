@@ -403,7 +403,9 @@ running ones do not take the shield until they restart, and its report
 has no ``java_attach``. Later Java loads, unloads and tree syncs leave
 the shield out of those JVMs too. A service that reads the agent's
 options takes the shield when it restarts, any other when the first Java
-load, unload or tree sync after its restart asks it. Only ``upatch load`` has the option:
+load, unload or tree sync after its restart asks it. ``shirudo status``
+lists the shield under ``Held back`` until it is unloaded or the target
+boots. Only ``upatch load`` has the option:
 ``upatch unload``, ``bpm install``, ``bpm upgrade`` and a tree sync ask
 the running JVMs.
 
