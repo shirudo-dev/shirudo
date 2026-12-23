@@ -292,31 +292,64 @@ static void put_le32(__u8 *p, __u32 v)
 	put_le16(p + 2, (__u16)(v >> 16));
 }
 
-/* A jar of the manifest alone, stored: its length. */
+struct jar_file {
+	const char *name;
+	const char *data;
+	bool descriptor;
+};
+
+/* A jar of these files in this order, stored, with no checksums: its length. */
+static size_t jar_of_files(const struct jar_file *files, size_t n, __u8 *jar, size_t cap)
+{
+	__u8 dir[256] = {}, *entry = dir;
+	size_t at = 0, i;
+
+	memset(jar, 0, cap);
+	for (i = 0; i < n; i++) {
+		__u32 name_len = (__u32)strlen(files[i].name);
+		__u32 len = (__u32)strlen(files[i].data);
+
+		ASSERT_TRUE(entry + ZIP_ENTRY_LEN + name_len <= dir + sizeof(dir));
+		ASSERT_TRUE(at + ZIP_LOCAL_LEN + name_len + len + 16 <= cap);
+		put_le32(entry, 0x02014b50);
+		put_le32(entry + 20, len);
+		put_le32(entry + 24, len);
+		put_le16(entry + 28, (__u16)name_len);
+		put_le32(entry + 42, (__u32)at);
+		memcpy(entry + ZIP_ENTRY_LEN, files[i].name, name_len);
+		entry += ZIP_ENTRY_LEN + name_len;
+		put_le32(jar + at, 0x04034b50);
+		put_le16(jar + at + 6, files[i].descriptor ? 8 : 0);
+		put_le32(jar + at + 18, files[i].descriptor ? 0 : len);
+		put_le32(jar + at + 22, files[i].descriptor ? 0 : len);
+		put_le16(jar + at + 26, (__u16)name_len);
+		at += ZIP_LOCAL_LEN;
+		memcpy(jar + at, files[i].name, name_len);
+		memcpy(jar + at + name_len, files[i].data, len);
+		at += name_len + len;
+		if (files[i].descriptor) {
+			put_le32(jar + at, 0x08074b50);
+			put_le32(jar + at + 8, len);
+			put_le32(jar + at + 12, len);
+			at += 16;
+		}
+	}
+	ASSERT_TRUE(at + (size_t)(entry - dir) + ZIP_END_LEN <= cap);
+	memcpy(jar + at, dir, (size_t)(entry - dir));
+	put_le32(jar + at + (entry - dir) + 16, (__u32)at);
+	at += (size_t)(entry - dir);
+	put_le32(jar + at, 0x06054b50);
+	put_le16(jar + at + 8, (__u16)n);
+	put_le16(jar + at + 10, (__u16)n);
+	put_le32(jar + at + 12, (__u32)(entry - dir));
+	return at + ZIP_END_LEN;
+}
+
 static size_t jar_of(const char *manifest, __u8 *jar, size_t cap)
 {
-	__u32 len = (__u32)strlen(manifest), dir = ZIP_LOCAL_LEN + ZIP_NAME_LEN + len;
-	__u8 *entry = jar + dir, *end = entry + ZIP_ENTRY_LEN + ZIP_NAME_LEN;
+	const struct jar_file file = { .name = ZIP_NAME, .data = manifest };
 
-	ASSERT_TRUE(dir + ZIP_ENTRY_LEN + ZIP_NAME_LEN + ZIP_END_LEN <= cap);
-	memset(jar, 0, cap);
-	put_le32(jar, 0x04034b50);
-	put_le32(jar + 18, len);
-	put_le32(jar + 22, len);
-	put_le16(jar + 26, ZIP_NAME_LEN);
-	memcpy(jar + ZIP_LOCAL_LEN, ZIP_NAME, ZIP_NAME_LEN);
-	memcpy(jar + ZIP_LOCAL_LEN + ZIP_NAME_LEN, manifest, len);
-	put_le32(entry, 0x02014b50);
-	put_le32(entry + 20, len);
-	put_le32(entry + 24, len);
-	put_le16(entry + 28, ZIP_NAME_LEN);
-	memcpy(entry + ZIP_ENTRY_LEN, ZIP_NAME, ZIP_NAME_LEN);
-	put_le32(end, 0x06054b50);
-	put_le16(end + 8, 1);
-	put_le16(end + 10, 1);
-	put_le32(end + 12, ZIP_ENTRY_LEN + ZIP_NAME_LEN);
-	put_le32(end + 16, dir);
-	return (size_t)(end - jar) + ZIP_END_LEN;
+	return jar_of_files(&file, 1, jar, cap);
 }
 
 #define AGENT		"Premain-Class: a.A\r\n"
@@ -450,6 +483,79 @@ static void jar_without_affects_has_none(void)
 	EXPECT_EQ(jar_shield_affects(no_manifest, sizeof(no_manifest)), -ENOENT);
 }
 
+#define MANIFEST	{ .name = ZIP_NAME, .data = SHIELD "\r\n" }
+#define CLASS		{ .name = "a/S.class", .data = "x" }
+
+static int shield_of_files(const struct jar_file *files, size_t n)
+{
+	__u8 jar[512];
+
+	return jar_shield_class(jar, jar_of_files(files, n, jar, sizeof(jar)));
+}
+
+static void manifest_leads_the_jar(void)
+{
+	static const struct jar_file first[] = { MANIFEST, CLASS };
+	static const struct jar_file after_dir[] = {
+		{ .name = "META-INF/", .data = "" }, MANIFEST, CLASS,
+	};
+	static const struct jar_file after_deflated_dir[] = {
+		{ .name = "meta-inf/", .data = "\3", .descriptor = true }, MANIFEST,
+	};
+
+	EXPECT_EQ(shield_of_files(first, ARRAY_SIZE(first)), 0);
+	EXPECT_EQ(shield_of_files(after_dir, ARRAY_SIZE(after_dir)), 0);
+	EXPECT_EQ(shield_of_files(after_deflated_dir, ARRAY_SIZE(after_deflated_dir)), 0);
+}
+
+static void manifest_the_agent_does_not_find_is_refused(void)
+{
+	static const struct jar_file last[] = { CLASS, MANIFEST };
+	static const struct jar_file dir_later[] = {
+		CLASS, { .name = "META-INF/", .data = "" }, MANIFEST,
+	};
+	static const struct jar_file file_between[] = {
+		{ .name = "META-INF/", .data = "" }, CLASS, MANIFEST,
+	};
+	static const struct jar_file other_dir[] = { { .name = "a/", .data = "" }, MANIFEST };
+
+	EXPECT_EQ(shield_of_files(last, ARRAY_SIZE(last)), -EPROTO);
+	EXPECT_EQ(shield_of_files(dir_later, ARRAY_SIZE(dir_later)), -EPROTO);
+	EXPECT_EQ(shield_of_files(file_between, ARRAY_SIZE(file_between)), -EPROTO);
+	EXPECT_EQ(shield_of_files(other_dir, ARRAY_SIZE(other_dir)), -EPROTO);
+}
+
+static void shirudo_attribute_given_twice_is_refused(void)
+{
+	static const char *const twice[] = {
+		SHIELD SHIELD,
+		SHIELD "shirudo-shield-class: \r\n",
+		SHIELD "Shirudo-Agent-Version: 2\r\nA: b\r\nShirudo-Agent-Version: 2\r\n",
+		SHIELD "Shirudo-Shield-Affects: ..8\r\n 9\r\nShirudo-Shield-Affects: 21..\r\n",
+		SHIELD "Shirudo-Shield-Required: true\r\nShirudo-Shield-Required: false\r\n",
+	};
+	__u32 version;
+	__u8 jar[512];
+	size_t len, i;
+
+	for (i = 0; i < ARRAY_SIZE(twice); i++) {
+		len = jar_of(twice[i], jar, sizeof(jar));
+		EXPECT_EQ(jar_shield_class(jar, len), -ENOTUNIQ);
+		EXPECT_EQ(jar_shield_affects(jar, len), -ENOTUNIQ);
+		EXPECT_EQ(jar_agent_version(jar, len, &version), -ENOTUNIQ);
+	}
+	EXPECT_EQ(shield_of(SHIELD "A: b\r\nA: b\r\n"), 0);
+	EXPECT_EQ(shield_of(SHIELD "\r\nName: a\r\n" SHIELD), 0);
+}
+
+static void refused_manifest_has_a_reason(void)
+{
+	EXPECT_TRUE(jar_manifest_fault(-EPROTO));
+	EXPECT_TRUE(jar_manifest_fault(-ENOTUNIQ));
+	EXPECT_FALSE(jar_manifest_fault(-ENOENT));
+	EXPECT_FALSE(jar_manifest_fault(0));
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(agent_jar_is_accepted_stored_or_deflated),
 	UNIT_CASE(jar_without_premain_is_no_agent),
@@ -467,6 +573,10 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(affects_takes_ranges_of_java_versions),
 	UNIT_CASE(affects_that_is_no_range_is_refused),
 	UNIT_CASE(jar_without_affects_has_none),
+	UNIT_CASE(manifest_leads_the_jar),
+	UNIT_CASE(manifest_the_agent_does_not_find_is_refused),
+	UNIT_CASE(shirudo_attribute_given_twice_is_refused),
+	UNIT_CASE(refused_manifest_has_a_reason),
 	{}
 };
 

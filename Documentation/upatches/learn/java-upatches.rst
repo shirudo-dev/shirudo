@@ -244,7 +244,12 @@ refuses a jar that:
   not start;
 - is to be any other upatch and names no ``Shirudo-Shield-Class``, from
   which the agent installs a shield;
-- does not say ``Shirudo-Agent-Version: 2``.
+- does not say ``Shirudo-Agent-Version: 2``;
+- has its manifest anywhere but in the first entry, or right after a
+  first entry ``META-INF/``: the agent reads the jar from its start and
+  finds no other manifest;
+- gives one of the Shirudo attributes twice: a JVM takes the last of
+  them, the checks here the first.
 
 It also refuses a file that is no zip archive, a zip64 archive, and a
 manifest that is neither stored nor deflated or larger than 1 MiB. The

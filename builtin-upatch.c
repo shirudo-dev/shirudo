@@ -3553,6 +3553,7 @@ static int java_kind_taken(const struct upatch *u, const char *name, const char 
 			   struct op_report *rep)
 {
 	bool agent = !strcmp(name, JAVA_AGENT_NAME);
+	const char *fault;
 	__u32 len;
 	const void *jar;
 	int ret;
@@ -3567,7 +3568,10 @@ static int java_kind_taken(const struct upatch *u, const char *name, const char 
 	}
 	if (!ret)
 		return 0;
-	if (agent)
+	fault = jar_manifest_fault(ret);
+	if (fault)
+		pr_err("upatch: %s: %s", label, fault);
+	else if (agent)
 		pr_err("upatch: %s: the jar of %s names no Premain-Class and Agent-Class (%s); a JVM would not start with it",
 		       label, JAVA_AGENT_NAME, strerror(-ret));
 	else

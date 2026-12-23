@@ -102,7 +102,8 @@ runtime that the ``.bpf`` keyring holds (``java_verify`` phase,
 ``signature_rejected``), its signed name, type and payload digest, and
 that its jar says ``Shirudo-Agent-Version: 2`` and is of the kind its
 name takes, a ``Premain-Class`` and an ``Agent-Class`` for
-``java-agent`` and a ``Shirudo-Shield-Class`` for any other name
+``java-agent`` and a ``Shirudo-Shield-Class`` for any other name, with
+the manifest first in the jar and no Shirudo attribute given twice
 (``parser_rejected``), then writes its jar to
 ``/run/shirudo-java/<name>.jar`` (``java_install`` phase). It archives
 and extends as above, with the ``java_load`` event. While ``java-agent``

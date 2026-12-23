@@ -139,7 +139,8 @@ static void check_entry_bounds(const __u8 *jar, size_t len)
 static bool documented(int ret)
 {
 	return ret == 0 || ret == -ENOENT || ret == -ENOTSUP ||
-	       ret == -EFBIG || ret == -EINVAL || ret == -ENOMEM;
+	       ret == -EFBIG || ret == -EINVAL || ret == -ENOMEM ||
+	       ret == -EPROTO || ret == -ENOTUNIQ;
 }
 
 static bool affects_documented(int ret)
@@ -161,8 +162,11 @@ int LLVMFuzzerTestOneInput(const __u8 *data, size_t size)
 
 	if (size > JAR_MANIFEST_MAX)
 		return 0;
-	want = manifest_attr(data, size, premain_attr, &val_len) && val_len ?
-	       0 : -ENOENT;
+	if (manifest_repeats(data, size))
+		want = -ENOTUNIQ;
+	else
+		want = manifest_attr(data, size, premain_attr, &val_len) && val_len ?
+		       0 : -ENOENT;
 	stored = verdict_of_jar_around(ZIP_STORED, data, (__u32)size,
 				       (__u32)size);
 	deflated = verdict_deflated(data, (__u32)size);

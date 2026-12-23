@@ -212,9 +212,14 @@ printing ``build: <jar> names a Shirudo-Shield-Affects that is no list
 of Java version ranges such as ..17.0.14 21..21.0.6``. It refuses a jar whose
 manifest does not say ``Shirudo-Agent-Version: 2``, the version of what
 shirudo, the agent and the shields expect of each other that this
-``build`` signs (:ref:`java-agents-property`). It also refuses a zip64 archive and a
-manifest that is neither stored nor deflated. The jar and its signature must fit the 16 MiB a
-``.upatch`` may have. The
+``build`` signs (:ref:`java-agents-property`). It refuses a jar whose
+manifest is neither its first entry nor right after a first entry
+``META-INF/``, because the agent does not find the manifest there, and a
+manifest that gives ``Shirudo-Agent-Version``, ``Shirudo-Shield-Class``,
+``Shirudo-Shield-Affects`` or ``Shirudo-Shield-Required`` twice. It also
+refuses a zip64 archive and a manifest that is neither stored nor
+deflated. The jar and its signature must fit the 16 MiB a ``.upatch``
+may have. The
 artifact carries no loader: its data holds the signed name, the payload
 type and the jar, and the detached CMS signature covers that data alone
 (see the Java payloads of :doc:`/reference/formats/upatch-format`).

@@ -199,8 +199,11 @@ the jar (:doc:`/reference/formats/upatch-format`).
 
 The jar must say ``Shirudo-Agent-Version: 2`` in its manifest, name a
 ``Shirudo-Shield-Class`` there, give a ``Shirudo-Shield-Affects`` of the
-form above if it names one, and with its signature fit the 16 MiB a
-``.upatch`` may have; ``build`` refuses one that does not. Only the
+form above if it names one, give none of these twice, and with its
+signature fit the 16 MiB a
+``.upatch`` may have; ``build`` refuses one that does not. The manifest
+must be the first entry of the jar, or the second after ``META-INF/``.
+The ``jar`` tool writes it there; a tool that repacks a jar may not. Only the
 upatch named ``java-agent`` is the agent, and its jar names a
 ``Premain-Class`` and an ``Agent-Class`` in place of a
 ``Shirudo-Shield-Class``. :src:`upatches/java-agent/build.sh` builds it.

@@ -27,16 +27,21 @@
 #define ZIP_ENTRY_LEN		46u
 #define ZIP_LOCAL_SIG		0x04034b50u
 #define ZIP_LOCAL_LEN		30u
+#define ZIP_FLAG_DESCRIPTOR	(1u << 3)
+#define ZIP_DESCRIPTOR_SIG	0x08074b50u
+#define ZIP_DESCRIPTOR_LEN	12u
 #define ZIP_STORED		0
 #define ZIP_DEFLATED		8
 #define JAR_MANIFEST_MAX	(1u << 20)
 
+static const char manifest_dir[] = "META-INF/";
 static const char manifest_name[] = "META-INF/MANIFEST.MF";
 static const char premain_attr[] = "Premain-Class:";
 static const char agent_attr[] = "Agent-Class:";
 static const char version_attr[] = "Shirudo-Agent-Version:";
 static const char shield_attr[] = "Shirudo-Shield-Class:";
 static const char affects_attr[] = "Shirudo-Shield-Affects:";
+static const char required_attr[] = "Shirudo-Shield-Required:";
 
 #define AFFECTS_PARTS_MAX	4
 #define AFFECTS_DIGITS_MAX	9
@@ -378,6 +383,57 @@ static int affects_ranges(const char *val, size_t val_len)
 	return ranges ? 0 : -EBADMSG;
 }
 
+/* Where the entry after e starts in an archive without gaps. */
+static size_t zip_entry_end(const __u8 *zip, size_t len, const struct zip_entry *e,
+			    const __u8 *data)
+{
+	size_t end = (size_t)(data - zip) + e->packed_len;
+
+	if (!(get_le16(zip + e->local_off + 6) & ZIP_FLAG_DESCRIPTOR))
+		return end;
+	if (in_bounds(end, 4, len) && get_le32(zip + end) == ZIP_DESCRIPTOR_SIG)
+		end += 4;
+	return end + ZIP_DESCRIPTOR_LEN;
+}
+
+/*
+ * The Java agent reads a jar from its start, with JarInputStream, which
+ * takes the manifest only as the first entry or right after META-INF/.
+ */
+static bool manifest_leads(const __u8 *jar, size_t len, const struct zip_entry *manifest)
+{
+	struct zip_entry dir;
+	const __u8 *data;
+
+	if (!manifest->local_off)
+		return true;
+	if (zip_find(jar, len, manifest_dir, &dir) || dir.local_off ||
+	    zip_entry_data(jar, len, &dir, &data))
+		return false;
+	return manifest->local_off == zip_entry_end(jar, len, &dir, data);
+}
+
+static bool manifest_attr_repeats(const __u8 *m, size_t len, const char *attr)
+{
+	size_t val_len, next;
+	const __u8 *val;
+
+	val = manifest_attr(m, len, attr, &val_len);
+	if (!val)
+		return false;
+	next = line_after(m, len, (size_t)(val - m) + val_len);
+	return manifest_attr(m + next, len - next, attr, &val_len);
+}
+
+/* Of a repeated attribute a JVM takes the last, and manifest_attr() the first. */
+static bool manifest_repeats(const __u8 *m, size_t len)
+{
+	return manifest_attr_repeats(m, len, version_attr) ||
+	       manifest_attr_repeats(m, len, shield_attr) ||
+	       manifest_attr_repeats(m, len, affects_attr) ||
+	       manifest_attr_repeats(m, len, required_attr);
+}
+
 /* The manifest's bytes, xmalloc'd with one more, *len of them. */
 static int jar_manifest(const __u8 *jar, size_t jar_len, __u8 **manifest, size_t *len)
 {
@@ -385,11 +441,28 @@ static int jar_manifest(const __u8 *jar, size_t jar_len, __u8 **manifest, size_t
 	int ret;
 
 	ret = zip_find(jar, jar_len, manifest_name, &e);
-	if (!ret)
-		ret = zip_entry_read(jar, jar_len, &e, manifest);
-	if (!ret)
-		*len = e.len;
-	return ret;
+	if (ret)
+		return ret;
+	if (!manifest_leads(jar, jar_len, &e))
+		return -EPROTO;
+	ret = zip_entry_read(jar, jar_len, &e, manifest);
+	if (ret)
+		return ret;
+	if (manifest_repeats(*manifest, e.len)) {
+		xfree(*manifest, (size_t)e.len + 1);
+		return -ENOTUNIQ;
+	}
+	*len = e.len;
+	return 0;
+}
+
+const char *jar_manifest_fault(int err)
+{
+	if (err == -EPROTO)
+		return "META-INF/MANIFEST.MF is not the first entry, where the agent looks";
+	if (err == -ENOTUNIQ)
+		return "the manifest gives a Shirudo attribute twice";
+	return NULL;
 }
 
 static int jar_main_attr(const __u8 *jar, size_t len, const char *attr)

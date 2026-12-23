@@ -168,6 +168,9 @@ Categories
          ``java-agent`` without a ``Premain-Class`` and an
          ``Agent-Class`` or another name without a
          ``Shirudo-Shield-Class``: ``ENOENT``.
+       - A Java upatch whose jar has its manifest neither first nor right
+         after ``META-INF/``: ``EPROTO``; one that gives a Shirudo
+         attribute twice: ``ENOTUNIQ``.
        - In ``target_verify``, a uprobe offset or a usdt semaphore
          beyond the target file or another target the checks refuse:
          ``ERANGE``, ``EINVAL`` or ``E2BIG``.

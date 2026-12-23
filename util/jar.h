@@ -37,6 +37,9 @@
  * * %-ENOENT - no manifest, or no such attribute
  * * %-ENOTSUP - a zip64 archive, or a manifest neither stored nor deflated
  * * %-EFBIG - a manifest past 1 MiB
+ * * %-EPROTO - a manifest that is neither the first entry nor right after
+ *   META-INF/, which the Java agent does not find
+ * * %-ENOTUNIQ - a Shirudo attribute the main section gives twice
  * * %-EINVAL - no zip archive, or a damaged one
  */
 int jar_premain_class(const __u8 *jar, size_t len) __must_check;
@@ -94,5 +97,13 @@ int jar_shield_affects(const __u8 *jar, size_t len) __must_check;
  * * the other errors of jar_premain_class()
  */
 int jar_agent_version(const __u8 *jar, size_t len, __u32 *version) __must_check;
+
+/**
+ * jar_manifest_fault() - say what is wrong with a manifest that is refused
+ * @err: an error of the functions above
+ *
+ * Return: the reason for %-EPROTO and %-ENOTUNIQ, NULL for any other error.
+ */
+const char *jar_manifest_fault(int err);
 
 #endif /* SHIRUDO_UTIL_JAR_H */

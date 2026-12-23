@@ -5,7 +5,8 @@
 # t3014 -- Java upatches: shirudo build signs a .jar into a Java load and
 # its unload directive, offline (no kernel, no root), refuses a shield
 # that names no Shirudo-Shield-Class or a Shirudo-Shield-Affects that is no
-# list of ranges and a java-agent that names no Premain-Class and
+# list of ranges, a manifest the agent would not find or that gives a
+# Shirudo attribute twice, and a java-agent that names no Premain-Class and
 # Agent-Class, and the reader refuses a header whose
 # type the signed sections do not carry. The jar is a zip that python3
 # writes; no JDK is needed.
@@ -201,6 +202,29 @@ test_expect_success 'a Shirudo-Shield-Affects that is no list of ranges is refus
 	"$SHB" "$WORK/near.jar" --key "$WORK/k.pem" --cert "$WORK/c.der" \
 		-o "$WORK/near.upatch" >/dev/null 2>&1 &&
 	test -s "$WORK/near.upatch"
+'
+
+test_expect_success 'a manifest the agent would not find is refused' '
+	python3 -I - "$WORK/late.jar" <<-PY &&
+	import sys, zipfile
+	with zipfile.ZipFile(sys.argv[1], "w") as z:
+	    z.writestr("a/S.class", b"x")
+	    z.writestr("META-INF/MANIFEST.MF",
+	               "Shirudo-Shield-Class: a.S\nShirudo-Agent-Version: 2\n\n")
+	PY
+	! "$SHB" "$WORK/late.jar" --key "$WORK/k.pem" --cert "$WORK/c.der" \
+		-o "$WORK/late.upatch" 2>"$WORK/late.err" &&
+	grep -q "MANIFEST.MF is not the first entry" "$WORK/late.err" &&
+	test ! -e "$WORK/late.upatch"
+'
+
+test_expect_success 'a Shirudo attribute given twice is refused' '
+	agent_jar "$WORK/twice.jar" "Shirudo-Agent-Version: 2" \
+		"Shirudo-Shield-Affects: ..8" "Shirudo-Shield-Affects: ..21" &&
+	! "$SHB" "$WORK/twice.jar" --key "$WORK/k.pem" --cert "$WORK/c.der" \
+		-o "$WORK/twice.upatch" 2>"$WORK/twice.err" &&
+	grep -q "gives a Shirudo attribute twice" "$WORK/twice.err" &&
+	test ! -e "$WORK/twice.upatch"
 '
 
 test_expect_success 'a header relabelled BPF is refused' '

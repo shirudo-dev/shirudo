@@ -2534,6 +2534,7 @@ static int check_agent_jar(const char *path, const char *upatch_name, const __u8
 			   size_t len)
 {
 	bool agent = !strcmp(upatch_name, JAVA_AGENT_NAME);
+	const char *fault;
 	int err;
 
 	if (agent) {
@@ -2543,7 +2544,10 @@ static int check_agent_jar(const char *path, const char *upatch_name, const __u8
 	} else {
 		err = jar_shield_class(buf, len);
 	}
-	if (err == -ENOENT && agent)
+	fault = jar_manifest_fault(err);
+	if (fault)
+		pr_err("%s: %s: %s", build_cmd, path, fault);
+	else if (err == -ENOENT && agent)
 		pr_err("%s: %s names no Premain-Class and Agent-Class in its manifest: a JVM does not start with %s as -javaagent",
 		       build_cmd, path, JAVA_AGENT_NAME);
 	else if (err == -ENOENT)
