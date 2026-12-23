@@ -1211,19 +1211,25 @@ fn eventlog_matches_at(path: &CStr, state: Option<&TreeState>) -> Result<([u8; 3
     Ok((replay, matches))
 }
 
+/// The member "leaving" of status and of a sync's report, for the leave
+/// `l`.
+pub(crate) fn emit_leaving_of(e: &mut JsonEmit, l: &TreeLeaving) {
+    e.obj_open_key(b"leaving");
+    e.kv_string(b"tree_id", cstr(&l.tree_id));
+    e.kv_int(b"last_seq", l.last_seq);
+    e.kv_string(b"to", cstr(&l.to));
+    e.obj_close();
+}
+
 /// The leave in progress: null without one, empty when it cannot be read.
 fn emit_leaving(e: &mut JsonEmit) {
     match leaving_read() {
         Err(err) if err == -ENOENT => e.kv_null(b"leaving"),
-        read => {
+        Err(_) => {
             e.obj_open_key(b"leaving");
-            if let Ok(l) = read {
-                e.kv_string(b"tree_id", cstr(&l.tree_id));
-                e.kv_int(b"last_seq", l.last_seq);
-                e.kv_string(b"to", cstr(&l.to));
-            }
             e.obj_close();
         }
+        Ok(l) => emit_leaving_of(e, &l),
     }
 }
 

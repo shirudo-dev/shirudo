@@ -18,7 +18,7 @@ use std::os::unix::ffi::OsStrExt;
 
 use super::super::cleanup;
 use super::super::fetch::{artifact_cached, artifact_fetch, artifact_path};
-use super::super::source::TreeConfig;
+use super::super::source::{Answer, TreeConfig};
 use super::{
     Segment, Source, expected_check, hex_into, report_error, state_start, walk_back, walk_segment,
 };
@@ -473,7 +473,7 @@ fn check(cfg: &TreeConfig, state: &TreeState) -> Result<Segment> {
 
     status(expected_check(&p, cfg))?;
     // A config that names the tree is signed; a service's answer is not.
-    if cfg.assigned && !publication_accepts(&p, cstr(&state.tree_id)) {
+    if cfg.answer == Answer::Assigned && !publication_accepts(&p, cstr(&state.tree_id)) {
         error(&[
             b"bpm tree sync: tree ",
             cstr(&p.tree_id),
@@ -501,10 +501,10 @@ fn scan(dry_run: bool) -> Result {
     }
 }
 
-/// Leave the tree of `state` for the one `cfg` names. The bool is set
-/// when a dry run finds the leave to make and makes none; its sync then
-/// has no tree to report on.
-fn leave(cfg: &TreeConfig, state: &TreeState, dry_run: bool) -> Result<bool> {
+/// Leave the tree of `state` for the one `cfg` names. A dry run that
+/// finds the leave to make makes none and gives it: its sync then has no
+/// tree to sync.
+fn leave(cfg: &TreeConfig, state: &TreeState, dry_run: bool) -> Result<Option<TreeLeaving>> {
     let first = match check(cfg, state) {
         Ok(first) => first,
         Err(err) => {
@@ -548,17 +548,17 @@ fn leave(cfg: &TreeConfig, state: &TreeState, dry_run: bool) -> Result<bool> {
             ]
             .concat(),
         );
-        return Ok(true);
+        return Ok(Some(l));
     }
     leaving_write(&l).inspect_err(|&err| report_error(b"leave_record", None, err))?;
-    run(&l).map(|()| false)
+    run(&l).map(|()| None)
 }
 
-/// Finish a leave an earlier sync recorded and did not finish. The bool
-/// is set when a dry run finds one to finish.
-pub(super) fn resume(dry_run: bool) -> Result<bool> {
+/// Finish a leave an earlier sync recorded and did not finish. A dry run
+/// finishes none and gives it.
+pub(super) fn resume(dry_run: bool) -> Result<Option<TreeLeaving>> {
     let l = match leaving_read() {
-        Err(err) if err == -ENOENT => return Ok(false),
+        Err(err) if err == -ENOENT => return Ok(None),
         Err(err) => {
             report_error(b"leave_record", None, err);
             return Err(err);
@@ -575,23 +575,23 @@ pub(super) fn resume(dry_run: bool) -> Result<bool> {
             ]
             .concat(),
         );
-        return Ok(true);
+        return Ok(Some(l));
     }
-    run(&l).map(|()| false)
+    run(&l).map(|()| None)
 }
 
-/// Leave the tree the node follows when the subscription names another.
-/// The bool is set as [`leave`] sets it.
-pub(super) fn told(cfg: &TreeConfig, dry_run: bool) -> Result<bool> {
+/// Leave the tree the node follows when the subscription names another,
+/// as [`leave`] does.
+pub(super) fn told(cfg: &TreeConfig, dry_run: bool) -> Result<Option<TreeLeaving>> {
     if cfg.tree_id[0] == 0 {
-        return Ok(false);
+        return Ok(None);
     }
     let state = match crate::util::bpm_tree_state::state_read() {
-        Err(err) if err == -ENOENT => return Ok(false),
+        Err(err) if err == -ENOENT => return Ok(None),
         state => state?,
     };
     if cstr(&state.tree_id) == cstr(&cfg.tree_id) {
-        return Ok(false);
+        return Ok(None);
     }
     leave(cfg, &state, dry_run)
 }
