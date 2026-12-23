@@ -664,15 +664,18 @@ fn body_of_the_largest_values_fits() {
 /// A node read by a snapshot. Each state read gives the next of seqs as
 /// last_seq and the last one past the end, or with no seqs a last_seq
 /// that moves on every read; each pending() call gives the next of
-/// pending, false past the end.
+/// pending, and each leaving() call the next of leaving, false past the
+/// end.
 #[derive(Default)]
 struct FakeNode {
     seqs: Vec<i64>,
     pending: Vec<bool>,
+    leaving: Vec<bool>,
     state_rc: c_int,
     collect_ret: c_int,
     reads: usize,
     pending_calls: usize,
+    leaving_calls: usize,
     collects: usize,
 }
 
@@ -703,6 +706,12 @@ impl SnapshotOps for FakeNode {
         let call = self.pending_calls;
         self.pending_calls += 1;
         self.pending.get(call).copied().unwrap_or(false)
+    }
+
+    fn leaving(&mut self) -> bool {
+        let call = self.leaving_calls;
+        self.leaving_calls += 1;
+        self.leaving.get(call).copied().unwrap_or(false)
     }
 
     fn collect(&mut self, _: Option<&TreeState>) -> c_int {
@@ -787,6 +796,31 @@ fn snapshot_tells_the_pending_operation_of_its_last_try() {
 
     assert_eq!(snapshot_of(&mut n).0, 0);
     assert_eq!(n.pending_calls, 4);
+}
+
+/// A leave that starts or ends around the read is told, like an operation.
+#[test]
+fn snapshot_sees_a_leave_before_or_after_it_reads() {
+    let leaving = |seqs: &[i64], pending: &[bool], leaving: &[bool]| FakeNode {
+        leaving: leaving.to_vec(),
+        ..node(seqs, pending)
+    };
+    let mut earlier = leaving(&[7, 8], &[], &[true, true]);
+
+    assert_eq!(
+        snapshot_of(&mut leaving(&[7], &[], &[true, false])).0,
+        TREE_LEAVING
+    );
+    assert_eq!(
+        snapshot_of(&mut leaving(&[7], &[], &[false, true])).0,
+        TREE_LEAVING
+    );
+    assert_eq!(
+        snapshot_of(&mut leaving(&[7], &[true, true], &[true, true])).0,
+        TREE_OP_PENDING | TREE_LEAVING
+    );
+    assert_eq!(snapshot_of(&mut earlier).0, 0);
+    assert_eq!(earlier.leaving_calls, 4);
 }
 
 #[test]

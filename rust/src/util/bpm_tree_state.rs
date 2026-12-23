@@ -16,9 +16,10 @@ use std::os::unix::fs::FileExt;
 use crate::errno::{E2BIG, EBADMSG, EINTR, EINVAL, EIO, ENAMETOOLONG, ENOENT, ENOSPC, text};
 use crate::sys::libc::{O_RDONLY, PATH_MAX, R_OK, Utsname, Zeroed, access, bytes, uname};
 use crate::text::cstr;
+use crate::util::bpm_oci::package_name_ok;
 use crate::util::bpm_tree::{
-    MAX_KCONFIG, MAX_LABELS, STRING_MAX, TreeOperation, TreePending, TreeSelector, TreeSelectorKv,
-    TreeState, digest_bytes,
+    MAX_KCONFIG, MAX_LABELS, STRING_MAX, TreeLeaving, TreeOperation, TreePending, TreeSelector,
+    TreeSelectorKv, TreeState, digest_bytes,
 };
 use crate::util::crypto_openssl::sha256_into;
 use crate::util::hex;
@@ -43,6 +44,9 @@ const STATE: &[u8] = b"state.json";
 const EVENTLOG: &[u8] = b"tree-eventlog";
 const OUTCOMES: &[u8] = b"outcomes";
 const PENDING: &[u8] = b"pending.json";
+/// BPM_TREE_LEAVING_PATH: outside the tree's directory, so that the
+/// record of a leave outlives it.
+const LEAVING_PATH: &CStr = c"/var/lib/shirudo/bpm/tree-leaving.json";
 
 #[cfg(test)]
 std::thread_local! {
@@ -65,6 +69,16 @@ fn tree_path(name: &[u8]) -> CString {
     }
     CString::new(path).unwrap_or_default()
 }
+
+/// Where a leave in progress is recorded.
+fn leaving_path() -> CString {
+    #[cfg(test)]
+    if let Some(dir) = TEST_DIR.with_borrow(Clone::clone) {
+        return CString::new([dir.to_bytes(), b"/tree-leaving.json"].concat()).unwrap_or_default();
+    }
+    LEAVING_PATH.to_owned()
+}
+
 const NODE_LABELS_PATH: &CStr = c"/etc/shirudo/node.labels";
 
 /// isspace() in the C locale, which shirudo runs in.
@@ -492,6 +506,48 @@ fn pending_parse(body: &[u8]) -> Result<TreePending, c_int> {
         return Err(-EINVAL);
     }
     Ok(record)
+}
+
+/// The record of a leave `body` holds: -EINVAL for one that lacks a
+/// field, is of another schema, names a tree that is no package name or
+/// the same tree twice, has a negative number or a root that is no
+/// SHA-256 digest.
+fn leaving_parse(body: &[u8]) -> Result<TreeLeaving, c_int> {
+    let mut leaving = Versioned {
+        schema: 0,
+        record: TreeLeaving::default(),
+    };
+    let fields = [
+        JsonField::int(c"schema", |l: &mut Versioned<TreeLeaving>| &mut l.schema),
+        JsonField::string(c"tree_id", |l| &mut l.record.tree_id),
+        JsonField::int(c"generation", |l| &mut l.record.generation),
+        JsonField::int(c"last_seq", |l| &mut l.record.last_seq),
+        JsonField::string(c"projection_root", |l| &mut l.record.projection_root),
+        JsonField::string(c"to", |l| &mut l.record.to),
+    ];
+
+    parse_schema(body, &fields, &mut leaving)?;
+    if !fields.iter().all(JsonField::seen) {
+        return Err(-EINVAL);
+    }
+    let Versioned { schema, record } = leaving;
+    if schema != 1
+        || record.generation < 0
+        || record.last_seq < 0
+        || !package_name_ok(cstr(&record.tree_id))
+        || !package_name_ok(cstr(&record.to))
+        || cstr(&record.tree_id) == cstr(&record.to)
+        || !hex32_valid(&record.projection_root)
+    {
+        return Err(-EINVAL);
+    }
+    Ok(record)
+}
+
+/// The record of a leave in progress, -ENOENT for a node that is leaving
+/// no tree.
+pub(crate) fn leaving_read() -> Result<TreeLeaving, c_int> {
+    leaving_parse(&read(&leaving_path(), 64 * 1024)?)
 }
 
 /// Where a sync records the operation it started.
@@ -971,9 +1027,25 @@ fn eventlog_matches_at(path: &CStr, state: Option<&TreeState>) -> Result<([u8; 3
     Ok((replay, matches))
 }
 
+/// The leave in progress: null without one, empty when it cannot be read.
+fn emit_leaving(e: &mut JsonEmit) {
+    match leaving_read() {
+        Err(err) if err == -ENOENT => e.kv_null(b"leaving"),
+        read => {
+            e.obj_open_key(b"leaving");
+            if let Ok(l) = read {
+                e.kv_string(b"tree_id", cstr(&l.tree_id));
+                e.kv_int(b"last_seq", l.last_seq);
+                e.kv_string(b"to", cstr(&l.to));
+            }
+            e.obj_close();
+        }
+    }
+}
+
 /// The tree's part of `shirudo status --json`: whether one is configured
-/// and an operation pending, its state, and whether the eventlog replays
-/// to the projection root the state recorded.
+/// and an operation pending, its state, whether the eventlog replays to
+/// the projection root the state recorded, and the leave in progress.
 pub(crate) fn emit_status(e: &mut JsonEmit) {
     let configured = configured();
 
@@ -1001,6 +1073,7 @@ pub(crate) fn emit_status(e: &mut JsonEmit) {
             e.kv_null(b"eventlog_matches_state");
         }
     }
+    emit_leaving(e);
     e.obj_close();
 }
 
@@ -1017,6 +1090,11 @@ fn kconfig_read(path: &CStr, s: &TreeSelector, gz: bool) -> Result<Vec<Option<Ve
 /// Whether an operation is pending: pending.json exists.
 pub(crate) fn tree_pending_exists() -> bool {
     std::fs::metadata(OsStr::from_bytes(tree_path(PENDING).to_bytes())).is_ok()
+}
+
+/// Whether a leave is in progress: its record exists.
+pub(crate) fn tree_leaving_exists() -> bool {
+    std::fs::metadata(OsStr::from_bytes(leaving_path().to_bytes())).is_ok()
 }
 
 /// The status file in which the tree says why it left upatch `name`

@@ -160,6 +160,44 @@ fn pending_is_an_operation_in_flight() {
     }
 }
 
+const LEAVING_ROOT: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+fn leaving(from: &str, generation: &str, seq: &str, root: &str, to: &str) -> String {
+    format!(
+        r#"{{"schema":1,"tree_id":"{from}","generation":{generation},"last_seq":{seq},"projection_root":"{root}","to":"{to}"}}"#
+    )
+}
+
+/// The tree left, where it was left, and the tree it is left for.
+#[test]
+fn leaving_is_a_leave_in_progress() {
+    let l =
+        leaving_parse(leaving("fleet-base", "5", "12", LEAVING_ROOT, "fleet-canary").as_bytes())
+            .unwrap();
+
+    assert_eq!(cstr(&l.tree_id), b"fleet-base");
+    assert_eq!((l.generation, l.last_seq), (5, 12));
+    assert_eq!(cstr(&l.projection_root), LEAVING_ROOT.as_bytes());
+    assert_eq!(cstr(&l.to), b"fleet-canary");
+    // A tree left before it applied anything is left at 0.
+    assert!(leaving_parse(leaving("a", "0", "0", LEAVING_ROOT, "b").as_bytes()).is_ok());
+    for bad in [
+        leaving("a", "5", "12", LEAVING_ROOT, "b").replace(r#""schema":1"#, r#""schema":2"#),
+        leaving("a", "5", "12", LEAVING_ROOT, "a"),
+        leaving("../a", "5", "12", LEAVING_ROOT, "b"),
+        leaving("a", "5", "12", LEAVING_ROOT, ""),
+        leaving("a", "-1", "12", LEAVING_ROOT, "b"),
+        leaving("a", "5", "-1", LEAVING_ROOT, "b"),
+        leaving("a", "5", "12", "0011", "b"),
+        format!(
+            r#"{{"schema":1,"tree_id":"a","generation":5,"last_seq":12,"projection_root":"{LEAVING_ROOT}"}}"#
+        ),
+        String::new(),
+    ] {
+        assert!(leaving_parse(bad.as_bytes()).is_err(), "{bad}");
+    }
+}
+
 /// A key and its value.
 type Pair = (Vec<u8>, Vec<u8>);
 

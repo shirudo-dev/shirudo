@@ -13,7 +13,8 @@ use super::{Report, hex, print, strerr, version_id};
 use crate::errno::{EBADMSG, ENAMETOOLONG};
 use crate::util::bpm_tree::{TreeState, build_limit};
 use crate::util::bpm_tree_state::{
-    eventlog_matches, outcomes_read, state_read, tree_pending_exists, tree_status_path,
+    eventlog_matches, outcomes_read, state_read, tree_leaving_exists, tree_pending_exists,
+    tree_status_path,
 };
 use crate::util::chain::{self, MeasuredUpatch};
 use crate::util::conditions::{self, CONDITIONS_MAX, Condition, ConditionsInput};
@@ -157,6 +158,10 @@ impl SnapshotOps for View {
 
     fn pending(&mut self) -> bool {
         tree_pending_exists()
+    }
+
+    fn leaving(&mut self) -> bool {
+        tree_leaving_exists()
     }
 
     fn collect(&mut self, state: Option<&TreeState>) -> c_int {

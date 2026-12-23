@@ -35,6 +35,7 @@ pub(crate) const TAMPER_UNAVAILABLE: u32 = 1 << 3;
 pub(crate) const TREE_OP_PENDING: u32 = 1 << 4;
 pub(crate) const SNAPSHOT_UNSETTLED: u32 = 1 << 5;
 pub(crate) const INTEGRITY_UNAVAILABLE: u32 = 1 << 6;
+pub(crate) const TREE_LEAVING: u32 = 1 << 7;
 
 /// How many times a snapshot reads the tree before it gives up on a
 /// state that keeps moving.
@@ -263,12 +264,13 @@ pub(crate) fn body(i: &Input<'_>) -> Result<Vec<u8>, c_int> {
 }
 
 /// The reads of a snapshot: the tree state, whether an operation is
-/// pending, and what follows the state, None where it could not be read:
+/// pending, whether the node is leaving its tree, and what follows the state, None where it could not be read:
 /// the outcomes up to its last_seq and the loaded set, which fails the
 /// snapshot with a nonzero return.
 pub(crate) trait SnapshotOps {
     fn read_state(&mut self) -> Result<TreeState, c_int>;
     fn pending(&mut self) -> bool;
+    fn leaving(&mut self) -> bool;
     fn collect(&mut self, state: Option<&TreeState>) -> c_int;
 }
 
@@ -288,8 +290,9 @@ fn state_same(a: &Result<TreeState, c_int>, b: &Result<TreeState, c_int>) -> boo
 }
 
 /// One point of the tree and the loaded set: the first state read of the
-/// last try, and TREE_OP_PENDING when that try saw an operation pending
-/// and SNAPSHOT_UNSETTLED when the tries ran out.
+/// last try, TREE_OP_PENDING when that try saw an operation pending,
+/// TREE_LEAVING when it saw the record of a leave and SNAPSHOT_UNSETTLED
+/// when the tries ran out.
 pub(crate) struct Snapshot {
     pub(crate) state: Result<TreeState, c_int>,
     pub(crate) flags: u32,
@@ -297,20 +300,22 @@ pub(crate) struct Snapshot {
 
 /// Reads the tree keys and the loaded set of one point without the tree
 /// lock, which a sync holds for minutes: the state, whether an operation
-/// is pending, what collect() reads, pending again and the state again,
-/// over again while the second state differs from the first, at most
-/// SNAPSHOT_TRIES times. The snapshot, or what collect() returned.
+/// is pending and the record of a leave, what collect() reads, those two
+/// again and the state again, over again while the second state differs
+/// from the first, at most SNAPSHOT_TRIES times. The snapshot, or what collect() returned.
 pub(crate) fn snapshot(ops: &mut dyn SnapshotOps) -> Result<Snapshot, c_int> {
     let mut tries = 0;
 
     loop {
         let state = ops.read_state();
         let mut pending = ops.pending();
+        let mut leaving = ops.leaving();
         let ret = ops.collect(state.as_ref().ok());
         if ret != 0 {
             return Err(ret);
         }
         pending = ops.pending() || pending;
+        leaving = ops.leaving() || leaving;
         let again = ops.read_state();
         let settled = state_same(&state, &again);
         tries += 1;
@@ -318,6 +323,9 @@ pub(crate) fn snapshot(ops: &mut dyn SnapshotOps) -> Result<Snapshot, c_int> {
             let mut flags = 0;
             if pending {
                 flags |= TREE_OP_PENDING;
+            }
+            if leaving {
+                flags |= TREE_LEAVING;
             }
             if !settled {
                 flags |= SNAPSHOT_UNSETTLED;

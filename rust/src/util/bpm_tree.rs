@@ -157,6 +157,17 @@ pub(crate) struct TreePending {
     pub(crate) operation_digest: [u8; 128],
 }
 
+/// A leave in progress, the record of the leaving path: the tree the node
+/// is leaving, with the generation, cursor and projection root it left it
+/// at, and the tree it leaves it for.
+pub(crate) struct TreeLeaving {
+    pub(crate) tree_id: Text,
+    pub(crate) generation: i64,
+    pub(crate) last_seq: i64,
+    pub(crate) projection_root: [u8; 65],
+    pub(crate) to: Text,
+}
+
 /// Where a node is in its tree.
 pub(crate) struct TreeState {
     pub(crate) schema: i64,
@@ -272,6 +283,18 @@ impl Default for TreePending {
             seq: 0,
             id: [0; STRING_MAX],
             operation_digest: [0; 128],
+        }
+    }
+}
+
+impl Default for TreeLeaving {
+    fn default() -> Self {
+        TreeLeaving {
+            tree_id: [0; STRING_MAX],
+            generation: 0,
+            last_seq: 0,
+            projection_root: [0; 65],
+            to: [0; STRING_MAX],
         }
     }
 }
