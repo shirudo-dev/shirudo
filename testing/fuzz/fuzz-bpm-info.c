@@ -72,6 +72,21 @@ int upatch_leave(const char *name, __u32 type,
 	abort();
 }
 
+void upatch_java_defer(void)
+{
+	abort();
+}
+
+void upatch_java_flush(const char *op)
+{
+	abort();
+}
+
+void upatch_java_ask(const char *op, bool always)
+{
+	abort();
+}
+
 int keys_revoke_image(const __u8 *der, size_t size, bool boot)
 {
 	abort();
