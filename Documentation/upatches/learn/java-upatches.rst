@@ -480,8 +480,12 @@ wrote, while the agents may already have applied the later index of the
 other command. It then asks those JVMs to load the agent again, and
 counts one that refuses dynamic loads as not reached although it runs
 the shields. The JVMs still end up with the shields of the current
-index. On a target that follows a tree, change the shields through the
-tree and this does not occur.
+index, unless the other command is killed after it changed the index and
+before it asked: the first command removes
+``/run/shirudo-java/unasked`` for both, and the JVMs keep the earlier
+shields until the next Java load or unload or their restart. On a target
+that follows a tree, change the shields through the tree and neither
+occurs.
 
 The JVM and everything it answers belong to the JVM's user, who may be
 the adversary, so the load takes the answer as untrusted input
