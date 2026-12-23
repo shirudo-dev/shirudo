@@ -1,0 +1,70 @@
+Ports main's 1da0ef68d (upatch: leave no pins in the result of a failed pin directory read): carried as 8a34c989d and 7fc9d87df.
+Ports main's ed72be982 (keys: require signer attribution before completing revocation): carried as 6fbbe1b31 and c64b48289.
+Ports main's 5e6084d72 (attest: bind PCR and NV measurements to a single quote): carried as c1f5509e9 and e102fe812.
+Ports main's 8978bc8a5 (bpf: keep the bpffs guarded across the systemd root switch): carried as e4dd995f8.
+Ports main's 34e6e0898 (keys: read archived signatures by the load rule at revocation): carried as c64b48289.
+Ports main's d8153c5b6 (testing: test a revocation against an archive that names no signer): carried as cc1266566.
+Ports main's 3c43553a5 (bpm: leave the analyzer no path to a bad descriptor or an unset record): no Rust change, because the Rust takes the identity record by value and holds the descriptor as an OwnedFd, which leave the analyzer's paths nothing to reach.
+Ports main's 263d7945e (seal: make files and directories below an open directory): carried as a6b65654c.
+Ports main's 91d0d3dea (bpm: confine package installation to the boot state directory): carried as 2b11ed18e, f64eb3dce and 70db3510d.
+Ports main's 57734916b (upatch: reserve the header's unused metadata fields): carried as f1c23cdca.
+Ports main's 4a0f20836 (proofs: prove hex_is_lower() in the hex proof): no Rust change, because it changes a CBMC proof of C that rusting replaced with Rust; a Rust proof of that code is deferred.
+Ports main's bfc200775 (proofs: run the uprobe metadata proof at both record lengths): no Rust change, because it changes a CBMC proof of C that rusting replaced with Rust; a Rust proof of that code is deferred.
+Ports main's dea3b8003 (proofs: prove name_glob_match() against the wildcard's definition): no Rust change, because it changes a CBMC proof of C that rusting replaced with Rust; a Rust proof of that code is deferred.
+Ports main's c0b1de1b5 (proofs: prove policy_path_pattern() on the paths a label may hold): no Rust change, because it changes a CBMC proof of C that rusting replaced with Rust; a Rust proof of that code is deferred.
+Ports main's a4b89c7de (proofs: drop the allocator the tree manifest proof never calls): no Rust change, because it changes a CBMC proof of C that rusting replaced with Rust; a Rust proof of that code is deferred.
+Ports main's 2e0a1cb50 (crypto: factor out cert_is_mldsa87() across certificate checks): carried as bdb6ed3aa.
+Ports main's 72c385ea4 (crypto, keys: refuse non-ML-DSA-87 certificates in CMS and trust sets): carried as 9bf291fd5.
+Ports main's 1081ab7be (testing: make the unit suites' certificates in one header): carried as d0737d3e0.
+Ports main's d21820b75 (testing: check an index under a certificate of each algorithm): carried as 9f84c128f.
+Ports main's 745a11656 (keys: refuse a certificate that is not ML-DSA-87 from one function): carried as a54e97475.
+Ports main's 5ce3b4b1a (testing: unpoison the entries scandirat() reads under MemorySanitizer): no Rust change, because no remaining C unit suite calls scandirat().
+Ports main's d1227093f (keys: name the certificate a trusted set refuses): carried as 3f907b7cd.
+Ports main's c0e742977 (init: fail the pre-flight check cert_algorithm for a set the loader refuses): carried as ffa3694ff.
+Ports main's 8af33a441 (gen-image: refuse a certificate that is not ML-DSA-87 in an image): carried as b70b76829.
+Ports main's e9810b3d7 (keys: refuse a parsed certificate with the same message): carried as cd82d7578.
+Ports main's 629e74daf (bpm: install the certificate that config register add checked): carried as 5da898a72.
+Ports main's 82698be74 (bpm: refuse a certificate that is not ML-DSA-87 where it installs one): carried as ae80d44d8.
+Ports main's 337e244a1 (crypto: leave a signature's algorithm to verify_detached() alone): carried as d7c0f963d.
+Ports main's aa960c91c (bpm: record each completed package upgrade): carried as 4f7b9316f.
+Ports main's 73dcfc012 (image: poll for interruption during DNS resolution): carried as 07eaa3ffe.
+Ports main's 2b1d10e6b (image: give the removal of a staging directory a helper): carried as ab9c6fd95.
+Ports main's 6abc8d8f8 (image: recover interrupted cache and mapping preparation): carried as a3fd9d07d.
+Ports main's a80069414 (genkey: recover an interrupted keypair installation): carried as 8497bbabd.
+Ports main's 21f48a98b (bpm: recover interrupted package changes): carried as a3bba1f68.
+Ports main's 90f1cc19f (image: omit obsolete next boot selections from status): carried as 50c6f293d.
+Ports main's 9efe62270 (bpm: publish pulled packages after verification): carried as 9a76f01fb.
+Ports main's 6e50e1db2 (tree: update upatch status before advancing the cursor): carried as d6317e1a9.
+Ports main's 5d041d464 (bpm: refuse a certificate that is not DER where it installs one): carried as f2f960ff6.
+Ports main's cc31b2d67 (keys: say DER in the message for a file that is not a DER certificate): carried as a1b56ddfd.
+Ports main's 60549ef07 (keys: make keys_cert_require_mldsa87() static): carried as 6815d48b4.
+Ports main's 7324e9c82 (tls: prefer SecP384r1MLKEM1024 for the key exchange): carried as 5fb733518.
+Ports main's cef201955 (testing: let a test certificate have an issuer): carried as bc8ed21dd.
+Ports main's d7cc9d4ed (attest: refuse a weak endorsement certificate chain): carried as 259381d6e.
+Ports main's dc40008a8 (fuzz: add a target for the builder's check of a jar): carried as 6316fda7e.
+Ports main's 6edf48967 (tpm: read several PCRs with one command): carried as eda795bb9.
+Ports main's 283afe447 (chain: read PCR 9 and PCR 11 with one command): carried as fed1dcceb.
+Ports main's 1f54757d0 (attest: batch the PCR reads of a quote): carried as 6635ae0c0.
+Ports main's f517e021b (shirudo-build: read a uprobe's binary from --uprobe-file or --sysroot): carried as 8e8cb8f08.
+Ports main's 633f2c7a7 (libbpf: skip the host arena mapping when generating a loader): carried as b9702ade1.
+Ports main's 8e077a4fb (proofs: track the uprobe reader's path buffers byte by byte): no Rust change, because it changes a CBMC proof of C that rusting replaced with Rust; a Rust proof of that code is deferred.
+Ports main's a297b3527 (tls: offer listed hosts P-384 and P-521 before the 256-bit curves): carried as 79fdfcae9.
+Ports main's 4779cdbb3 (tpm: salt sessions with a P-384 endorsement primary): carried as 46cb2fd5e.
+Ports main's afc5dcbb7 (tpm: sign evidence with a P-384 attestation key): carried as d8f2514dc.
+Ports main's 263b53974 (testing: make the throwaway EC keys P-384): carried as efaac8d86.
+Ports main's 5355860d4 (tpm: derive and protect credentials with SHA-384): carried as a0fa2ace2.
+Ports main's 21f713c7f (tpm: parse public areas named with SHA-384 and protected with AES-256): carried as f72374e03.
+Ports main's ea2ab37b0 (attest: replace the P-256 endorsement key with the high-range P-384 one): carried as b16c06913.
+Ports main's a5f2b94aa (shirudo: Start the runtime through its own ELF entry): carried as a862e7ef9.
+Ports main's ebf175136 (shirudo: Grant the full task role only through the runtime's executables): carried as db1c39e23.
+Ports main's 5b5dbaae1 (tpm: copy a curve point at the one size the parser takes): carried as 0153fecb9.
+Ports main's 250e955d7 (proofs: run tpm-kdf once per function): no Rust change, because it changes a CBMC proof of C that rusting replaced with Rust; a Rust proof of that code is deferred.
+Ports main's 54fbf1e6f (tls: send listed hosts a key share for secp384r1, and drop secp256r1): carried as 9bd694654.
+Ports main's f49313eda (tpm: call the name init freezes the session key's): carried as bca60baa1.
+Ports main's 648d73bd9 (tpm: sign with SHA-384 on the P-384 attestation key): carried as 9349e6ca0.
+Ports main's e9bc2ff33 (tpm: give KDFa and credential protection the hash, not a copy each): carried as f01bb862c.
+Ports main's e9c6d6c34 (tpm: take only the three keys of evidence as a public area): carried as 703dc46d6.
+Ports main's a35b4ec88 (attest: say whether the endorsement key is on P-384, and require it): carried as 46a21c195.
+Ports main's 0f278e28d (attest: refuse a challenge made for another endorsement key): carried as 07cdb0229.
+Ports main's b1191e772 (keys: clear the pointer to the JSON emitter whether or not it was set): no Rust change, because the Rust keeps no file-scope pointer to a JSON emitter.
+Ports main's ebb03286c (build(deps): Bump cilium/little-vm-helper in /.github/actions/lvh): carried as 1a189ceeb.

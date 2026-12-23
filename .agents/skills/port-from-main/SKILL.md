@@ -24,11 +24,18 @@ commit's hash in the message:
 - A **port** for a change to code that is Rust on rusting. Its body
   opens with `Ports main's <hash> (<main's subject>).`
 
-List main's commits that neither names:
+A commit carried without either, and one that needs no Rust change
+with no port to name it in, has a line of the same form in
+`carried.list` beside this skill, which says where it went or why it
+needs nothing. A commit that holds only such lines changes no file, and
+GitHub's rebase merge drops it, so the lines go in that file instead.
+
+List main's commits that none of these names:
 
 ```sh
 base=$(git merge-base origin/main origin/rusting)
-git log --format=%b $base..origin/rusting |
+{ git log --format=%b $base..origin/rusting
+  git show origin/rusting:.agents/skills/port-from-main/carried.list; } |
 	sed -n -e 's/^(cherry picked from commit \([0-9a-f]\{40\}\))$/\1/p' \
 	    -e "s/.*Ports main's \([0-9a-f]\{9,40\}\).*/\1/p" |
 	cut -c1-9 | sort -u >carried
@@ -39,13 +46,12 @@ git rev-list --no-merges --reverse $base..origin/main |
 	done
 ```
 
-The list is long and holds commits that were carried. Earlier ports
-named no hash, and a cherry-pick made from a pull request's branch
-names that branch's hash, not main's. For each commit the list shows,
-look for it on rusting before porting it: `git log --oneline
-$base..origin/rusting --grep='<main's subject>' -F`, then the words of
-its subject, then the code. Only a commit you found no trace of is
-missing.
+The list can still hold commits that were carried: a cherry-pick made
+from a pull request's branch names that branch's hash, not main's. For
+each commit the list shows, look for it on rusting before porting it:
+`git log --oneline $base..origin/rusting --grep='<main's subject>' -F`,
+then the words of its subject, then the code. Only a commit you found
+no trace of is missing.
 
 ## Map C to Rust
 
