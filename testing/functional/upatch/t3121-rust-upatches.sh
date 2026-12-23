@@ -144,4 +144,22 @@ if [ -f "$fixtures/java-watch.upatch" ]; then
 		java_cycles "$SHIRUDO_TEST_FIXTURES_DIR" && java_cycles "$fixtures"
 	'
 fi
+
+if [ -f "$fixtures/basic.upatch" ]; then
+	exercise_docs() (
+		name=$1
+		"$SHIRUDO_BIN" upatch load "$fixtures/$name.upatch" || exit 1
+		trap '"$SHIRUDO_BIN" upatch unload "$fixtures/$name.unload.upatch" || :' EXIT
+		if [ "$name" = sleep-count ]; then
+			sleep 1; sleep 1; sleep 1
+			"$SHIRUDO_BIN" upatch map sleep-count calls >"$work/count" || exit 1
+			grep -Eq 'Value:[[:space:]]+([3-9]|[1-9][0-9]+)$' "$work/count" || exit 1
+		fi
+		"$SHIRUDO_BIN" upatch unload "$fixtures/$name.unload.upatch" || exit 1
+		trap - EXIT
+	)
+	test_expect_success 'Rust guide examples load and count sleeps' '
+		exercise_docs basic && exercise_docs sleep-count
+	'
+fi
 test_done
