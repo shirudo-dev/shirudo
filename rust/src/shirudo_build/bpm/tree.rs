@@ -603,6 +603,8 @@ fn read_fixes(document: &[u8], p: &TreePublication) -> Result<Vec<Vec<Vec<u8>>>,
 
 /// One bpm tree append, filled in by its steps in turn.
 struct Append<'a> {
+    /// The command, as its messages name it.
+    cmd: &'static str,
     package: &'a CStr,
     package_digest: Option<&'a [u8]>,
     download: Option<Download>,
@@ -636,6 +638,35 @@ struct Append<'a> {
     sig: Vec<u8>,
 }
 
+/// --tree-id: EXIT_USAGE, reported, for a value that is no tree ID.
+fn opt_tree_id<'a>(p: &mut OptParser, a: &mut Append<'a>, value: &'a [u8]) -> Result<(), c_int> {
+    if !package_name_ok(value) {
+        p.usage(&[b"invalid --tree-id ", value].concat());
+        return Err(EXIT_USAGE);
+    }
+    a.tree_id = Some(value);
+    Ok(())
+}
+
+/// --accept-from: EXIT_USAGE, reported, for a value that is no tree ID
+/// and for a seventeenth tree.
+fn opt_accept_from<'a>(
+    p: &mut OptParser,
+    a: &mut Append<'a>,
+    value: &'a [u8],
+) -> Result<(), c_int> {
+    if !package_name_ok(value) {
+        p.usage(&[b"invalid --accept-from ", value].concat());
+        return Err(EXIT_USAGE);
+    }
+    if a.accept_from.len() == MAX_VALUES {
+        p.usage(format!("more than {MAX_VALUES} --accept-from").as_bytes());
+        return Err(EXIT_USAGE);
+    }
+    a.accept_from.push(value);
+    Ok(())
+}
+
 /// The options, or EXIT_USAGE for a usage error, reported, or OPT_DONE
 /// where help or the option list was printed.
 fn parse_options<'a>(args: &'a [&'a CStr]) -> Result<Append<'a>, c_int> {
@@ -647,6 +678,7 @@ fn parse_options<'a>(args: &'a [&'a CStr]) -> Result<Append<'a>, c_int> {
         2,
     );
     let mut a = Append {
+        cmd: "bpm tree append",
         package: c"",
         package_digest: None,
         download: None,
@@ -691,13 +723,7 @@ fn parse_options<'a>(args: &'a [&'a CStr]) -> Result<Append<'a>, c_int> {
             APPEND_KEY => a.key = Some(cstring(bytes)),
             APPEND_CERT => a.cert = Some(cstring(bytes)),
             APPEND_PREVIOUS_CERT => a.previous_cert = Some(cstring(bytes)),
-            APPEND_TREE_ID => {
-                if !package_name_ok(bytes) {
-                    p.usage(&[b"invalid --tree-id ", bytes].concat());
-                    return Err(EXIT_USAGE);
-                }
-                a.tree_id = Some(bytes);
-            }
+            APPEND_TREE_ID => opt_tree_id(&mut p, &mut a, bytes)?,
             APPEND_REFERENCE => a.reference = bytes,
             APPEND_OP => match p.choice(&OPS) {
                 Ok(delete) => a.unload = delete != 0,
@@ -721,17 +747,7 @@ fn parse_options<'a>(args: &'a [&'a CStr]) -> Result<Append<'a>, c_int> {
                 }
                 a.package_digest = Some(bytes);
             }
-            APPEND_ACCEPT_FROM => {
-                if !package_name_ok(bytes) {
-                    p.usage(&[b"invalid --accept-from ", bytes].concat());
-                    return Err(EXIT_USAGE);
-                }
-                if a.accept_from.len() == MAX_VALUES {
-                    p.usage(format!("more than {MAX_VALUES} --accept-from").as_bytes());
-                    return Err(EXIT_USAGE);
-                }
-                a.accept_from.push(bytes);
-            }
+            APPEND_ACCEPT_FROM => opt_accept_from(&mut p, &mut a, bytes)?,
             APPEND_ACCEPT_NONE => a.accept_none = true,
             OPT_ARG => {
                 if raw_repository.is_some() {
@@ -794,7 +810,8 @@ impl Append<'_> {
         let mut out = [0u8; super::MAX_ENDPOINT];
         if trim(self.raw_repository.to_bytes(), &mut out).is_err() {
             err(format!(
-                "bpm tree append: repository is longer than {} bytes",
+                "{}: repository is longer than {} bytes",
+                self.cmd,
                 super::MAX_ENDPOINT - 1
             ));
             return Err(-ENAMETOOLONG);
@@ -900,12 +917,20 @@ impl Append<'_> {
         Ok(())
     }
 
-    /// The next generation of the tree at the reference, or a new tree's
-    /// first.
-    fn head(&mut self) -> Result<(), c_int> {
+    fn parse_repository(&mut self) -> Result<(), c_int> {
         self.repository = self.c.parse_push_repo(&self.repo_ref).inspect_err(|_| {
-            err("bpm tree append: the repository must be oci://registry/repository".into());
+            err(format!(
+                "{}: the repository must be oci://registry/repository",
+                self.cmd
+            ));
         })?;
+        Ok(())
+    }
+
+    /// The publication the reference holds, into self.publication: false,
+    /// or true when the reference holds no manifest, or an error,
+    /// reported.
+    fn fetch_head(&mut self) -> Result<bool, c_int> {
         let previous_cert = self.previous_cert().to_owned();
         self.parent.clear();
         let read = fetch_document_noting(
@@ -923,29 +948,37 @@ impl Append<'_> {
             Ok(())
         });
         match read {
-            Ok(()) => self.extend()?,
-            // A tree is new where the reference holds no manifest. A
-            // registry that serves the manifest and answers 404 for a
+            Ok(()) => Ok(false),
+            // A registry that serves the manifest and answers 404 for a
             // layer gives -ENOENT as well, with the manifest's digest in
-            // self.parent, and a first generation there would be signed
-            // over the tree's history.
-            Err(e) if e == -ENOENT && self.parent.is_empty() => {
-                self.publication = TreePublication::default();
-                let p = &mut self.publication;
-                p.schema = 1;
-                p.generation = 1;
-                self.parent.clear();
-                let name = self.info.as_ref().map_or(&[][..], |i| cstr(&i.0.name));
-                copy(&mut p.tree_id, &new_id(self.tree_id, name, self.reference)?);
-            }
+            // self.parent: that reference holds a tree, which a first
+            // generation published there would replace.
+            Err(e) if e == -ENOENT && self.parent.is_empty() => Ok(true),
             Err(e) => {
                 err(format!(
-                    "bpm tree append: cannot read the publication at {}:{}",
+                    "{}: cannot read the publication at {}:{}",
+                    self.cmd,
                     lossy(&self.repo_ref),
                     lossy(self.reference)
                 ));
-                return Err(e);
+                Err(e)
             }
+        }
+    }
+
+    /// The next generation of the tree at the reference, or a new tree's
+    /// first.
+    fn head(&mut self) -> Result<(), c_int> {
+        self.parse_repository()?;
+        if self.fetch_head()? {
+            self.publication = TreePublication::default();
+            let p = &mut self.publication;
+            p.schema = 1;
+            p.generation = 1;
+            let name = self.info.as_ref().map_or(&[][..], |i| cstr(&i.0.name));
+            copy(&mut p.tree_id, &new_id(self.tree_id, name, self.reference)?);
+        } else {
+            self.extend()?;
         }
         let p = &mut self.publication;
         p.schema = 1;
@@ -964,11 +997,13 @@ impl Append<'_> {
             let ret = accepts_add(&mut self.publication, tree);
             match ret {
                 Err(e) if e == -E2BIG => err(format!(
-                    "bpm tree append: tree {} would accept nodes from more than {MAX_VALUES} trees",
+                    "{}: tree {} would accept nodes from more than {MAX_VALUES} trees",
+                    self.cmd,
                     lossy(cstr(&self.publication.tree_id))
                 )),
                 Err(_) => err(format!(
-                    "bpm tree append: tree {} cannot accept nodes from itself",
+                    "{}: tree {} cannot accept nodes from itself",
+                    self.cmd,
                     lossy(cstr(&self.publication.tree_id))
                 )),
                 Ok(()) => {}
