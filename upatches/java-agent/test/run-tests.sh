@@ -175,9 +175,14 @@ attach "$one" "$digest" && ok "an attach installs a shield into a running JVM" |
 	fail "an attach installs a shield into a running JVM"
 check "the shield runs after the attach" "$(ask one 3 greet)" "shielded:hello"
 
-# A new agent jar: the stub starts the new implementation, which installs the shields again.
+# A new agent jar: the stub starts the new implementation, which installs
+# the shields again. Its JarBytes prints a line when used: the implementation
+# reads the shields with the copy in its own jar, not with the older stub's.
 mkdir -p "$work/stage"
 (cd "$work/stage" && "${bin}jar" xf "$run/java-agent.jar" && printf 'next\n' >marker)
+sed 's/^	private JarBytes() {$/	static { System.err.println("JarBytes of the next agent"); }\n&/' \
+	"$pkg/src/com/shirudo/agent/JarBytes.java" >"$work/JarBytes.java"
+"${bin}javac" --release 8 -Xlint:-options -d "$work/stage" "$work/JarBytes.java"
 "${bin}jar" cfm "$run/java-agent.jar.tmp" "$work/stage/META-INF/MANIFEST.MF" -C "$work/stage" .
 mv "$run/java-agent.jar.tmp" "$run/java-agent.jar"
 attach "$one" "$digest" && ok "an attach with a replaced agent jar succeeds" ||
@@ -185,6 +190,8 @@ attach "$one" "$digest" && ok "an attach with a replaced agent jar succeeds" ||
 check "the shield runs under the new implementation" "$(ask one 3 greet)" "shielded:hello"
 check "the new implementation started once more" \
 	"$(grep -c 'shirudo agent: started' "$work/one.err")" "2"
+check "it reads the shields with its own JarBytes, not the running stub's" \
+	"$(grep -cx 'JarBytes of the next agent' "$work/one.err")" "1"
 check "the application still gets no capability" "$(ask one 3 steal)" \
 	"claim=null bind=SecurityException"
 

@@ -4,7 +4,6 @@
 package com.shirudo.agent;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -16,10 +15,8 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
-import java.util.HashMap;
 import java.util.Map;
 import java.util.jar.JarFile;
-import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /*
@@ -140,23 +137,9 @@ public final class Stub {
 	}
 
 	private static Map<String, byte[]> unzip(byte[] jar) throws IOException {
-		Map<String, byte[]> entries = new HashMap<>();
-		ByteArrayOutputStream buf = new ByteArrayOutputStream();
-		byte[] chunk = new byte[8192];
-
 		try (ZipInputStream in = new ZipInputStream(new ByteArrayInputStream(jar))) {
-			for (ZipEntry e = in.getNextEntry(); e != null; e = in.getNextEntry()) {
-				int n;
-
-				if (e.isDirectory())
-					continue;
-				buf.reset();
-				while ((n = in.read(chunk)) > 0)
-					buf.write(chunk, 0, n);
-				entries.put(e.getName(), buf.toByteArray());
-			}
+			return JarBytes.entries(in);
 		}
-		return entries;
 	}
 
 	/*
@@ -312,7 +295,7 @@ public final class Stub {
 	/* The platform loader as parent: java.* is visible, the application's classes are not. */
 	private static Object startImpl(Instrumentation inst, Map<String, byte[]> entries, File jar)
 		throws Exception {
-		ClassLoader loader = new JarBytesLoader(entries, ClassLoader.getSystemClassLoader().getParent());
+		ClassLoader loader = new JarBytes.Loader(entries, ClassLoader.getSystemClassLoader().getParent());
 
 		return Class.forName(IMPL, true, loader)
 			.getConstructor(Instrumentation.class, Object.class, String.class, String.class)
@@ -353,32 +336,6 @@ public final class Stub {
 			if (cause instanceof Exception)
 				throw (Exception) cause;
 			throw e;
-		}
-	}
-
-	/* The classes of a jar read into memory, so a jar replaced on disk changes none of them. */
-	static final class JarBytesLoader extends ClassLoader {
-		private final Map<String, byte[]> entries;
-
-		JarBytesLoader(Map<String, byte[]> entries, ClassLoader parent) {
-			super(parent);
-			this.entries = entries;
-		}
-
-		@Override
-		protected Class<?> findClass(String name) throws ClassNotFoundException {
-			byte[] b = entries.get(name.replace('.', '/') + ".class");
-
-			if (b == null)
-				throw new ClassNotFoundException(name);
-			return defineClass(name, b, 0, b.length);
-		}
-
-		@Override
-		public InputStream getResourceAsStream(String name) {
-			byte[] b = entries.get(name);
-
-			return b != null ? new ByteArrayInputStream(b) : super.getResourceAsStream(name);
 		}
 	}
 }

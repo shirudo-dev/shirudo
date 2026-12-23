@@ -30,7 +30,7 @@ mkdir -p target/hooks target/classes target/stage
 javac --release 8 -Xlint:-options -d target/hooks hooks/com/shirudo/agent/hooks/v1/ShirudoHooks.java
 jar cf target/stage/hooks.jar -C target/hooks .
 javac --release 8 -Xlint:-options -cp target/hooks -d target/classes \
-	src/com/shirudo/agent/Stub.java \
+	src/com/shirudo/agent/*.java \
 	src/com/shirudo/agent/api/v1/*.java \
 	src/com/shirudo/agent/impl/*.java
 cp -r target/classes/com target/stage/

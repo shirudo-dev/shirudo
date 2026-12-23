@@ -3,11 +3,10 @@
 
 package com.shirudo.agent.impl;
 
+import com.shirudo.agent.JarBytes;
 import com.shirudo.agent.api.v1.Shield;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.lang.instrument.Instrumentation;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -20,7 +19,6 @@ import java.util.Map;
 import java.util.jar.Attributes;
 import java.util.jar.JarInputStream;
 import java.util.jar.Manifest;
-import java.util.zip.ZipEntry;
 
 /*
  * The agent's implementation, which the stub runs. It installs the shields
@@ -165,7 +163,11 @@ public final class Agent {
 		if (!affected(name, main.getValue(AFFECTS)))
 			return;
 
-		ClassLoader loader = new ShieldLoader(name, entries, Agent.class.getClassLoader());
+		/*
+		 * The agent's loader as parent: a shield sees the API and java.*,
+		 * never another shield's classes nor the application's.
+		 */
+		ClassLoader loader = new JarBytes.Loader(entries, Agent.class.getClassLoader());
 		Shield shield = (Shield) Class.forName(type, true, loader).getConstructor().newInstance();
 		ShieldContext ctx = new ShieldContext(this, name, attached);
 
@@ -254,55 +256,13 @@ public final class Agent {
 		if (Files.size(jar) > JAR_MAX)
 			throw new IOException(jar + " is larger than " + JAR_MAX + " bytes");
 
-		ByteArrayOutputStream buf = new ByteArrayOutputStream();
-		byte[] chunk = new byte[8192];
-
 		try (JarInputStream in = new JarInputStream(new ByteArrayInputStream(Files.readAllBytes(jar)))) {
 			Manifest manifest = in.getManifest();
 
 			if (manifest == null)
 				throw new IOException(jar + " has no manifest");
-			for (ZipEntry e = in.getNextEntry(); e != null; e = in.getNextEntry()) {
-				int n;
-
-				if (e.isDirectory())
-					continue;
-				buf.reset();
-				while ((n = in.read(chunk)) > 0)
-					buf.write(chunk, 0, n);
-				entries.put(e.getName(), buf.toByteArray());
-			}
+			entries.putAll(JarBytes.entries(in));
 			return manifest;
-		}
-	}
-
-	/*
-	 * A shield's classes, with the agent's loader as parent: a shield sees
-	 * the API and java.*, never another shield's classes nor the
-	 * application's.
-	 */
-	static final class ShieldLoader extends ClassLoader {
-		private final Map<String, byte[]> entries;
-
-		ShieldLoader(String name, Map<String, byte[]> entries, ClassLoader parent) {
-			super(parent);
-			this.entries = entries;
-		}
-
-		@Override
-		protected Class<?> findClass(String name) throws ClassNotFoundException {
-			byte[] b = entries.get(name.replace('.', '/') + ".class");
-
-			if (b == null)
-				throw new ClassNotFoundException(name);
-			return defineClass(name, b, 0, b.length);
-		}
-
-		@Override
-		public InputStream getResourceAsStream(String name) {
-			byte[] b = entries.get(name);
-
-			return b != null ? new ByteArrayInputStream(b) : super.getResourceAsStream(name);
 		}
 	}
 }
