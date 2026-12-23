@@ -261,12 +261,18 @@ shields, the agent's options and the HotSpot attach requests that
 requirements relate pinned
 links, archived payloads, boot restore and recorded measurements, and
 require that every Java change reaches the running JVMs while
-``java-agent`` can still tell them.
+``java-agent`` can still tell them, that a command stopped before it
+asked them leaves the next one to ask, and that a JVM asked once for
+a segment runs the index the segment left.
 ``undo_pass_needs_lock`` in
 :src:`testing/proofs/lean4/Shirudo/UpatchLoad.lean` gives a
-counterexample for cleanup without the lock, and ``lost_without_ask``
+counterexample for cleanup without the lock, ``lost_without_ask``
 in :src:`testing/proofs/lean4/Shirudo/JavaBatch.lean` one for a
-``java-agent`` unload that does not ask first.
+``java-agent`` unload that does not ask first, ``mark_after_loses`` in
+:src:`testing/proofs/lean4/Shirudo/JavaMark.lean` one for a mark
+written after the index, and ``unbatched_installs`` in
+:src:`testing/proofs/lean4/Shirudo/JavaApply.lean` one for an ask after
+each operation.
 
 Harness assertions specify offsets, counts and round-trip behavior
 for the binary layouts, and the Lean model defines lifecycle

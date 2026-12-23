@@ -43,8 +43,10 @@ segment loses the shield's change. `upatch_java_drop()`, which the boot
 uses to end a deferral without asking, is not modelled: no JVM runs
 then. Neither is the mark a command stopped before its flush leaves
 (`java_unasked()`), which has the next flush ask though nothing is
-pending: the theorems are for a segment that starts without it. The
-model follows the C by review.
+pending: the theorems are for a segment that starts without it, and
+`Shirudo.JavaMark` models the mark. Which shields a JVM installs and
+takes out at an ask is `Shirudo.JavaApply`'s. The model follows the C
+by review.
 -/
 
 namespace Shirudo.JavaBatch

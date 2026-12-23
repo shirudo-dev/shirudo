@@ -22,3 +22,5 @@ import Shirudo.TreeSpec
 import Shirudo.TreeClass
 import Shirudo.TreeParts
 import Shirudo.JavaBatch
+import Shirudo.JavaApply
+import Shirudo.JavaMark

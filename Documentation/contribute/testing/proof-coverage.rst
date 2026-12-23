@@ -2655,7 +2655,46 @@ upatch format, metadata and writers
        load or unload, or an operation that changes nothing here; one
        that stops the run ends the list. ``upatch_java_drop()``, which
        ends a deferral at boot, where no JVM runs, is left out, and so
-       is the ask a flush makes for a command stopped before its own
+       is the ask a flush makes for a command stopped before its own,
+       which ``Shirudo.JavaMark`` models
+     - Review
+   * - ``Shirudo.JavaApply``, what a JVM installs and takes out when
+       its agent applies the index after the Java loads and unloads of
+       a segment, ``Agent.apply()`` of :src:`upatches/java-agent` and
+       the index of :src:`util/java_agent.c`
+     - ``apply_eq``: after an apply the JVM runs the index;
+       ``segment_cancel``: a JVM in line with the index sees no event
+       for a name the segment leaves as it was;
+       ``add_delete_cancels`` and ``add_delete_never_installed``: an
+       ``add`` and a later ``delete`` of one shield in a segment leave
+       the index without it, and a JVM that did not run it never
+       installs it; ``delete_add_swaps``: a ``delete`` and an ``add``
+       with another payload swap the shield in one apply;
+       ``late_jvm_converges``: a JVM started inside the segment runs
+       the final index after the apply; asked after each operation, a
+       JVM installs the shield and takes it out
+       (``unbatched_installs``), and a JVM started after the ``add``
+       needs the ask though the index is as it was
+       (``late_needs_ask``)
+     - Every install succeeds: a shield that fails to install, one
+       skipped for the JVM's Java version and one whose transformer
+       threw are left out. Names and payloads are numbers
+     - Review
+   * - ``Shirudo.JavaMark``, the mark ``/run/shirudo-java/unasked``
+       that has the JVMs asked for what a stopped command changed, in
+       :src:`builtin-upatch.c` and :src:`util/java_agent.c`
+     - ``killed_marked``: however a command is killed, an index no JVM
+       was asked for has the mark; ``next_command_asks``: a command
+       that runs to its end leaves neither a stale index nor the mark;
+       ``repair_asks_once``: with no change of its own it asks once
+       when the mark was there and otherwise not at all;
+       ``leftover_is_earlier``: the flush takes for a stopped command's
+       mark only the mark the command found; with the mark written
+       after the index, a kill between the two is never repaired
+       (``mark_after_loses``)
+     - ``java-agent`` stays loaded, and an ask always reaches the JVMs.
+       A killed command is whole changes and at most one stopped
+       between its mark and its index
      - Review
 
 Files without a proof
