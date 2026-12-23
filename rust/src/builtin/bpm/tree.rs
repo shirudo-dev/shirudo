@@ -812,6 +812,17 @@ fn rejoin_check(p: &TreePublication) -> Result {
     left_allows(&left_read()?, p)
 }
 
+/// The first state of a node on the tree `tree_id`: schema 1, the tree
+/// ID and two zero roots, nothing of the tree applied.
+fn state_start(st: &mut TreeState, tree_id: &[u8]) {
+    st.schema = 1;
+    let _ = strscpy(&mut st.tree_id, tree_id);
+    st.projection_root[..64].fill(b'0');
+    st.projection_root[64] = 0;
+    st.projection_root_tpm[..64].fill(b'0');
+    st.projection_root_tpm[64] = 0;
+}
+
 /// The sync, a dry run that changes nothing or one that applies, and
 /// its report to `report`, standard output for none or "-".
 fn sync(cfg: &super::source::TreeConfig, dry_run: bool, report: Option<&[u8]>) -> Result {
@@ -866,13 +877,7 @@ fn sync(cfg: &super::source::TreeConfig, dry_run: bool, report: Option<&[u8]>) -
             report_error(b"tree_rejoin", None, err);
             return Err(err);
         }
-        let st = &mut sync.state;
-        st.schema = 1;
-        let _ = strscpy(&mut st.tree_id, cstr(&p.tree_id));
-        st.projection_root[..64].fill(b'0');
-        st.projection_root[64] = 0;
-        st.projection_root_tpm[..64].fill(b'0');
-        st.projection_root_tpm[64] = 0;
+        state_start(&mut sync.state, cstr(&p.tree_id));
     }
     sync.history_root = outcomes_resume(sync.state.last_seq).inspect_err(|&err| {
         report_error(b"outcomes_check", None, err);
