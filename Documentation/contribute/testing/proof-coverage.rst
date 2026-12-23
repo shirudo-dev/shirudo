@@ -1450,10 +1450,9 @@ upatch format, metadata and writers
        returns in two pieces, the first of 1 or 359 bytes, with a
        signal at no read, the first or the second, and a read error of
        any errno at no read, the first or the second
-     - ``read_prefix()`` gives the file's first 360 bytes, ``-EIO`` for
-       a shorter file and a read error's errno, and a signal changes
-       nothing; ``upatch_read_header()`` gives ``-EINVAL`` for a short
-       file and a read error's errno, ``EIO`` as ``-EINVAL``, and a
+     - ``read_prefix()`` gives the file's first 360 bytes, ``-EINVAL``
+       for a shorter file and a read error's errno, and a signal changes
+       nothing; ``upatch_read_header()`` gives the same errors, and a
        refusal sets no field. ``upatch-header`` covers what
        ``parse_header()`` makes of the bytes
    * - ``upatch-signed-sections``

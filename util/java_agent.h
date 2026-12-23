@@ -214,9 +214,11 @@ void java_unasked_clear(void);
  * JAVA_UNASKED_PATH, which this leaves alone while the agent is loaded,
  * but that with mark it writes JAVA_UNASKED_PATH before an index that
  * differs. Each file is rewritten only when that changes it. A jar
- * whose archive cannot be read is kept, and left out of the index. 0,
- * or the first -errno, the rest still done; the index and the options
- * are left alone when the jar directory or a hold cannot be read.
+ * whose archive cannot be read is kept, and so are the index and the
+ * options as they are; a first index is written without it, unless it is
+ * the agent's. 0, or the first -errno, the rest still done; the index and
+ * the options are left alone when the jar directory or a hold cannot be
+ * read.
  */
 int __must_check java_agents_sync(bool mark);
 

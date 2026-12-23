@@ -561,7 +561,10 @@ int java_agents_unbacked(int (*cb)(const char *name, void *ctx), void *ctx)
 
 struct java_agents {
 	char			**names;
-	/* Whether each jar's archive is a Java load, and its payload then. */
+	/*
+	 * Whether each jar's archive is a Java load, and its payload then. A
+	 * jar is kept without that only while its archive cannot be read.
+	 */
 	bool			*archived;
 	struct java_shield	*shields;
 	size_t			n;
@@ -586,9 +589,10 @@ static void agents_free(struct java_agents *a)
 /*
  * The jar file kept while its archive is a Java load, or while that cannot
  * be told: a jar retired on a passing error would leave a measured agent
- * missing with nothing measuring its removal.
+ * missing with nothing measuring its removal. 0 with the first error of a
+ * jar in *jar_err, or -ENOMEM when a cannot name the jar.
  */
-static int agent_sync_one(struct java_agents *a, const char *file)
+static int agent_sync_one(struct java_agents *a, const char *file, int *jar_err)
 {
 	size_t len = strlen(file) - strlen(".jar");
 	struct upatch_host_header h;
@@ -605,22 +609,24 @@ static int agent_sync_one(struct java_agents *a, const char *file)
 	}
 	if (ret) {
 		a->names[a->n++] = name;
-		return min(ret, 0);
+	} else {
+		ret = java_agent_retire(name);
+		xstrfree(name);
 	}
-	ret = java_agent_retire(name);
-	xstrfree(name);
-	return ret;
+	if (ret < 0 && !*jar_err)
+		*jar_err = ret;
+	return 0;
 }
 
 /*
  * The jars under JAVA_DIR brought in line with the archive and named in a,
- * in name order. 0, or the -errno when the directory cannot be read; the
- * first error of a jar goes to *jar_err, the rest still done.
+ * in name order. 0, or -errno when the directory cannot be read or memory
+ * runs out; the first error of a jar goes to *jar_err, the rest still done.
  */
 static int agents_installed(struct java_agents *a, int *jar_err)
 {
 	struct dirent **ents = NULL;
-	int n, i, err;
+	int n, i, ret;
 
 	*a = (struct java_agents){};
 	*jar_err = 0;
@@ -631,18 +637,16 @@ static int agents_installed(struct java_agents *a, int *jar_err)
 	a->names = xcalloc(a->cap, sizeof(*a->names));
 	a->archived = xcalloc(a->cap, sizeof(*a->archived));
 	a->shields = xcalloc(a->cap, sizeof(*a->shields));
+	ret = a->names && a->archived && a->shields ? 0 : -ENOMEM;
 	for (i = 0; i < n; i++) {
-		err = a->names && a->archived && a->shields ?
-		      agent_sync_one(a, ents[i]->d_name) : -ENOMEM;
-		if (err && !*jar_err)
-			*jar_err = err;
+		if (!ret)
+			ret = agent_sync_one(a, ents[i]->d_name, jar_err);
 		libc_free(ents[i]);
 	}
 	libc_free(ents);
-	if (a->names && a->archived && a->shields)
-		return 0;
-	agents_free(a);
-	return -ENOMEM;
+	if (ret)
+		agents_free(a);
+	return ret;
 }
 
 static bool file_current(const char *path, const char *want, size_t len)
@@ -772,21 +776,40 @@ static int write_index_and_options(struct java_agents *a, size_t agent, bool mar
 	return ret;
 }
 
-static int write_options(struct java_agents *a, bool mark)
+static int remove_index_and_options(void)
 {
-	size_t i;
 	int ret;
 
-	for (i = 0; i < a->n; i++) {
-		if (a->archived[i] && !strcmp(a->names[i], JAVA_AGENT_NAME))
-			return write_index_and_options(a, i, mark);
-	}
 	ret = remove_file(JAVA_ENV_PATH);
 	if (!ret)
 		ret = remove_file(JAVA_INDEX_PATH);
 	if (!ret)
 		ret = remove_file(JAVA_UNASKED_PATH);
 	return ret ? ret : remove_file(JAVA_APPLY_PATH);
+}
+
+/*
+ * Every JVM takes out a shield the index stops naming, and all of them once
+ * the index is gone. Neither may follow from an archive that cannot be
+ * read: the index there stays until it can. Without one the shields known
+ * are indexed, as a JVM that starts would otherwise run none.
+ */
+static int write_options(struct java_agents *a, bool mark)
+{
+	size_t i, agent = a->n;
+	bool unread = false;
+
+	for (i = 0; i < a->n; i++) {
+		if (!strcmp(a->names[i], JAVA_AGENT_NAME))
+			agent = i;
+		if (!a->archived[i])
+			unread = true;
+	}
+	if (agent == a->n)
+		return remove_index_and_options();
+	if (!a->archived[agent] || (unread && !access(JAVA_INDEX_PATH, F_OK)))
+		return 0;
+	return write_index_and_options(a, agent, mark);
 }
 
 int java_agents_sync(bool mark)

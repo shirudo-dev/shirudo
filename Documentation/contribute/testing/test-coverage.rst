@@ -1946,7 +1946,8 @@ The unit suites in :src:`testing/unit/` cover 49 of the modules in
 ``chain_history``, ``conditions``, ``config_update``, ``crypto_openssl``,
 ``curl``, ``enroll``, ``eventlog``, ``format``, ``hex``, ``http``,
 ``identity``, ``image_cache``, ``io``,
-``java_agent``, ``java_attach``, ``java_attach_reply``,
+``java_agent``, ``java_agent_sync``, ``java_attach``,
+``java_attach_reply``,
 ``java_attach_wire``, ``json``, ``kconfig``,
 ``kernel_abi``,
 ``keepalive``, ``keepalive_quote``, ``kernel_build_id``,
@@ -1957,7 +1958,11 @@ The unit suites in :src:`testing/unit/` cover 49 of the modules in
 ``upatch_files``, ``upatch_maps``, ``upatch_pins``, ``upatch_resolve``,
 ``upatch_usdt``, ``upatch_verify``, ``usdt`` and ``xdp``, and
 ``overflow`` the arithmetic of
-:src:`include/shirudo/overflow.h`. ``jar`` covers the
+:src:`include/shirudo/overflow.h`. ``java_agent_sync`` covers the index
+of Java shields when an archive cannot be read: the index and the
+options file stay as they are, the shields that can be read are in a
+first index, and the unload of ``java-agent`` removes both all the
+same. ``jar`` covers the
 checks of a Java upatch's jar in :src:`util/jar.c`: stored and deflated manifests, a
 missing or empty ``Premain-Class``, one outside the main section, an
 ``Agent-Class`` in the main section or only in an entry's, a

@@ -8,10 +8,10 @@
  * returns in two pieces, the first of 1 or 359 bytes, with a signal at
  * no read, the first or the second, and a read error of any errno at no
  * read, the first or the second, each case one LEN. read_prefix()
- * returns the file's first 360 bytes, -EIO for a file shorter than that
- * and a read error's errno, and a signal changes nothing.
- * upatch_read_header() gives -EINVAL for a short file and a read error's
- * errno, EIO read as -EINVAL, and a refusal leaves no field set. The
+ * returns the file's first 360 bytes, -EINVAL for a file shorter than
+ * that and a read error's errno, and a signal changes nothing.
+ * upatch_read_header() gives the same errors, so that a failed read is
+ * not taken for a malformed file, and a refusal leaves no field set. The
  * upatch-header proof covers what parse_header() makes of the bytes.
  */
 
@@ -89,7 +89,7 @@ void harness(void)
 	if (failed) {
 		__CPROVER_assert(ret == -fail_errno, "a read error, its errno");
 	} else if (SIZE < UPATCH_HEADER_SIZE) {
-		__CPROVER_assert(ret == -EIO, "a short file, -EIO");
+		__CPROVER_assert(ret == -EINVAL, "a short file, -EINVAL");
 	} else {
 		__CPROVER_assert(!ret, "a whole header read");
 		__CPROVER_assert(!memcmp(buf, file, sizeof(buf)), "the file's first bytes");
@@ -99,8 +99,7 @@ void harness(void)
 	failed = false;
 	ret = upatch_read_header(3, &h);
 	if (failed)
-		__CPROVER_assert(ret == (fail_errno == EIO ? -EINVAL : -fail_errno),
-				 "a read error, its errno, -EIO as -EINVAL");
+		__CPROVER_assert(ret == -fail_errno, "a read error, its errno");
 	else if (SIZE < UPATCH_HEADER_SIZE)
 		__CPROVER_assert(ret == -EINVAL, "a short file has no header");
 	if (ret)

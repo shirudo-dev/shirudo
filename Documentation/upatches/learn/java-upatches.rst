@@ -315,10 +315,14 @@ rename or remove them (:doc:`/internals/seal`).
 
 The steps up to the measurement decide whether the load succeeds. A
 failure to write the index or the options file is a warning: the upatch
-is loaded and measured, and JVMs that start do not see the change. The
-attach fails no load either. What a JVM answers is no state of the
-target's, so nothing of it is measured, and a JVM that is not reached is
-a warning.
+is loaded and measured, and JVMs that start do not see the change. An
+archive of a loaded Java upatch that cannot be read, as after an I/O
+error or without a free file descriptor, is such a failure too: the
+index and the options file stay as they are, because a JVM takes out
+every shield the index stops naming. The next upatch command that can
+read the archives brings both up to date. The attach fails no load
+either. What a JVM answers is no state of the target's, so nothing of it
+is measured, and a JVM that is not reached is a warning.
 
 A shield loaded while ``java-agent`` is not is installed on the target
 all the same, and the load says so: ``no java-agent upatch is loaded;

@@ -730,6 +730,19 @@ static void header_read_refuses_a_short_or_bad_header(void)
 	close(fd);
 }
 
+/* No page is mapped at address 0, and /proc/self/mem says so with EIO. */
+static void header_read_that_fails_is_no_bad_header(void)
+{
+	struct upatch_host_header h;
+	int fd;
+
+	fd = open("/proc/self/mem", O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		unit_skip("no /proc/self/mem");
+	EXPECT_EQ(upatch_read_header(fd, &h), -EIO);
+	close(fd);
+}
+
 static void java_header_carries_no_loader(void)
 {
 	struct java_fixture f;
@@ -967,6 +980,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(java_header_carries_no_loader),
 	UNIT_CASE(header_reads_without_the_sections),
 	UNIT_CASE(header_read_refuses_a_short_or_bad_header),
+	UNIT_CASE(header_read_that_fails_is_no_bad_header),
 	UNIT_CASE(one_signature_keeps_its_sections_in_one_split),
 	UNIT_CASE(config_binding_names_a_upatch_and_a_pinned_map),
 	UNIT_CASE(config_section_names_its_own_map_and_no_program),

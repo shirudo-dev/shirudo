@@ -102,7 +102,8 @@ int  upatch_open_memory(const void *data, size_t size,
  * and the signed type the header must match go unchecked, so only a file
  * whose writer is vouched for, as sealed state is, may be read this way.
  * 0; -EINVAL for a file shorter than the header or a header the parser
- * refuses; or another -errno.
+ * refuses; or the errno of a read that failed, which says nothing of the
+ * file.
  */
 int  upatch_read_header(int fd, struct upatch_host_header *out) __must_check;
 void upatch_close(struct upatch *u);
