@@ -348,7 +348,10 @@ is text, its shields in name order:
 
    shirudo-java-index 1
    agent <payload of java-agent>
-   shield <name> <payload>
+   shield <name> <payload> [<tick>]
+
+``<tick>`` is there only for a shield loaded with ``--no-java-attach``:
+when it was loaded, in clock ticks since boot (`While the JVM runs`_).
 
 shirudo writes the options file and reads it nowhere. systemd's user
 managers read ``environment.d`` when they start and pass the variable to
@@ -510,10 +513,28 @@ Each JVM ends in one of five counts, which the report has as
 The load then prints how many JVMs fell in each count.
 
 With ``--no-java-attach``, ``upatch load`` neither writes ``apply`` nor
-asks a running JVM, and its report has no ``java_attach``. The upatch is loaded and measured all the
-same, and a JVM that starts later applies the index from its options. An
-operator can so bring a shield that may refuse legitimate use to one
-service after another, as each restarts. ``upatch unload``, ``bpm
+asks a running JVM, and its report has no ``java_attach``. The upatch is
+loaded and measured all the same. The shield is then held back from the
+JVMs that ran before the load, so that an operator can bring a shield
+that may refuse legitimate use to one service after another, as each
+restarts:
+
+- ``load`` writes the clock tick of the load to
+  ``/run/shirudo-java/<name>.held``, and the index carries it on the
+  shield's line.
+- When a later load, unload or tree sync has a running JVM apply the
+  index, the agent compares the tick with the start of its process in
+  ``/proc/self/stat``. A JVM that started before the load leaves the
+  shield out, prints ``held back: <name>: this JVM started before its
+  load`` and applies the rest of the index.
+- A JVM that starts with the agent's options after the load installs the
+  shield at once. One that starts without them, as a system service
+  does, takes it when the next load, unload or tree sync asks it.
+
+The hold ends when the shield is unloaded or the target boots. To bring
+the shield to every running JVM, unload it and load it again without the
+option. On ``java-agent`` the option holds back no shield: the load asks
+no JVM, and the next Java load does. ``upatch unload``, ``bpm
 install``, ``bpm upgrade`` and ``bpm tree sync`` have no such option.
 Without ``java-agent`` loaded, no load or unload asks a JVM, and its
 report has no ``java_attach`` either.
@@ -527,7 +548,7 @@ the agent sets once every shield of the index runs, with the index's
 digest as its value. A shield whose ``Shirudo-Shield-Affects`` leaves
 the JVM's Java version out counts as run: the agent skips it, sets no
 ``shirudo.agent.<name>`` for it and sets the digest all the same (see
-:ref:`java-agents-affects`). The agent also sets ``shirudo.agent.<name>`` to the
+:ref:`java-agents-affects`). So does a shield held back from the JVM. The agent also sets ``shirudo.agent.<name>`` to the
 payload of each shield it installed, and clears it when it takes the
 shield out or a transformer of the shield throws.
 
@@ -540,8 +561,8 @@ The property is how a load knows a JVM without keeping state about it:
    * - The JVM's ``shirudo.agent``
      - What the load does
    * - This digest
-     - Nothing. The JVM runs what the index names for its Java version:
-       ``present``.
+     - Nothing. The JVM runs what the index names for its Java version
+       and does not hold back: ``present``.
    * - Absent, or another digest
      - Asks the JVM to load the agent again, which applies the index as
        it is now: ``attached``, or ``unreached`` with the reason.

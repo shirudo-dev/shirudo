@@ -2647,7 +2647,8 @@ R24 A Java agent reaches only the JVMs its options reach
    the change only from ``/run/shirudo-java/apply``, where it runs the
    agent, or through its attach listener: ``java-agent`` must be loaded,
    the operator must not have loaded the upatch with
-   ``--no-java-attach``, and a JVM without the agent that does not see
+   ``--no-java-attach``, which holds the shield back from the JVMs that
+   run then until they restart, and a JVM without the agent that does not see
    the agent's jar, as in a container, one started with
    ``-XX:+DisableAttachMechanism``, or with ``-Xrs`` on a JVM that opens
    no listener at its start, and one that refuses the load keep the

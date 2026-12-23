@@ -516,7 +516,12 @@ unit tests offline with the pinned Rust toolchain.
        release of ``java-agent`` after the unload of the first, which
        removes ``apply``, replaces the agent in them, which takes the
        shield out and installs it again, each from ``apply`` with no JVM
-       counted ``attached`` and no further dynamic load warning. A JVM started
+       counted ``attached`` and no further dynamic load warning. A shield
+       loaded with ``--no-java-attach`` stays out of the JVMs that ran
+       before its load through the unload and the load of another shield,
+       a JVM started after the load
+       with the agent and one that takes the agent from an attach run it,
+       and loaded again without the option it reaches them all. A JVM started
        with options of another version than ``2`` starts without the
        agent and says so.
    * - ``t3125-config``
@@ -2113,8 +2118,10 @@ output.
        path, options and buffer size, whole or refused
    * - ``java-index``
      - The index of shields and the ``JAVA_TOOL_OPTIONS`` line, for any
-       list of shields and buffer size: one line a shield, in order,
-       and an index or a line that does not fit refused, never cut
+       list of shields, held or not, and buffer size: one line a shield,
+       in order, and an index or a line that does not fit refused, never
+       cut; and a held shield's ``<name>.held``, read back as written
+       for its payload alone, any other bytes refused
    * - ``json``
      - The JSON parser
    * - ``kconfig``

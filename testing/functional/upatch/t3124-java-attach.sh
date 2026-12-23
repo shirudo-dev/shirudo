@@ -15,8 +15,12 @@
 # there is not asked again. Once a JVM runs the agent, an unload takes the
 # shield out of it and leaves a JVM that runs no agent without one, a load
 # of another payload of it installs that one in it, and a load of another release of java-agent replaces the agent in
-# it, each through apply and without an attach. A JVM started with
-# options of another version starts without the agent.
+# it, each through apply and without an attach. A shield loaded with
+# --no-java-attach stays out of the JVMs that ran before its load when other
+# shields load and unload, and reaches a JVM started after it, with the
+# agent or by an attach; loaded again without the option it reaches them
+# all. A JVM started with options of another version starts without the
+# agent.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -311,6 +315,63 @@ test_expect_success 'a JVM that runs the agent takes no dynamic load after its f
 	[ "$(dynamic ROOT)" = 1 ] &&
 	[ "$(dynamic OTHER)" = 1 ] &&
 	[ "$(dynamic NODYN)" = 0 ]
+'
+
+# held_back <var>: the JVM's agent said that it leaves the other shield out.
+held_back() {
+	grep -qxF "shirudo agent: held back: $OTHER_SHIELD: this JVM started before its load" \
+		"$WORK/$1.log"
+}
+
+test_expect_success 'a shield loaded with --no-java-attach is held back from the running JVMs' '
+	"$SHIRUDO_BIN" upatch load "$FIXTURES/$OTHER_SHIELD.upatch" --no-java-attach \
+		>/dev/null 2>"$WORK/hold.err" &&
+	grep -q "$OTHER_SHIELD: --no-java-attach was given; JVMs already running do not take the shield until they restart" \
+		"$WORK/hold.err" &&
+	! announced &&
+	grep -qE "^shield $OTHER_SHIELD [0-9a-f]{64} [1-9][0-9]*\$" /run/shirudo-java/index
+'
+
+# One JVM started after that load with the agent, and one without it.
+idle_jvm LATE java "-javaagent:$SEALED=2:shirudo.agent=$(index_digest)"
+idle_jvm LATE_PLAIN java
+
+test_expect_success 'a JVM that starts with the agent after the load runs the held shield' '
+	eventually grep -qx "idle shield 1 installed" "$WORK/LATE.log" &&
+	eventually catches_quit "$LATE" &&
+	eventually catches_quit "$LATE_PLAIN"
+'
+
+# Both other changes have the running JVMs apply the index that names it.
+test_expect_success 'other loads and unloads leave the held shield out of the JVMs that ran before' '
+	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$SHIELD-next.unload.upatch" >/dev/null 2>&1 &&
+	"$SHIRUDO_BIN" upatch load "$FIXTURES/$SHIELD-next.upatch" >/dev/null 2>&1 &&
+	announced &&
+	[ "$(count "idle shield 2 installed" ROOT)" = 3 ] &&
+	[ "$(count "idle shield 2 installed" NODYN)" = 3 ] &&
+	held_back ROOT &&
+	held_back OTHER &&
+	held_back NODYN &&
+	[ "$(count "idle shield 1 installed" ROOT)" = 1 ] &&
+	[ "$(count "idle shield 1 installed" OTHER)" = 1 ] &&
+	[ "$(count "idle shield 1 installed" NODYN)" = 1 ]
+'
+
+test_expect_success 'that load brings the held shield to a JVM started after its load' '
+	[ "$(count "idle shield 1 installed" LATE)" = 1 ] &&
+	[ "$(count "idle shield 1 uninstalled" LATE)" = 0 ] &&
+	[ "$(count "idle shield 1 installed" LATE_PLAIN)" = 1 ] &&
+	! held_back LATE &&
+	! held_back LATE_PLAIN
+'
+
+test_expect_success 'the shield loaded again without the option reaches every JVM' '
+	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$OTHER_SHIELD.unload.upatch" >/dev/null 2>&1 &&
+	[ ! -e "/run/shirudo-java/$OTHER_SHIELD.held" ] &&
+	"$SHIRUDO_BIN" upatch load "$FIXTURES/$OTHER_SHIELD.upatch" >/dev/null 2>&1 &&
+	[ "$(count "idle shield 1 installed" ROOT)" = 2 ] &&
+	[ "$(count "idle shield 1 installed" NODYN)" = 2 ] &&
+	[ "$(count "idle shield 1 installed" LATE)" = 2 ]
 '
 
 # The options start with their version. An agent handed one it does not

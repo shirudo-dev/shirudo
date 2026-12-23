@@ -266,7 +266,11 @@ order, each with the upatch's payload digest in hex:
 
    shirudo-java-index 1
    agent <payload of java-agent>
-   shield <name> <payload>
+   shield <name> <payload> [<tick>]
+
+A shield loaded with ``--no-java-attach`` has the clock tick since boot
+of its load at the end of its line. An agent handed the index in a JVM
+that started before that tick leaves the shield out.
 
 shirudo hands the agent one string as its options, the argument of its
 ``premain`` and its ``agentmain``:
@@ -395,9 +399,11 @@ running JVM at once, load the upatch with ``--no-java-attach``:
    target# shirudo upatch load --no-java-attach shield.upatch
 
 ``load`` then neither writes ``apply`` nor asks a JVM, prints that the
-running ones keep the Java shields they run, and its report has no
-``java_attach``. Each service
-takes the shield when it restarts. Only ``upatch load`` has the option:
+running ones do not take the shield until they restart, and its report
+has no ``java_attach``. Later Java loads, unloads and tree syncs leave
+the shield out of those JVMs too. A service that reads the agent's
+options takes the shield when it restarts, any other when the first Java
+load, unload or tree sync after its restart asks it. Only ``upatch load`` has the option:
 ``upatch unload``, ``bpm install``, ``bpm upgrade`` and a tree sync ask
 the running JVMs.
 

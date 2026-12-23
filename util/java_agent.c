@@ -11,6 +11,7 @@
 #include <limits.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <shirudo/misc.h>
@@ -28,6 +29,11 @@
 
 /* What the agent reads of the index: a line for each of thousands of shields. */
 #define JAVA_INDEX_MAX		(1024u * 1024u)
+
+/* "<payload> <tick>\n", the tick at most 18 digits, as the agent reads it. */
+#define JAVA_TICK_DIGITS	18
+#define JAVA_TICK_MAX		999999999999999999ULL
+#define JAVA_HOLD_MAX		(2 * UPATCH_PAYLOAD_HASH_LEN + 1 + JAVA_TICK_DIGITS + 1)
 
 /*
  * A jar a JVM takes as an agent that does nothing, left in place of an
@@ -88,6 +94,11 @@ static const __u8 java_placeholder[] = {
 	0x00, 0x00, 0x02, 0x00, 0x02, 0x00, 0x86, 0x00, 0x00, 0x00, 0x60, 0x01,
 	0x00, 0x00, 0x00, 0x00,
 };
+
+static int remove_file(const char *path)
+{
+	return unlink(path) && errno != ENOENT ? -errno : 0;
+}
 
 int java_agent_path(const char *name, char *buf, size_t cap)
 {
@@ -167,12 +178,112 @@ static int jar_installed(const char *name, const void *jar, size_t len)
 	return ret;
 }
 
+static int java_hold_path(const char *name, char *buf, size_t cap)
+{
+	if (strsprintf(buf, cap, "%s/%s" JAVA_HELD_SUFFIX, JAVA_DIR, name) < 0)
+		return -ENAMETOOLONG;
+	return 0;
+}
+
+int java_hold_format(const __u8 payload[UPATCH_PAYLOAD_HASH_LEN], __u64 tick,
+		     char *out, size_t cap)
+{
+	char hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
+
+	hex_encode(payload, UPATCH_PAYLOAD_HASH_LEN, hex);
+	return strsprintf(out, cap, "%s %llu\n", hex, tick);
+}
+
+int java_hold_parse(const char *text, size_t len,
+		    const __u8 payload[UPATCH_PAYLOAD_HASH_LEN], __u64 *tick)
+{
+	const size_t hex_len = 2 * UPATCH_PAYLOAD_HASH_LEN;
+	char want[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
+	__u64 at;
+
+	if (len < hex_len + 3 || len > JAVA_HOLD_MAX || text[hex_len] != ' ' ||
+	    text[len - 1] != '\n')
+		return -EINVAL;
+	if (!hex_is_lower(text, hex_len) ||
+	    parse_u64(text + hex_len + 1, len - hex_len - 2, JAVA_TICK_MAX, &at) || !at)
+		return -EINVAL;
+	hex_encode(payload, UPATCH_PAYLOAD_HASH_LEN, want);
+	*tick = memcmp(text, want, hex_len) ? 0 : at;
+	return 0;
+}
+
+/* Now in the unit and on the clock of a process's start in /proc/<pid>/stat. */
+static int boot_tick(__u64 *tick)
+{
+	const __u64 ns_per_sec = 1000000000;
+	struct timespec now;
+	__s64 hz;
+
+	hz = sysconf(_SC_CLK_TCK);
+	if (hz <= 0)
+		return -EINVAL;
+	if (clock_gettime(CLOCK_BOOTTIME, &now))
+		return -errno;
+	*tick = (__u64)now.tv_sec * (__u64)hz +
+		(__u64)now.tv_nsec / (ns_per_sec / (__u64)hz);
+	return 0;
+}
+
+int java_shield_hold(const char *name, const __u8 payload[UPATCH_PAYLOAD_HASH_LEN])
+{
+	char path[PATH_MAX], line[JAVA_HOLD_MAX + 1];
+	__u64 tick;
+	int ret, len;
+
+	ret = java_hold_path(name, path, sizeof(path));
+	if (!ret)
+		ret = boot_tick(&tick);
+	if (!ret)
+		ret = java_agent_dir_prepare();
+	if (ret)
+		return ret;
+	len = java_hold_format(payload, tick, line, sizeof(line));
+	if (len < 0)
+		return len;
+	return seal_write_file_mode(path, line, (size_t)len, 0644);
+}
+
+int java_shield_release(const char *name)
+{
+	char path[PATH_MAX];
+	int ret;
+
+	ret = java_hold_path(name, path, sizeof(path));
+	return ret ? ret : remove_file(path);
+}
+
+int java_shield_held_at(const char *name, const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
+			__u64 *tick)
+{
+	char path[PATH_MAX], *text;
+	size_t len = 0;
+	int ret;
+
+	*tick = 0;
+	ret = java_hold_path(name, path, sizeof(path));
+	if (ret)
+		return ret;
+	ret = read_file(path, JAVA_HOLD_MAX, &text, &len);
+	if (ret)
+		return ret == -ENOENT ? 0 : ret;
+	ret = java_hold_parse(text, len, payload, tick);
+	xfree(text, len + 1);
+	return ret;
+}
+
 int java_agent_retire(const char *name)
 {
 	char path[PATH_MAX];
 	int ret;
 
 	ret = java_agent_path(name, path, sizeof(path));
+	if (!ret)
+		ret = java_shield_release(name);
 	if (ret)
 		return ret;
 	if (access(path, F_OK))
@@ -298,7 +409,12 @@ int java_index_format(const __u8 agent[UPATCH_PAYLOAD_HASH_LEN],
 	off = (size_t)w;
 	for (i = 0; i < n; i++) {
 		hex_encode(shields[i].payload, UPATCH_PAYLOAD_HASH_LEN, hex);
-		w = strsprintf(out + off, cap - off, "shield %s %s\n", shields[i].name, hex);
+		if (shields[i].held_at)
+			w = strsprintf(out + off, cap - off, "shield %s %s %llu\n",
+				       shields[i].name, hex, shields[i].held_at);
+		else
+			w = strsprintf(out + off, cap - off, "shield %s %s\n",
+				       shields[i].name, hex);
 		if (w < 0)
 			return w;
 		off += (size_t)w;
@@ -584,11 +700,6 @@ static int env_dir_prepare(void)
 	return chmod(JAVA_ENV_DIR, 0755) ? -errno : 0;
 }
 
-static int remove_file(const char *path)
-{
-	return unlink(path) && errno != ENOENT ? -errno : 0;
-}
-
 /* The shields of the index: every Java load archived but the agent's, in name order. */
 static size_t index_shields(struct java_agents *a, size_t agent)
 {
@@ -606,6 +717,20 @@ static size_t index_shields(struct java_agents *a, size_t agent)
 	return n;
 }
 
+static int shields_read_holds(struct java_shield *shields, size_t n)
+{
+	size_t i;
+	int ret;
+
+	for (i = 0; i < n; i++) {
+		ret = java_shield_held_at(shields[i].name, shields[i].payload,
+					  &shields[i].held_at);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
 /* The index before the options: a JVM that starts in between applies the index there. */
 static int write_index_and_options(struct java_agents *a, size_t agent, bool mark)
 {
@@ -620,8 +745,11 @@ static int write_index_and_options(struct java_agents *a, size_t agent, bool mar
 		return -ENOMEM;
 	memcpy(agent_payload, a->shields[agent].payload, sizeof(agent_payload));
 	n = index_shields(a, agent);
-	len = java_index_format(agent_payload, a->shields, n, buf, JAVA_INDEX_MAX);
-	ret = min(len, 0);
+	ret = shields_read_holds(a->shields, n);
+	if (!ret) {
+		len = java_index_format(agent_payload, a->shields, n, buf, JAVA_INDEX_MAX);
+		ret = min(len, 0);
+	}
 	if (!ret)
 		ret = digest_hex(buf, (size_t)len, hex);
 	if (!ret && !file_current(JAVA_INDEX_PATH, buf, (size_t)len)) {

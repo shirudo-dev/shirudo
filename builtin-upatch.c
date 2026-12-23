@@ -4471,8 +4471,12 @@ static void java_shields_attach(const char *op, const char *name, bool no_java_a
 	bool stale;
 
 	if (no_java_attach && java_agent_loaded(JAVA_AGENT_NAME)) {
-		pr_info("upatch %s: %s: --no-java-attach was given; JVMs already running keep the Java shields they run",
-			op, name);
+		if (strcmp(name, JAVA_AGENT_NAME))
+			pr_info("upatch %s: %s: --no-java-attach was given; JVMs already running do not take the shield until they restart",
+				op, name);
+		else
+			pr_info("upatch %s: %s: --no-java-attach was given; JVMs already running keep the Java shields they run",
+				op, name);
 		/* The mark of this load: nothing is left to ask for it. */
 		if (!java_batch.deferred && !java_batch.unasked)
 			java_unasked_clear();
@@ -4565,6 +4569,31 @@ static void unrestored_forget(const char *op, const char *name)
 	if (ret)
 		pr_warn("upatch %s: cannot remove the mark boot restore left for %s: %s",
 			op, name, strerror(-ret));
+}
+
+/*
+ * Before the jar, so that a load stopped at any point never leaves a
+ * shield loaded without the hold it was asked for. A hold that a failed
+ * load left is of no use to the next, which writes or removes it here.
+ * java-agent is no shield: the option leaves out only the ask of its load.
+ */
+static int java_shield_set_hold(const char *name,
+				const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
+				bool hold, struct op_report *rep)
+{
+	int ret;
+
+	if (hold && strcmp(name, JAVA_AGENT_NAME))
+		ret = java_shield_hold(name, payload);
+	else
+		ret = java_shield_release(name);
+	if (!ret)
+		return 0;
+	pr_err("upatch load: cannot %s that %s is held back from the running JVMs: %s; nothing loaded",
+	       hold ? "record" : "clear", name, strerror(-ret));
+	rep_fail(rep, "java_install", "unknown", -ret,
+		 "cannot update the shield's hold");
+	return ret;
 }
 
 /* fd, when it is one, is the file to read; args->file then only names it. */
@@ -4672,6 +4701,9 @@ static int upatch_load(const struct op_args *args, int fd)
 		goto done;
 	}
 
+	if (u.hdr.type == UPATCH_TYPE_JAVA &&
+	    java_shield_set_hold(name, payload, args->no_java_attach, &rep))
+		goto done;
 	if (upatch_apply(&u, file, false, &rep, -1, NULL) != 0)
 		goto done;
 

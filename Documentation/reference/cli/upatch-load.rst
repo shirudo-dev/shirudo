@@ -175,10 +175,14 @@ Options
    * - ``--no-java-attach``
      - none
      - off
-     - Do not ask the JVMs already running to load the Java agent again
-       after the load of a Java upatch. The upatch is loaded and measured
-       as without the option, and a JVM that starts later applies the
-       index of shields from its options. No effect on a BPF upatch.
+     - Hold a Java shield back from the JVMs already running: ``load``
+       does not ask them, and they leave the shield out when a later
+       load, unload or tree sync has them apply the index. The upatch is
+       loaded and measured as without the option, and a JVM that starts
+       after the load takes the shield. The hold ends with the unload of
+       the shield and with the boot. On ``java-agent``, only this load
+       does not ask the JVMs. No effect on a BPF upatch. See
+       :ref:`java-agents-running`.
 
 .. _upatch-report:
 

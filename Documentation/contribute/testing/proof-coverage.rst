@@ -1751,11 +1751,12 @@ upatch format, metadata and writers
        is whole or refused
    * - ``java-index-format``
      - ``java_index_format()`` of :src:`util/java_agent.c`
-     - 0 to 2 shields with names of 0 to 2 bytes and any payloads, any
-       agent payload, buffers that are empty, end inside the last line,
+     - 0 to 2 shields with names of 0 to 2 bytes and any payloads, none
+       held or each at a constant tick of one digit, any agent payload, buffers that are empty, end inside the last line,
        are one byte short or fit
      - The index is the header, the agent's line and one ``shield
-       <name> <64 hex>`` line a shield, in order, NUL-terminated, of the
+       <name> <64 hex>`` line a shield, a held one's with its tick at
+       the end, in order, NUL-terminated, of the
        length returned, or ``-E2BIG``, never a part of it
    * - ``java-tool-options``
      - ``java_tool_options()`` of :src:`util/java_agent.c`

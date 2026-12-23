@@ -22,7 +22,8 @@ before its own write and asks at its end. `upatch_java_ask()`, the ask
 before `java-agent` leaves, is a flush that keeps the deferral, and is
 not modelled apart. Left out, each outside the invariant by design:
 `upatch load --no-java-attach`, which changes the index and removes
-its own mark without an ask, so that the JVMs keep what they run; and
+its own mark without an ask, so that the JVMs keep what they run (the
+index marks its shield as held, `Shirudo.JavaApply`); and
 `upatch_java_drop()`, which does the same at boot, when no JVM runs.
 Two commands never overlap: each holds the config operation lock for
 its whole run.

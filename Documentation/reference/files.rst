@@ -319,8 +319,17 @@ carries ``/run`` from the initrd into the root file system.
        Java load, in name order. Rewritten only when that changes it,
        and removed with ``java-agent``. At most 1 MiB: a ``shield`` line
        takes 73 bytes and the name, so at the longest names, 255
-       bytes, it holds 3196 shields. See
-       :ref:`java-agents-property`.
+       bytes, it holds 3196 shields. A held shield's line also ends in
+       the tick of ``<name>.held``. See :ref:`java-agents-property`.
+   * - ``/run/shirudo-java/<name>.held``
+     - ``upatch load``
+     - seal, ``0644``
+     - While a shield loaded with ``--no-java-attach`` is held back from
+       the JVMs that ran before its load: ``<payload> <tick>``, the
+       payload it was loaded with and the clock ticks from boot to the
+       load. The index carries the tick only while a shield with that
+       payload is loaded. An unload, a purge and a load of the name
+       without the option remove it.
    * - ``/run/shirudo-java/apply``
      - ``upatch load``, ``upatch unload``
      - seal, ``0644``
