@@ -21,7 +21,10 @@ import java.util.Random;
  *
  * - Index.parse() refuses an index with an IOException alone, and takes
  *   exactly what a line-by-line reading takes, with the same agent and
- *   the shields in their order;
+ *   the shields in their order, and holds a shield back from a JVM that
+ *   started up to the tick its line gives and from no other;
+ * - StartTime.parse() finds the start behind any process name, and never
+ *   throws;
  * - Affects.parse() and Affects.version() never throw, a list of ranges
  *   they take has ends of one to four numbers, the first 8 or more, and
  *   no low end above its high end, and written out again reads the same;
@@ -57,6 +60,7 @@ public final class ReadersFuzz {
 		digestOf.setAccessible(true);
 		for (int i = 0; i < inputs; i++) {
 			f.index();
+			f.startTime();
 			f.affects();
 			f.options(digestOf);
 		}
@@ -85,6 +89,25 @@ public final class ReadersFuzz {
 		return s.toString();
 	}
 
+	/* Most often a tick as the index takes it, of 1 to 18 digits. */
+	private String tick() {
+		int len = 1 + rnd.nextInt(rnd.nextInt(8) == 0 ? 20 : 18);
+		StringBuilder s = new StringBuilder(len);
+
+		for (int i = 0; i < len; i++)
+			s.append((char) ('0' + rnd.nextInt(10)));
+		return s.toString();
+	}
+
+	private static boolean tickOk(String s) {
+		if (s.isEmpty() || s.length() > 18 || s.charAt(0) == '0')
+			return false;
+		for (int i = 0; i < s.length(); i++)
+			if (s.charAt(i) < '0' || s.charAt(i) > '9')
+				return false;
+		return true;
+	}
+
 	/* A valid index, then most often changed. */
 	private byte[] indexInput() {
 		StringBuilder s = new StringBuilder(HEADER).append('\n');
@@ -92,7 +115,8 @@ public final class ReadersFuzz {
 
 		s.append("agent ").append(hex64()).append('\n');
 		for (int i = 0; i < n; i++)
-			s.append("shield ").append(name()).append(' ').append(hex64()).append('\n');
+			s.append("shield ").append(name()).append(' ').append(hex64())
+				.append(rnd.nextInt(3) == 0 ? " " + tick() : "").append('\n');
 		return mutate(s.toString().getBytes(StandardCharsets.UTF_8));
 	}
 
@@ -163,6 +187,7 @@ public final class ReadersFuzz {
 
 		String agent = null;
 		Map<String, String> shields = new LinkedHashMap<>();
+		Map<String, Long> held = new LinkedHashMap<>();
 		int at = HEADER.length() + 1;
 
 		while (at < text.length()) {
@@ -176,10 +201,14 @@ public final class ReadersFuzz {
 			else if (f.length == 3 && f[0].equals("shield") && nameOk(f[1]) && payload(f[2])
 				 && !shields.containsKey(f[1]))
 				shields.put(f[1], f[2]);
-			else
+			else if (f.length == 4 && f[0].equals("shield") && nameOk(f[1]) && payload(f[2])
+				 && !shields.containsKey(f[1]) && tickOk(f[3])) {
+				shields.put(f[1], f[2]);
+				held.put(f[1], Long.parseLong(f[3]));
+			} else
 				return null;
 		}
-		return agent == null ? null : new Object[] { agent, shields };
+		return agent == null ? null : new Object[] { agent, shields, held };
 	}
 
 	private void index() {
@@ -203,6 +232,33 @@ public final class ReadersFuzz {
 		if (!new ArrayList<>(got.shields.entrySet()).equals(
 			new ArrayList<>(((Map<?, ?>) want[1]).entrySet())))
 			broke("Index.parse() read other shields or another order", show(in));
+		for (String name : got.shields.keySet()) {
+			Long at = (Long) ((Map<?, ?>) want[2]).get(name);
+
+			if (at == null ? got.heldFrom(name, StartTime.UNKNOWN)
+			    : !got.heldFrom(name, at) || !got.heldFrom(name, StartTime.UNKNOWN)
+			      || got.heldFrom(name, at + 1))
+				broke("Index.heldFrom() of " + name, show(in));
+		}
+	}
+
+	/* A line of /proc/<pid>/stat, whose process may be called anything of up to 15 bytes. */
+	private void startTime() {
+		StringBuilder s = new StringBuilder("4711 (");
+		long want = rnd.nextInt(Integer.MAX_VALUE);
+		int len = rnd.nextInt(16);
+
+		for (int i = 0; i < len; i++)
+			s.append(") (S1".charAt(rnd.nextInt(5)));
+		s.append(") S");
+		for (int field = 4; field <= 52; field++)
+			s.append(' ').append(field == 22 ? want : rnd.nextInt(1000) - 1);
+
+		String line = s.append('\n').toString();
+
+		if (StartTime.parse(line) != want)
+			broke("StartTime.parse() read another start", line);
+		StartTime.parse(line.substring(0, rnd.nextInt(line.length())));
 	}
 
 	private String version() {

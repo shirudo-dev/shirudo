@@ -2679,7 +2679,11 @@ upatch format, metadata and writers
        ``unloaded_takes_out``: once ``java-agent`` is gone a JVM takes
        out every shield it ran, and ``reloaded_runs_index``: it runs
        the index again after the next load; a JVM told nothing at that
-       unload keeps a shield unloaded after it (``kept_past_unload``)
+       unload keeps a shield unloaded after it (``kept_past_unload``);
+       ``held_stays_out``: a JVM that does not run a shield held back
+       from it does not run it after an apply of any index, and
+       ``held_leaves_rest``: every other shield runs as the index names
+       it
      - Every install succeeds: a shield that fails to install, one
        skipped for the JVM's Java version and one whose transformer
        threw are left out. Names and payloads are numbers

@@ -23,6 +23,12 @@ whose `Agent.stop()` takes every shield out. `unloaded` is what a JVM
 runs after that, the first loop of an apply with an index that names
 no shield (`noShields`).
 
+A shield loaded with `--no-java-attach` is held back from the JVMs that
+started before its load: the second loop of an attached apply passes
+over it (`Index.heldFrom()`). `held n` says that for one JVM, and
+`applyHeld` is its apply. A JVM that is starting, and one started after
+the load, holds back no shield and runs `apply`.
+
 The theorems:
 
 - `apply_eq`: after an apply the JVM runs the index.
@@ -42,6 +48,13 @@ The theorems:
   gone a JVM runs no shield, and takes out each one it ran.
 - `reloaded_runs_index`: `java-agent` loaded again, an apply has the
   JVM run the index, whatever it ran before the unload.
+- `held_stays_out`: a JVM that does not run a held shield does not run
+  it after an apply of any index, so no other load, unload or sync
+  brings it in.
+- `held_leaves_rest`: a shield that is not held runs as the index names
+  it after the apply.
+- `held_none_is_apply`: with no shield held, that apply is `apply`, so
+  a hold that ends has the JVM run the index.
 
 `unbatched_installs` shows that the one ask is what cancels: an apply
 after the `add` installs the shield, and one after the `delete` takes it
@@ -230,5 +243,32 @@ theorem kept_past_unload (idx : Index) (n p : Nat) (h : idx n = some p) :
   · simp [run, step]
   · rw [unloaded_runs_none]
     simp [h, noShields]
+
+/-- What the JVM runs after an attached `Agent.apply()` that passes over
+the shields held back from it. -/
+def applyHeld (held : Nat → Bool) (idx inst : Index) : Index :=
+  fun n => match afterUninstall idx inst n with
+    | some q => some q
+    | none => if held n then none else idx n
+
+/-- A JVM that does not run a held shield does not run it after an apply
+of any index. -/
+theorem held_stays_out (held : Nat → Bool) (idx inst : Index) (n : Nat)
+    (hh : held n = true) (h0 : inst n = none) :
+    applyHeld held idx inst n = none := by
+  simp [applyHeld, afterUninstall, h0, hh]
+
+/-- A shield that is not held runs as the index names it. -/
+theorem held_leaves_rest (held : Nat → Bool) (idx inst : Index) (n : Nat)
+    (hh : held n = false) : applyHeld held idx inst n = idx n := by
+  have h := congrFun (apply_eq idx inst) n
+  unfold apply at h
+  simpa [applyHeld, hh] using h
+
+/-- With no shield held the JVM runs the index. -/
+theorem held_none_is_apply (idx inst : Index) :
+    applyHeld (fun _ => false) idx inst = apply idx inst := by
+  funext n
+  simp [applyHeld, apply]
 
 end Shirudo.JavaApply

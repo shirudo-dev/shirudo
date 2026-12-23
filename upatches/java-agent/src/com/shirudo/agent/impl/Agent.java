@@ -42,6 +42,7 @@ public final class Agent {
 	final Reporter reporter;
 	final Dispatcher dispatcher = new Dispatcher();
 	private final Path dir;
+	private final long started = StartTime.ofThisJvm();
 	/* Name to installed shield, in the order they installed. */
 	private final Map<String, Installed> installed = new LinkedHashMap<>();
 
@@ -80,6 +81,9 @@ public final class Agent {
 	 * installed, and leaves shirudo.agent unset so the next attach tries
 	 * it again. So does a shield whose transformer threw since it
 	 * installed, which goes out here and is installed again.
+	 *
+	 * A held shield counts as applied in a JVM that ran before its load,
+	 * which does not install it. One that is starting takes every shield.
 	 */
 	public synchronized String apply(boolean attached, String digest) throws Exception {
 		Index index = Index.read(dir);
@@ -98,6 +102,11 @@ public final class Agent {
 		for (Map.Entry<String, String> e : index.shields.entrySet()) {
 			if (installed.containsKey(e.getKey()))
 				continue;
+			if (attached && index.heldFrom(e.getKey(), started)) {
+				System.err.println("shirudo agent: held back: " + e.getKey()
+						   + ": this JVM started before its load");
+				continue;
+			}
 			try {
 				install(e.getKey(), e.getValue(), attached);
 			} catch (Throwable t) {

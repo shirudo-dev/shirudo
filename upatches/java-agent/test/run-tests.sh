@@ -87,12 +87,13 @@ cp "$pkg/java-agent.jar" "$run/java-agent.jar"
 payload_a=$(printf a | sha256sum | cut -d' ' -f1)
 payload_b=$(printf b | sha256sum | cut -d' ' -f1)
 
-# The index naming the shields given, as name:payload, with the agent; its digest on stdout.
+# The index naming the shields given, as name:payload or name:payload:held,
+# with the agent; its digest on stdout.
 index() {
 	{
 		printf 'shirudo-java-index 1\nagent %s\n' "$payload_a"
 		for s in "$@"; do
-			printf 'shield %s %s\n' "${s%%:*}" "${s#*:}"
+			printf 'shield %s\n' "$s" | tr ':' ' '
 		done
 	} >"$run/index.tmp"
 	mv "$run/index.tmp" "$run/index"
@@ -452,6 +453,45 @@ check "the watch installs the shield again" \
 check "the shield runs under java-agent loaded again" "$(ask eight 6 greet)" "shielded:hello"
 check "the agent says why it took the shields out" \
 	"$(grep -c 'java-agent is unloaded; taking the shields out' "$work/eight.err")" "1"
+
+# A shield loaded with --no-java-attach carries the tick of its load. JVM
+# eight ran before it and keeps it out whatever else changes; JVM nine,
+# started after it without the agent, takes it from an attach. JVM three
+# leaves its descriptor.
+ticks_now() {
+	cut -d' ' -f1 /proc/uptime | tr -d .
+}
+
+digest=$(index)
+announce "$digest"
+check "the shield is out before it is held" "$(prop_becomes eight 6 shirudo.agent "$digest")" "$digest"
+held=$(ticks_now)
+digest=$(index "guard:$payload_b:$held")
+announce "$digest"
+check "a JVM that ran before the load applies the index" \
+	"$(prop_becomes eight 6 shirudo.agent "$digest")" "$digest"
+check "it does not install the held shield" "$(ask eight 6 'prop shirudo.agent.guard')" "null"
+check "it says that it holds the shield back" \
+	"$(grep -cx 'shirudo agent: held back: guard: this JVM started before its load' "$work/eight.err")" "1"
+digest=$(index "guard:$payload_b:$held" "upper:$payload_b")
+announce "$digest"
+check "the next change reaches that JVM" "$(prop_becomes eight 6 shirudo.agent.upper "$payload_b")" "$payload_b"
+check "the held shield stays out of it" "$(ask eight 6 'prop shirudo.agent.guard')" "null"
+
+exec 5>&-
+sleep 0.1
+start nine
+nine=$jvm_pid
+exec 5>"$work/nine.in"
+ready nine "$nine" || die "JVM nine did not start: $(cat "$work/nine.err")"
+attach "$nine" "$digest" && ok "an attach reaches a JVM started after the load" ||
+	fail "an attach reaches a JVM started after the load"
+check "that JVM runs the held shield" "$(ask nine 5 'prop shirudo.agent.guard')" "$payload_b"
+
+digest=$(index "guard:$payload_b" "upper:$payload_b")
+announce "$digest"
+check "the shield no longer held reaches the JVM that ran before" \
+	"$(prop_becomes eight 6 shirudo.agent.guard "$payload_b")" "$payload_b"
 
 # JVM five runs under strace, which shows the stat() of each report the
 # agent and the shield send the metrics-bridge upatch.
