@@ -87,7 +87,10 @@ the payload already loaded under the name as installed, and
 `upatch::remove()` an upatch already gone as removed.
 The CBMC harnesses for the former C tree implementation were removed
 when that implementation moved to Rust. This model remains a review
-reference for the Rust implementation.
+reference for the Rust implementation. The Rust refuses one thing `run`
+does not: a publication of another tree than the one the node's subscription
+names, `publication_expected()`, when it names one. A sync it refuses there
+writes nothing, so every theorem holds with it.
 
 A publication that starts past the cursor is a segment the node reaches by
 walking back through the sealed segments before it. The sync then takes

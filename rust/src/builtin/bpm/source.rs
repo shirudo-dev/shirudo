@@ -16,7 +16,7 @@ use super::{
 use crate::errno::{E2BIG, EINVAL, ENAMETOOLONG};
 use crate::sys::libc::{O_DIRECTORY, O_RDONLY, PATH_MAX};
 use crate::text::{contains, cstr, name_has_suffix, strscpy, strsprintf};
-use crate::util::bpm_oci::{Client, MAX_DIGEST, MAX_ENDPOINT, MAX_NAME, name_ok};
+use crate::util::bpm_oci::{Client, MAX_DIGEST, MAX_ENDPOINT, MAX_NAME, name_ok, package_name_ok};
 use crate::util::bpm_package::{verify_cms, verify_cms_fd};
 use crate::util::bpm_source_config::{ConfKey, parse_source_line, parse_tree_line};
 use crate::util::image_config::{self, REGISTRIES, TREE_CONF};
@@ -353,6 +353,8 @@ pub(super) fn register(
 pub(super) struct TreeConfig {
     pub(super) endpoint: [u8; MAX_ENDPOINT],
     pub(super) reference: [u8; MAX_DIGEST],
+    /// The one tree the node takes publications of, or "" for any.
+    pub(super) tree_id: [u8; MAX_NAME],
 }
 
 /// The tree configuration, from the config image when one is active:
@@ -366,6 +368,7 @@ pub(super) fn load_tree() -> Result<TreeConfig> {
     let mut cfg = TreeConfig {
         endpoint: [0; MAX_ENDPOINT],
         reference: [0; MAX_DIGEST],
+        tree_id: [0; MAX_NAME],
     };
 
     stream
@@ -379,11 +382,18 @@ pub(super) fn load_tree() -> Result<TreeConfig> {
                     name: b"reference",
                     value: &mut cfg.reference,
                 },
+                ConfKey {
+                    name: b"tree_id",
+                    value: &mut cfg.tree_id,
+                },
             ];
             status(parse_tree_line(line, &mut keys))
         })
         .map_err(|_| -EINVAL)?;
     if cfg.endpoint[0] == 0 || cfg.reference[0] == 0 {
+        return Err(-EINVAL);
+    }
+    if cfg.tree_id[0] != 0 && !package_name_ok(cstr(&cfg.tree_id)) {
         return Err(-EINVAL);
     }
     Ok(cfg)

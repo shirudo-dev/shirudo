@@ -814,6 +814,16 @@ pub(crate) fn publication_follows(
     }
 }
 
+/// `p` is of the tree the node's subscription names, `tree_id`, or the
+/// subscription names none, "". 0 or -EINVAL.
+pub(crate) fn publication_expected(p: &TreePublication, tree_id: &[u8]) -> c_int {
+    if !cstr(tree_id).is_empty() && cstr(&p.tree_id) != cstr(tree_id) {
+        -EINVAL
+    } else {
+        0
+    }
+}
+
 /// One step of the walk back: `pred`, whose manifest hashed to
 /// `pred_manifest_digest`, is the sealed segment `succ` names, of the
 /// same tree, ending where `succ` starts and of a lower generation. 0 or
