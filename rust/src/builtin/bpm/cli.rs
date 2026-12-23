@@ -234,8 +234,9 @@ static TREE_SYNC_OPTS: [OptSpec; 2] = [
     ),
 ];
 
-static TREE_SUBCMDS: [HelpItem; 3] = [
+static TREE_SUBCMDS: [HelpItem; 4] = [
     HelpItem::new(c"sync", c"apply the configured tree on a target"),
+    HelpItem::new(c"create", c"publish a tree without operations (operator)"),
     HelpItem::new(c"append", c"publish a package's tree entries (operator)"),
     HelpItem::new(c"show", c"print a verified publication (operator)"),
 ];
@@ -247,14 +248,16 @@ static TREE_SECTIONS: [HelpSection; 2] = [
 
 static TREE_HELP: Help = Help::new(
     c"shirudo bpm tree sync [--dry-run] [--report=<path>]\n       \
+      shirudo bpm tree create <repository> --tree-id <id> [options]\n       \
       shirudo bpm tree append <package-file> <repository> [options]\n       \
       shirudo bpm tree show <repository> --cert <file> [--reference <ref>] [--walk]",
     Some(
-        c"sync applies the configured tree on a target. append and show are\n\
-          operator-only and run in shirudo-build: append publishes the\n\
-          [upatches.tree] entries of a built package as the next operations of the\n\
-          signed tree, show prints a verified publication; see their --help where\n\
-          the operator package is installed.",
+        c"sync applies the configured tree on a target. create, append and show\n\
+          are operator-only and run in shirudo-build: create publishes a signed\n\
+          tree without operations, append publishes the [upatches.tree] entries of\n\
+          a built package as the next operations of a signed tree, show prints a\n\
+          verified publication; see their --help where the operator package is\n\
+          installed.",
     ),
     &TREE_SECTIONS,
     None,
@@ -619,6 +622,7 @@ fn tree_cmd(argv: &[&CStr]) -> c_int {
         return 0;
     }
     match word(argv, 2).unwrap_or_default() {
+        b"create" => return exec_operator(c"tree", argv),
         b"append" => return exec_operator(c"tree", argv),
         b"show" => return exec_operator(c"tree", argv),
         b"sync" => {}
