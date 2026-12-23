@@ -162,9 +162,36 @@ fn pending_is_an_operation_in_flight() {
 
 const LEAVING_ROOT: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
 
-fn leaving(from: &str, generation: &str, seq: &str, root: &str, to: &str) -> String {
+const LEAVING_MANIFEST: &str =
+    "sha256:00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+
+fn join(generation: &str, manifest: &str, head: &str) -> String {
     format!(
-        r#"{{"schema":1,"tree_id":"{from}","generation":{generation},"last_seq":{seq},"projection_root":"{root}","to":"{to}"}}"#
+        r#""join_generation":{generation},"join_manifest_digest":"{manifest}","join_head_seq":{head}"#
+    )
+}
+
+fn leaving_join(
+    from: &str,
+    generation: &str,
+    seq: &str,
+    root: &str,
+    to: &str,
+    join: &str,
+) -> String {
+    format!(
+        r#"{{"schema":1,"tree_id":"{from}","generation":{generation},"last_seq":{seq},"projection_root":"{root}","to":"{to}",{join}}}"#
+    )
+}
+
+fn leaving(from: &str, generation: &str, seq: &str, root: &str, to: &str) -> String {
+    leaving_join(
+        from,
+        generation,
+        seq,
+        root,
+        to,
+        &join("7", LEAVING_MANIFEST, "3"),
     )
 }
 
@@ -179,6 +206,9 @@ fn leaving_is_a_leave_in_progress() {
     assert_eq!((l.generation, l.last_seq), (5, 12));
     assert_eq!(cstr(&l.projection_root), LEAVING_ROOT.as_bytes());
     assert_eq!(cstr(&l.to), b"fleet-canary");
+    assert_eq!(l.join_generation, 7);
+    assert_eq!(cstr(&l.join_manifest_digest), LEAVING_MANIFEST.as_bytes());
+    assert_eq!(l.join_head_seq, 3);
     // A tree left before it applied anything is left at 0.
     assert!(leaving_parse(leaving("a", "0", "0", LEAVING_ROOT, "b").as_bytes()).is_ok());
     for bad in [
@@ -192,10 +222,45 @@ fn leaving_is_a_leave_in_progress() {
         format!(
             r#"{{"schema":1,"tree_id":"a","generation":5,"last_seq":12,"projection_root":"{LEAVING_ROOT}"}}"#
         ),
+        leaving_join(
+            "a",
+            "5",
+            "12",
+            LEAVING_ROOT,
+            "b",
+            &join("-1", LEAVING_MANIFEST, "3"),
+        ),
+        leaving_join(
+            "a",
+            "5",
+            "12",
+            LEAVING_ROOT,
+            "b",
+            &join("7", LEAVING_MANIFEST, "-1"),
+        ),
+        leaving_join(
+            "a",
+            "5",
+            "12",
+            LEAVING_ROOT,
+            "b",
+            &join("7", LEAVING_ROOT, "3"),
+        ),
+        leaving_join("a", "5", "12", LEAVING_ROOT, "b", r#""join_generation":7"#),
         String::new(),
     ] {
         assert!(leaving_parse(bad.as_bytes()).is_err(), "{bad}");
     }
+    // The tree joined, at a first segment that may hold no operation.
+    let first = leaving_join(
+        "a",
+        "5",
+        "12",
+        LEAVING_ROOT,
+        "b",
+        &join("1", LEAVING_MANIFEST, "0"),
+    );
+    assert!(leaving_parse(first.as_bytes()).is_ok());
 }
 
 /// The tree `id` with `strscpy`'s terminator.
@@ -214,17 +279,26 @@ fn leaving_reads_back_as_written() {
         last_seq: 12,
         tree_id: text("fleet-base"),
         to: text("fleet-canary"),
+        join_generation: 7,
+        join_head_seq: 3,
         ..TreeLeaving::default()
     };
 
     assert_eq!(leaving_read().err(), Some(-ENOENT));
     l.projection_root[..64].copy_from_slice(LEAVING_ROOT.as_bytes());
+    l.join_manifest_digest[..71].copy_from_slice(LEAVING_MANIFEST.as_bytes());
     assert_eq!(leaving_write(&l), Ok(()));
     let back = leaving_read().unwrap();
     assert_eq!(cstr(&back.tree_id), b"fleet-base");
     assert_eq!((back.generation, back.last_seq), (5, 12));
     assert_eq!(cstr(&back.projection_root), LEAVING_ROOT.as_bytes());
     assert_eq!(cstr(&back.to), b"fleet-canary");
+    assert_eq!(back.join_generation, 7);
+    assert_eq!(
+        cstr(&back.join_manifest_digest),
+        LEAVING_MANIFEST.as_bytes()
+    );
+    assert_eq!(back.join_head_seq, 3);
 }
 
 fn publication_of(tree_id: &str, generation: i64, head_seq: i64) -> TreePublication {

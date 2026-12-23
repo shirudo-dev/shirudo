@@ -409,12 +409,14 @@ impl Source {
 /// kept and not the document.
 struct Segment {
     manifest_digest: [u8; 32],
+    generation: i64,
     head_seq: i64,
 }
 
 fn segment(p: &TreePublication, manifest_digest: &[u8]) -> Result<Segment> {
     Ok(Segment {
         manifest_digest: digest_bytes(manifest_digest).ok_or(-EINVAL)?,
+        generation: p.generation,
         head_seq: p.head_seq,
     })
 }
@@ -805,9 +807,11 @@ fn expected_check(p: &TreePublication, cfg: &super::source::TreeConfig) -> c_int
     ret
 }
 
-/// A node without a state takes a publication from its first operation,
-/// with nothing to hold an older one against. For a tree it left, the
-/// record of that leave is what refuses a publication from before it.
+/// A node that has applied nothing takes a publication from its first
+/// operation. Without a state it has nothing to hold an older one
+/// against, and with the state a leave wrote only that tree's first
+/// segment. For a tree it left, the record of that leave is what refuses
+/// a publication from before it.
 fn rejoin_check(p: &TreePublication) -> Result {
     left_allows(&left_read()?, p)
 }
@@ -868,16 +872,18 @@ fn sync(cfg: &super::source::TreeConfig, dry_run: bool, report: Option<&[u8]>) -
         return Err(follows);
     }
     if !sync.have_state {
-        if let Err(err) = rejoin_check(p) {
-            error(&[
-                b"bpm tree sync: the node left tree ",
-                cstr(&p.tree_id),
-                b" at a later generation or cursor than this publication holds",
-            ]);
-            report_error(b"tree_rejoin", None, err);
-            return Err(err);
-        }
         state_start(&mut sync.state, cstr(&p.tree_id));
+    }
+    if sync.state.last_seq == 0
+        && let Err(err) = rejoin_check(p)
+    {
+        error(&[
+            b"bpm tree sync: the node left tree ",
+            cstr(&p.tree_id),
+            b" at a later generation or cursor than this publication holds",
+        ]);
+        report_error(b"tree_rejoin", None, err);
+        return Err(err);
     }
     sync.history_root = outcomes_resume(sync.state.last_seq).inspect_err(|&err| {
         report_error(b"outcomes_check", None, err);

@@ -14,7 +14,7 @@ use std::os::fd::AsFd;
 
 use super::super::cleanup;
 use super::super::source::TreeConfig;
-use super::{Source, expected_check, hex_into, report_error, walk_back};
+use super::{Segment, Source, expected_check, hex_into, report_error, state_start, walk_back};
 use crate::builtin::bpm::{Result, TREE_ARTIFACTS_DIR, TREE_VAR_DIR, error, path, status, strerr};
 use crate::errno::{E2BIG, EINVAL, EKEYREJECTED, ENOENT, ENOMEM, EPERM};
 use crate::sys::libc::{O_DIRECTORY, O_RDONLY, errno, fsync, renameat, unlinkat};
@@ -23,10 +23,11 @@ use crate::util::bpm_oci::MAX_PACKAGE_BYTES;
 use crate::util::bpm_tree::{TreeLeaving, TreeLeft, TreeState, digest_bytes, publication_accepts};
 use crate::util::bpm_tree_state::{
     event_replay, leaving_read, leaving_write, left_add, left_allows, left_read, left_room,
-    left_write, pending_read,
+    left_write, pending_read, state_read, state_write,
 };
 use crate::util::chain::{self, memneq_explicit, sha256_parts};
 use crate::util::crypto_openssl::sha256;
+use crate::util::hex::sha256_digest_encode;
 use crate::util::json::JsonEmit;
 use crate::util::measured::MEASURED_MAX;
 use crate::util::upatch::{self, FILE_MAX, Upatch};
@@ -214,10 +215,23 @@ fn mark(l: &TreeLeaving) -> Result {
     left_write(&left)
 }
 
-/// The rename takes the whole of the tree's state away at once: from it
-/// on the node follows no tree, and a reboot starts from a zero tree
-/// root.
-fn commit() -> Result {
+/// The state of a node on the tree `l` joins, before its first
+/// operation, at the first segment the leave checked.
+fn join(l: &TreeLeaving) -> Result {
+    let mut st = TreeState::default();
+
+    state_start(&mut st, cstr(&l.to));
+    st.generation = l.join_generation;
+    st.head_seq = l.join_head_seq;
+    strscpy(&mut st.manifest_digest, cstr(&l.join_manifest_digest)).map_err(|_| -EINVAL)?;
+    state_write(&st)
+}
+
+/// The rename takes the whole of the tree's state away at once, and the
+/// state written after it names the tree the node joins, at the first
+/// segment the leave checked: a sync finds the node on one tree or the
+/// other, never on none, and a reboot starts from a zero tree root.
+fn commit(l: &TreeLeaving) -> Result {
     let state = identity::state_root_open()?;
     let bpm = seal::open_child(state.as_fd(), c"bpm", O_RDONLY | O_DIRECTORY)?;
     let fd = std::os::fd::AsRawFd::as_raw_fd(&bpm);
@@ -237,6 +251,21 @@ fn commit() -> Result {
         return Err(-errno());
     }
     left_gone(cleanup::remove_at(bpm.as_fd(), TREE_LEFT_DIR_NAME))?;
+    drop(bpm);
+    join(l)
+}
+
+/// Whether the state is already the one [`join`] writes for `l`.
+fn joined(l: &TreeLeaving) -> bool {
+    state_read().is_ok_and(|st| cstr(&st.tree_id) == cstr(&l.to))
+}
+
+/// The record of the leave removed, once the state names the tree joined.
+fn forget() -> Result {
+    let state = identity::state_root_open()?;
+    let bpm = seal::open_child(state.as_fd(), c"bpm", O_RDONLY | O_DIRECTORY)?;
+    let fd = std::os::fd::AsRawFd::as_raw_fd(&bpm);
+
     // SAFETY: an open directory and a NUL-terminated name.
     if unsafe { unlinkat(fd, TREE_LEAVING_NAME.as_ptr(), 0) } != 0 && errno() != ENOENT {
         return Err(-errno());
@@ -261,16 +290,20 @@ fn steps(l: &TreeLeaving) -> core::result::Result<(), (&'static [u8], c_int)> {
             return Err((&b"leave_commit"[..], -e.raw_os_error().unwrap_or(EINVAL)));
         }
     }
-    commit().map_err(|err| (&b"leave_commit"[..], err))
+    commit(l).map_err(|err| (&b"leave_commit"[..], err))
 }
 
 /// Make, or finish, the leave `l`. A run that stops leaves `l` in place,
 /// and the next one makes every step again: an unload finds nothing
 /// loaded, the measurement finds its record, the mark is the same and the
 /// commit takes away what is left. Once the tree's directory is gone only
-/// the commit remains.
+/// the commit remains, and once the state names the tree joined only `l`
+/// is left to remove: that state's directory is not the left tree's to
+/// take away.
 fn run(l: &TreeLeaving) -> Result {
-    if let Err((phase, err)) = steps(l) {
+    let done = if joined(l) { Ok(()) } else { steps(l) }
+        .and_then(|()| forget().map_err(|err| (&b"leave_commit"[..], err)));
+    if let Err((phase, err)) = done {
         report_error(phase, None, err);
         return Err(err);
     }
@@ -340,8 +373,9 @@ fn point(state: &TreeState) -> Result<TreeLeaving> {
 
 /// The node can join the tree it is told to follow, checked before it
 /// leaves anything: a leave that could not be followed by a join would
-/// end with the node's upatches gone and none in their place.
-fn check(cfg: &TreeConfig, state: &TreeState) -> Result {
+/// end with the node's upatches gone and none in their place. The
+/// segment that tree starts with, which the walk back ends at.
+fn check(cfg: &TreeConfig, state: &TreeState) -> Result<Segment> {
     let mut src = Source::open(cfg)?;
     let (p, digest) = src.fetch_checked(cstr(&cfg.reference))?;
 
@@ -359,26 +393,36 @@ fn check(cfg: &TreeConfig, state: &TreeState) -> Result {
     let left: TreeLeft = left_read()?;
     left_room(&left, cstr(&state.tree_id))?;
     left_allows(&left, &p)?;
-    walk_back(&mut src, &p, &digest, 0).map(drop)
+    walk_back(&mut src, &p, &digest, 0)?.pop().ok_or(-EINVAL)
 }
 
 /// Leave the tree of `state` for the one `cfg` names. The bool is set
 /// when a dry run finds the leave to make and makes none; its sync then
 /// has no tree to report on.
 fn leave(cfg: &TreeConfig, state: &TreeState, dry_run: bool) -> Result<bool> {
-    if let Err(err) = check(cfg, state) {
-        error(&[
-            b"bpm tree sync: the node follows tree ",
-            cstr(&state.tree_id),
-            b" and cannot join tree ",
-            cstr(&cfg.tree_id),
-            b"; it stays",
-        ]);
-        report_error(b"leave_check", None, err);
-        return Err(err);
-    }
+    let first = match check(cfg, state) {
+        Ok(first) => first,
+        Err(err) => {
+            error(&[
+                b"bpm tree sync: the node follows tree ",
+                cstr(&state.tree_id),
+                b" and cannot join tree ",
+                cstr(&cfg.tree_id),
+                b"; it stays",
+            ]);
+            report_error(b"leave_check", None, err);
+            return Err(err);
+        }
+    };
     let mut l = point(state).inspect_err(|&err| report_error(b"leave_pending", None, err))?;
     strscpy(&mut l.to, cstr(&cfg.tree_id)).map_err(|_| -EINVAL)?;
+    l.join_generation = first.generation;
+    l.join_head_seq = first.head_seq;
+    strscpy(
+        &mut l.join_manifest_digest,
+        cstr(&sha256_digest_encode(&first.manifest_digest)),
+    )
+    .map_err(|_| -EINVAL)?;
     if dry_run {
         crate::log::info(
             &[

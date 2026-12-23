@@ -532,8 +532,8 @@ fn pending_parse(body: &[u8]) -> Result<TreePending, c_int> {
 
 /// The record of a leave `body` holds: -EINVAL for one that lacks a
 /// field, is of another schema, names a tree that is no package name or
-/// the same tree twice, has a negative number or a root that is no
-/// SHA-256 digest.
+/// the same tree twice, has a negative number or a root or manifest
+/// digest that is no SHA-256 digest.
 fn leaving_parse(body: &[u8]) -> Result<TreeLeaving, c_int> {
     let mut leaving = Versioned {
         schema: 0,
@@ -546,6 +546,11 @@ fn leaving_parse(body: &[u8]) -> Result<TreeLeaving, c_int> {
         JsonField::int(c"last_seq", |l| &mut l.record.last_seq),
         JsonField::string(c"projection_root", |l| &mut l.record.projection_root),
         JsonField::string(c"to", |l| &mut l.record.to),
+        JsonField::int(c"join_generation", |l| &mut l.record.join_generation),
+        JsonField::string(c"join_manifest_digest", |l| {
+            &mut l.record.join_manifest_digest
+        }),
+        JsonField::int(c"join_head_seq", |l| &mut l.record.join_head_seq),
     ];
 
     parse_schema(body, &fields, &mut leaving)?;
@@ -560,6 +565,9 @@ fn leaving_parse(body: &[u8]) -> Result<TreeLeaving, c_int> {
         || !package_name_ok(cstr(&record.to))
         || cstr(&record.tree_id) == cstr(&record.to)
         || !hex32_valid(&record.projection_root)
+        || record.join_generation < 0
+        || record.join_head_seq < 0
+        || digest_bytes(&record.join_manifest_digest).is_none()
     {
         return Err(-EINVAL);
     }
@@ -585,6 +593,9 @@ pub(crate) fn leaving_write(l: &TreeLeaving) -> Result<(), c_int> {
     e.kv_int(b"last_seq", l.last_seq);
     e.kv_string(b"projection_root", cstr(&l.projection_root));
     e.kv_string(b"to", cstr(&l.to));
+    e.kv_int(b"join_generation", l.join_generation);
+    e.kv_string(b"join_manifest_digest", cstr(&l.join_manifest_digest));
+    e.kv_int(b"join_head_seq", l.join_head_seq);
     e.obj_close();
     if e.err() != 0 {
         return Err(e.err());
