@@ -24,7 +24,8 @@
 #define NAME (LEN / 12)
 #define HASH UPATCH_PAYLOAD_HASH_LEN
 #define HEAD "shirudo-java-index 1\nagent "
-#define LINE (7 + NAME + 1 + 2 * HASH + 1)
+#define SHIELD "shield "
+#define LINE (sizeof(SHIELD) - 1 + NAME + 1 + 2 * HASH + 1)
 
 static const char hex_digits[] = "0123456789abcdef";
 
@@ -74,8 +75,9 @@ void harness(void)
 			 "the agent's payload");
 	off += 2 * HASH + 1;
 	for (i = 0; i < N; i++) {
-		__CPROVER_assert(!memcmp(out + off, "shield ", 7), "a shield line");
-		off += 7;
+		__CPROVER_assert(!memcmp(out + off, SHIELD, sizeof(SHIELD) - 1),
+				 "a shield line");
+		off += sizeof(SHIELD) - 1;
 		__CPROVER_assert(!memcmp(out + off, shields[i].name, NAME) &&
 				 out[off + NAME] == ' ',
 				 "the shield's name");

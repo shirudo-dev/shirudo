@@ -26,7 +26,8 @@
 void harness(void)
 {
 	size_t head = sizeof(HEAD) - 1, mid = sizeof(MID) - 1;
-	size_t len = head + 1 + mid + LEN + sizeof(TAIL) - 1, cap, i;
+	size_t tail = sizeof(TAIL) - 1;
+	size_t len = head + 1 + mid + LEN + tail, cap, i;
 	char *digest = any_bytes(LEN + 1), *out;
 	int ret;
 
@@ -48,5 +49,5 @@ void harness(void)
 	__CPROVER_assert(out[head] == '0' + JAR_AGENT_VERSION, "the agent version");
 	__CPROVER_assert(!memcmp(out + head + 1, MID, mid), "the property");
 	__CPROVER_assert(!memcmp(out + head + 1 + mid, digest, LEN), "the digest");
-	__CPROVER_assert(!memcmp(out + len - 2, TAIL, 2), "the closing quote and newline");
+	__CPROVER_assert(!memcmp(out + len - tail, TAIL, tail), "the closing quote and newline");
 }
