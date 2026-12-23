@@ -52,6 +52,24 @@ The second command writes `java-sql-inj.jar`, with Byte Buddy inside
 it, and needs no Maven. The third builds the application and the
 package, `java-sql-inj-0.1.0.bee`, into the current directory.
 
+## Test
+
+`test/run-tests.sh` attaches the shield, through `java-agent`, to JVMs
+that run a stand-in for a JDBC driver, and needs no database:
+
+```sh
+upatches/java-agent/build.sh --jar-only
+upatches/java-sql-inj/test/run-tests.sh
+```
+
+It checks that a driver loaded before the attach blocks an injected
+query. It also checks what happens with a `Statement` class the shield
+cannot rewrite, such as one with a method at the JVM's size limit. When
+the class is loaded already, the shield is not installed, the driver
+goes back to its own code and the load counts the JVM as not reached.
+When the class loads later, the shield names it on stderr, stays in the
+other classes and still counts as installed.
+
 ## Try it on a target
 
 Install `java-agent` and the package, then run the application from the

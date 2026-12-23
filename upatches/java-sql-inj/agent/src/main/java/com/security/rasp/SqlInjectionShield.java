@@ -16,9 +16,11 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.sql.Statement;
+import java.util.List;
 import net.bytebuddy.agent.builder.AgentBuilder;
 import net.bytebuddy.agent.builder.ResettableClassFileTransformer;
 import net.bytebuddy.asm.Advice;
+import net.bytebuddy.utility.JavaModule;
 
 /*
  * Instruments every class that implements JDBC Statement, the JVM's
@@ -26,10 +28,49 @@ import net.bytebuddy.asm.Advice;
  * executeUpdate() of a String start with a call of the shield's
  * ShirudoHooks slot, which SqlInjectionAdvisor.check() is bound to while
  * the shield is installed. Byte Buddy registers its own transformer, for
- * classes the shield cannot name, and the uninstall resets it.
+ * classes the shield cannot name, and the uninstall resets it. It also
+ * catches what goes wrong with a class and leaves the class as it was:
+ * Failures has the install fail when that was a class loaded already.
  */
 public final class SqlInjectionShield implements Shield {
     private static final MethodType CHECK = MethodType.methodType(void.class, String.class);
+
+    private static final class Failures extends AgentBuilder.Listener.Adapter {
+        private Throwable first;
+
+        @Override
+        public void onError(String type, ClassLoader loader, JavaModule module, boolean loaded, Throwable t) {
+            System.err.println("[RASP Agent] " + type + " is not guarded: " + t);
+            if (loaded)
+                add(t);
+        }
+
+        synchronized void add(Throwable t) {
+            if (first == null)
+                first = t;
+        }
+
+        synchronized Throwable first() {
+            return first;
+        }
+    }
+
+    /* The JVM refuses a batch of classes as a whole. */
+    private static final class Refusals extends AgentBuilder.RedefinitionStrategy.Listener.Adapter {
+        private final Failures failures;
+
+        Refusals(Failures failures) {
+            this.failures = failures;
+        }
+
+        @Override
+        public Iterable<? extends List<Class<?>>> onError(int index, List<Class<?>> batch, Throwable t,
+                                                          List<Class<?>> types) {
+            System.err.println("[RASP Agent] " + batch + " are not guarded: " + t);
+            failures.add(t);
+            return super.onError(index, batch, t, types);
+        }
+    }
 
     private Instrumentation inst;
     private ResettableClassFileTransformer transformer;
@@ -42,14 +83,21 @@ public final class SqlInjectionShield implements Shield {
             .bind(StatementAdvice.Slot.class, slot)
             .to(StatementAdvice.class);
 
+        Failures failures = new Failures();
+
         inst = ctx.instrumentation();
         transformer = new AgentBuilder.Default()
             .disableClassFormatChanges()
             .with(AgentBuilder.RedefinitionStrategy.RETRANSFORMATION)
+            .with(new Refusals(failures))
+            .with(failures)
             .type(isSubTypeOf(Statement.class).and(not(isInterface())))
             .transform((builder, type, loader, module, domain) -> builder.visit(
                 advice.on(nameStartsWith("execute").and(takesArgument(0, String.class)))))
             .installOn(inst);
+        /* The agent calls uninstall(), which resets the transformer. */
+        if (failures.first() != null)
+            throw new IllegalStateException("a loaded JDBC Statement is not guarded", failures.first());
         System.out.println("[RASP Agent] SQL injection shield installed on JDBC Statement");
     }
 
