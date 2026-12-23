@@ -13,6 +13,7 @@
 #   java_full_jvm.sh none <name> <first> <last> installed|uninstalled
 #   java_full_jvm.sh plain <name>
 #   java_full_jvm.sh alive <name>...
+#   java_full_jvm.sh kill-sync <upatch>
 #   java_full_jvm.sh stop
 #
 # start starts a JVM without the options of /run/environment.d, so that
@@ -24,8 +25,10 @@
 # checks that it said that for none of them. plain checks that it runs
 # and that no agent started in it or was handed to it. alive fails when a JVM named
 # has exited, and prints for each such JVM the end of its log, with the
-# kernel's lines about the OOM killer and the memory of the node. stop
-# kills every JVM start started.
+# kernel's lines about the OOM killer and the memory of the node.
+# kill-sync starts the unit that syncs the tree and kills it, as a unit's
+# timeout would, once the index of shields no longer names <upatch>, then
+# waits for the unit to end. stop kills every JVM start started.
 
 set -eu
 
@@ -106,6 +109,27 @@ alive)
 	free -m
 	exit 1
 	;;
+kill-sync)
+	[ $# -eq 2 ] || die "usage: $0 kill-sync <upatch>"
+	unit=shirudo-bpm-tree-sync.service
+	index=/run/shirudo-java/index
+	grep -q "^shield $2 " "$index" || die "the index does not name $2"
+	systemctl start --no-block "$unit"
+	i=0
+	while grep -q "^shield $2 " "$index"; do
+		i=$((i + 1))
+		[ $i -lt 6000 ] || die "the sync did not unload $2"
+		sleep 0.02
+	done
+	systemctl kill -s KILL "$unit" || die "the sync ended before the kill"
+	i=0
+	while systemctl is-active -q "$unit" || [ "$(systemctl is-active "$unit")" = activating ]; do
+		i=$((i + 1))
+		[ $i -lt 600 ] || die "the killed sync did not end"
+		sleep 0.1
+	done
+	systemctl reset-failed "$unit" 2>/dev/null || :
+	;;
 stop)
 	for pid in "$DIR"/*.pid; do
 		[ -e "$pid" ] || continue
@@ -114,7 +138,7 @@ stop)
 	done
 	;;
 *)
-	echo "usage: $0 start|ready|said|none|plain|alive|stop ..." >&2
+	echo "usage: $0 start|ready|said|none|plain|alive|kill-sync|stop ..." >&2
 	exit 2
 	;;
 esac

@@ -20,6 +20,10 @@
 #   every shield from its start;
 # - an add and a delete of one more shield in one sync: the JVMs are
 #   asked once, and never install it;
+# - two more shields added, then deleted in a sync that is killed after
+#   its first unload, as a unit's timeout would: the JVMs still run that
+#   shield, and the next sync asks them for it before it does anything
+#   else;
 # - a JVM started without the agent once the shields are in;
 # - the first shields deleted, four in each sync, at most eight and at
 #   most half of them: one pass a sync, and every JVM takes them out;
@@ -76,13 +80,17 @@ esac
 [ "$M" -ge 1 ] && [ "$M" -le 16 ] ||
 	test_skip_all "TEST_JAVA_FULL_JVMS is $M, not 1 to 16"
 FIXTURES=$TEST_VM_HOST_BUNDLE/fixtures
-# The shield one more than N, which the cancel case adds and deletes.
+# The shield one more than N, which the cancel case adds and deletes, and
+# the two after it, whose deletes a killed sync starts.
 EXTRA=$((N + 1))
+STOP1=$((N + 2))
+STOP2=$((N + 3))
+UNASKED=/run/shirudo-java/unasked
 # The shields deleted before the leave: half of them, at most eight.
 DEL=$((N / 2))
 [ "$DEL" -le 8 ] || DEL=8
 for f in "$FIXTURES/java-agent.jar" "$FIXTURES/idle-shield.jar" \
-	"$FIXTURES/java-many/$(printf %03d "$EXTRA").jar" \
+	"$FIXTURES/java-many/$(printf %03d "$STOP2").jar" \
 	"$TEST_VM_HOST_BUNDLE/verity/enroll-server.pem" \
 	"$TEST_VM_HOST_BUNDLE/verity/config-assign.img"; do
 	[ -s "$f" ] || test_skip_all "the bundle has no $f"
@@ -207,7 +215,7 @@ test_expect_success 'the node trusts the CA and reaches the registry' '
 
 test_expect_success "the operator builds java-agent and $N idle shields into packages" '
 	package java-agent "$FIXTURES/java-agent.jar" &&
-	for n in $(seq -f %03g 1 "$N") "$(printf %03d "$EXTRA")"; do
+	for n in $(seq -f %03g 1 "$STOP2"); do
 		package "$(shield "$n")" "$FIXTURES/java-many/$n.jar" || return 1
 	done
 '
@@ -291,8 +299,41 @@ test_expect_success 'an add and a delete of one more shield in one sync: asked, 
 	done
 '
 
-# The add of the case above is a load, which asks every JVM: this one
-# starts after it.
+test_expect_success 'two more shields come in with a sync' '
+	append "$(shield "$(printf %03d "$STOP1")")" &&
+	append "$(shield "$(printf %03d "$STOP2")")" &&
+	sync_as more &&
+	pass_of more 2 "$M" &&
+	all_said "$STOP1" "$STOP2" installed
+'
+
+test_expect_success 'a sync killed after the first of their two unloads leaves the JVMs unasked' '
+	append "$(shield "$(printf %03d "$STOP1")")" delete &&
+	append "$(shield "$(printf %03d "$STOP2")")" delete &&
+	on edge "$HELPER kill-sync $(shield "$(printf %03d "$STOP1")")" &&
+	on edge "test -e $UNASKED && test -e $INDEX" &&
+	! on edge "grep -q \"^shield $(shield "$(printf %03d "$STOP1")") \" $INDEX" &&
+	for jvm in $JVMS; do
+		on edge "$HELPER none $jvm $STOP1 $STOP1 uninstalled" || return 1
+	done
+'
+
+test_expect_success 'the next sync asks the JVMs for what the killed one left, then finishes' '
+	sync_as repair &&
+	on edge "$HELPER alive $JVMS nodyn" >&2 &&
+	grep -E "^upatch tree sync: [^:]*: [0-9]+ running JVMs applied the Java shields" \
+		"$W/repair.log" | sed -n 1p >"$W/repair.first" &&
+	grep -q "^upatch tree sync: the Java shields: " "$W/repair.first" &&
+	grep -q "^upatch unload: " "$W/repair.log" &&
+	test "$(grep -n "^upatch tree sync: the Java shields: " "$W/repair.log" | cut -d: -f1)" -lt \
+		"$(grep -n "^upatch unload: " "$W/repair.log" | sed -n 1p | cut -d: -f1)" &&
+	! on edge "test -e $UNASKED" &&
+	all_said "$STOP1" "$STOP2" uninstalled ||
+	{ cat "$W/repair.log" >&2; false; }
+'
+
+# The adds of the cases above are loads, which ask every JVM: this one
+# starts after them.
 test_expect_success 'a JVM started without the agent, after the shields, runs none' '
 	on edge "$HELPER start plain $IDLE" &&
 	on edge "$HELPER ready plain" &&

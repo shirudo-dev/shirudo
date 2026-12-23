@@ -1736,7 +1736,12 @@ unit tests offline with the pinned Rust toolchain.
        last shield and the segment of the last, one ask for each; a sync
        of an ``add`` and a ``delete`` of one more shield, which no JVM
        installs, and syncs of four deletes each, of at most eight and
-       half the shields, ask once. A tree service the ``config-assign``
+       half the shields, ask once. Two more shields come in, and the
+       sync of their two deletes is killed after its first unload, as a
+       unit's timeout would kill it: ``/run/shirudo-java/unasked`` is
+       there, no JVM has taken the shield out, and the next run of the
+       unit asks the JVMs for the shields before anything else and
+       then finishes. A tree service the ``config-assign``
        image names then names another tree that accepts this one: the
        node leaves with ``java-agent`` and the shields left, and asks
        the JVMs once, before ``java-agent`` goes. Every JVM installs and
