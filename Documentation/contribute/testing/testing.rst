@@ -157,11 +157,8 @@ started by hand does not count.
 
 Open the `CI dashboard <ci-status.html>`__ to see the last 24 hours of
 workflow and check results for ``main``. Select a cell to see its results
-and follow the links to GitHub. The dashboard caches results in the browser.
-On reload, it fetches recent runs and revisits runs still in progress.
-It checks the full window on the first load and on the next load after
-an hour. If GitHub rate-limits requests, the dashboard shows cached results
-and waits until the displayed retry time before sending more requests.
+and follow the links to GitHub. If GitHub rate-limits the refresh, the
+dashboard keeps showing saved results and displays when it can retry.
 
 .. raw:: html
 

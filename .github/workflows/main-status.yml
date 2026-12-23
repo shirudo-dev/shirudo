@@ -65,3 +65,45 @@ jobs:
           WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
           WORKFLOW_NAME: ${{ github.event.workflow_run.name }}
         run: .github/scripts/main-status.sh
+
+  snapshot:
+    if: >-
+      (github.event.workflow_run.event == 'push' ||
+       github.event.workflow_run.event == 'schedule') &&
+      github.event.workflow_run.conclusion != 'cancelled' &&
+      github.event.workflow_run.conclusion != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      statuses: read
+    concurrency:
+      group: ${{ github.workflow }}-snapshot
+      cancel-in-progress: false
+
+    steps:
+      - name: Check out the dashboard collector
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts
+            Documentation/_extra/contribute/testing
+
+      - name: Collect CI status
+        id: collect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/collect-ci-status.mjs ci-status.json
+
+      - name: Upload the snapshot
+        if: steps.collect.outputs.generated == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-status
+          path: ci-status.json
+          retention-days: 2
+          overwrite: true
+          if-no-files-found: error

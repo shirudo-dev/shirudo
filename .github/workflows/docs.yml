@@ -30,6 +30,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
           fetch-depth: 0
 
       # The runner has both podman and docker; docker runs rootful here,
@@ -46,18 +47,12 @@ jobs:
           name: shirudo-html-docs
           path: Documentation/output/html/
 
-      # main alone is published, and only once the check above passed.
-      - name: Upload the site for GitHub Pages
-        if: github.ref == 'refs/heads/main'
-        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
-        with:
-          path: Documentation/output/html/
-
   deploy:
     if: github.ref == 'refs/heads/main'
     needs: docs
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
       pages: write
       id-token: write
@@ -76,6 +71,23 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
+
+      - name: Download the rendered documentation
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shirudo-html-docs
+          path: Documentation/output/html/
+
+      - name: Download the CI status snapshot
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/download-ci-status.sh Documentation/output/html/contribute/testing
+
+      - name: Upload the site for GitHub Pages
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: Documentation/output/html/
 
       # Renders on main can finish out of order: only main's head deploys.
       - name: Check that main has not moved on
