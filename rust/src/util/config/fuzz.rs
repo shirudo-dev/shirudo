@@ -13,6 +13,7 @@ const PATH_MAX: usize = 4096;
 const MAX_ENDPOINT: usize = 512;
 const MAX_KEY: usize = 256;
 const MAX_DIGEST: usize = 128;
+const MAX_NAME: usize = 128;
 
 fuzz_target!(shirudo_fuzz_config, shirudo_fuzz_config_init, |data| {
     let Some(input) = input_file(data) else {
@@ -21,6 +22,7 @@ fuzz_target!(shirudo_fuzz_config, shirudo_fuzz_config_init, |data| {
     let mut cfg = Box::new(Config::zeroed());
     super::load_path(&mut cfg, &input.path);
     let (mut endpoint, mut reference) = ([0u8; MAX_ENDPOINT], [0u8; MAX_DIGEST]);
+    let mut tree_id = [0u8; MAX_NAME];
     let (mut index_repository, mut key_file) = ([0u8; MAX_ENDPOINT], [0u8; MAX_KEY]);
     // Read as load_source() and load_tree_config() read their files: as
     // fgets() gives them, a line or PATH_MAX - 1 bytes of one.
@@ -51,6 +53,10 @@ fuzz_target!(shirudo_fuzz_config, shirudo_fuzz_config_init, |data| {
                 ConfKey {
                     name: b"reference",
                     value: &mut reference,
+                },
+                ConfKey {
+                    name: b"tree_id",
+                    value: &mut tree_id,
                 },
             ],
         );

@@ -25,6 +25,7 @@ fn s(field: &[u8]) -> std::borrow::Cow<'_, str> {
 fn run(_: &[&CStr]) -> c_int {
     let (mut endpoint, mut index_repository, mut key_file) = ([0u8; 512], [0u8; 512], [0u8; 256]);
     let mut reference = [0u8; 80];
+    let mut tree_id = [0u8; 80];
     let source = |text: &str, endpoint: &mut [u8], index: &mut [u8], key: &mut [u8]| {
         parse_source_line(&mut line(text), endpoint, index, key)
     };
@@ -50,7 +51,7 @@ fn run(_: &[&CStr]) -> c_int {
         s(&index_repository),
         s(&key_file)
     ));
-    let tree = |text: &str, endpoint: &mut [u8], reference: &mut [u8]| {
+    let tree = |text: &str, endpoint: &mut [u8], reference: &mut [u8], tree_id: &mut [u8]| {
         parse_tree_line(
             &mut line(text),
             &mut [
@@ -62,27 +63,30 @@ fn run(_: &[&CStr]) -> c_int {
                     name: b"reference",
                     value: reference,
                 },
+                ConfKey {
+                    name: b"tree_id",
+                    value: tree_id,
+                },
             ],
         )
     };
-    if tree(
-        " endpoint=\"oci://registry.test/tree\"\n",
-        &mut endpoint,
-        &mut reference,
-    ) != 0
-        || tree("reference = sha256:feed\r\n", &mut endpoint, &mut reference) != 0
-        || tree("reference = \"sha256:feed\n", &mut endpoint, &mut reference) != -EINVAL
+    let (e, r, t) = (&mut endpoint, &mut reference, &mut tree_id);
+    if tree(" endpoint=\"oci://registry.test/tree\"\n", e, r, t) != 0
+        || tree("reference = sha256:feed\r\n", e, r, t) != 0
+        || tree("reference = \"sha256:feed\n", e, r, t) != -EINVAL
+        || tree("tree_id = \"fleet-base\"\n", e, r, t) != 0
     {
         return 1;
     }
     out(&format!(
-        "tree endpoint={}\ntree reference={}\n",
+        "tree endpoint={}\ntree reference={}\ntree tree_id={}\n",
         s(&endpoint),
-        s(&reference)
+        s(&reference),
+        s(&tree_id)
     ));
     // A value that does not fit is refused, not cut.
     let long_reference = format!("reference = sha256:{}\n", "0".repeat(reference.len()));
-    if tree(&long_reference, &mut endpoint, &mut reference) != -E2BIG {
+    if tree(&long_reference, &mut endpoint, &mut reference, &mut tree_id) != -E2BIG {
         return 1;
     }
     let long_key = format!("key_file = /{}\n", "0".repeat(key_file.len()));

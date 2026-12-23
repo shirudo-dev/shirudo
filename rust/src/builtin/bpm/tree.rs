@@ -21,7 +21,8 @@ use crate::util::bpm_oci::Client;
 use crate::util::bpm_package::fetch_publication;
 use crate::util::bpm_tree::{
     MAX_JOIN_OPS, MAX_WALK_OPS, TreeOperation, TreePublication, TreeState, digest_bytes,
-    history_at, publication_follows, publication_verify, segment_precedes, walk_within,
+    history_at, publication_expected, publication_follows, publication_verify, segment_precedes,
+    walk_within,
 };
 use crate::util::bpm_tree_state::{
     OUTCOME_APPLIED, OUTCOME_MODULE_ABSENT, OUTCOME_UNMATCHED, configured, event_append,
@@ -815,6 +816,18 @@ fn sync(cfg: &super::source::TreeConfig, dry_run: bool, report: Option<&[u8]>) -
         refuse(what, b"publication_fetch", err)
     })?;
     let p = &tag;
+    let expected = publication_expected(p, &cfg.tree_id);
+    if expected != 0 {
+        return Err(refuse(
+            format!(
+                "the publication is of tree {}, the subscription names {}",
+                lossy(cstr(&p.tree_id)),
+                lossy(cstr(&cfg.tree_id)),
+            ),
+            b"tree_identity",
+            expected,
+        ));
+    }
     let follows = publication_follows(p, sync.have_state.then_some(&sync.state), &tag_digest);
     if follows < 0 {
         return Err(follows);

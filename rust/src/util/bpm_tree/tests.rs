@@ -407,6 +407,19 @@ fn publication(generation: i64, base_seq: i64, head_seq: i64) -> TreePublication
     p
 }
 
+/// A subscription that names a tree takes publications of that tree alone.
+#[test]
+fn publication_is_of_the_expected_tree() {
+    let mut p = TreePublication::default();
+
+    set(&mut p.tree_id, "fleet-base");
+    assert_eq!(publication_expected(&p, b"\0"), 0);
+    assert_eq!(publication_expected(&p, b"fleet-base\0"), 0);
+    assert_eq!(publication_expected(&p, b"fleet\0"), -EINVAL);
+    assert_eq!(publication_expected(&p, b"fleet-base-canary\0"), -EINVAL);
+    assert_eq!(publication_expected(&p, b"Fleet-base\0"), -EINVAL);
+}
+
 /// A node never goes back to an older tree, or skips past its cursor.
 #[test]
 fn publication_follows_the_recorded_state() {
