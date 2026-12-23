@@ -8,7 +8,7 @@
 //! names walks back through the sealed segments to the one its cursor
 //! lies in, and then forwards through them, oldest first.
 
-use core::ffi::c_int;
+use core::ffi::{CStr, c_int};
 
 mod leave;
 
@@ -16,7 +16,9 @@ use super::{
     Result, TREE_PENDING_PATH, TREE_STATUS_DIR, curl_ready, error, fail, finish, lock, message,
     path, print, remove, status, warn,
 };
-use crate::errno::{EINPROGRESS, EINVAL, EIO, EKEYREJECTED, ENAMETOOLONG, ENOENT, ENOMEM, ERANGE};
+use crate::errno::{
+    EINPROGRESS, EINVAL, EIO, EKEYREJECTED, ENAMETOOLONG, ENOENT, ENOMEM, EPROTO, ERANGE,
+};
 use crate::sys::upatch::UPATCH_INSTALL_TARGET_MISSING;
 use crate::text::{cstr, strscpy};
 use crate::util::bpm_oci::Client;
@@ -34,10 +36,15 @@ use crate::util::bpm_tree_state::{
 use crate::util::chain::{self, history_step, memneq_explicit, sha256_parts};
 use crate::util::eventlog;
 use crate::util::hex::sha256_digest_encode;
+use crate::util::http::post_json;
 use crate::util::json::JsonEmit;
-use crate::util::keys::{TrustedSet, load_image_root};
+use crate::util::keys::{self, TrustedSet, load_image_root};
 use crate::util::seal::{self, Output};
+use crate::util::tpm::Tpm;
+use crate::util::tpm_wire::NAME_LEN;
+use crate::util::tree_service::{self, TreeAssignment};
 use crate::util::{image_config, image_keys, initrd, java_agent, upatch, upatch_pins};
+use openssl::x509::X509;
 
 /// The lowercase hex of `bytes` into `out`, NUL-terminated.
 fn hex_into(bytes: &[u8; 32], out: &mut [u8; 65]) {
@@ -883,9 +890,87 @@ fn sync(cfg: &super::source::TreeConfig, dry_run: bool, report: Option<&[u8]>) -
     write_report(to, &sync, chain::bound())
 }
 
+/// The name of this node's attestation key, which a tree service knows
+/// it by.
+fn node_name() -> Result<[u8; NAME_LEN]> {
+    Tpm::open()?.ak_name()
+}
+
+/// One query of the service at `url`: its answer, parsed.
+fn assignment_query(url: &CStr, ca: Option<&X509>) -> Result<TreeAssignment> {
+    let ak_name =
+        node_name().inspect_err(|&err| report_error(b"assignment_identity", None, err))?;
+    let reply = tree_service::query_emit(&ak_name, tree_service::QUERY_MAX).and_then(|query| {
+        post_json(url, ca, &query, tree_service::ASSIGNMENT_MAX).and_then(|reply| {
+            if reply.status == 200 {
+                return Ok(reply);
+            }
+            error(&[
+                b"bpm tree sync: ",
+                url.to_bytes(),
+                b" answered HTTP ",
+                reply.status.to_string().as_bytes(),
+            ]);
+            Err(-EPROTO)
+        })
+    });
+    let reply = reply.inspect_err(|&err| report_error(b"assignment_fetch", None, err))?;
+    tree_service::assignment_parse(&reply.body)
+        .inspect_err(|&err| report_error(b"assignment_parse", None, err))
+}
+
+/// The query under the authority `ca_file` names, or the system's alone.
+/// With a config image active that authority is read from the image: the
+/// image is signed, and a path is root's to mount over.
+fn assignment_ask(url: &CStr, ca_file: &[u8]) -> Result<TreeAssignment> {
+    if ca_file.is_empty() {
+        return assignment_query(url, None);
+    }
+    let authority = keys::read_authority(&message(&[ca_file])).inspect_err(|&err| {
+        let from: &[u8] = if image_config::active() {
+            b" from the config image"
+        } else {
+            b""
+        };
+        error(&[
+            b"bpm tree sync: ca_file ",
+            ca_file,
+            b" cannot be read",
+            from,
+            b": ",
+            super::strerr(-err),
+        ]);
+    })?;
+    assignment_query(url, Some(&authority))
+}
+
+/// Ask the tree service `cfg` names which tree the node follows, and put
+/// its answer in the subscription's place. The service chooses the tree
+/// and no more: its repository and reference take the checks a
+/// subscription of the config takes, the tree is fetched and verified as
+/// any is, and a node that follows another tree leaves it only for one
+/// that accepts it. False for a node the service assigns no tree.
+fn assignment_fetch(cfg: &mut super::source::TreeConfig) -> Result<bool> {
+    let url = tree_service::url(cstr(&cfg.endpoint), tree_service::URL_MAX)?;
+    let a = assignment_ask(&message(&[&url]), cstr(&cfg.ca_file))?;
+
+    if !a.assigned {
+        return Ok(false);
+    }
+    Client::new()
+        .parse_tree_repo(cstr(&a.endpoint))
+        .inspect_err(|&err| report_error(b"assignment_check", None, err))?;
+    let copy = |to: &mut [u8], from: &[u8]| strscpy(to, cstr(from)).map_err(|_| -EINVAL);
+    copy(&mut cfg.endpoint, &a.endpoint)?;
+    copy(&mut cfg.reference, &a.reference)?;
+    copy(&mut cfg.tree_id, &a.tree_id)?;
+    cfg.assigned = true;
+    Ok(true)
+}
+
 /// A sync of the tree the node is told to follow: a leave an earlier
 /// sync recorded first, with or without a subscription by now, then the
-/// leave the subscription asks for, then the sync.
+/// leave the subscription or the tree service asks for, then the sync.
 fn follow(dry_run: bool, report: Option<&[u8]>) -> Result {
     // Before a leave, which a sync refused for its report would follow.
     if report.is_some_and(|r| r.len() >= crate::sys::libc::PATH_MAX) {
@@ -895,10 +980,16 @@ fn follow(dry_run: bool, report: Option<&[u8]>) -> Result {
         return Ok(());
     }
     // Optional integration: manual `shirudo upatch` remains valid.
-    let cfg = match super::source::load_tree() {
+    let mut cfg = match super::source::load_tree() {
         Err(err) if err == -ENOENT => return Ok(()),
         cfg => cfg?,
     };
+    if tree_service::named(cstr(&cfg.endpoint)) && !assignment_fetch(&mut cfg)? {
+        crate::log::info(
+            b"bpm tree sync: the tree service assigns this node no tree; nothing is synced",
+        );
+        return Ok(());
+    }
     if leave::told(&cfg, dry_run)? {
         return Ok(());
     }

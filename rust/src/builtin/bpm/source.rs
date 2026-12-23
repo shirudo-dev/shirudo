@@ -24,6 +24,7 @@ use crate::util::io::open_trusted;
 use crate::util::json::JsonEmit;
 use crate::util::keys::{read_der, require_mldsa87};
 use crate::util::seal;
+use crate::util::tree_service;
 
 /// `BPM_MAX_KEY`: the longest key file path, its NUL included.
 const MAX_KEY: usize = 256;
@@ -355,6 +356,38 @@ pub(super) struct TreeConfig {
     pub(super) reference: [u8; MAX_DIGEST],
     /// The one tree the node takes publications of, or "" for any.
     pub(super) tree_id: [u8; MAX_NAME],
+    /// The authority of the tree service an endpoint names, or "".
+    pub(super) ca_file: [u8; PATH_MAX],
+    /// A tree service named the tree, where the signed config did not:
+    /// the node leaves its tree for it only if that tree accepts it.
+    pub(super) assigned: bool,
+}
+
+/// A subscription names a repository, a reference and maybe the tree, or
+/// a tree service, which names all three, and maybe its authority.
+fn tree_config_check(cfg: &TreeConfig) -> Result {
+    let ca = cstr(&cfg.ca_file);
+
+    if !tree_service::named(cstr(&cfg.endpoint)) {
+        if cfg.endpoint[0] == 0 || cfg.reference[0] == 0 || !ca.is_empty() {
+            return Err(-EINVAL);
+        }
+        if cfg.tree_id[0] != 0 && !package_name_ok(cstr(&cfg.tree_id)) {
+            return Err(-EINVAL);
+        }
+        return Ok(());
+    }
+    if cfg.reference[0] != 0
+        || cfg.tree_id[0] != 0
+        || tree_service::url(cstr(&cfg.endpoint), tree_service::URL_MAX).is_err()
+    {
+        return Err(-EINVAL);
+    }
+    if !ca.is_empty() && ca[0] != b'/' {
+        error(&[b"bpm tree sync: ca_file ", ca, b" is not an absolute path"]);
+        return Err(-EINVAL);
+    }
+    Ok(())
 }
 
 /// The tree configuration, from the config image when one is active:
@@ -369,6 +402,8 @@ pub(super) fn load_tree() -> Result<TreeConfig> {
         endpoint: [0; MAX_ENDPOINT],
         reference: [0; MAX_DIGEST],
         tree_id: [0; MAX_NAME],
+        ca_file: [0; PATH_MAX],
+        assigned: false,
     };
 
     stream
@@ -386,15 +421,14 @@ pub(super) fn load_tree() -> Result<TreeConfig> {
                     name: b"tree_id",
                     value: &mut cfg.tree_id,
                 },
+                ConfKey {
+                    name: b"ca_file",
+                    value: &mut cfg.ca_file,
+                },
             ];
             status(parse_tree_line(line, &mut keys))
         })
         .map_err(|_| -EINVAL)?;
-    if cfg.endpoint[0] == 0 || cfg.reference[0] == 0 {
-        return Err(-EINVAL);
-    }
-    if cfg.tree_id[0] != 0 && !package_name_ok(cstr(&cfg.tree_id)) {
-        return Err(-EINVAL);
-    }
+    tree_config_check(&cfg)?;
     Ok(cfg)
 }
