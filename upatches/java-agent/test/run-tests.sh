@@ -76,6 +76,8 @@ mkdir -p "$work/shield" "$work/app" "$work/driver" "$work/unit" "$work/run"
 "${bin}javac" -cp "$pkg/target/classes" -d "$work/unit" \
 	"$here/unit/com/shirudo/agent/impl/AffectsCheck.java" \
 	"$here/unit/com/shirudo/agent/impl/ReadersFuzz.java"
+"${bin}javac" -cp "$pkg/target/hooks" -d "$work/unit" \
+	"$here/unit/com/shirudo/agent/hooks/HooksCheck.java"
 printf 'Manifest-Version: 1.0\nShirudo-Agent-Version: 2\nShirudo-Shield-Class: com.test.shield.Upper\n' \
 	>"$work/shield.mf"
 "${bin}jar" cfm "$work/upper.jar" "$work/shield.mf" -C "$work/shield" .
@@ -297,6 +299,13 @@ paste -d' ' "$work/affects.out" "$work/affects" >"$work/affects.both"
 while read -r got want case; do
 	check "Java $case" "$got" "$want"
 done <"$work/affects.both"
+
+# A key registered again takes the fallback given then: a slot that held
+# the fallback before holds the next one, and one a shield is bound to
+# falls back to it at its unbind.
+check "a key registered again falls back to the fallback given last" \
+	"$("${bin}java" -cp "$pkg/target/hooks:$work/unit" com.shirudo.agent.hooks.HooksCheck | tr '\n' ',')" \
+	"first,first,second,shield,shield,first,"
 
 # The readers of the index, the ranges and the options, on inputs drawn
 # from a fixed seed.

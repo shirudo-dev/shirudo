@@ -57,7 +57,8 @@ public final class ShirudoHooks {
 	/*
 	 * The slot of key, with fallback in it. A key registered before keeps
 	 * its slot, which code rewritten for it may still name, and must come
-	 * with a fallback of the same type.
+	 * with a fallback of the same type. That fallback replaces the one
+	 * before, which may be of a shield that is gone and holds its classes.
 	 */
 	public static int register(Object cap, String key, MethodHandle fallback) {
 		synchronized (LOCK) {
@@ -69,6 +70,12 @@ public final class ShirudoHooks {
 					continue;
 				if (!fallbacks[i].type().equals(fallback.type()))
 					throw new IllegalArgumentException(key + " is registered as " + fallbacks[i].type());
+
+				MethodHandle before = fallbacks[i];
+
+				fallbacks[i] = fallback;
+				if (handles[i] == before)
+					store(i, fallback);
 				return i;
 			}
 
