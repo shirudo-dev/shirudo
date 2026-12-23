@@ -31,15 +31,17 @@ use crate::util::bpm_oci::{
 };
 use crate::util::bpm_package::{fetch_document, read_member_in, tree_manifest};
 use crate::util::bpm_tree::{
-    Extra, MAX_JOIN_OPS, MAX_OPS, STRING_MAX, TreeArtifact, TreeOperation, TreePublication,
-    TreeSelector, digest_bytes, emit_publication, history_at, operation_digest, operation_validate,
-    publication_verify, walk_within,
+    Extra, MAX_JOIN_OPS, MAX_OPS, MAX_VALUES, STRING_MAX, TreeArtifact, TreeOperation,
+    TreePublication, TreeSelector, accepts_add, digest_bytes, emit_publication, history_at,
+    operation_digest, operation_validate, publication_verify, walk_within,
 };
 use crate::util::bpm_tree_overlap::{add_live, add_withdrawn, selectors_disjoint};
 use crate::util::help::{Help, HelpSection, is_help, print_help};
 use crate::util::hex::{self, sha256_digest_encode};
 use crate::util::json::{JsonEmit, JsonField, parse_schema};
-use crate::util::options::{EXIT_USAGE, OPT_ARG, OPT_DONE, OPT_END, OptName, OptParser, OptSpec};
+use crate::util::options::{
+    EXIT_USAGE, OPT_ARG, OPT_DONE, OPT_END, OPT_REPEAT, OptName, OptParser, OptSpec,
+};
 use crate::util::paths::{key_file, keys_dir};
 use crate::util::upatch::{self, Specs, TYPE_SIGNED_BPF, Upatch, specs_xdp_classes};
 
@@ -62,8 +64,10 @@ const APPEND_REFERENCE: c_int = 5;
 const APPEND_OP: c_int = 6;
 const APPEND_SEGMENT_OPS: c_int = 7;
 const APPEND_PACKAGE_DIGEST: c_int = 8;
+const APPEND_ACCEPT_FROM: c_int = 9;
+const APPEND_ACCEPT_NONE: c_int = 10;
 
-static APPEND_OPTS: [OptSpec; 9] = [
+static APPEND_OPTS: [OptSpec; 11] = [
     OptSpec::new(
         c"--keys-dir",
         0,
@@ -126,6 +130,20 @@ static APPEND_OPTS: [OptSpec; 9] = [
         0,
         Some(c"<sha256:hex>"),
         c"the manifest digest of an oci:// package",
+    ),
+    OptSpec::new(
+        c"--accept-from",
+        0,
+        OPT_REPEAT,
+        Some(c"<tree-id>"),
+        c"a tree whose nodes may leave it for this one (repeatable)",
+    ),
+    OptSpec::new(
+        c"--accept-none",
+        0,
+        0,
+        None,
+        c"drop the trees accepted so far, before --accept-from",
     ),
 ];
 
@@ -481,6 +499,7 @@ fn start_segment(
     p.base_seq = sealed.head_seq;
     p.head_seq = sealed.head_seq;
     copy(&mut p.tree_id, cstr(&sealed.tree_id));
+    p.accepts.clone_from(&sealed.accepts);
     copy(&mut p.segment_manifest_digest, sealed_digest);
     let root = history_at(sealed, sealed.head_seq)?;
     copy(&mut p.history_root, &hex::encode(&root));
@@ -595,6 +614,8 @@ struct Append<'a> {
     tree_id: Option<&'a [u8]>,
     reference: &'a [u8],
     segment_ops: i64,
+    accept_from: Vec<&'a [u8]>,
+    accept_none: bool,
     unload: bool,
     repo_ref: Vec<u8>,
     info: Option<Info>,
@@ -637,6 +658,8 @@ fn parse_options<'a>(args: &'a [&'a CStr]) -> Result<Append<'a>, c_int> {
         tree_id: None,
         reference: b"stable",
         segment_ops: SEGMENT_OPS,
+        accept_from: Vec::new(),
+        accept_none: false,
         unload: false,
         repo_ref: Vec::new(),
         info: None,
@@ -698,6 +721,18 @@ fn parse_options<'a>(args: &'a [&'a CStr]) -> Result<Append<'a>, c_int> {
                 }
                 a.package_digest = Some(bytes);
             }
+            APPEND_ACCEPT_FROM => {
+                if !package_name_ok(bytes) {
+                    p.usage(&[b"invalid --accept-from ", bytes].concat());
+                    return Err(EXIT_USAGE);
+                }
+                if a.accept_from.len() == MAX_VALUES {
+                    p.usage(format!("more than {MAX_VALUES} --accept-from").as_bytes());
+                    return Err(EXIT_USAGE);
+                }
+                a.accept_from.push(bytes);
+            }
+            APPEND_ACCEPT_NONE => a.accept_none = true,
             OPT_ARG => {
                 if raw_repository.is_some() {
                     p.usage_arg(b"unexpected argument ");
@@ -909,6 +944,31 @@ impl Append<'_> {
         let p = &mut self.publication;
         p.schema = 1;
         copy(&mut p.parent_manifest_digest, &self.parent);
+        self.accepts()
+    }
+
+    /// The trees the new generation accepts nodes from: the ones the last
+    /// generation named, unless --accept-none drops them, and the ones
+    /// --accept-from adds.
+    fn accepts(&mut self) -> Result<(), c_int> {
+        if self.accept_none {
+            self.publication.accepts.clear();
+        }
+        for tree in &self.accept_from {
+            let ret = accepts_add(&mut self.publication, tree);
+            match ret {
+                Err(e) if e == -E2BIG => err(format!(
+                    "bpm tree append: tree {} would accept nodes from more than {MAX_VALUES} trees",
+                    lossy(cstr(&self.publication.tree_id))
+                )),
+                Err(_) => err(format!(
+                    "bpm tree append: tree {} cannot accept nodes from itself",
+                    lossy(cstr(&self.publication.tree_id))
+                )),
+                Ok(()) => {}
+            }
+            ret?;
+        }
         Ok(())
     }
 

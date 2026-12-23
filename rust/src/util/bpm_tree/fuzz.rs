@@ -58,6 +58,7 @@ fn read_back(p: &TreePublication, extra: Option<Extra<'_>>) {
         || cstr(&again.segment_manifest_digest) != cstr(&p.segment_manifest_digest)
         || cstr(&again.history_root) != cstr(&p.history_root)
         || again.head_seq != p.head_seq
+        || again.accepts != p.accepts
         || publication_check(&again).is_ok() != publication_check(p).is_ok()
     {
         abort();
