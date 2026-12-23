@@ -764,9 +764,11 @@ fn walk_segment(src: &mut Source, seg: &Segment) -> Result<(TreePublication, Vec
         })
 }
 
-/// The sync's report: to `path`, sealed, or else to stdout.
-fn write_report(path: Option<&[u8]>, sync: &Sync, tpm: bool) -> Result {
+/// The report of `sync`: to `path`, sealed, or else to stdout, which
+/// none, an empty path and "-" all name.
+fn write_report(path: Option<&[u8]>, sync: &Sync) -> Result {
     let (s, counts) = (&sync.state, &sync.counts);
+    let tpm = chain::bound();
     let mut buf = [0u8; 4096];
     let mut e = JsonEmit::fixed(&mut buf);
 
@@ -789,7 +791,7 @@ fn write_report(path: Option<&[u8]>, sync: &Sync, tpm: bool) -> Result {
         return Err(e.err());
     }
     let body = e.output();
-    let Some(path) = path else {
+    let Some(path) = path.filter(|p| !p.is_empty() && *p != b"-") else {
         print(&[body, b"\n"].concat());
         return Ok(());
     };
@@ -905,9 +907,7 @@ fn sync(cfg: &super::source::TreeConfig, dry_run: bool, report: Option<&[u8]>) -
     } else {
         sync.state.last_seq = sync.dry_seq;
     }
-    // "-" is standard output, where the report goes without --report.
-    let to = report.filter(|r| !r.is_empty() && *r != b"-");
-    write_report(to, &sync, chain::bound())
+    write_report(report, &sync)
 }
 
 /// The name of this node's attestation key, which a tree service knows
