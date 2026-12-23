@@ -278,13 +278,22 @@ test_expect_success 'a load of another payload of the shield installs it in the 
 	alive "$OTHER"
 '
 
-# While java-agent is unloaded the running JVMs keep the agent and the
-# shields they run; the next release applies the index in its place.
+# The agent in a running JVM finds the index gone with java-agent and
+# takes its shields out; the next release applies the index in its place.
+shield_out() {
+	[ "$(count "idle shield 2 uninstalled" "$1")" = 1 ]
+}
+
 test_expect_success 'another release of java-agent replaces the agent in the running JVMs' '
-	"$SHIRUDO_BIN" upatch unload "$FIXTURES/java-agent.unload.upatch" >/dev/null 2>&1 &&
+	"$SHIRUDO_BIN" upatch unload "$FIXTURES/java-agent.unload.upatch" \
+		>/dev/null 2>"$WORK/agent-unload.err" &&
+	grep -q "java-agent: the running JVMs take out the Java shields they run" \
+		"$WORK/agent-unload.err" &&
 	[ ! -e /run/environment.d/shirudo.conf ] &&
 	[ ! -e /run/shirudo-java/apply ] &&
-	[ "$(count "idle shield 2 uninstalled" ROOT)" = 0 ] &&
+	eventually shield_out ROOT &&
+	eventually shield_out OTHER &&
+	eventually shield_out NODYN &&
 	"$SHIRUDO_BIN" upatch load "$FIXTURES/java-agent-next.upatch" \
 		--report="$WORK/agent.json" >/dev/null 2>&1 &&
 	[ "$(attach_count "$WORK/agent.json" attached)" = 0 ] &&

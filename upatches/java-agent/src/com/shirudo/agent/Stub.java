@@ -36,7 +36,9 @@ import java.util.zip.ZipInputStream;
  * The stub also watches the file apply next to the jar, where shirudo
  * writes the index's digest in place of an attach, and runs again with
  * each digest it finds there: a JVM started with the agent takes a new
- * index without an attach, which a JVM may refuse.
+ * index without an attach, which a JVM may refuse. The same watch takes
+ * every shield out once the index is gone, which is how a JVM learns that
+ * java-agent was unloaded: shirudo can tell it nothing after that.
  */
 public final class Stub {
 	private static final String PREFIX = "2:shirudo.agent=";
@@ -45,6 +47,7 @@ public final class Stub {
 	private static final String IMPL = "com.shirudo.agent.impl.Agent";
 	private static final String HOOKS_JAR = "hooks.jar";
 	private static final String APPLY = "apply";
+	private static final String INDEX = "index";
 	/* The digest in apply that the watch has run with, "none" while there is no file. */
 	private static final String WATCH_PROPERTY = "shirudo.watch";
 	private static final long WATCH_PERIOD_MS = 1000;
@@ -103,7 +106,7 @@ public final class Stub {
 			implDigest = jarDigest;
 		}
 		if (watch == null || !watch.isAlive())
-			watch = startWatch(inst, jar.getParentFile().toPath().resolve(APPLY));
+			watch = startWatch(inst, jar.getParentFile().toPath());
 
 		String failed = (String) call("apply", new Class<?>[] { boolean.class, String.class },
 					      attached, digest);
@@ -216,9 +219,10 @@ public final class Stub {
 	 * that starts the watch reads the index after it, and shirudo writes
 	 * the index before the digest.
 	 */
-	private static Thread startWatch(Instrumentation inst, Path file) {
+	private static Thread startWatch(Instrumentation inst, Path dir) {
+		Path file = dir.resolve(APPLY);
 		String seen = applyDigest(file);
-		Thread t = new Thread(new Watch(inst, file, seen), "shirudo-agent-watch");
+		Thread t = new Thread(new Watch(inst, file, dir.resolve(INDEX), seen), "shirudo-agent-watch");
 
 		System.setProperty(WATCH_PROPERTY, seen != null ? seen : "none");
 		t.setDaemon(true);
@@ -246,15 +250,22 @@ public final class Stub {
 	 * Runs the agent with each digest apply holds next, as an attach with
 	 * that digest would. A failure is printed and waits for the digest
 	 * after it: a shield that failed stays out until then.
+	 *
+	 * shirudo keeps the index while java-agent is loaded and removes it,
+	 * before apply, with the unload. Without an index the watch stops the
+	 * implementation, which takes its shields out, and forgets the digest
+	 * it ran with: java-agent loaded again may bring the same one.
 	 */
 	static final class Watch implements Runnable {
 		private final Instrumentation inst;
 		private final Path file;
+		private final Path index;
 		private String seen;
 
-		Watch(Instrumentation inst, Path file, String seen) {
+		Watch(Instrumentation inst, Path file, Path index, String seen) {
 			this.inst = inst;
 			this.file = file;
+			this.index = index;
 			this.seen = seen;
 		}
 
@@ -264,6 +275,15 @@ public final class Stub {
 				try {
 					Thread.sleep(WATCH_PERIOD_MS);
 				} catch (InterruptedException e) {
+					continue;
+				}
+
+				/* Not on an error: only an index known to be gone. */
+				if (Files.notExists(index)) {
+					if (unloaded()) {
+						seen = null;
+						System.setProperty(WATCH_PROPERTY, "none");
+					}
 					continue;
 				}
 
@@ -300,6 +320,19 @@ public final class Stub {
 	}
 
 	/* The implementation running takes its shields out before the next one starts. */
+	/* Whether an implementation ran, which is stopped. */
+	private static synchronized boolean unloaded() {
+		if (impl == null)
+			return false;
+		System.err.println("shirudo agent: java-agent is unloaded; taking the shields out");
+		try {
+			stopImpl();
+		} catch (Throwable t) {
+			System.err.println("shirudo agent: not stopped: " + t);
+		}
+		return true;
+	}
+
 	private static void stopImpl() throws Exception {
 		if (impl == null)
 			return;

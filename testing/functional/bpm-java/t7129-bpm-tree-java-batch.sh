@@ -13,7 +13,7 @@
 # - an add and a delete of one shield, which leave the index as it was:
 #   the JVM is asked, and never installs the shield;
 # - java-agent deleted, with an add after it: no JVM is asked, the index
-#   goes, and the JVM keeps the agent and the shields it runs;
+#   goes, and the JVM, which finds it gone, takes its shields out;
 # - java-agent added again: the JVM takes the shields of the index;
 # - two adds of which the registry serves the second's artifact no more:
 #   the sync stops there, and the JVM is asked for the first.
@@ -96,7 +96,7 @@ test_expect_success 'an add and a delete of one shield: one ask, never installed
 	! jvm_said JVM 005 installed
 '
 
-test_expect_success 'java-agent deleted, then an add: no ask, the JVM keeps its shields' '
+test_expect_success 'java-agent deleted, then an add: no ask, the JVM takes its shields out' '
 	serve java-ops 11 &&
 	sync_as noagent &&
 	[ "$(tree_state_field last_seq)" = 11 ] &&
@@ -104,8 +104,11 @@ test_expect_success 'java-agent deleted, then an add: no ask, the JVM keeps its 
 	no_op_asks noagent &&
 	[ ! -e "$INDEX" ] &&
 	archived shirudo-test-jops-6 &&
-	! jvm_said JVM 001 uninstalled &&
-	! jvm_said JVM 004 uninstalled
+	grep -q "java-agent: the running JVMs take out the Java shields they run" \
+		"$WORK/noagent.err" &&
+	eventually jvm_said JVM 001 uninstalled &&
+	eventually jvm_said JVM 004 uninstalled &&
+	! jvm_said JVM 006 installed
 '
 
 test_expect_success 'java-agent again: one ask, the JVM takes the index' '

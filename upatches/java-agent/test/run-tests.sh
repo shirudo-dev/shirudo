@@ -428,6 +428,31 @@ check "the watch starts the implementation of a new agent jar" \
 	"$(grep -c 'shirudo agent: started' "$work/eight.err")" "2"
 check "the shield runs under it" "$(ask eight 6 greet)" "shielded:hello"
 
+# java-agent unloaded: shirudo removes the index, then apply. The JVM
+# takes its shields out, and installs them again once java-agent is
+# loaded with the index and the digest of before.
+digest=$(index "guard:$payload_b")
+announce "$digest"
+check "the watch applies an index of one shield" \
+	"$(prop_becomes eight 6 shirudo.agent "$digest")" "$digest"
+rm "$run/index"
+check "the watch takes the shield out once the index is gone" \
+	"$(prop_becomes eight 6 shirudo.agent.guard null)" "null"
+check "the class is back as it was without an index" "$(ask eight 6 greet)" "hello"
+check "the digest goes with the shields" "$(ask eight 6 'prop shirudo.agent')" "null"
+check "the watch has run with no digest again" "$(ask eight 6 'prop shirudo.watch')" "none"
+sleep 2.5
+check "an apply left without an index installs nothing" \
+	"$(ask eight 6 'prop shirudo.agent.guard')" "null"
+rm "$run/apply"
+check "the same index with the same digest" "$(index "guard:$payload_b")" "$digest"
+announce "$digest"
+check "the watch installs the shield again" \
+	"$(prop_becomes eight 6 shirudo.agent "$digest")" "$digest"
+check "the shield runs under java-agent loaded again" "$(ask eight 6 greet)" "shielded:hello"
+check "the agent says why it took the shields out" \
+	"$(grep -c 'java-agent is unloaded; taking the shields out' "$work/eight.err")" "1"
+
 # JVM five runs under strace, which shows the stat() of each report the
 # agent and the shield send the metrics-bridge upatch.
 reports() {

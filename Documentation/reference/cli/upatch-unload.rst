@@ -88,8 +88,8 @@ agent and no shield, and is not asked: the unload counts it
 ``no_agent``. ``unload`` takes no ``--no-java-attach``. The unload of ``java-agent`` removes the
 index, ``apply`` and the options file and asks no JVM, except about the
 upatches a ``bpm`` command or a tree sync that runs it changed before
-and has not asked about yet; the JVMs that run keep the agent and its shields until they
-restart. The jar stays until the next boot: a user manager started
+and has not asked about yet. The agent in each running JVM finds the index gone within about a
+second and takes every shield out; its stub stays until the JVM restarts. The jar stays until the next boot: a user manager started
 before the unload still names the agent's jar in ``JAVA_TOOL_OPTIONS``,
 and a JVM does not start when a ``-javaagent`` jar is missing. A BPF unload directive that names a Java upatch is
 refused with ``payload_mismatch``.

@@ -17,6 +17,12 @@ it does not run then (`installs`, `apply`). A shield whose install
 fails, one skipped for the JVM's Java version and one whose transformer
 threw are left out: every install here succeeds.
 
+The unload of `java-agent` removes the index (`write_options()`), and
+the agent's watch, `Stub.Watch.run()`, then stops the implementation,
+whose `Agent.stop()` takes every shield out. `unloaded` is what a JVM
+runs after that, the first loop of an apply with an index that names
+no shield (`noShields`).
+
 The theorems:
 
 - `apply_eq`: after an apply the JVM runs the index.
@@ -32,13 +38,19 @@ The theorems:
   one apply take the old shield out and install the new one.
 - `late_jvm_converges`: a JVM that started inside the segment and runs
   the index as it was then runs the final index after the apply.
+- `unloaded_runs_none` and `unloaded_takes_out`: once `java-agent` is
+  gone a JVM runs no shield, and takes out each one it ran.
+- `reloaded_runs_index`: `java-agent` loaded again, an apply has the
+  JVM run the index, whatever it ran before the unload.
 
 `unbatched_installs` shows that the one ask is what cancels: an apply
 after the `add` installs the shield, and one after the `delete` takes it
 out. `late_needs_ask` shows why the flush asks though the segment left
 the index as it was: a JVM started after the `add` runs the shield, and
-only the apply takes it out. The model follows the Java and the C by
-review.
+only the apply takes it out. `kept_past_unload` shows what the watch is
+for: a JVM that is told nothing at the unload of `java-agent` still
+runs a shield that the target unloads after it. The model follows the
+Java and the C by review.
 -/
 
 namespace Shirudo.JavaApply
@@ -187,5 +199,36 @@ theorem late_needs_ask (idx : Index) (n p : Nat) (h0 : idx n = none) :
   constructor
   · simp [run, step, h0]
   · exact ⟨p, by simp [run, step], by simp [run, step]⟩
+
+/-- An index that names no shield. -/
+def noShields : Index := fun _ => none
+
+/-- What a JVM runs once its watch found the index gone: `Agent.stop()`. -/
+def unloaded (inst : Index) : Index := afterUninstall noShields inst
+
+/-- Once `java-agent` is gone a JVM runs no shield. -/
+theorem unloaded_runs_none (inst : Index) : unloaded inst = noShields := by
+  funext n
+  unfold unloaded afterUninstall noShields
+  split <;> simp_all
+
+/-- It takes out each shield it ran. -/
+theorem unloaded_takes_out (inst : Index) (n q : Nat) (h : inst n = some q) :
+    uninstalls noShields inst n :=
+  ⟨q, h, by simp [noShields]⟩
+
+/-- `java-agent` loaded again, an apply has the JVM run the index. -/
+theorem reloaded_runs_index (idx inst : Index) :
+    apply idx (unloaded inst) = idx :=
+  apply_eq _ _
+
+/-- A JVM told nothing at the unload of `java-agent` keeps what it ran,
+also a shield the target unloads after it: no apply follows. -/
+theorem kept_past_unload (idx : Index) (n p : Nat) (h : idx n = some p) :
+    run idx [Op.delete n] n = none ∧ idx n ≠ unloaded idx n := by
+  constructor
+  · simp [run, step]
+  · rw [unloaded_runs_none]
+    simp [h, noShields]
 
 end Shirudo.JavaApply

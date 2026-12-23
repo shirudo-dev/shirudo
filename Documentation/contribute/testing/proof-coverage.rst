@@ -2675,7 +2675,11 @@ upatch format, metadata and writers
        JVM installs the shield and takes it out
        (``unbatched_installs``), and a JVM started after the ``add``
        needs the ask though the index is as it was
-       (``late_needs_ask``)
+       (``late_needs_ask``); ``unloaded_runs_none`` and
+       ``unloaded_takes_out``: once ``java-agent`` is gone a JVM takes
+       out every shield it ran, and ``reloaded_runs_index``: it runs
+       the index again after the next load; a JVM told nothing at that
+       unload keeps a shield unloaded after it (``kept_past_unload``)
      - Every install succeeds: a shield that fails to install, one
        skipped for the JVM's Java version and one whose transformer
        threw are left out. Names and payloads are numbers

@@ -635,12 +635,21 @@ and each JVM it reaches takes the earlier shield out and installs the
 later one.
 
 The unload of ``java-agent`` removes the index, ``apply`` and the
-options and asks no JVM. The JVMs that run keep the agent and the
-shields it installed until they restart, and a later load of
-``java-agent``, of the same or another release, reaches them again. The
-stub, run by its thread for the digest ``apply`` holds or by an attach,
-finds the agent's jar replaced, takes every shield out, starts the
-implementation of the new jar and applies the index with it.
+options and asks no JVM. It prints ``the running JVMs take out the
+Java shields they run``: the agent's thread in each JVM looks for the
+index every second and, once it is gone, stops the implementation,
+which takes every shield out as an unload of each would. Without
+``java-agent`` loaded no JVM so runs a Java shield, whether it started
+before the unload or after, and a shield unloaded then has nothing left
+to take out. shirudo does not wait for the JVMs or count them. The
+stub of the agent stays in a JVM until it restarts, as a JVM cannot
+unload an agent, and a later load of ``java-agent``, of the same or
+another release, reaches the JVM again: the stub, run by its thread
+for the digest ``apply`` holds or by an attach, starts the
+implementation of the jar there and applies the index with it. An
+upgrade of ``java-agent`` unloads one release and loads the next, and a
+JVM whose thread looks in between runs without shields until the load
+asks it, a few seconds later.
 
 At boot ``init`` writes the jars, the index and the options of the
 archived Java upatches before any JVM starts, and attaches to nothing.
@@ -868,9 +877,9 @@ Where it stops
   can undo it. It is a mitigation inside the application, not a boundary
   the kernel enforces (:ref:`R24 <tm-r24>` in :doc:`/security/threat-model`).
 - A shield stays in a JVM that an unload, a purge or a key revocation
-  does not reach, until the JVM restarts. The agent stays in every JVM
-  that runs it, past the unload of ``java-agent``, until the JVM
-  restarts.
+  does not reach, until the JVM restarts or ``java-agent`` is unloaded.
+  The stub of the agent stays in every JVM that runs it, past the unload
+  of ``java-agent``, until the JVM restarts; it runs no shield then.
 - The index holds at most 1 MiB: 3196 shields at the longest names,
   255 bytes. A target loads at most 4096 upatches, and the index holds
   4095 shields whose names average 183 bytes or less, so the index

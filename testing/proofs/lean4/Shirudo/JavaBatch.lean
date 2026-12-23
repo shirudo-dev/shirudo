@@ -45,8 +45,10 @@ then. Neither is the mark a command stopped before its flush leaves
 (`java_unasked()`), which has the next flush ask though nothing is
 pending: the theorems are for a segment that starts without it, and
 `Shirudo.JavaMark` models the mark. Which shields a JVM installs and
-takes out at an ask is `Shirudo.JavaApply`'s. The model follows the C
-by review.
+takes out at an ask is `Shirudo.JavaApply`'s, and so is what a JVM does
+once `java-agent` is gone: it takes every shield out without being
+asked, so a change `lost` here leaves no shield running. The model
+follows the C by review.
 -/
 
 namespace Shirudo.JavaBatch

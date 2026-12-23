@@ -2654,8 +2654,9 @@ R24 A Java agent reaches only the JVMs its options reach
    shields they ran. Such a JVM keeps a
    shield until it restarts, past an unload, a purge and a key
    revocation: the code of a revoked signer runs on in the JVMs the
-   unload does not reach. The agent stays in every JVM that runs it,
-   with the shields it installed, past the unload of ``java-agent``. A
+   unload does not reach. The unload of ``java-agent`` takes the shields
+   out of every JVM whose agent runs, which finds the index gone; the
+   agent's stub stays in the JVM and runs no shield. A
    shield taken out of a JVM keeps what it did outside its ``Context``
    that its ``uninstall()`` does not undo. A process that handles
    ``SIGQUIT`` when ``load`` reads its status and executes another

@@ -4452,6 +4452,9 @@ static void java_shields_ask(const char *op, const char *name, __u32 loads,
 		if (strcmp(name, JAVA_AGENT_NAME))
 			pr_info("upatch %s: %s: no %s upatch is loaded; JVMs run no Java shield until it is",
 				op, name, JAVA_AGENT_NAME);
+		else
+			pr_info("upatch %s: %s: the running JVMs take out the Java shields they run",
+				op, name);
 		return;
 	}
 	if (java_batch.deferred) {
