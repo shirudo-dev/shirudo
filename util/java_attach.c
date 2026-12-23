@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <poll.h>
 #include <linux/openat2.h>
 #include <signal.h>
 #include <stdio.h>
@@ -394,11 +395,20 @@ static int connect_as_jvm(struct attach *a, const struct jvm *j, int sock,
 	return ret;
 }
 
-static int set_timeout(int sock, int opt)
+static __s64 now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (__s64)ts.tv_sec * MSEC_PER_SEC + ts.tv_nsec / NSEC_PER_MSEC;
+}
+
+/* Of connect() and send(). */
+static int set_send_timeout(int sock)
 {
 	const struct timeval tv = { .tv_sec = REPLY_WAIT_SEC };
 
-	return setsockopt(sock, SOL_SOCKET, opt, &tv, sizeof(tv)) ? -errno : 0;
+	return setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv)) ? -errno : 0;
 }
 
 /*
@@ -419,9 +429,7 @@ static int listener_connect(struct attach *a, const struct jvm *j, int listener_
 	sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
 	if (sock < 0)
 		return -errno;
-	ret = set_timeout(sock, SO_SNDTIMEO);
-	if (!ret)
-		ret = set_timeout(sock, SO_RCVTIMEO);
+	ret = set_send_timeout(sock);
 	if (!ret)
 		ret = connect_as_jvm(a, j, sock, &addr);
 	if (!ret && getsockopt(sock, SOL_SOCKET, SO_PEERCRED, &peer, &len))
@@ -452,18 +460,45 @@ static int request_send(int sock, const char *request, size_t len)
 	return 0;
 }
 
-/* The length of the answer, read up to its end or cap bytes. */
-static ssize_t reply_read(int sock, char *buf, size_t cap)
+/* 0 once there is something to read, or the end of the answer. */
+static int reply_wait(int sock, __s64 deadline)
+{
+	struct pollfd p = { .fd = sock, .events = POLLIN };
+	__s64 left;
+	int n;
+
+	for (;;) {
+		left = deadline - now_ms();
+		if (left <= 0)
+			return -ETIMEDOUT;
+		n = poll(&p, 1, (int)left);
+		if (n > 0)
+			return 0;
+		if (n < 0 && errno != EINTR)
+			return -errno;
+	}
+}
+
+/*
+ * The length of the answer, read up to its end or cap bytes. The deadline
+ * is for all of it: a limit on each read would let a listener that sends
+ * a byte at a time hold the command for as long as it likes.
+ */
+static ssize_t reply_read(int sock, char *buf, size_t cap, __s64 deadline)
 {
 	size_t got = 0;
 	ssize_t n;
+	int ret;
 
 	while (got < cap) {
-		n = read(sock, buf + got, cap - got);
-		if (n < 0 && errno == EINTR)
+		ret = reply_wait(sock, deadline);
+		if (ret)
+			return ret;
+		n = recv(sock, buf + got, cap - got, MSG_DONTWAIT);
+		if (n < 0 && (errno == EINTR || errno == EAGAIN))
 			continue;
 		if (n < 0)
-			return errno == EAGAIN ? -ETIMEDOUT : -errno;
+			return -errno;
 		if (!n)
 			break;
 		got += (size_t)n;
@@ -486,7 +521,7 @@ static ssize_t listener_ask(struct attach *a, const struct jvm *j, int listener_
 		return sock;
 	len = request_send(sock, request, request_len);
 	if (!len)
-		len = reply_read(sock, buf, cap);
+		len = reply_read(sock, buf, cap, now_ms() + REPLY_WAIT_SEC * MSEC_PER_SEC);
 	close(sock);
 	return len;
 }
@@ -622,14 +657,6 @@ static size_t attach_ready(struct attach *a, struct jvm *jvms, size_t n)
 		close(fd);
 	}
 	return waiting;
-}
-
-static __s64 now_ms(void)
-{
-	struct timespec ts;
-
-	clock_gettime(CLOCK_MONOTONIC, &ts);
-	return (__s64)ts.tv_sec * MSEC_PER_SEC + ts.tv_nsec / NSEC_PER_MSEC;
 }
 
 /*

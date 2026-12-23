@@ -1926,7 +1926,10 @@ may be the adversary: ``load`` reads the JVM's ``/proc`` entries through
 a descriptor of the process, creates its one file in the JVM's ``/tmp``
 exclusively, without following a link and inside the JVM's root, takes
 the listener only for a socket of the JVM's user whose listening process
-is the JVM, and bounds the answer in size and time. It connects with the
+is the JVM, and bounds each answer in size and, from the request to its
+last byte, to 30 seconds. The JVMs are asked one after another, so a
+user with many processes that pass for JVMs and do not answer delays the
+command by that much for each. It connects with the
 JVM's effective user and group while its real and saved IDs stay root's,
 so that user can neither signal nor trace it meanwhile. It signals only a
 process that handles ``SIGQUIT``, by a pidfd. It asks a JVM for the

@@ -469,7 +469,7 @@ The load takes 64 of the processes ``/proc`` lists at a time and prepares
 the JVMs among them, so that their listeners start while it waits, up to
 five seconds for a batch with a JVM whose listener is not there yet. It
 waits up to ten seconds for the agents of a batch to apply the index, up
-to 30 seconds for an answer, and reads at most 4096 bytes of an answer
+to 30 seconds for the whole of an answer, and reads at most 4096 bytes of an answer
 and 256 KiB of the properties. It removes the file it created in the
 JVM's ``/tmp``.
 
