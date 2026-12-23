@@ -10,14 +10,17 @@
 #include <string.h>
 #include <unistd.h>
 
-#include "image_keys.h"
 #include "chain.h"
 #include "config_update.h"
 #include "malloc.h"
 #include "keyring.h"
 #include "keys.h"
 
+/* For revocations(), which only keys_apply_image() reaches, on a target. */
+#include "../../util/image_keys.c"
+
 static __u32 mutations;
+static bool applying;
 static char **held;
 static int held_count;
 
@@ -56,10 +59,25 @@ int keyring_holds_cert(key_serial_t ring, const __u8 *der,
 	return 0;
 }
 
-int keys_revoke_image(const __u8 *der, size_t size, bool boot)
+/* What a pass would purge for one record, said and not done. */
+static int purge_pass(const char *what)
 {
+	if (applying) {
+		printf("purge %s\n", what);
+		return 0;
+	}
 	mutations++;
 	return -EPERM;
+}
+
+int keys_revoke_image(const __u8 *der, size_t size, bool boot)
+{
+	return purge_pass("all but java-agent");
+}
+
+int keys_revoke_agent(const __u8 *der, size_t size, bool boot)
+{
+	return purge_pass("java-agent");
 }
 
 int keys_revoke_check(void)
@@ -135,7 +153,7 @@ static int live_update(const char *directory, struct trusted_set *set)
 	ret = config_update_open(directory, &ops, &ctx, &update);
 	if (ret)
 		return ret;
-	strcpy(target.prefix, "/verified/boot");
+	strscpy_literal(target.prefix, "/verified/boot");
 	memset(target.root_hash, 1, 32);
 	ret = config_update_boot(&update, &target, 15);
 	if (!ret)
@@ -144,7 +162,7 @@ static int live_update(const char *directory, struct trusted_set *set)
 	ctx.interrupt = !!getenv("SHIRUDO_TEST_IMAGE_INTERRUPT");
 	ctx.extends = 0;
 	ctx.activations = 0;
-	strcpy(target.prefix, "/verified/live");
+	strscpy_literal(target.prefix, "/verified/live");
 	memset(target.root_hash, 2, 32);
 	if (!ret)
 		ret = config_update_begin(&update, &target, 15);
@@ -165,6 +183,13 @@ int main(int argc, char **argv)
 	if (fd < 0)
 		return 2;
 	ret = keys_validate_image_set(argv[1], fd, &set);
+	if (!ret && getenv("SHIRUDO_TEST_IMAGE_APPLY")) {
+		size_t records = 0;
+
+		applying = true;
+		ret = revocations(fd, true, false, &records);
+		printf("records=%zu\n", records);
+	}
 	if (!ret && argc >= 5) {
 		held = argv + 4;
 		held_count = argc - 4;

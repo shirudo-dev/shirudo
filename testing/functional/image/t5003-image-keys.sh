@@ -198,4 +198,22 @@ test_expect_success 'a live config with such a signer fails before its update, w
 	grep -q "rc=-129 mutations=0" "$W/result"
 '
 
+test_expect_success 'java-agent is purged after everything else every revoked key signed' '
+	fresh two-revoked && vouch two-revoked b "$fp_b" a &&
+	vouch two-revoked c "$fp_c" b &&
+	cp "$W/a/cert.der" "$W/two-revoked/keys/revoked/$fp_a.der" &&
+	cp "$W/b/cert.der" "$W/two-revoked/keys/revoked/$fp_b.der" &&
+	SHIRUDO_TEST_IMAGE_APPLY=1 "$H" "$W/a/cert.der" "$W/two-revoked" \
+		>"$W/result" &&
+	cat >"$W/want" <<-\EOF &&
+	purge all but java-agent
+	purge all but java-agent
+	purge java-agent
+	purge java-agent
+	records=2
+	rc=0 mutations=0 signers=1
+	EOF
+	cmp "$W/result" "$W/want" || { cat "$W/result" >&2; false; }
+'
+
 test_done

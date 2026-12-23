@@ -4,9 +4,10 @@
 #
 # t5104 -- a signed config that revokes the boot signer purges what it
 # signed, a BPF upatch, an XDP upatch, a Java shield and java-agent,
-# java-agent last. A JVM that runs through the revocation is told before
-# java-agent goes and takes the shield out. A JVM started without the
-# agent after the loads runs no shield, and the purge leaves it alone.
+# java-agent last, in a pass of its own. A JVM that runs through the
+# revocation is told before java-agent goes and takes the shield out. A
+# JVM started without the agent after the loads runs no shield, and the
+# purge leaves it alone.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh

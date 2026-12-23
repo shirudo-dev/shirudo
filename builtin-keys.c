@@ -902,22 +902,6 @@ int keys_revoke_check(void)
 	return ret;
 }
 
-/* The archive of java-agent moved to the end of names, the others in order. */
-static void agent_last(struct dirent **names, int n)
-{
-	struct dirent *agent;
-	int i;
-
-	for (i = 0; i < n; i++)
-		if (!strcmp(names[i]->d_name, JAVA_AGENT_NAME ".upatch"))
-			break;
-	if (i >= n - 1)
-		return;
-	agent = names[i];
-	memmove(&names[i], &names[i + 1], (size_t)(n - i - 1) * sizeof(*names));
-	names[n - 1] = agent;
-}
-
 /*
  * Every archived upatch the revoked certificate signed goes: the kernel
  * would refuse to restore it at the next boot, and keeping it loaded
@@ -929,9 +913,13 @@ static void agent_last(struct dirent **names, int n)
  * Refusing it would fail every boot, with no command to remove the file.
  * Live, the key was trusted until now and such an archive fails the
  * revocation, as keys_revoke_check() says before anything changed.
+ *
+ * @agent: purge java-agent alone, or everything but java-agent. A JVM is
+ * told that a shield went only while java-agent is loaded, so java-agent
+ * goes after the shields of every revoked key, not of this one alone.
  */
 static int purge_signed_by(const __u8 *der, size_t der_sz, bool boot,
-			   size_t *unloaded)
+			   bool agent, size_t *unloaded)
 {
 	struct cert cert = {};
 	struct dirent **names = NULL;
@@ -960,11 +948,7 @@ static int purge_signed_by(const __u8 *der, size_t der_sz, bool boot,
 		cert_free(&cert);
 		return ret;
 	}
-	agent_last(names, n);
-	/*
-	 * The running JVMs are asked once, after the purges, and before
-	 * java-agent goes, when it does, while its agent can still be told.
-	 */
+	/* The running JVMs are asked once, after the purges. */
 	upatch_java_defer();
 	for (i = 0; i < n; i++) {
 		char name[UPATCH_NAME_MAX + 1];
@@ -975,8 +959,8 @@ static int purge_signed_by(const __u8 *der, size_t der_sz, bool boot,
 			ret = -EINVAL;
 			continue;
 		}
-		if (!boot && !strcmp(name, JAVA_AGENT_NAME))
-			upatch_java_ask("keys revoke", false);
+		if (!strcmp(name, JAVA_AGENT_NAME) != agent)
+			continue;
 		/*
 		 * Attribute the open archive under the lock, even if its
 		 * previous contents were replaced. One an unload took since
@@ -1045,8 +1029,15 @@ int keys_revoke_image(const __u8 *der, size_t size, bool boot)
 				return ret;
 		}
 	}
-	ret = purge_signed_by(der, size, boot, &unloaded);
+	ret = purge_signed_by(der, size, boot, false, &unloaded);
 	return min(ret, 0);
+}
+
+int keys_revoke_agent(const __u8 *der, size_t size, bool boot)
+{
+	size_t unloaded;
+
+	return min(purge_signed_by(der, size, boot, true, &unloaded), 0);
 }
 
 static int keys_revoke(int argc, const char **argv)

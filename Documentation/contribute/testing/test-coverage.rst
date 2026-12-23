@@ -710,7 +710,9 @@ unit tests offline with the pinned Rust toolchain.
    * - ``t5003-image-keys``
      - Signer set and revocation records in a config; a runtime
        certificate or a vouched signer whose key is not ML-DSA-87
-       refused, at validation and for a live update
+       refused, at validation and for a live update; a config that
+       revokes two keys purges ``java-agent`` only after everything
+       else both signed
    * - ``t5004-image-cli``
      - Local key and repository changes refused, ``config`` output,
        repository certificates inside the image, tree trust

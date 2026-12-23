@@ -1160,9 +1160,9 @@ testing/helper/test-config-attest: testing/helper/test-config-attest.c \
 	$(Q)$(CC) $(CFLAGS) -o $@ $^ $(REGISTER_LIBS)
 
 testing/helper/test-image-keys: testing/helper/test-image-keys.c \
-		util/image_keys.o util/keys.o $(REGISTER_OBJS)
+		util/image_keys.c util/keys.o $(REGISTER_OBJS)
 	@printf '  CC      $@\n'
-	$(Q)$(CC) $(CFLAGS) -o $@ $^ $(REGISTER_LIBS)
+	$(Q)$(CC) $(CFLAGS) -o $@ $(filter-out util/image_keys.c,$^) $(REGISTER_LIBS)
 
 testing/helper/test-image-config: testing/helper/test-image-config.c \
 		util/image_bootstrap.o util/hex.o util/config_measure.o \

@@ -425,8 +425,10 @@ unloads it last and goes to the JVMs just before, as a JVM is told
 nothing once ``java-agent`` has gone; a leave that a stopped sync left
 and the next sync finishes goes to them there too, though it has no
 shield left to unload. A signed config that revokes a key purges the
-Java upatches it signed the same way: once after the purges, before
-``java-agent`` when the key signed it too.
+Java upatches it signed the same way, once after the purges of each
+key. A config that revokes several keys purges ``java-agent`` after
+everything else they signed, whichever of them signed it, so the JVMs
+are told of every shield that goes.
 
 ``bpm install``, ``bpm upgrade`` and ``bpm uninstall`` go to the JVMs
 once, after every package they change. An upgrade unloads the old

@@ -22,31 +22,16 @@
 #include "malloc.h"
 #include "paths.h"
 
-static int revocations(int root_fd, bool apply, bool boot, size_t *records)
+typedef int (*revoke_fn)(const __u8 *der, size_t size, bool boot);
+
+/* Every record of the directory checked, and handed to @revoke when given. */
+static int revocation_records(DIR *dir, int dir_fd, const struct stat *root,
+			      revoke_fn revoke, bool boot, size_t *records)
 {
 	struct dirent *entry;
-	struct stat root, st;
-	int keys_fd, dir_fd, err, ret = 0;
-	DIR *dir;
+	struct stat st;
+	int ret = 0;
 
-	if (fstat(root_fd, &root))
-		return -errno;
-	keys_fd = openat(root_fd, "keys",
-			 O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-	if (keys_fd < 0)
-		return errno == ENOENT ? 0 : -errno;
-	dir_fd = openat(keys_fd, "revoked",
-			O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-	err = dir_fd < 0 ? errno : 0;
-	close(keys_fd);
-	if (dir_fd < 0)
-		return err == ENOENT ? 0 : -err;
-	dir = fdopendir(dir_fd);
-	if (!dir) {
-		ret = -errno;
-		close(dir_fd);
-		return ret;
-	}
 	errno = 0;
 	while ((entry = readdir(dir)) != NULL) {
 		__u8 *der = NULL;
@@ -80,7 +65,7 @@ static int revocations(int root_fd, bool apply, bool boot, size_t *records)
 			break;
 		}
 		ret = fstat(fd, &st) ? -errno : 0;
-		if (!ret && (!S_ISREG(st.st_mode) || st.st_dev != root.st_dev ||
+		if (!ret && (!S_ISREG(st.st_mode) || st.st_dev != root->st_dev ||
 			     st.st_size <= 0 ||
 			     st.st_size > KEYS_DER_MAX))
 			ret = -EINVAL;
@@ -92,8 +77,8 @@ static int revocations(int root_fd, bool apply, bool boot, size_t *records)
 					      fingerprint);
 		if (!ret && memcmp(expected, fingerprint, 32))
 			ret = -EKEYREJECTED;
-		if (!ret && apply)
-			ret = keys_revoke_image(der, size, boot);
+		if (!ret && revoke)
+			ret = revoke(der, size, boot);
 		if (!ret)
 			(*records)++;
 		xfree(der, size);
@@ -103,6 +88,46 @@ static int revocations(int root_fd, bool apply, bool boot, size_t *records)
 	}
 	if (!entry && errno && !ret)
 		ret = -errno;
+	return ret;
+}
+
+/*
+ * java-agent goes in a pass of its own, after what every revoked key
+ * signed: the running JVMs are told of a shield's purge only while the
+ * agent is loaded, whichever key signed it.
+ */
+static int revocations(int root_fd, bool apply, bool boot, size_t *records)
+{
+	size_t again = 0;
+	struct stat root;
+	int keys_fd, dir_fd, err, ret = 0;
+	DIR *dir;
+
+	if (fstat(root_fd, &root))
+		return -errno;
+	keys_fd = openat(root_fd, "keys",
+			 O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+	if (keys_fd < 0)
+		return errno == ENOENT ? 0 : -errno;
+	dir_fd = openat(keys_fd, "revoked",
+			O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+	err = dir_fd < 0 ? errno : 0;
+	close(keys_fd);
+	if (dir_fd < 0)
+		return err == ENOENT ? 0 : -err;
+	dir = fdopendir(dir_fd);
+	if (!dir) {
+		ret = -errno;
+		close(dir_fd);
+		return ret;
+	}
+	ret = revocation_records(dir, dir_fd, &root,
+				 apply ? keys_revoke_image : NULL, boot, records);
+	if (!ret && apply) {
+		rewinddir(dir);
+		ret = revocation_records(dir, dir_fd, &root, keys_revoke_agent,
+					 boot, &again);
+	}
 	closedir(dir);
 	return ret;
 }
