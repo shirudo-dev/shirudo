@@ -1235,7 +1235,7 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit tests beside the Rust modules cover 39 modules in
+The unit tests beside the Rust modules cover 40 modules in
 :src:`rust/src/util/`: ``attest``, ``bpm_oci``, ``bpm_package``,
 ``bpm_state``, ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``,
 ``chain``, ``conditions``, ``crypto_openssl``, ``curl``, ``decode``, ``dm_verity``,
@@ -1243,7 +1243,7 @@ The unit tests beside the Rust modules cover 39 modules in
 ``io``, ``json``,
 ``keepalive``, ``keepalive_quote``, ``kernel_abi``,
 ``kernel_build_id``, ``kernel_release``, ``measured``, ``options``,
-``seal``, ``sysinfo``, ``tamper``, ``tenant``, ``upatch``, ``upatch_files``, ``upatch_pins``,
+``seal``, ``sysinfo``, ``tamper``, ``tenant``, ``tree_service``, ``upatch``, ``upatch_files``, ``upatch_pins``,
 ``upatch_resolve``, ``upatch_verify`` and ``xdp``. Tests also cover
 :src:`rust/src/text.rs` and the quote checks in
 :src:`rust/src/quote_check.rs`.
@@ -1373,8 +1373,12 @@ the functional tests run.
      - TPM structures in evidence
    * - ``tree``
      - A upatch tree publication
+   * - ``tree-service``
+     - The assignment of a tree service as a target reads it, and the
+       ``shirudo://`` endpoint that names one
    * - ``tree-state``
-     - The tree's ``state.json``, eventlog and outcome lines
+     - The tree's ``state.json``, eventlog and outcome lines, the record
+       of a leave and of the trees a target left
    * - ``upatch``
      - A ``.upatch`` container and its decoder table
    * - ``upatch-info``
@@ -1513,9 +1517,10 @@ Coverage by area
        ``t7101``, ``t7102``, ``t7103``, ``t7104``, ``t7105``, ``t7106``,
        ``t7107``, ``t7108``, ``t7109``, ``t7110``, ``t7113``,
        ``t9105``, ``t9109``, ``t9110``, ``t9111``.
-       Fuzz: ``tree``,
+       Fuzz: ``tree``, ``tree-service``,
        ``tree-state``, ``kconfig``. Unit: ``bpm_tree``,
-       ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain_history``,
+       ``bpm_tree_overlap``, ``bpm_tree_state``, ``tree_service``,
+       ``chain_history``,
        ``kernel_build_id``, ``kernel_release``
    * - Policy labels
      - upatch labels and Beefile serialization: ``t3109``, ``t7006``.

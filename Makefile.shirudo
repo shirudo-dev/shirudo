@@ -1255,7 +1255,7 @@ $(FUZZ_TARGETS): $(FUZZ_HEADERS) $(FUZZ_STAMP) $(RUST_FUZZ_LIB)
 FUZZ_NAMES := kernel beefile elf tree-state image prog-metadata upatch upatch-info \
 	     bpm-tar bpm-index bpm-info bpm-package jar oci-manifest oci-http \
 	     oci-ref registry-auth config tpm-wire json tree cms eventlog otel \
-	     attest attest-report config-update decoder enroll kconfig quote-check rodata serializer
+	     attest attest-report config-update decoder enroll kconfig quote-check rodata serializer tree-service
 FUZZ_MAIN_DIR := build/fuzz-main
 FUZZ_RUST_TARGETS := $(addprefix $(FUZZ_OUT)/fuzz-,$(FUZZ_NAMES))
 REPLAY_OUT := build/fuzz-replay
