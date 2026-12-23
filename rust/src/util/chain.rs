@@ -246,6 +246,29 @@ pub(crate) fn tree_event(
     digest(&[b"shirudo-tree\0", &(seq as u64).to_be_bytes(), operation])
 }
 
+/// The longest tree ID the event of a leave holds: a tree ID is a package
+/// name, shorter than 128 bytes.
+pub(crate) const TREE_ID_MAX: usize = 127;
+
+/// The event of a node that leaves the tree `tree_id` at that cursor and
+/// root: the digest of the tag and its NUL, `last_seq` as a u64 most
+/// significant byte first, the projection root and the tree ID, up to
+/// its NUL and cut at TREE_ID_MAX bytes.
+pub(crate) fn tree_leave_event(
+    tree_id: &[u8],
+    last_seq: i64,
+    projection_root: &[u8; DIGEST_LEN],
+) -> Result<[u8; DIGEST_LEN], c_int> {
+    let id = cstr(tree_id);
+    let id = &id[..id.len().min(TREE_ID_MAX)];
+    digest(&[
+        b"shirudo-tree-leave\0",
+        &(last_seq as u64).to_be_bytes(),
+        projection_root,
+        id,
+    ])
+}
+
 /// Extend `chain` by `event` as the TPM does. On a hash error, clear it.
 pub(crate) fn fold(chain: &mut [u8; DIGEST_LEN], event: &[u8; DIGEST_LEN]) -> Result<(), c_int> {
     let both = [&chain[..], event].concat();

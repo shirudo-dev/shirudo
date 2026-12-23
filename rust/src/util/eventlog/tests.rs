@@ -100,6 +100,36 @@ fn tree_record(seq: i64, op: &[u8]) -> Vec<u8> {
     })
 }
 
+fn leave_record() -> Vec<u8> {
+    record(b"tree_leave", 9, |e| {
+        e.obj_open_key(b"leave");
+        e.kv_string(b"tree_id", b"fleet-base");
+        e.kv_int(b"last_seq", 3);
+        e.kv_string(b"projection_root", DIGEST_HEX);
+        e.obj_close();
+    })
+}
+
+/// Two trees that start with the same operations give them the same
+/// digests at the same sequence numbers. What the node measured for the
+/// tree it left must not pass for an operation of the tree it joined.
+#[test]
+#[cfg_attr(miri, ignore = "gmtime_r is a foreign call")]
+fn tree_op_before_a_leave_is_not_this_trees() {
+    let dir = TempDir::new();
+    use_log(&dir);
+    let (init, tree, leave) = (
+        plain(b"init", 1),
+        tree_record(3, &operation()),
+        leave_record(),
+    );
+
+    write_log(&lines(&[&init, &tree, &leave]));
+    assert_eq!(records::tree_op_measured(3, &operation()), 0);
+    write_log(&lines(&[&init, &tree, &leave, &tree]));
+    assert_eq!(records::tree_op_measured(3, &operation()), 1);
+}
+
 /// Tree recovery asks whether an operation was measured this boot before
 /// it applies the operation again, which would measure it twice.
 #[test]

@@ -62,6 +62,31 @@ fn java_unload_event_hashes_its_documented_input() {
     );
 }
 
+/// The tag with its NUL, the cursor most significant byte first, the root
+/// and the tree ID without its NUL, cut at TREE_ID_MAX bytes.
+#[test]
+#[cfg_attr(miri, ignore = "OpenSSL SHA-256 is foreign code")]
+fn tree_leave_event_hashes_its_documented_input() {
+    let root = [0x6du8; 32];
+    let id = b"fleet-base";
+    let input = |id: &[u8]| {
+        [
+            &b"shirudo-tree-leave\0"[..],
+            &[0, 0, 0, 0, 0, 0, 1, 2],
+            &root,
+            id,
+        ]
+        .concat()
+    };
+
+    assert_eq!(tree_leave_event(id, 0x0102, &root), Ok(sha256(&input(id))));
+    let longest = [b't'; TREE_ID_MAX + 1];
+    assert_eq!(
+        tree_leave_event(&longest, 0x0102, &root),
+        Ok(sha256(&input(&longest[..TREE_ID_MAX])))
+    );
+}
+
 #[test]
 #[cfg_attr(miri, ignore = "OpenSSL SHA-256 is foreign code")]
 fn chain_fold_extends_like_the_register() {

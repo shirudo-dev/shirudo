@@ -367,11 +367,15 @@ mod verified {
         set_payload_hex: [u8; 2 * PAYLOAD_HASH_LEN + 1],
         member_type: [u8; 8],
         seq: i64,
+        left_tree: [u8; chain::TREE_ID_MAX + 1],
+        left_root_hex: [u8; 2 * 32 + 1],
+        left_seq: i64,
         set: Vec<MeasuredUpatch>,
         init: bool,
         upatch: bool,
         key: bool,
         tree: bool,
+        leave: bool,
     }
 
     fn set_entry(r: &mut Record) -> Result<(), c_int> {
@@ -405,6 +409,11 @@ mod verified {
             JsonField::int(c"seq", |r: &mut Record| &mut r.seq),
             JsonField::string(c"operation_digest", |r| &mut r.operation),
         ];
+        let leave = [
+            JsonField::string(c"tree_id", |r: &mut Record| &mut r.left_tree),
+            JsonField::int(c"last_seq", |r| &mut r.left_seq),
+            JsonField::string(c"projection_root", |r| &mut r.left_root_hex),
+        ];
         let f = [
             JsonField::string(c"type", |r: &mut Record| &mut r.ty),
             JsonField::string(c"digest", |r| &mut r.digest_hex),
@@ -414,6 +423,7 @@ mod verified {
             JsonField::object(c"upatch", &upatch),
             JsonField::object(c"key", &key),
             JsonField::object(c"tree", &tree),
+            JsonField::object(c"leave", &leave),
         ];
         if parse_schema(line, &f, r).is_err() || !f[0].seen() || !f[1].seen() {
             return -EINVAL;
@@ -422,6 +432,7 @@ mod verified {
         r.upatch = f[5].seen();
         r.key = key[0].seen();
         r.tree = tree[0].seen() && tree[1].seen() && r.seq > 0;
+        r.leave = leave.iter().all(JsonField::seen) && r.left_tree[0] != 0 && r.left_seq >= 0;
         0
     }
 
@@ -466,6 +477,13 @@ mod verified {
                 };
                 chain::tree_event(r.seq, &operation)
             }
+            b"tree_leave" => {
+                if !r.leave {
+                    return Err(-EINVAL);
+                }
+                let root = decode32(&r.left_root_hex)?;
+                chain::tree_leave_event(&r.left_tree, r.left_seq, &root)
+            }
             _ => Err(-EINVAL),
         }
     }
@@ -489,11 +507,15 @@ mod verified {
             set_payload_hex: [0; 2 * PAYLOAD_HASH_LEN + 1],
             member_type: [0; 8],
             seq: 0,
+            left_tree: [0; chain::TREE_ID_MAX + 1],
+            left_root_hex: [0; 2 * 32 + 1],
+            left_seq: 0,
             set,
             init: false,
             upatch: false,
             key: false,
             tree: false,
+            leave: false,
         });
         match parse(line, &mut r) {
             0 => {}
