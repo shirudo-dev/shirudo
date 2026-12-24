@@ -24,3 +24,17 @@ bpf_progs::fentry!(vfs_fallocate, fn see_entry(file: Option<bpf_progs::Kptr<file
 bpf_progs::lsm!(file_open, fn check_file(_file: Option<bpf_progs::Kptr<file>>) -> bpf_progs::Result<()> {
     Ok(())
 });
+
+bpf_progs::shield!();
+
+const AF_UNIX: i32 = 1;
+// No AF_UNIX socket takes this protocol, so no real caller is refused.
+const PROBE_PROTOCOL: i32 = 0x5eed;
+
+bpf_progs::lsm!(socket_create, fn refuse_probe(family: i32, _ty: i32, protocol: i32,
+                                               _kern: i32) -> bpf_progs::Result {
+    if family == AF_UNIX && protocol == PROBE_PROTOCOL {
+        return shield_block(bpf_progs::Errno::EPERM);
+    }
+    Ok(())
+});

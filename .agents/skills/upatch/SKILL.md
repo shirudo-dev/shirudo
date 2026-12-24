@@ -38,6 +38,11 @@ walk through every command below.
 - `char _license[] SEC("license") = "Dual BSD/GPL";`, and
   `SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause` on every file the
   object compiles and on each Lua decoder.
+- A shield includes `shield.h` and refuses with
+  `return shirudo_shield_block(-E...);`, which counts the refusal in
+  its `shirudo_shield` map; a detector that lets the call through keeps
+  its own count (`write/maps-arenas-serializers.rst`). A Rust shield
+  uses `bpf_progs::shield!()` (the `upatch-rust` skill).
 - Keep accumulated records in one `BPF_MAP_TYPE_ARENA` map with a
   `shirudo_serialize__<map>` program that walks them;
   `upatches/kernel-obs/obs_table.h` is the template. The operator
@@ -85,7 +90,9 @@ mechanism and its limits.
   be 0 or one of <list>`. Most lists hold one or two errors, so take
   what the list offers, not `-EPERM` by habit. Write each return as a
   constant on its own path: a computed value is a range to the verifier
-  and fails. Define the errno values, as `vmlinux.h` has none.
+  and fails. `shirudo_shield_block(-E...)` inlines to that constant, so
+  a shield counts its refusals with it here too. Define the errno
+  values, as `vmlinux.h` has none.
 - Declare the program `int BPF_PROG(...)` for a function that returns
   `int` and `long BPF_PROG(...)` for one that returns `long` or
   `ssize_t`: clang writes an `int` error as a 32-bit value, which is a

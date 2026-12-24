@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: BSD-2-Clause
 /* Copyright (c) 2026 Authors of shirudo */
 
+#include <zlib.h>
+
 #include "../../util/paths.h"
 
 static char tree_dir[4200], state_path[4300], outcomes_path[4300];

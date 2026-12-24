@@ -60,6 +60,13 @@ to shared map memory. `AtomicTaskStorage<T>` exposes typed atomic field
 operations under an `RcuGuard` without copying the whole value. Use
 `task_atomic_field!` to name an aligned `u32` or `u64` field.
 
+A shield invokes `bpf_progs::shield!()` once and returns
+`shield_block(Errno::EPERM)`, or another error, on each path that
+refuses, as a C shield includes `shield.h`. It declares the
+`shirudo_shield` map that `upatch list` reads; do not declare a map of
+that name yourself. `shield_block` uses `fetch_add`, so it needs the C
+shim of `--experimental-rust-core`.
+
 Use `arena_map!(static name: pages, address)` for an mmapable arena.
 The unsafe `allocate` method takes a page count and byte bound; the bound
 must fit the target's allocated pages. `Arena` checks bounds and alignment

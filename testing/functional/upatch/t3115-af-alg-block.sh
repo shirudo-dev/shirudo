@@ -5,7 +5,8 @@
 # t3115 -- the CVE-2026-31431 mitigation of upatches/kernel-cve, driven
 # by the shipped reproducer: the probe reaches the algif_aead path until
 # the mitigation is loaded, when an AF_ALG socket is refused, and reaches
-# it again once the mitigation is unloaded.
+# it again once the mitigation is unloaded. upatch list counts each
+# socket the mitigation refuses, and no other.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -25,6 +26,15 @@ restore() {
 	rm -f "/var/lib/shirudo/upatches/$NAME.upatch"
 }
 trap restore EXIT
+
+# The BLOCKED count of the upatch in upatch list --json, "None" for null.
+blocked() {
+	"$SHIRUDO_BIN" upatch list --json | python3 -c "
+import json, sys
+u = [x for x in json.load(sys.stdin)['upatches'] if x['name'] == '$NAME']
+print(u[0]['blocked'] if u else 'missing')
+"
+}
 
 [ -s "$LOAD" ] || test_skip_all "missing af-alg-block fixture"
 [ -s "$UNLOAD" ] || test_skip_all "missing af-alg-block unload fixture"
@@ -49,12 +59,19 @@ test_expect_success 'the mitigation loads' '
 	[ -e "$PIN" ]
 '
 
-test_expect_success 'the reproducer is blocked while the mitigation is loaded' '
-	[ "$(python3 "$REPRO" 2>/dev/null </dev/null)" = BLOCKED ]
+test_expect_success 'the mitigation has blocked no socket after its load' '
+	[ "$(blocked)" = 0 ]
 '
 
-test_expect_success 'only AF_ALG socket creation is refused' '
-	python3 helper/check_socket_file.py af-alg
+test_expect_success 'the reproducer is blocked while the mitigation is loaded' '
+	[ "$(python3 "$REPRO" 2>/dev/null </dev/null)" = BLOCKED ] &&
+	[ "$(blocked)" -ge 1 ]
+'
+
+test_expect_success 'only AF_ALG socket creation is refused, and counted' '
+	before=$(blocked) &&
+	python3 helper/check_socket_file.py af-alg &&
+	[ "$(blocked)" -eq $((before + 1)) ]
 '
 
 test_expect_success 'the unload lets the reproducer reach the path again' '

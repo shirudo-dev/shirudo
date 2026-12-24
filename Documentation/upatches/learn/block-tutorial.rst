@@ -378,5 +378,7 @@ Next steps
   of :doc:`kernel-fix-tutorial`
 - :doc:`/start/guides/live-patching` to deliver that package through a
   upatch tree
+- :ref:`upatches-shield-count` to count the sends the program refuses,
+  as the shipped mitigation does
 - :doc:`/upatches/write/pitfalls` for what an attach point misses
 - :doc:`/upatches/test/debugging` for a load that fails

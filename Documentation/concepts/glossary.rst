@@ -437,7 +437,9 @@ it.
       Its Beefile has an ``[upatches.tree]`` entry, whose ``fixes`` list
       names the advisories. :src:`tools/put-shields` publishes every such
       package to a tree, and the example backend reports for each node
-      and advisory whether a upatch of its tree shields it. See
+      and advisory whether a upatch of its tree shields it. A shield
+      that includes ``shield.h`` counts the calls it refuses, which
+      ``shirudo upatch list`` shows as ``BLOCKED``. See
       :doc:`/start/guides/live-patching` and
       :doc:`/operate/backend/read/exposure`.
 

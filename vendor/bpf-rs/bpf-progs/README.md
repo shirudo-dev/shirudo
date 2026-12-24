@@ -39,3 +39,11 @@ available on the BPF target. The build driver selects the C shim. The
 macro emits a distinct map struct for each map to avoid generic BTF
 names. Use `try_get` with a field constant on stable Rust; generated
 `try_` method names require a nightly macro feature.
+
+## Shields
+
+`shield!()` declares the `shirudo_shield` map, an `Array<u64, 1>`, and
+`shield_block(errno)`, which adds one to it with `fetch_add` and returns
+`Err(errno)`. A shield returns `shield_block(Errno::EPERM)` where it
+refuses a call, so that `shirudo upatch list` shows how many calls it
+blocked, as `bpf/lib/shield.h` does for a shield written in C.

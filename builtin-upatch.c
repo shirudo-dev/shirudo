@@ -691,7 +691,25 @@ struct list_row {
 	const char	*kind;
 	char		payload[2 * 32 + 1];	/* "" when unknown */
 	int		err;		/* of reading the archive */
+	/* 0, -ENOENT for a upatch that is no shield, or -errno */
+	int		shield;
+	__u64		blocked;
 };
+
+/* What a loaded BPF shield blocked: false when the count cannot be read. */
+static bool list_row_blocked(struct list_row *row)
+{
+	if (row->loaded != 1 || !row->kind || strcmp(row->kind, "bpf")) {
+		row->shield = -ENOENT;
+		return true;
+	}
+	row->shield = upatch_shield_blocked(row->name, &row->blocked);
+	if (!row->shield || row->shield == -ENOENT)
+		return true;
+	pr_err("upatch list: cannot read what %s blocked: %s", row->name,
+	       strerror(-row->shield));
+	return false;
+}
 
 static void list_row_loaded(struct list_row *row, bool java)
 {
@@ -749,7 +767,7 @@ static void list_pinned(const char *name, struct list_row *row)
 static void list_rows_print(const struct list_row *rows, size_t n_rows)
 {
 	size_t width = NAME_COLUMN_MIN;
-	char payload[19];
+	char payload[19], blocked[21];
 	size_t i;
 
 	printf("upatches (%zu):\n", n_rows);
@@ -759,18 +777,25 @@ static void list_rows_print(const struct list_row *rows, size_t n_rows)
 	}
 	for (i = 0; i < n_rows; i++)
 		width = max(width, strlen(rows[i].name));
-	printf("  %-*s  %-6s  %-8s  %-6s  %-4s  %s\n", (int)width, "NAME",
-	       "LOADED", "ARCHIVED", "TYPE", "KIND", "PAYLOAD");
+	printf("  %-*s  %-6s  %-8s  %-6s  %-4s  %-7s  %s\n", (int)width,
+	       "NAME", "LOADED", "ARCHIVED", "TYPE", "KIND", "BLOCKED",
+	       "PAYLOAD");
 	for (i = 0; i < n_rows; i++) {
 		const struct list_row *r = &rows[i];
 
 		if (strsprintf(payload, sizeof(payload), "%.16s..",
 			       r->payload) < 0 || !r->payload[0])
 			strscpy_literal(payload, "?");
-		printf("  %-*s  %-6s  %-8s  %-6s  %-4s  %s\n", (int)width,
+		if (r->shield == -ENOENT)
+			strscpy_literal(blocked, "-");
+		else if (r->shield ||
+			 strsprintf(blocked, sizeof(blocked), "%llu",
+				    r->blocked) < 0)
+			strscpy_literal(blocked, "?");
+		printf("  %-*s  %-6s  %-8s  %-6s  %-4s  %-7s  %s\n", (int)width,
 		       r->name, r->loaded < 0 ? "?" : r->loaded ? "yes" : "no",
 		       r->archived ? "yes" : "no", r->type ? r->type : "?",
-		       r->kind ? r->kind : "?", payload);
+		       r->kind ? r->kind : "?", blocked, payload);
 	}
 }
 
@@ -805,6 +830,10 @@ static int list_rows_json(const struct list_row *rows, size_t n_rows)
 		json_kv_string_or_null(&e, "type", r->type);
 		json_kv_string_or_null(&e, "payload_type", r->kind);
 		json_kv_string_or_null(&e, "payload_sha256", r->payload);
+		if (r->shield)
+			json_kv_null(&e, "blocked");
+		else
+			json_kv_u64(&e, "blocked", r->blocked);
 		json_kv_string_or_null(&e, "error",
 				       r->err ? strerror(-r->err) : NULL);
 		json_obj_close(&e);
@@ -873,7 +902,7 @@ static int cmd_upatch_list(int argc, const char **argv)
 
 		if (list_archived(persisted[i]->d_name, row))
 			continue;
-		if (row->err || row->loaded < 0)
+		if (!list_row_blocked(row) || row->err || row->loaded < 0)
 			ret = 1;
 		n_rows++;
 	}
@@ -891,7 +920,10 @@ static int cmd_upatch_list(int argc, const char **argv)
 			continue;
 		if (stat(persist, &st) == 0)
 			continue;
-		list_pinned(raw_name, &rows[n_rows++]);
+		list_pinned(raw_name, &rows[n_rows]);
+		if (!list_row_blocked(&rows[n_rows]))
+			ret = 1;
+		n_rows++;
 	}
 
 	if (json) {

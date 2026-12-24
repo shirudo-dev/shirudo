@@ -24,19 +24,24 @@ def pointed_to(type_id):
 
 
 section = one("DATASEC", ".maps")
-assert len(section["vars"]) == 1, section
-variable = types[section["vars"][0]["type_id"]]
-assert variable["kind"] == "VAR" and variable["name"] == "seen", variable
-mapping = types[variable["type_id"]]
-assert mapping["kind"] == "STRUCT" and "<" not in mapping["name"], mapping
-members = {member["name"]: member for member in mapping["members"]}
-assert set(members) == {"type", "max_entries", "key", "value"}, members
-for name, expected in (("type", 2), ("max_entries", 4)):
-    array = pointed_to(members[name]["type_id"])
-    assert array["kind"] == "ARRAY" and array["nr_elems"] == expected, array
-for name, size in (("key", 4), ("value", 8)):
-    scalar = pointed_to(members[name]["type_id"])
-    assert scalar["kind"] == "INT" and scalar["size"] == size, scalar
+variables = {types[var["type_id"]]["name"]: types[var["type_id"]]
+             for var in section["vars"]}
+# seen, and the count shield! declares, which shirudo upatch list reads
+# by this name and shape: an array of one u64 with a u32 key.
+assert set(variables) == {"seen", "shirudo_shield"}, variables
+for name, entries in (("seen", 4), ("shirudo_shield", 1)):
+    variable = variables[name]
+    assert variable["kind"] == "VAR", variable
+    mapping = types[variable["type_id"]]
+    assert mapping["kind"] == "STRUCT" and "<" not in mapping["name"], mapping
+    members = {member["name"]: member for member in mapping["members"]}
+    assert set(members) == {"type", "max_entries", "key", "value"}, members
+    for member, expected in (("type", 2), ("max_entries", entries)):
+        array = pointed_to(members[member]["type_id"])
+        assert array["kind"] == "ARRAY" and array["nr_elems"] == expected, array
+    for member, size in (("key", 4), ("value", 8)):
+        scalar = pointed_to(members[member]["type_id"])
+        assert scalar["kind"] == "INT" and scalar["size"] == size, scalar
 
 section = one("DATASEC", ".ksyms")
 functions = [types[var["type_id"]] for var in section["vars"]]

@@ -432,7 +432,17 @@ unit tests offline with the pinned Rust toolchain.
        reaches the ``algif_aead`` decrypt before the load (``SAFE`` or
        ``BROKEN``), is refused (``BLOCKED``) while the mitigation is
        loaded with no ``AF_UNIX`` socket refused, and reaches the path
-       again after the unload.
+       again after the unload. ``upatch list --json`` gives ``blocked``
+       0 after the load, at least 1 after the reproducer, and one more
+       for the one ``AF_ALG`` socket of ``check_socket_file.py``.
+   * - ``t3116-alg-splice-block``
+     - The precise CVE-2026-31431 mitigation of ``upatches/kernel-cve``,
+       built from its shipped source: the splice probe's zero-copy splice
+       into an ``AF_ALG`` socket goes through before the load
+       (``SPLICE_OK``), is refused after it while the copying send before
+       it goes through (``SPLICE_BLOCKED``), and goes through again after
+       the unload. ``blocked`` goes from 0 to at least 1 with the
+       refused splice and stays put for an ``AF_UNIX`` socket.
    * - ``t3117-copyfail-detector``
      - The CVE-2026-31431 copy-failure detector of ``upatches/kernel-cve``,
        built from its shipped source: ``socket_sendmsg`` marks an ``AF_ALG``
@@ -588,7 +598,10 @@ unit tests offline with the pinned Rust toolchain.
        before load, while attached and after unload. The final eight
        load and unload events carry the signed payload digests.
        When supplied with ``rust-core-e2e.bpf.o``, it also checks Rust
-       CO-RE field reads, a helper, a kfunc and the signed event chain.
+       CO-RE field reads, a helper, a kfunc, the signed event chain and
+       the count of ``bpf_progs::shield!()``: ``upatch list`` gives
+       ``blocked`` 0 after the load and 1 after one refused probe socket
+       and one allowed ``AF_UNIX`` socket.
 
 ``tpm`` (4)
 ~~~~~~~~~~~

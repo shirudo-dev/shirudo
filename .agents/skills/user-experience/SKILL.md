@@ -58,7 +58,7 @@ printf("  %-22s %u bytes\n", "Length:", len);        /* in a section */
 - A table is indented two spaces, its first column `%-*s` as wide as the
   longest name and at least `NAME_COLUMN_MIN` (`util/format.h`), two
   spaces between columns, and a header row in upper case: NAME, LOADED,
-  ARCHIVED, TYPE, KIND, PAYLOAD in `upatch list`; NAME, LOCATION, MAPS,
+  ARCHIVED, TYPE, KIND, BLOCKED, PAYLOAD in `upatch list`; NAME, LOCATION, MAPS,
   MISSED, AGE in `status`; UPATCH, MAP, TYPE, MAX ENTRIES in
   `upatch map`; TYPE, STATUS, DETAIL for conditions; NAME, VERSION,
   SOURCE in `bpm list`. The header row is printed only above rows; with

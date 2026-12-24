@@ -27,6 +27,7 @@ Then go through the pages each kind of change has:
 | Error message, exit status, failure category | `reference/failure-categories.rst` |
 | Tamper counter | `security/tamper-counters.rst` |
 | Integrity counter | `security/integrity-counters.rst` |
+| Shield count (`bpf/lib/shield.h`) | "Count what a shield blocks" in `upatches/write/maps-arenas-serializers.rst`, `reference/cli/upatch-list.rst` |
 | LSM hook | `internals/enforcement.rst`, the fact boxes of `security/threat-model.rst` |
 | File or directory | `reference/files.rst` |
 | systemd unit | `reference/systemd-units.rst` |

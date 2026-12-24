@@ -38,6 +38,7 @@ last column, never aligned with the names here.
 | Size of the file | `File size:` | | `file_size` | `upatch info` | |
 | Whether it is loaded | `Loaded:` | LOADED | `loaded` | `upatch list` | |
 | Whether it is archived | `Archived:` | ARCHIVED | `archived` | `upatch list` | |
+| Calls a shield refused since its load, `-` and `null` for a upatch without a `shirudo_shield` map | | BLOCKED | `blocked` | `upatch list` | |
 | Where a program attaches | `Location:` | LOCATION | `location` | `upatch get`, `status` | |
 | Runs the kernel skipped | `Missed runs:` | MISSED | `missed_runs` | `upatch get`, `status` | |
 | Kernel program ID | `Program ID:` | PROGRAM ID | `program_id` | `upatch get` | |

@@ -157,6 +157,14 @@ char *upatch_map_format_percpu_sum(const struct map_view *v,
 				   const void *values_per_cpu,
 				   const char *btf_type);
 
+/*
+ * What the shirudo_shield map of a loaded upatch holds, the calls its
+ * shield refused this boot: 0, -ENOENT when the upatch has no such map,
+ * -EPROTO when the map is not the shape bpf/lib/shield.h gives it,
+ * another -errno when it cannot be read.
+ */
+int upatch_shield_blocked(const char *upatch, __u64 *count) __must_check;
+
 int prog_test_run(int prog_fd, void *ctx, __u32 ctx_sz,
 		  __u32 *retval);
 

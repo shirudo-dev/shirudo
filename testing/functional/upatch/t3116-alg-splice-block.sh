@@ -6,7 +6,8 @@
 # It refuses a zero-copy splice into an AF_ALG socket, the vulnerability's
 # precondition, while leaving the copying sendmsg path working. The probe
 # issues a copying sendmsg before the splice, so SPLICE_BLOCKED proves the
-# copy was allowed and only the splice refused.
+# copy was allowed and only the splice refused. upatch list counts the
+# refused splice.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -27,6 +28,15 @@ restore() {
 }
 trap restore EXIT
 
+# The BLOCKED count of the upatch in upatch list --json, "None" for null.
+blocked() {
+	"$SHIRUDO_BIN" upatch list --json | python3 -c "
+import json, sys
+u = [x for x in json.load(sys.stdin)['upatches'] if x['name'] == '$NAME']
+print(u[0]['blocked'] if u else 'missing')
+"
+}
+
 [ -s "$LOAD" ] || test_skip_all "missing alg-splice-block fixture"
 [ -s "$UNLOAD" ] || test_skip_all "missing alg-splice-block unload fixture"
 [ -s "$PROBE" ] || test_skip_all "missing CVE-2026-31431 splice probe"
@@ -45,11 +55,15 @@ test_expect_success 'the mitigation loads' '
 '
 
 test_expect_success 'the splice is refused but the copying sendmsg is allowed' '
-	[ "$(python3 "$PROBE" 2>/dev/null </dev/null)" = SPLICE_BLOCKED ]
+	[ "$(blocked)" = 0 ] &&
+	[ "$(python3 "$PROBE" 2>/dev/null </dev/null)" = SPLICE_BLOCKED ] &&
+	[ "$(blocked)" -ge 1 ]
 '
 
-test_expect_success 'a socket of another family is unaffected' '
-	python3 -c "import socket; socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).close()"
+test_expect_success 'a socket of another family is unaffected and not counted' '
+	before=$(blocked) &&
+	python3 -c "import socket; socket.socket(socket.AF_UNIX, socket.SOCK_STREAM).close()" &&
+	[ "$(blocked)" -eq "$before" ]
 '
 
 test_expect_success 'the unload lets the splice through again' '

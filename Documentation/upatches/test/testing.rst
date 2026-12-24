@@ -358,7 +358,8 @@ the staged test kernel, run:
 The script prints the directory under ``~/dev/scratch/shirudo/bpf-rs-e2e``
 that holds its logs. It builds the Cargo example and the single-command
 path, loads with ``bpftool``, checks a relocated inode read against
-``stat``, and runs the signed fixture in the upatch VM. Pass
+``stat`` and the shape of the ``shirudo_shield`` map, and runs the
+signed fixture in the upatch VM, which checks the shield's count. Pass
 ``--host-only`` to stop before the guest run. The two kernels must have
 different ``inode.i_ino`` offsets, and the host kernel must provide
 ``bpf_strlen``.

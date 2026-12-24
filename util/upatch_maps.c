@@ -40,6 +40,7 @@
 #include "upatch_pins.h"
 #include "upatch_resolve.h"
 #include "bpf/lib/serializer.h"
+#include "bpf/lib/shield.h"
 
 /*
  * Per-call recursion bound for the BTF value renderer. Real-world map
@@ -747,6 +748,25 @@ static int open_map_pin(const char *upatch, const char *map_name,
 	}
 	*fd_out = fd;
 	return 0;
+}
+
+int upatch_shield_blocked(const char *upatch, __u64 *count)
+{
+	struct bpf_map_info info;
+	__u32 key = 0;
+	int fd, ret;
+
+	*count = 0;
+	ret = open_map_pin(upatch, SHIRUDO_SHIELD_MAP, &fd, &info);
+	if (ret)
+		return ret;
+	if (info.type != BPF_MAP_TYPE_ARRAY || info.key_size != sizeof(key) ||
+	    info.value_size != sizeof(*count) || info.max_entries != 1)
+		ret = -EPROTO;
+	else if (bpf_map_lookup_elem(fd, &key, count))
+		ret = -errno;
+	close(fd);
+	return ret;
 }
 
 static struct btf *try_load_btf(__u32 btf_id)

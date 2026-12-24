@@ -74,7 +74,7 @@ which a hook calls with a key to get the entry it updates.
 
 The operator package does not install ``obs_table.h``. ``shirudo build``
 and ``bpm build`` put libbpf's headers and ``misc.h``, ``serializer.h``,
-``policy.h``, ``xattr.h`` and ``decoder.h`` on the include path, from
+``policy.h``, ``xattr.h``, ``decoder.h`` and ``shield.h`` on the include path, from
 ``bpf/lib/`` in a checkout or from ``/usr/share/shirudo/bpf/include``.
 ``obs_table.h`` also needs :src:`upatches/kernel-obs/obs_common.h`,
 which defines the arena map ``obs_i_arena``, the ``shirudo_ser`` map, the
@@ -234,6 +234,53 @@ Only tasks with shirudo's runtime authority can do any of this. The LSM
 refuses ``BPF_PROG_TEST_RUN``, opening a pinned map or obtaining a map
 descriptor by id to every other task, root included, so the records reach
 the operator only through shirudo's own export path.
+
+.. _upatches-shield-count:
+
+Count what a shield blocks
+--------------------------
+
+How often a shield's programs run says how busy the hook is, not
+whether the shield stopped anything. A shield that includes
+:src:`bpf/lib/shield.h` counts the calls it refuses, at the line that
+refuses them:
+
+.. code-block:: c
+
+   #include "shield.h"
+
+   SEC("lsm/socket_create")
+   int BPF_PROG(af_alg, int family, int type, int protocol, int kern)
+   {
+           if (family == AF_ALG)
+                   return shirudo_shield_block(-EPERM);
+           return 0;
+   }
+
+``shirudo_shield_block()`` adds one to the ``shirudo_shield`` map and
+returns its argument, the error the caller gets. Use it in an ``lsm``
+program that returns an error and in an ``fmod_ret`` program that
+returns one in place of the function, and only on the path that
+refuses. A detector that sees the dangerous input and lets it through
+keeps its own count, as the detectors of ``upatches/kernel-cve`` keep
+``hits``.
+
+The map is a plain array of one ``__u64``, which every program of the
+upatch shares. The atomic add runs only on the path that refuses, so a
+call the shield lets through does not touch the map, and a plain array
+needs no sum over the CPUs when it is read. Each load starts the count
+at 0, the restore at boot included. The LSM refuses an update of the map
+from userspace and a writable descriptor for it, and counts each attempt
+as ``MapWrite`` or ``MapFdWrite`` (:doc:`/security/tamper-counters`), so
+root cannot set the count back without a signed unload. ``shirudo
+upatch list`` shows the count in its ``BLOCKED`` column, and ``shirudo
+upatch map <upatch> shirudo_shield`` reads it as it reads any other map.
+
+A shield written in Rust with the ``bpf-progs`` crate invokes
+``bpf_progs::shield!()`` once, which declares the same map and a
+function ``shield_block``, and returns ``shield_block(Errno::EPERM)``
+where it refuses. ``shield_block`` adds to the map with ``fetch_add``,
+which needs the C shim of ``shirudo build --experimental-rust-core``.
 
 Limits
 ------

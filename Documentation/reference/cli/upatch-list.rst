@@ -39,6 +39,10 @@ row for each archived artifact and each pinned upatch without one:
   archive copy, which is gone at the next boot.
 - ``TYPE``: ``load`` or ``unload``.
 - ``KIND``: the payload kind, ``bpf`` or ``java``.
+- ``BLOCKED``: the calls a loaded shield has refused since its load,
+  read from its ``shirudo_shield`` map
+  (:ref:`upatches-shield-count`), or ``-`` for a upatch that is not
+  loaded or has no such map.
 - ``PAYLOAD``: the first 16 hexadecimal characters of the payload
   digest, from the archive or, for a upatch without one, from its pin.
 
@@ -47,7 +51,10 @@ be read keeps the name of its file, ``upatch list: cannot read <path>:
 <error>`` says why, and the other columns are ``?``. An archived upatch
 whose pin directory cannot be read, for a reason other than its absence,
 has ``LOADED`` ``?``, and ``list`` reports ``upatch list: cannot read
-the pins of <name>`` with the error. Either way, ``list`` lists the
+the pins of <name>`` with the error. A ``shirudo_shield`` map that
+cannot be read, or that is not the array of one ``__u64`` that
+``shield.h`` declares, gives ``BLOCKED`` ``?`` and ``upatch list: cannot
+read what <name> blocked: <error>``. In each case ``list`` lists the
 other upatches and exits 1.
 The ``NAME`` column is as wide as the longest name it holds, and 24
 characters at least.
@@ -68,8 +75,9 @@ Options
      - off
      - Print one JSON document: ``schema`` (1) and ``upatches``, one
        object per row with ``name``, ``loaded``, ``archived``, ``type``,
-       ``payload_type``, ``payload_sha256`` and ``error``. A value that
-       cannot be read is ``null``; ``error`` is ``null`` unless the
+       ``payload_type``, ``payload_sha256``, ``blocked`` and ``error``. A
+       value that cannot be read is ``null``, and so is ``blocked``
+       where ``BLOCKED`` is ``-``; ``error`` is ``null`` unless the
        archived artifact cannot be read, and then says why.
 
 Exit status
@@ -84,9 +92,10 @@ Exit status
    * - 0
      - The list was printed.
    * - 1
-     - An archived artifact or the pin directory of an archived upatch
-       could not be read: the list was printed, with ``?`` for what
-       could not be read. Or the JSON document could not be built.
+     - An archived artifact, the pin directory of an archived upatch or
+       the ``shirudo_shield`` map of a loaded upatch could not be read:
+       the list was printed, with ``?`` for what could not be read. Or
+       the JSON document could not be built.
    * - 2
      - A usage error: an unknown option, ``--json`` given twice, or an
        argument.
@@ -100,8 +109,8 @@ List the upatches of a target with one loaded upatch:
 
    target# shirudo upatch list
    upatches (1):
-     NAME                      LOADED  ARCHIVED  TYPE    KIND  PAYLOAD
-     shirudo-test-basic        yes     yes       load    bpf   8aee7072a1a15e4d..
+     NAME                      LOADED  ARCHIVED  TYPE    KIND  BLOCKED  PAYLOAD
+     shirudo-test-basic        yes     yes       load    bpf   -        8aee7072a1a15e4d..
 
 The same target after the unload:
 

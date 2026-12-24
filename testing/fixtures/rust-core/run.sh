@@ -125,6 +125,18 @@ with open(sys.argv[2]) as f:
     value = json.load(f)["formatted"]["value"]
 assert value == inode, (value, inode)
 PYTHON
+# The runner's kernel may not run the BPF LSM, so the shield's refusal
+# is checked in the guest (check_rust_core.py); here only its map, which
+# shirudo upatch list reads by this name and shape.
+# shellcheck disable=SC2024 # The caller owns the log directory.
+sudo bpftool -j map show pinned "$maps/shirudo_shield" >"$work/shield.json"
+python3 - "$work/shield.json" <<'PYTHON'
+import json, sys
+with open(sys.argv[1]) as f:
+    shield = json.load(f)
+assert (shield["type"], shield["bytes_key"], shield["bytes_value"],
+        shield["max_entries"]) == ("array", 4, 8, 1), shield
+PYTHON
 cleanup
 trap - EXIT HUP INT TERM
 if [ "$mode" = --host-only ]; then exit 0; fi
