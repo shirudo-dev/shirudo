@@ -21,6 +21,7 @@ BSD='BSD-2-Clause'
 DUAL='GPL-2.0 OR BSD-2-Clause'
 
 cd "$(git rev-parse --show-toplevel)"
+root=$(pwd -P)
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -241,7 +242,11 @@ while [ -s "$work/bpf.pending" ]; do
 		for inc in $(sed -n 's/^[[:space:]]*#[[:space:]]*include[[:space:]]*"\([^"]*\)".*/\1/p' "$f"); do
 			for dir in "$(dirname "$f")" bpf/lib; do
 				[ -f "$dir/$inc" ] || continue
-				cand=$(realpath --relative-to=. "$dir/$inc")
+				cand=$(realpath "$dir/$inc")
+				case "$cand" in
+				"$root"/*) cand=${cand#"$root"/} ;;
+				*) break ;;
+				esac
 				if grep -qxF "$cand" "$work/files"; then
 					printf '%s\t%s\n' "$cand" "$f" >>"$work/bpf.next"
 				fi
