@@ -2040,11 +2040,11 @@ Every Java shield at once
 
 ``t9127`` loads ``java-base64``, ``java-pqc-tls`` and
 :src:`upatches/java-sql-inj/` into one ``java-agent`` and takes them out
-again, one by one and by an update of the agent, then adds a shield for
-Java versions the JVMs do not run. ``host.sh`` runs it
-right after ``t9113``, on x86-64 alone, against the same node, tree and
-backend, from where ``t9113`` left them: ``java-agent`` loaded at seq 5
-and no shield in the index. Its output is
+again, one by one and by an update of the agent, adds a shield for
+Java versions the JVMs do not run, then loads a shield before the agent.
+``host.sh`` runs it right after ``t9113``, on x86-64 alone, against the
+same node, tree and backend, from where ``t9113`` left them:
+``java-agent`` loaded at seq 5 and no shield in the index. Its output is
 ``build/test-vm/end2end/t9127.log``. The operator VM builds the jar of
 ``java-sql-inj``, whose Byte Buddy it fetches as it fetches the
 libraries of ``java-pqc-tls``, a ``java-agent-next.jar`` with one entry
@@ -2085,7 +2085,18 @@ JVM applied. The test:
    statement and report the digest of the index that names the shield,
    and each has the agent's ``skipped:`` line for it, the first in its
    output and the second in its user's journal
-   (:ref:`java-agents-affects`). ``seq 12 of 12`` and ``4 loaded``.
+   (:ref:`java-agents-affects`). ``seq 12 of 12`` and ``4 loaded``;
+#. deletes ``java-base64`` at seq 13 and ``java-agent`` at seq 14, which
+   leaves the node without an index, and starts ``javaShields.jar``
+   again as a JVM that keeps running and has never run the agent;
+#. adds ``java-base64`` at seq 15 and syncs the node without
+   ``java-agent``. The shield is loaded, ``status`` says that JVMs run
+   no Java shield until ``java-agent`` is loaded, and neither the
+   running JVM nor one started then has the guard;
+#. adds ``java-agent`` at seq 16. The node's index names the shields
+   loaded before it, and the running JVM and one started then both
+   refuse the input by the guard, with the digest of that index.
+   ``seq 16 of 16`` and ``4 loaded``.
 
 .. _testing-sandbox:
 

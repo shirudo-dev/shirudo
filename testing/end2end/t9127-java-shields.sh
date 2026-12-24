@@ -11,11 +11,15 @@
 # the statement the shield blocked, and keep the two other shields. The
 # operator then replaces java-agent with a release of another payload, a
 # delete and an add in one sync: the JVM that keeps running swaps the
-# agent for the new one, which installs the two shields again. Last, the
+# agent for the new one, which installs the two shields again. The
 # operator adds java-sql-inj again in a release whose manifest says
 # Shirudo-Shield-Affects: ..8. Both JVMs run a later Java, so the agent
 # skips the shield there: the statement runs, and each JVM still reports
-# the digest of the index that names the shield.
+# the digest of the index that names the shield. Last, java-base64 lands
+# before java-agent: the operator deletes both, and a JVM that has never
+# run the agent starts. One sync loads java-base64, which no JVM runs
+# yet, and a later one java-agent, which brings the shields to that JVM
+# and to one started after it.
 #
 # javaShields.jar reports each shield by what it does: the guard of
 # java-base64 refuses its Base64 input, java-pqc-tls puts BCJSSE first,
@@ -332,6 +336,61 @@ test_expect_success 'the JVM that keeps running skips it too, and has the index'
 
 test_expect_success 'the backend sees the node at the head of the tree, java-agent and three shields loaded' '
 	head_report 12 4
+'
+
+test_expect_success 'the operator deletes java-base64 and java-agent, and the node has no index' '
+	append java-base64 delete &&
+	append "$JAVA_AGENT" delete &&
+	sync_to 14 "1 2 3 4 5 6 7 8 9 10 11 12 13 14" &&
+	on edge "! test -e $INDEX"
+'
+
+test_expect_success 'a JVM that keeps running starts without the agent' '
+	on edge "sh $JVM/java_shields_jvm.sh resident-start $NODE_PROBE" &&
+	resident &&
+	expect "" none | diff -u - "$W/jvm" >&2
+'
+
+test_expect_success 'the operator adds java-base64, and the node loads it without java-agent' '
+	append java-base64 &&
+	sync_to 15 "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15" &&
+	on edge "$RUNTIME upatch list" >"$W/list" &&
+	grep -q "^  java-base64  *yes " "$W/list" &&
+	on edge "! test -e $INDEX"
+'
+
+test_expect_success 'status says that no JVM runs the shield yet' '
+	on edge "$RUNTIME status" >"$W/status" &&
+	grep -qx "  Agent loaded:  *no, JVMs run no Java shield until java-agent is loaded" "$W/status" &&
+	grep -q "^  Shields: .* java-base64," "$W/status"
+'
+
+test_expect_success 'neither the running JVM nor one started now has the guard' '
+	resident &&
+	expect "" none | diff -u - "$W/jvm" >&2 &&
+	once &&
+	expect "" none | diff -u - "$W/jvm" >&2
+'
+
+test_expect_success 'the operator adds java-agent, and the node indexes the shield loaded before it' '
+	append "$JAVA_AGENT" &&
+	sync_to 16 "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16" &&
+	indexed java-base64 && indexed java-pqc-tls && indexed java-sql-inj
+'
+
+test_expect_success 'the JVM that ran before both takes the agent and the guard' '
+	resident &&
+	expect "base64 pqc" "$(index_digest)" | diff -u - "$W/jvm" >&2 &&
+	on edge "sh $JVM/java_shields_jvm.sh resident-stop"
+'
+
+test_expect_success 'a JVM started after java-agent has the guard too' '
+	once &&
+	expect "base64 pqc" "$(index_digest)" | diff -u - "$W/jvm" >&2
+'
+
+test_expect_success 'the backend sees the node at seq 16, java-agent and three shields loaded' '
+	head_report 16 4
 '
 
 test_done
