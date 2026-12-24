@@ -385,7 +385,7 @@ static void print_events(bool all)
 
 	if (read_file(eventlog_path(), JSON_MAX_BYTES, &buf, &len))
 		return;
-	eventlog_boot_id(t.boot_id, sizeof(t.boot_id));
+	boot_id_read(t.boot_id, sizeof(t.boot_id));
 	eventlog_each(buf, len, count_event, &t);
 	if (all)
 		printf("\nEventlog (%zu):\n", t.n);
@@ -1664,7 +1664,7 @@ static void status_read_init(struct status_view *v)
 		     sizeof(i.ts) != sizeof(((struct ev_proj *)0)->ts));
 	if (read_file(eventlog_path(), JSON_MAX_BYTES, &buf, &len))
 		return;
-	eventlog_boot_id(i.boot_id, sizeof(i.boot_id));
+	boot_id_read(i.boot_id, sizeof(i.boot_id));
 	eventlog_each(buf, len, find_init, &i);
 	xfree(buf, len + 1);
 	memcpy(v->init_ts, i.ts, sizeof(v->init_ts));

@@ -157,7 +157,6 @@ int eventlog_upatches_record(const char *line, size_t len, bool is_init,
 int eventlog_would_exceed(__u64 max_bytes);
 
 void eventlog_timestamp(char *out, size_t cap);	/* ISO-8601 UTC */
-void eventlog_boot_id(char *out, size_t cap);	/* /proc boot_id */
 
 struct json_emit;
 

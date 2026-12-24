@@ -19,6 +19,7 @@
 #include "chain.h"
 #include "eventlog.h"
 #include "hex.h"
+#include "io.h"
 #include "json.h"
 #include "paths.h"
 
@@ -34,7 +35,7 @@ static int append_init(const char *path, const char *bound_in,
 	__u8 zero[TPM_NAME_LEN] = {};
 
 	eventlog_timestamp(ts, sizeof(ts));
-	eventlog_boot_id(boot_id, sizeof(boot_id));
+	boot_id_read(boot_id, sizeof(boot_id));
 	snprintf(nv_index, sizeof(nv_index), "0x%08X", NV_INDEX);
 	hex_encode(zero, 32, hex);
 	hex_encode(zero, TPM_NAME_LEN, name_hex);

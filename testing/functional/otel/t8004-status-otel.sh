@@ -136,7 +136,8 @@ rl = json.load(open(sys.argv[2]))["resourceLogs"][0]
 resource = {item["key"]: item["value"] for item in rl["resource"]["attributes"]}
 assert resource == {"service.name": {"stringValue": "shirudo"},
                     "service.version": {"stringValue": "test-1"},
-                    "host.name": {"stringValue": socket.gethostname()}}, resource
+                    "host.name": {"stringValue": socket.gethostname()},
+                    "shirudo.boot_id": {"stringValue": open("/proc/sys/kernel/random/boot_id").read().strip()}}, resource
 assert rl["scopeLogs"][0]["scope"] == {"name": "shirudo.keepalive",
                                        "version": "test-1"}
 record = rl["scopeLogs"][0]["logRecords"][0]

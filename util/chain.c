@@ -25,6 +25,7 @@
 #include "crypto.h"
 #include "eventlog.h"
 #include "initrd.h"
+#include "io.h"
 #include "log.h"
 #include "malloc.h"
 #include "nv_writer.h"
@@ -212,7 +213,7 @@ int chain_log_anchor(const char *anchor, const __u8 digest[32])
 		if (anchor[i] == '"' || anchor[i] == '\\' ||
 		    (__u8)anchor[i] < 0x20)
 			return -EINVAL;
-	eventlog_boot_id(boot, sizeof(boot));
+	boot_id_read(boot, sizeof(boot));
 	for (i = 0, j = 0; boot[i] && j < 32; i++)
 		if (boot[i] != '-' && boot[i] != '\n')
 			id[j++] = boot[i];

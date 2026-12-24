@@ -24,6 +24,7 @@
 #include "eventlog.h"
 #include "hex.h"
 #include "identity.h"
+#include "io.h"
 #include "json.h"
 #include "malloc.h"
 #include "nv_writer.h"
@@ -91,7 +92,7 @@ static int append_init(const __u8 event[32],
 	struct json_emit e = { .buf = buf, .cap = sizeof(buf) };
 
 	eventlog_timestamp(ts, sizeof(ts));
-	eventlog_boot_id(boot_id, sizeof(boot_id));
+	boot_id_read(boot_id, sizeof(boot_id));
 	snprintf(nv_index, sizeof(nv_index), "0x%08X", NV_INDEX);
 	json_obj_open(&e);
 	json_kv_int(&e, "schema", 1);
@@ -133,7 +134,7 @@ static int append_event(const char *type, const char *name,
 	struct json_emit e = { .buf = buf, .cap = sizeof(buf) };
 
 	eventlog_timestamp(ts, sizeof(ts));
-	eventlog_boot_id(boot_id, sizeof(boot_id));
+	boot_id_read(boot_id, sizeof(boot_id));
 	snprintf(nv_index, sizeof(nv_index), "0x%08X", NV_INDEX);
 	json_obj_open(&e);
 	json_kv_int(&e, "schema", 1);
@@ -165,7 +166,7 @@ static int append_tree(__s64 seq, const char *op, const char *id,
 	struct json_emit e = { .buf = buf, .cap = sizeof(buf) };
 
 	eventlog_timestamp(ts, sizeof(ts));
-	eventlog_boot_id(boot_id, sizeof(boot_id));
+	boot_id_read(boot_id, sizeof(boot_id));
 	snprintf(nv_index, sizeof(nv_index), "0x%08X", NV_INDEX);
 	json_obj_open(&e);
 	json_kv_int(&e, "schema", 1);
@@ -523,7 +524,7 @@ int main(int argc, char **argv)
 		}
 
 		eventlog_timestamp(ts, sizeof(ts));
-		eventlog_boot_id(boot_id, sizeof(boot_id));
+		boot_id_read(boot_id, sizeof(boot_id));
 		snprintf(nv_index, sizeof(nv_index), "0x%08X", index);
 		json_obj_open(&e);
 		json_kv_int(&e, "schema", 1);

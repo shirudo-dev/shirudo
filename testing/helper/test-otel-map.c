@@ -179,6 +179,8 @@ static int fixture_init(struct fixture *f, __u32 map_type, bool is_signed,
 	f->view.n_entries = 1;
 	f->view.n_cpus = map_type == BPF_MAP_TYPE_ARRAY ? 1 : 2;
 	f->view.lifetime_start_ns = 1544712660300000000ULL;
+	f->view.has_payload = true;
+	memset(f->view.payload, 0xab, sizeof(f->view.payload));
 	f->entry.key = &f->key;
 	f->entry.value = f->values;
 	f->view.entries = &f->entry;
