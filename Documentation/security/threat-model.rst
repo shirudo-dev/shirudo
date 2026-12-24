@@ -1768,8 +1768,8 @@ invalid fails ``init`` rather than falling back to an older config.
 
 .. _tm-t13:
 
-T13 Reading or draining upatch state
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+T13 Reading upatch code or reading and draining state
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The maps of upatches hold observations, and shirudo's own maps hold the device
 records and the identity. A read-only map descriptor reads that state,
@@ -1790,6 +1790,11 @@ descriptor. A process whose executable is not on the runtime image
 therefore neither reads nor drains the maps, and reads the identity
 only through a runtime command such as ``shirudo status``.
 
+``lsm/bpf`` also keeps ``BPF_OBJ_GET_INFO_BY_FD`` to tasks with runtime
+authority (``ObjInfo``). The command returns translated and JIT
+instructions as well as object metadata. Root can still enumerate program
+IDs and get descriptors for non-XDP programs.
+
 The boundary is the command interface: root can run the runtime binary,
 and an export by ``shirudo upatch map`` drains a serializer unless
 ``--peek`` is given (:ref:`R2 <tm-r2>`).
@@ -1800,7 +1805,7 @@ and an export by ``shirudo upatch map`` drains a serializer unless
    signing key
 :Enforced at: ``lsm/bpf``, ``lsm/bpf_map``, ``lsm/file_open``
 :Refusal: ``EACCES`` from ``bpf()`` and from opening a pin
-:Counters: ``ObjGet``, ``MapFdWrite``, ``MapWrite``, ``ProgRun``
+:Counters: ``ObjGet``, ``MapFdWrite``, ``MapWrite``, ``ProgRun``, ``ObjInfo``
 :Tests: ``t6107``, ``t6108``, ``t6109``, ``t6110``
 :Residual: :ref:`R2 <tm-r2>`
 

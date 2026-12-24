@@ -32,10 +32,12 @@ Other BPF users
    creation, map writes, test runs, attaching and pinning are reserved to
    tasks with runtime authority, which only an exec of a file on the
    runtime image grants. ``lsm/bpf_map`` refuses every map descriptor to
-   other tasks. Every ``bpf()`` command that shirudo has not classified
+   other tasks. ``BPF_OBJ_GET_INFO_BY_FD`` also requires runtime authority,
+   including for ``bpftool prog show`` and ``bpftool prog dump``. Every
+   ``bpf()`` command that shirudo has not classified
    is refused.
 :Still allowed: ``BPF_PROG_GET_FD_BY_ID``, ``BPF_BTF_GET_FD_BY_ID``,
-   ``BPF_OBJ_GET_INFO_BY_FD``, the ``*_GET_NEXT_ID`` commands,
+   the ``*_GET_NEXT_ID`` commands,
    ``BPF_PROG_QUERY``, ``BPF_TASK_FD_QUERY``, and lookups through a map
    descriptor a process already holds. Classic BPF, as seccomp filters
    and ``SO_ATTACH_FILTER`` in libpcap use it, does not go through

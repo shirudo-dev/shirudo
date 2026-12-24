@@ -6,6 +6,7 @@
 # of shirudo's maps: no descriptor by pin or by id, read-only or
 # writable, and no read of a pin as a file. A serializer program it
 # reaches by id cannot be test-run to drain what the map export reads.
+# A program fd also cannot return translated instructions.
 # PR_SET_MM executable spoofing is covered separately by t6110.
 
 cd "$(dirname "$0")/../.."
@@ -51,6 +52,7 @@ BPF_PROG_GET_FD_BY_ID = 13
 BPF_MAP_GET_FD_BY_ID = 14
 BPF_OBJ_GET_INFO_BY_FD = 15
 BPF_F_RDONLY = 1 << 3
+BPF_PROG_TYPE_SYSCALL = 31
 SYSCALLS = {"x86_64": 321, "aarch64": 280, "riscv64": 280}
 
 try:
@@ -88,12 +90,7 @@ class ProgInfoPrefix(ctypes.Structure):
                 ("jited_prog_len", ctypes.c_uint32),
                 ("xlated_prog_len", ctypes.c_uint32),
                 ("jited_prog_insns", ctypes.c_uint64),
-                ("xlated_prog_insns", ctypes.c_uint64),
-                ("load_time", ctypes.c_uint64),
-                ("created_by_uid", ctypes.c_uint32),
-                ("nr_map_ids", ctypes.c_uint32),
-                ("map_ids", ctypes.c_uint64),
-                ("name", ctypes.c_char * 16)]
+                ("xlated_prog_insns", ctypes.c_uint64)]
 
 
 class SerializerCtx(ctypes.Structure):
@@ -165,6 +162,39 @@ def open_file(path):
     return fd, 0
 
 
+def open_prog(prog_id):
+    fd, error = bpf(BPF_PROG_GET_FD_BY_ID, IdAttr(prog_id, 0, 0))
+    if fd < 0:
+        raise OSError(error, f"open BPF program {prog_id}")
+    return fd
+
+
+def check_dump(prog_id):
+    fd = open_prog(prog_id)
+    try:
+        insns = ctypes.create_string_buffer(8)
+        info = ProgInfoPrefix(xlated_prog_len=len(insns),
+                              xlated_prog_insns=ctypes.addressof(insns))
+        attr = ObjInfoAttr(fd, ctypes.sizeof(info), ctypes.addressof(info))
+        result, error = bpf(BPF_OBJ_GET_INFO_BY_FD, attr)
+        if result != -1 or error != errno.EACCES:
+            raise AssertionError(
+                f"translated dump of program {prog_id}: result={result}, "
+                f"errno={error}, expected EACCES")
+    finally:
+        os.close(fd)
+
+
+if sys.argv[1] == "--dump":
+    check_dump(int(sys.argv[2]))
+    sys.exit(0)
+
+before = set(ids(BPF_PROG_GET_NEXT_ID))
+subprocess.run([sys.argv[2], "upatch", "load", sys.argv[4]], check=True,
+               stdout=subprocess.DEVNULL)
+new_progs = set(ids(BPF_PROG_GET_NEXT_ID)) - before
+subprocess.run([sys.executable, "-c", "pass"], check=True)
+
 pins = [os.path.join(sys.argv[1], name) for name in os.listdir(sys.argv[1])
         if not os.path.isdir(os.path.join(sys.argv[1], name))]
 if not pins:
@@ -185,32 +215,29 @@ for map_id in ids(BPF_MAP_GET_NEXT_ID):
 if not maps:
     raise AssertionError("no map ids to try")
 
-serializer_fd = -1
-for prog_id in ids(BPF_PROG_GET_NEXT_ID):
-    fd, error = bpf(BPF_PROG_GET_FD_BY_ID, IdAttr(prog_id, 0, 0))
+syscall_progs = 0
+for prog_id in sorted(new_progs):
+    fd, _ = bpf(BPF_PROG_GET_FD_BY_ID, IdAttr(prog_id, 0, 0))
     if fd < 0:
         continue
-    info = ProgInfoPrefix()
-    attr = ObjInfoAttr(fd, ctypes.sizeof(info), ctypes.addressof(info))
-    result, error = bpf(BPF_OBJ_GET_INFO_BY_FD, attr)
-    if result == 0 and info.name.startswith(b"shirudo_seriali"):
-        serializer_fd = fd
-        break
-    os.close(fd)
-if serializer_fd < 0:
-    raise AssertionError("no serializer program found by id")
-try:
-    ctx = SerializerCtx(0x5A4C5253, 3, 0, 1, 4032, 0, 0, 1)
-    attr = ProgTestRunAttr(serializer_fd, 0, 0, 0, 0, 0, 1, 0,
-                           ctypes.sizeof(ctx), 0,
-                           ctypes.addressof(ctx), 0, 0, 0, 0)
-    result, error = bpf(BPF_PROG_TEST_RUN, attr)
-    if result == 0 or error != errno.EACCES:
-        raise AssertionError(
-            f"serializer BPF_PROG_TEST_RUN: result={result}, errno={error}; "
-            "expected LSM EACCES")
-finally:
-    os.close(serializer_fd)
+    try:
+        with open(f"/proc/self/fdinfo/{fd}", encoding="utf-8") as fdinfo:
+            if not any(line.split() == ["prog_type:", str(BPF_PROG_TYPE_SYSCALL)]
+                       for line in fdinfo):
+                continue
+        syscall_progs += 1
+        ctx = SerializerCtx(0x5A4C5253, 3, 0, 1, 4032, 0, 0, 1)
+        attr = ProgTestRunAttr(fd, 0, 0, 0, 0, 0, 1, 0, ctypes.sizeof(ctx),
+                               0, ctypes.addressof(ctx), 0, 0, 0, 0)
+        result, error = bpf(BPF_PROG_TEST_RUN, attr)
+        if result != -1 or error != errno.EACCES:
+            raise AssertionError(
+                f"program {prog_id} BPF_PROG_TEST_RUN: result={result}, "
+                f"errno={error}, expected EACCES")
+    finally:
+        os.close(fd)
+if syscall_progs < 2:
+    raise AssertionError("expected kernel-obs test program and serializers")
 
 output = os.path.join(sys.argv[3], "exec-after-test-run.ndjson")
 subprocess.run([sys.argv[2], "upatch", "map", "kernel-obs", "exec",
@@ -229,8 +256,18 @@ print("root cannot open maps by pin, file or id; test-run denied; "
 PYTHON
 
 test_expect_success 'root cannot open maps or test-run a serializer' '
-	"$SHIRUDO_BIN" upatch load "$LOAD" >/dev/null 2>&1 &&
-	python3 "$WORK/check.py" "$MAPS" "$SHIRUDO_BIN" "$WORK"
+	python3 "$WORK/check.py" "$MAPS" "$SHIRUDO_BIN" "$WORK" "$LOAD"
+'
+
+test_expect_success 'root cannot dump translated instructions from a loaded program' '
+	before=$("$SHIRUDO_BIN" status --json |
+		report_field tamper_attempts.counters.ObjInfo) &&
+	id=$("$SHIRUDO_BIN" upatch get "$NAME" --json |
+		report_field upatch.program_id) &&
+	python3 "$WORK/check.py" --dump "$id" &&
+	after=$("$SHIRUDO_BIN" status --json |
+		report_field tamper_attempts.counters.ObjInfo) &&
+	[ "$after" -gt "$before" ]
 '
 
 test_done
