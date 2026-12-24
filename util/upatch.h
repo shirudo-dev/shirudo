@@ -62,6 +62,8 @@ struct upatch {
 	const __u8			*signed_type;	/* __le32 */
 	const __u8			*signed_jar;
 	__u32				signed_jar_len;
+	const __u8			*signed_job;
+	__u32				signed_job_len;
 	const __u8			*signed_config;	/* binding */
 };
 
@@ -165,6 +167,19 @@ const void *upatch_signed_policy_labels(const struct upatch *u,
 __u32 upatch_signed_type(const struct upatch *u);
 /* The agent .jar of a Java load, NULL where there is none. */
 const void *upatch_signed_jar(const struct upatch *u, __u32 *len);
+/* A struct upatch_job_header in host order and the script after it. */
+struct upatch_job {
+	__u32		uid;
+	__u32		gid;
+	__u32		timeout_s;
+	__u32		schedule_s;
+	__u64		output_max;
+	const char	*script;
+	__u32		script_len;
+};
+
+/* Whether u carries a job, with its spec and script in out when it does. */
+bool upatch_signed_job(const struct upatch *u, struct upatch_job *out);
 /* Whether u is a config upatch, with its binding in out when it is. */
 bool upatch_signed_config(const struct upatch *u, struct upatch_config *out);
 /*

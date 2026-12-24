@@ -21,6 +21,7 @@
 #include "crypto.h"
 #include "hex.h"
 #include "java_agent.h"
+#include "job.h"
 #include "keyring.h"
 #include "keys.h"
 #include "malloc.h"
@@ -115,12 +116,24 @@ static int java_signature_verify(const struct upatch *u)
 	return ret;
 }
 
-int java_upatch_verify(const struct upatch *u)
+static bool job_sections_complete(const struct upatch *u)
+{
+	struct upatch_job job;
+
+	if (u->hdr.type != UPATCH_TYPE_JOB ||
+	    upatch_signed_type(u) != UPATCH_TYPE_JOB || !upatch_name_signed(u))
+		return false;
+	if (upatch_is_unload(u))
+		return upatch_signed_unload_payload(u);
+	return upatch_signed_job(u, &job);
+}
+
+static int signed_only_verify(const struct upatch *u, bool sections_complete)
 {
 	__u8 digest[UPATCH_PAYLOAD_HASH_LEN];
 	int ret;
 
-	if (!java_sections_complete(u))
+	if (!sections_complete)
 		return -EBADMSG;
 	ret = upatch_payload_digest(u, digest);
 	if (ret)
@@ -128,6 +141,16 @@ int java_upatch_verify(const struct upatch *u)
 	if (memneq_explicit(digest, u->hdr.payload_sha256, sizeof(digest)))
 		return -EBADMSG;
 	return java_signature_verify(u);
+}
+
+int java_upatch_verify(const struct upatch *u)
+{
+	return signed_only_verify(u, java_sections_complete(u));
+}
+
+int job_upatch_verify(const struct upatch *u)
+{
+	return signed_only_verify(u, job_sections_complete(u));
 }
 
 int upatch_verify_fd(int fd, const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
@@ -334,9 +357,12 @@ int upatch_xdp_each_uncovered(const char *name, const struct prog_spec *specs,
 int upatch_loaded_payload(const char *name,
 			  __u8 payload[UPATCH_PAYLOAD_HASH_LEN])
 {
+	int ret;
+
 	if (!upatch_pin_payload(name, payload))
 		return 0;
-	return java_agent_payload(name, payload);
+	ret = java_agent_payload(name, payload);
+	return ret == -ENOENT ? job_payload(name, payload) : ret;
 }
 
 int upatch_loaded_as(const char *name, __u32 type,
@@ -345,8 +371,12 @@ int upatch_loaded_as(const char *name, __u32 type,
 	__u8 loaded[UPATCH_PAYLOAD_HASH_LEN];
 	int ret;
 
-	ret = type == UPATCH_TYPE_JAVA ? java_agent_payload(name, loaded) :
-					 upatch_pin_payload(name, loaded);
+	if (type == UPATCH_TYPE_JAVA)
+		ret = java_agent_payload(name, loaded);
+	else if (type == UPATCH_TYPE_JOB)
+		ret = job_payload(name, loaded);
+	else
+		ret = upatch_pin_payload(name, loaded);
 	if (ret == -ENOENT || ret == -ENODATA || ret == -ESTALE)
 		return 0;
 	if (ret)

@@ -1437,11 +1437,11 @@ upatch format, metadata and writers
      - Every file: the header is read from a buffer of exactly its size
        for files of any size
      - Reads no byte past the header; an accepted header has its magic,
-       version, zero reserved fields and a terminated name, a BPF or Java
+       version, zero reserved fields and a terminated name, a BPF, Java or job
        payload, a signature, every section inside the file and behind
        the header; a BPF payload has a loader of whole aligned
        instructions and a ``.rodata`` offset inside the data, a Java
-       payload data and none of the loader's fields; ``-ENOEXEC`` refuses
+       or job payload data and none of the loader's fields; ``-ENOEXEC`` refuses
        an unsigned BPF object and no other header
    * - ``upatch-read-header``
      - ``upatch_read_header()`` and its ``read_prefix()``, which the
@@ -2775,6 +2775,11 @@ a proof covers.
        unit cases run it on every truncation and every byte flip of a
        jar, and the ``jar`` fuzz target covers it; no proof harness is
        written for it yet
+   * - :src:`util/job.c`
+     - Opens the archive of a loaded job upatch and reads its digest.
+       It reads no input of its own, and the ``upatch`` unit cases and
+       the signed-section proofs cover the parse of the job section;
+       no harness is written for it yet
    * - :src:`util/upatch_usdt.c`
      - The layout of libbpf's usdt spec map value and the target's
        ``struct pt_regs`` offsets: data and copies that the kernel and

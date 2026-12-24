@@ -42,6 +42,8 @@ static void member_type_is_bpf_or_java(void)
 	EXPECT_UEQ(type, BPF);
 	EXPECT_EQ(measured_member_type("java", &type), 0);
 	EXPECT_UEQ(type, JAVA);
+	EXPECT_EQ(measured_member_type("job", &type), 0);
+	EXPECT_UEQ(type, UPATCH_TYPE_JOB);
 	EXPECT_EQ(measured_member_type("bpf", &type), -EINVAL);
 	EXPECT_EQ(measured_member_type("Java", &type), -EINVAL);
 }

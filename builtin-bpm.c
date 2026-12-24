@@ -53,6 +53,7 @@
 #include "util/initrd.h"
 #include "util/jar.h"
 #include "util/java_agent.h"
+#include "util/job.h"
 #include "util/image_config.h"
 #include "util/image_keys.h"
 #include "util/keys.h"
@@ -2308,7 +2309,8 @@ static int tree_recover_pending(const struct tree_publication *pub,
 		ret = upatch_loaded_pins(op->id);
 		if (ret < 0)
 			return ret;
-		if (!ret && !java_agent_loaded(op->id)) {
+		if (!ret && !java_agent_loaded(op->id) &&
+		    !job_loaded(op->id)) {
 			ret = tree_skip_reason(op, &skipped);
 			if (ret)
 				return ret;
@@ -4604,7 +4606,7 @@ static bool tree_leave_item_is_config(const struct tree_leave_item *item)
 {
 	struct upatch_config config;
 
-	return item->type != UPATCH_TYPE_JAVA &&
+	return item->type == UPATCH_TYPE_SIGNED_BPF &&
 	       !upatch_pin_config(item->name, &config);
 }
 

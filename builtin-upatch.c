@@ -50,6 +50,7 @@
 #include "util/io.h"
 #include "util/jar.h"
 #include "util/java_agent.h"
+#include "util/job.h"
 #include "util/java_attach.h"
 #include "util/json.h"
 #include "util/kernel_abi.h"
@@ -481,7 +482,8 @@ static int cmd_upatch_info(int argc, const char **argv)
 	char file[PATH_MAX];
 	struct upatch u;
 	const char *path = NULL;
-	bool is_config;
+	bool is_config, is_job;
+	struct upatch_job job;
 	struct opt_parser p;
 	int opt, err, ret = 1;
 	bool json = false;
@@ -529,6 +531,7 @@ static int cmd_upatch_info(int argc, const char **argv)
 	upatch_signed_jar(&u, &jar_len);
 	unload_payload = upatch_signed_unload_payload(&u);
 	is_config = upatch_signed_config(&u, &config);
+	is_job = upatch_signed_job(&u, &job);
 
 	if (json) {
 		struct json_emit e = { .max = JSON_MAX_BYTES };
@@ -576,6 +579,21 @@ static int cmd_upatch_info(int argc, const char **argv)
 			json_kv_null(&e, "config_base");
 			json_kv_null(&e, "config_map");
 			json_kv_null(&e, "config_key");
+		}
+		if (is_job) {
+			json_kv_u64(&e, "job_uid", job.uid);
+			json_kv_u64(&e, "job_gid", job.gid);
+			json_kv_u64(&e, "job_timeout_s", job.timeout_s);
+			json_kv_u64(&e, "job_schedule_s", job.schedule_s);
+			json_kv_u64(&e, "job_output_max", job.output_max);
+			json_kv_u64(&e, "job_script_len", job.script_len);
+		} else {
+			json_kv_null(&e, "job_uid");
+			json_kv_null(&e, "job_gid");
+			json_kv_null(&e, "job_timeout_s");
+			json_kv_null(&e, "job_schedule_s");
+			json_kv_null(&e, "job_output_max");
+			json_kv_null(&e, "job_script_len");
 		}
 		json_arr_open(&e, "decoders");
 		for (__u32 j = 0; j < u.nr_decoders; j++) {
@@ -625,8 +643,8 @@ static int cmd_upatch_info(int argc, const char **argv)
 	printf("\n");
 	printf("%-22s %zu bytes\n", "File size:", u.map_size);
 
-	/* A Java upatch runs no loader; its jar is a signed section. */
-	if (u.hdr.type != UPATCH_TYPE_JAVA) {
+	/* A Java or job upatch runs no loader; its payload is a signed section. */
+	if (u.hdr.type != UPATCH_TYPE_JAVA && u.hdr.type != UPATCH_TYPE_JOB) {
 		printf("\nLoader:\n");
 		printf("  %-22s %u\n", "Instructions offset:",
 		       u.hdr.loader_insns_off);
@@ -657,6 +675,19 @@ static int cmd_upatch_info(int argc, const char **argv)
 		printf("  %-22s %u bytes\n", "Java agent jar:", jar_len);
 	else
 		printf("  %-22s none\n", "Java agent jar:");
+	if (is_job) {
+		printf("  %-22s %u bytes\n", "Job script:", job.script_len);
+		printf("  %-22s %u:%u\n", "Job runs as:", job.uid, job.gid);
+		printf("  %-22s %u seconds\n", "Job time limit:",
+		       job.timeout_s);
+		if (job.schedule_s)
+			printf("  %-22s every %u seconds\n", "Job schedule:",
+			       job.schedule_s);
+		else
+			printf("  %-22s once\n", "Job schedule:");
+		printf("  %-22s %llu bytes\n", "Job output kept:",
+		       (__u64)job.output_max);
+	}
 	if (unload_payload) {
 		printf("  %-22s ", "Unload payload:");
 		print_sha256_hex(unload_payload);
@@ -693,10 +724,14 @@ struct list_row {
 	int		err;		/* of reading the archive */
 };
 
-static void list_row_loaded(struct list_row *row, bool java)
+static void list_row_loaded(struct list_row *row, __u32 type)
 {
-	row->loaded = java ? java_agent_loaded(row->name) :
-			     upatch_pinned(row->name);
+	if (type == UPATCH_TYPE_JAVA)
+		row->loaded = java_agent_loaded(row->name);
+	else if (type == UPATCH_TYPE_JOB)
+		row->loaded = job_loaded(row->name);
+	else
+		row->loaded = upatch_pinned(row->name);
 	if (row->loaded < 0)
 		pr_err("upatch list: cannot read the pins of %s: %s",
 		       row->name, strerror(-row->loaded));
@@ -730,7 +765,7 @@ static int list_archived(const char *file, struct list_row *row)
 	hex_encode(u.hdr.payload_sha256, 32, row->payload);
 	row->type = upatch_is_unload(&u) ? "unload" : "load";
 	row->kind = upatch_type_str(&u);
-	list_row_loaded(row, u.hdr.type == UPATCH_TYPE_JAVA);
+	list_row_loaded(row, u.hdr.type);
 	upatch_close(&u);
 	return 0;
 }
@@ -3633,6 +3668,57 @@ static int java_apply(const struct upatch *u, const char *label,
 	return 0;
 }
 
+static int job_verify(const struct upatch *u, const char *label,
+		      struct op_report *rep)
+{
+	int ret = job_upatch_verify(u);
+
+	if (!ret)
+		return 0;
+	pr_err("upatch: %s: the job upatch %s (%s)", label,
+	       ret == -EKEYREJECTED ? "is not signed by an enrolled key" :
+	       ret == -EBADMSG ? "is malformed or its payload digest differs" :
+	       "cannot be verified", strerror(-ret));
+	rep_fail(rep, "job_verify",
+		 ret == -EKEYREJECTED ? "signature_rejected" :
+		 ret == -EBADMSG ? "parser_rejected" : "unknown", -ret,
+		 "job upatch verification failed");
+	return 1;
+}
+
+/*
+ * A job upatch has no loader for the kernel to verify, and nothing to
+ * install: its signature is checked here, and the archive the caller
+ * writes from the bytes checked is the job.
+ */
+static int job_apply(const struct upatch *u, const char *label,
+		     bool verify_only, struct op_report *rep)
+{
+	char name[UPATCH_NAME_MAX + 1];
+
+	if (!verify_only && upatch_is_unload(u)) {
+		pr_err("upatch load: %s is an unload directive; use `shirudo upatch unload`",
+		       label);
+		rep_fail(rep, "parse", "parser_rejected", 0,
+			 "is an UNLOAD directive");
+		return 1;
+	}
+	upatch_header_name(u, name);
+	if (!upatch_name_valid(name)) {
+		pr_err("upatch: %s: refusing unsafe upatch name '%s'", label,
+		       name);
+		rep_fail(rep, "parse", "parser_rejected", 0,
+			 "unsafe upatch name");
+		return 1;
+	}
+	if (job_verify(u, label, rep))
+		return 1;
+	if (!verify_only)
+		pr_audit("upatch load: %s accepted, job script %u bytes", name,
+			 u->signed_job_len);
+	return 0;
+}
+
 /* Shared by `upatch load` and boot restore: one signature-verified path. */
 /*
  * Load and run the signed loader of u, which the caller read once and
@@ -3663,6 +3749,8 @@ static int upatch_apply(struct upatch *u, const char *label, bool verify_only,
 
 	if (u->hdr.type == UPATCH_TYPE_JAVA)
 		return java_apply(u, label, verify_only, rep);
+	if (u->hdr.type == UPATCH_TYPE_JOB)
+		return job_apply(u, label, verify_only, rep);
 	sl.vlog = xmalloc(VERIFIER_LOG_MAX);
 	if (!sl.vlog) {
 		rep_fail(rep, "parse", "unknown", ENOMEM, "out of memory");
@@ -4184,6 +4272,19 @@ static void java_options_sync(const char *op)
 			op, JAVA_ENV_PATH, strerror(-ret));
 }
 
+/* The pins of a BPF upatch or the jar of a Java one; a job has neither. */
+static int retire_loaded(const char *name, __u32 type)
+{
+	switch (type) {
+	case UPATCH_TYPE_JAVA:
+		return java_agent_retire(name);
+	case UPATCH_TYPE_JOB:
+		return 0;
+	default:
+		return remove_pin_dir(name);
+	}
+}
+
 /*
  * The sync before a command makes its own change. An index that differs
  * already is of a command stopped after its event and before its own sync,
@@ -4201,15 +4302,14 @@ static void java_options_catch_up(const char *op)
 
 /*
  * Take a load the register did not record back out: pins or jar, then
- * archive. A Java upatch has no pins and a BPF one no jar.
+ * archive. A Java or job upatch has no pins and a BPF one no jar.
  */
 static int undo_load(const char *name, __u32 type)
 {
 	char persisted[PATH_MAX];
 	int ret;
 
-	ret = type == UPATCH_TYPE_JAVA ? java_agent_retire(name) :
-					 remove_pin_dir(name);
+	ret = retire_loaded(name, type);
 	if (!ret && strsprintf(persisted, sizeof(persisted), "%s/%s.upatch",
 			       UPATCHES_DIR, name) >= 0 &&
 	    unlink(persisted) != 0 && errno != ENOENT)
@@ -4819,14 +4919,16 @@ static int cmd_upatch_load(int argc, const char **argv)
 }
 
 /*
- * The unload of a Java upatch, under the register lock and past the
- * directive's verification: the archive must be the Java load the
- * directive names, then the event, then the jar and the archive go and
- * the options follow. 0 on success, 1 refused or failed.
+ * The unload of a Java or job upatch of the given type, under the
+ * register lock and past the directive's verification: the archive must
+ * be the load the directive names, then the event, then the jar of a
+ * Java upatch and the archive go and the options follow. 0 on success, 1
+ * refused or failed.
  */
-static int java_unload_locked(const char *name,
-			      const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
-			      const char *persisted, struct op_report *rep)
+static int signed_only_unload_locked(__u32 expected, const char *name,
+				     const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
+				     const char *persisted,
+				     struct op_report *rep)
 {
 	struct upatch archived;
 	__u32 type;
@@ -4835,7 +4937,8 @@ static int java_unload_locked(const char *name,
 	err = upatch_archive_verify(name, payload, &archived);
 	if (err == -ESTALE && access(persisted, F_OK)) {
 		pr_info("upatch unload: %s already unloaded (no archive)", name);
-		java_options_sync("unload");
+		if (expected == UPATCH_TYPE_JAVA)
+			java_options_sync("unload");
 		rep->ok = true;
 		rep->category = "already_unloaded";
 		strscpy_literal(rep->message, "already unloaded");
@@ -4844,18 +4947,18 @@ static int java_unload_locked(const char *name,
 	if (!err) {
 		type = archived.hdr.type;
 		upatch_close(&archived);
-		if (type != UPATCH_TYPE_JAVA)
+		if (type != expected)
 			err = -ESTALE;
 	}
 	if (err) {
-		pr_err("upatch unload: refused (category: payload_mismatch): %s is not the Java upatch the directive expects",
-		       persisted);
+		pr_err("upatch unload: refused (category: payload_mismatch): %s is not the %s upatch the directive expects",
+		       persisted, expected == UPATCH_TYPE_JOB ? "job" : "Java");
 		rep_fail(rep, "pin", "payload_mismatch",
 			 err == -ESTALE ? EPERM : -err,
 			 "archived payload does not match directive");
 		return 1;
 	}
-	err = upatch_chain_event_locked(UPATCH_TYPE_JAVA, false, "unload",
+	err = upatch_chain_event_locked(expected, false, "unload",
 					name, payload, NULL, rep->chain_after,
 					NULL);
 	if (err) {
@@ -4863,7 +4966,7 @@ static int java_unload_locked(const char *name,
 			 err, "chain extend failed; nothing removed");
 		return 1;
 	}
-	err = java_agent_retire(name);
+	err = retire_loaded(name, expected);
 	if (!err && unlink(persisted) && errno != ENOENT)
 		err = -errno;
 	if (err) {
@@ -4873,7 +4976,8 @@ static int java_unload_locked(const char *name,
 			 "removal failed after the event was measured");
 		return 1;
 	}
-	java_options_sync("unload");
+	if (expected == UPATCH_TYPE_JAVA)
+		java_options_sync("unload");
 	pr_info("upatch unload: %s removed", name);
 	rep->ok = true;
 	rep->phase = "done";
@@ -5002,9 +5106,10 @@ static int upatch_unload(const struct op_args *args, int fd)
 		pr_err("upatch unload: signature verification failed; refusing");
 		goto done;
 	}
-	if (u.hdr.type == UPATCH_TYPE_JAVA) {
-		ret = java_unload_locked(name, payload, persisted, &rep);
-		java_attach = !ret;
+	if (u.hdr.type == UPATCH_TYPE_JAVA || u.hdr.type == UPATCH_TYPE_JOB) {
+		ret = signed_only_unload_locked(u.hdr.type, name, payload,
+						persisted, &rep);
+		java_attach = u.hdr.type == UPATCH_TYPE_JAVA && !ret;
 		goto done;
 	}
 
@@ -5162,9 +5267,12 @@ static int purge_is_loaded(const char *name, __u32 type)
 	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
 	int ret;
 
-	if (type != UPATCH_TYPE_JAVA)
+	if (type == UPATCH_TYPE_JOB)
+		ret = job_payload(name, payload);
+	else if (type == UPATCH_TYPE_JAVA)
+		ret = java_agent_payload(name, payload);
+	else
 		return upatch_pinned(name);
-	ret = java_agent_payload(name, payload);
 	if (ret == -ESTALE || ret == -ENOENT)
 		return 0;
 	return ret ? ret : 1;
@@ -5275,7 +5383,7 @@ static int purge_remove_locked(const char *op, const char *name, __u32 type,
 	if (strsprintf(persisted, sizeof(persisted), "%s/%s.upatch",
 		       UPATCHES_DIR, name) < 0)
 		return -ENAMETOOLONG;
-	if (loaded && type != UPATCH_TYPE_JAVA) {
+	if (loaded && type == UPATCH_TYPE_SIGNED_BPF) {
 		char first[UPATCH_NAME_MAX];
 		int n;
 
@@ -5297,8 +5405,7 @@ static int purge_remove_locked(const char *op, const char *name, __u32 type,
 						payload, reason, NULL, NULL);
 		if (ret)
 			return ret;
-		ret = type == UPATCH_TYPE_JAVA ? java_agent_retire(name) :
-						 remove_pin_dir(name);
+		ret = retire_loaded(name, type);
 		if (ret) {
 			pr_err("upatch %s: measured, but failed to remove %s: %s",
 			       op, name, strerror(-ret));

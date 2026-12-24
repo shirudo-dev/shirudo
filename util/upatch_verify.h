@@ -37,6 +37,9 @@ int upatch_payload_digest(const struct upatch *u,
  */
 int java_upatch_verify(const struct upatch *u) __must_check;
 
+/* As java_upatch_verify(), for a job upatch. */
+int job_upatch_verify(const struct upatch *u) __must_check;
+
 /*
  * 0 with the artifact open in *out, -ESTALE when it is not what payload
  * names, or another negative errno when the check itself could not run.

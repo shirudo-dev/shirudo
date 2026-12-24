@@ -266,7 +266,7 @@ UTIL_SRCS := \
     util/upatch.c \
     util/xdp.c \
     util/measured.c \
-    util/java_agent.c \
+    util/java_agent.c util/job.c \
     util/jar.c \
     util/java_attach.c \
     util/java_attach_wire.c \
@@ -1498,7 +1498,7 @@ $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               builtin.h util/chain.c util/crypto_openssl.c \
                               util/curl.c util/elf_target.c util/eventlog.c \
                               util/help.c util/identity.c util/initrd.c \
-                              util/io.c util/jar.c util/java_agent.c util/java_attach.c \
+                              util/io.c util/jar.c util/java_agent.c util/job.c util/java_attach.c \
                               util/java_attach_wire.c util/kernel_abi.c \
                               util/keyring.c util/keys.c util/measured.c \
                               util/nv_writer.c \
@@ -1525,7 +1525,7 @@ $(FUZZ_OUT)/fuzz-bpm-info: testing/fuzz/fuzz-bpm-info.c $(FUZZ_BASE) \
                            $(FUZZ_PACKAGE) util/bpm_cleanup.c \
                            util/bpm_install.c util/bpm_source_config.c \
                            util/bpm_state.c util/bpm_tree_state.c \
-                           util/java_agent.c \
+                           util/java_agent.c util/job.c \
                            util/chain.c util/eventlog.c util/help.c \
                            util/http.c util/identity.c util/image_keys.c \
                            util/initrd.c util/kconfig.c \

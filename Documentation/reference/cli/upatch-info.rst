@@ -33,13 +33,15 @@ The human output has these parts:
 
 - the path, name, type (``load`` or ``unload``), payload type, format
   version, payload digest and file size
-- the loader, which a Java upatch has none of: offset and length of its
+- the loader, which a Java or job upatch has none of: offset and length of its
   instructions, the log buffer size, and offset and length of its data
 - the signature: offset and length
 - the signed sections: the name, the length of the attach metadata, for
   a Java load the length of its agent jar, for a directive the expected
   payload digest and, for a config upatch, its base, the base's outer
-  map and the key of its slot
+  map and the key of its slot; for a job load the length of its script,
+  the UID and GID it runs as, its time limit, its schedule and the output
+  it keeps
 - the decoders: target upatch and map, language and API version, input
   format, export signal (``log`` or ``metric``) and source
 
@@ -72,7 +74,9 @@ Options
        ``signed_name``, ``attach_metadata_len``, ``jar_len`` (0 but for
        a Java load), ``unload_payload_sha256``, ``config_base``,
        ``config_map`` and ``config_key`` (``null`` but for a config
-       upatch) and ``decoders``, each with ``language``,
+       upatch), ``job_uid``, ``job_gid``, ``job_timeout_s``,
+       ``job_schedule_s``, ``job_output_max`` and ``job_script_len``
+       (``null`` but for a job load) and ``decoders``, each with ``language``,
        ``api_version``, ``input_format``, ``export_signal``, ``upatch``
        (``null`` when the manifest names none), ``map``,
        ``source_file``, ``entrypoint`` and ``source_len``.
