@@ -181,9 +181,136 @@ static void set_tenant(struct config *cfg, const char *key, const char *val)
 		setting_bad(&cfg->tenant_valid, key, val, "path must be absolute");
 }
 
+/*
+ * The next entry of a job.uids list at *p, as the range lo to hi; false
+ * when the list is spent or the entry is not a UID or a range of them.
+ */
+static bool job_uids_next(const char **p, __u32 *lo, __u32 *hi, bool *bad)
+{
+	const char *start = *p, *end, *dash;
+	__u64 first, last;
+
+	if (!*start)
+		return false;
+	end = strchr(start, ',');
+	if (!end)
+		end = start + strlen(start);
+	dash = memchr(start, '-', end - start);
+	*bad = true;
+	if (parse_u64(start, dash ? dash - start : end - start, UINT32_MAX,
+		      &first))
+		return true;
+	last = first;
+	if (dash && parse_u64(dash + 1, end - dash - 1, UINT32_MAX, &last))
+		return true;
+	if (last < first)
+		return true;
+	*bad = false;
+	*lo = (__u32)first;
+	*hi = (__u32)last;
+	*p = *end ? end + 1 : end;
+	return true;
+}
+
+bool job_uids_valid(const char *list)
+{
+	const char *p = list;
+	__u32 lo, hi;
+	bool bad = false;
+
+	while (job_uids_next(&p, &lo, &hi, &bad)) {
+		if (bad)
+			return false;
+	}
+	return true;
+}
+
+bool job_uid_allowed(const struct config *cfg, __u32 uid)
+{
+	const char *p = cfg->job_uids;
+	__u32 lo, hi;
+	bool bad = false;
+
+	if (!uid && !cfg->job_allow_root)
+		return false;
+	while (job_uids_next(&p, &lo, &hi, &bad)) {
+		if (bad)
+			return false;
+		if (uid >= lo && uid <= hi)
+			return true;
+	}
+	return false;
+}
+
+static void set_job_u64(__u64 *out, struct config *cfg, const char *key,
+			const char *val, __u64 max)
+{
+	__u64 v;
+
+	if (parse_u64(val, strlen(val), max, &v) || !v)
+		setting_bad(&cfg->job_valid, key, val,
+			    "expected a positive number within the limit");
+	else
+		*out = v;
+}
+
+static void set_job(struct config *cfg, const char *key, const char *val)
+{
+	__u64 v;
+
+	if (!strcmp(key, "job.enabled")) {
+		if (!parse_bool(val, &cfg->job_enabled))
+			setting_bad(&cfg->job_valid, key, val,
+				    "expected true or false");
+	} else if (!strcmp(key, "job.allow_root")) {
+		if (!parse_bool(val, &cfg->job_allow_root))
+			setting_bad(&cfg->job_valid, key, val,
+				    "expected true or false");
+	} else if (!strcmp(key, "job.uids")) {
+		if (!set_string(cfg->job_uids, sizeof(cfg->job_uids), val) ||
+		    !job_uids_valid(val))
+			setting_bad(&cfg->job_valid, key, val,
+				    "expected UIDs and ranges, as 1000,2000-2999");
+	} else if (!strcmp(key, "job.timeout_max_s")) {
+		v = cfg->job_timeout_max_s;
+		set_job_u64(&v, cfg, key, val, UINT32_MAX);
+		cfg->job_timeout_max_s = (__u32)v;
+	} else if (!strcmp(key, "job.output_max")) {
+		set_job_u64(&cfg->job_output_max, cfg, key, val, UINT64_MAX);
+	} else if (!strcmp(key, "job.memory_max")) {
+		set_job_u64(&cfg->job_memory_max, cfg, key, val, UINT64_MAX);
+	} else if (!strcmp(key, "job.pids_max")) {
+		v = cfg->job_pids_max;
+		set_job_u64(&v, cfg, key, val, UINT32_MAX);
+		cfg->job_pids_max = (__u32)v;
+	} else if (!strcmp(key, "job.parallel_max")) {
+		v = cfg->job_parallel_max;
+		set_job_u64(&v, cfg, key, val, JOB_PARALLEL_MAX_LIMIT);
+		cfg->job_parallel_max = (__u32)v;
+	} else if (!strcmp(key, "job.dir")) {
+		if (!set_string(cfg->job_dir, sizeof(cfg->job_dir), val))
+			setting_bad(&cfg->job_valid, key, val, "value too long");
+		else if (val[0] != '/')
+			setting_bad(&cfg->job_valid, key, val,
+				    "path must be absolute");
+	} else if (!strcmp(key, "job.dir_max")) {
+		set_job_u64(&cfg->job_dir_max, cfg, key, val, UINT64_MAX);
+	} else {
+		setting_bad(&cfg->job_valid, key, val, "unknown key");
+	}
+}
+
 static void config_defaults(struct config *cfg)
 {
 	*cfg = (struct config){};
+	cfg->job_valid = true;
+	cfg->job_timeout_max_s = JOB_TIMEOUT_MAX_DEFAULT;
+	cfg->job_output_max = JOB_OUTPUT_MAX_DEFAULT;
+	cfg->job_memory_max = JOB_MEMORY_MAX_DEFAULT;
+	cfg->job_pids_max = JOB_PIDS_MAX_DEFAULT;
+	cfg->job_parallel_max = JOB_PARALLEL_MAX_DEFAULT;
+	cfg->job_dir_max = JOB_DIR_MAX_DEFAULT;
+	strscpy_literal(cfg->job_dir, JOB_DIR_DEFAULT);
 	cfg->map_export_valid = true;
 	cfg->tls_classical_hosts_valid = true;
 	cfg->enroll_valid = true;
@@ -329,6 +456,8 @@ static int config_parse(struct config *cfg, FILE *f,
 			set_enroll(cfg, key, val);
 		} else if (str_has_prefix(key, "tenant.")) {
 			set_tenant(cfg, key, val);
+		} else if (str_has_prefix(key, "job.")) {
+			set_job(cfg, key, val);
 		} else if (str_has_prefix(key, "config.") ||
 			   str_has_prefix(key, "runtime.")) {
 			continue;

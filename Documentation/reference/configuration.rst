@@ -211,6 +211,46 @@ Settings
      - Decimal integer, 1 to 8388608
      - ``4194304``
      - Config image
+   * - ``job.enabled``
+     - ``true`` or ``false``
+     - ``false``
+     - Config image
+   * - ``job.uids``
+     - UIDs and ranges, as ``1000,2000-2999``, or empty
+     - Empty
+     - Config image
+   * - ``job.allow_root``
+     - ``true`` or ``false``
+     - ``false``
+     - Config image
+   * - ``job.timeout_max_s``
+     - Decimal integer, 1 to 4294967295
+     - ``600``
+     - Config image
+   * - ``job.output_max``
+     - Decimal integer of bytes, at least 1
+     - ``268435456``
+     - Config image
+   * - ``job.memory_max``
+     - Decimal integer of bytes, at least 1
+     - ``1073741824``
+     - Config image
+   * - ``job.pids_max``
+     - Decimal integer, 1 to 4294967295
+     - ``256``
+     - Config image
+   * - ``job.parallel_max``
+     - Decimal integer, 1 to 64
+     - ``4``
+     - Config image
+   * - ``job.dir``
+     - Absolute path
+     - ``/var/tmp/shirudo-jobs``
+     - Config image
+   * - ``job.dir_max``
+     - Decimal integer of bytes, at least 1
+     - ``268435456``
+     - Config image
    * - ``enroll.url``
      - ``https`` URL without a user name or password, at most 2047
        bytes, or empty
@@ -282,6 +322,33 @@ Settings
        ``map_export.otlp_max_bytes``.
    * - ``map_export.otlp_max_bytes``
      - Largest OTLP request body.
+   * - ``job.enabled``
+     - Whether ``shirudo job run`` runs any job. Off, it logs that jobs
+       are off and exits 0.
+   * - ``job.uids``
+     - The UIDs a job may name. A job whose UID is not listed is
+       refused, so an empty list allows none.
+   * - ``job.allow_root``
+     - Lets a job name UID 0 when ``job.uids`` lists it too.
+   * - ``job.timeout_max_s``
+     - The most a job's own time limit may be. A job that asks for more is
+       refused.
+   * - ``job.output_max``
+     - The most a job's own output limit may be. A job that asks for more is
+       refused.
+   * - ``job.memory_max``
+     - ``memory.max`` of each job's cgroup, in bytes.
+   * - ``job.pids_max``
+     - ``pids.max`` of each job's cgroup.
+   * - ``job.parallel_max``
+     - The most jobs one run starts at once. This version runs the jobs
+       of a run one after another and reads the setting only.
+   * - ``job.dir``
+     - The directory each job's temporary working directory is made in,
+       outside ``/var/lib/shirudo``.
+   * - ``job.dir_max``
+     - The size a working directory may reach. This version reads the
+       setting and does not enforce it.
    * - ``enroll.url``
      - Base URL of the enrollment service the target enrolls its
        attestation key with. Empty leaves self-enrollment off. Requires
@@ -320,7 +387,7 @@ On a target, the effective settings combine the files as follows:
 
 - ``tpm.owner_auth``, ``tpm.tcti`` and ``tls.classical_hosts`` come from
   the bootstrap. The config image cannot carry them.
-- ``eventlog.max_bytes``, ``map_export.*``, ``enroll.*`` and
+- ``eventlog.max_bytes``, ``map_export.*``, ``enroll.*``, ``job.*`` and
   ``tenant.*`` come from the config image.
   A value in a bootstrap file applies only while no config image is
   active, as for ``status`` during an activation it cannot verify.
@@ -364,6 +431,10 @@ How each reader treats a bad value:
        ``enroll.provider``
      - Warning. Self-enrollment is invalid: ``shirudo config`` exits
        with status 1.
+   * - Unknown ``job.*`` key, or a ``job.*`` value the settings table
+       does not allow
+     - Warning. The config image is refused, ``shirudo job run`` exits
+       with status 1, and ``shirudo config`` exits with status 1.
    * - Unknown ``tenant.*`` key, or a ``tenant.token_file`` that is not
        an absolute path
      - Warning. The config image is refused, ``attest enroll``, a
@@ -390,9 +461,10 @@ PCR. They refuse the image when:
 - a line is longer than 1023 bytes or contains a NUL byte (``E2BIG``);
 - a non-blank line that is not a comment has no ``=`` (``EINVAL``);
 - a key is none of ``eventlog.max_bytes``, ``map_export.*``,
-  ``enroll.*`` and ``tenant.*`` (``EPERM``);
+  ``enroll.*``, ``job.*`` and ``tenant.*`` (``EPERM``);
 - ``eventlog.max_bytes`` is not a decimal integer (``EINVAL``);
-- the map export or the enroll settings are invalid (``EINVAL``).
+- the map export, the enroll or the job settings are invalid
+  (``EINVAL``).
 
 .. _trusted-files:
 
@@ -442,8 +514,8 @@ links, devices, FIFOs and sockets are refused with ``EPERM``.
    * - Path in the image
      - Content
    * - ``etc/shirudo/shirudo.conf``
-     - Required. ``eventlog.max_bytes``, ``map_export.*``, ``enroll.*``
-       and ``tenant.*`` only.
+     - Required. ``eventlog.max_bytes``, ``map_export.*``, ``enroll.*``,
+       ``job.*`` and ``tenant.*`` only.
    * - ``etc/shirudo/bpm/registries.d/<name>.conf``
      - One repository definition each, see `Repository definition`_.
    * - ``etc/shirudo/bpm/keys/<file>``

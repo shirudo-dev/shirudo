@@ -408,6 +408,7 @@ Options
      - ``1048576``
      - With a ``.lua`` input, the most output of a run the job keeps.
    * - ``-h``, ``--help``
+     - none
      -
      - Print the helper's option list on standard output.
 

@@ -1422,6 +1422,27 @@ java_load()
 		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
 }
 
+# A job upatch that prints the date, the kernel and the uptime, and its
+# unload directive.
+build_job_fixture()
+{
+	local builder="$REPO_ROOT/tools/shirudo-build/shirudo-build"
+	local script="$FIXTURE_WORK/shirudo-test-job.lua"
+	local out="$TMP_DIR/fixtures/shirudo-test-job"
+	local trusted="$FIXTURE_WORK/trusted"
+	local payload
+
+	printf '%s\n' 'os.execute("id -u; date; uname -a; uptime")' >"$script"
+	"$builder" "$script" -o "$out.upatch" --name shirudo-test-job \
+		--job-uid 1000 --job-gid 1000 --job-timeout 30 \
+		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+	payload="$("$REPO_ROOT/shirudo" upatch info "$out.upatch" --json |
+		python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+	"$builder" --unload shirudo-test-job --job --payload-sha256 "$payload" \
+		-o "$out.unload.upatch" \
+		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+}
+
 # The agent of upatches/java-agent as the Java upatch java-agent, and a
 # later release of it that differs by an entry "release".
 build_java_agent_fixture()
@@ -1830,6 +1851,7 @@ queue_fixture build_af_alg_block_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_alg_splice_block_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_copyfail_detector_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_java_fixture
+queue_fixture build_job_fixture
 queue_fixture build_java_watch_fixture
 queue_fixture build_config_fixtures
 queue_fixture build_java_agent_fixture

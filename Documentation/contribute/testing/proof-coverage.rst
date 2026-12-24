@@ -2780,6 +2780,15 @@ a proof covers.
        It reads no input of its own, and the ``upatch`` unit cases and
        the signed-section proofs cover the parse of the job section;
        no harness is written for it yet
+   * - :src:`util/job_run.c`
+     - Runs a job as the signed spec says: a temporary directory, a
+       cgroup, dropped credentials and a deadline. It acts on the
+       kernel, and the checks in a VM cover it; no harness is written
+       for it yet
+   * - :src:`builtin-job.c`
+     - The ``job run`` and ``job list`` commands, which drive
+       ``util/job_run.c`` and report its output; no harness is
+       written for them yet
    * - :src:`util/upatch_usdt.c`
      - The layout of libbpf's usdt spec map value and the target's
        ``struct pt_regs`` offsets: data and copies that the kernel and
