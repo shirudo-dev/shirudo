@@ -17,6 +17,13 @@ dependencies = [
 [[package]]
 name = "bpf-progs"
 version = "0.1.0"
+dependencies = [
+ "bpf-progs-derive",
+]
+
+[[package]]
+name = "bpf-progs-derive"
+version = "0.1.0"
 
 [[package]]
 name = "bpf-shim"

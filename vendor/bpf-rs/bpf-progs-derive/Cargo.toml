@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause
+
+[package]
+name = "bpf-progs-derive"
+edition.workspace = true
+version.workspace = true
+license = "GPL-2.0 OR BSD-2-Clause"
+
+[lib]
+proc-macro = true
+path = "../bpf-progs/src/derive.rs"
+
+[lints]
+workspace = true
