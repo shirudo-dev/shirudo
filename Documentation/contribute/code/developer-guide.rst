@@ -800,7 +800,8 @@ can rewrite what it finds does so with ``-D patch``:
        outside :src:`testing/`.
    * - ``no_exec``
      - A function that runs a program, outside the operator helper, the
-       command that hands work to it and the tests.
+       command that hands work to it, the job runner
+       :src:`util/job_run.c` and the tests.
    * - ``anssi_misc``
      - A bitwise operator on a ``bool``, a comma that sequences
        statements, a backward ``goto``, a floating-point loop counter

@@ -107,7 +107,7 @@ static int validate_bpf_bounds(const struct upatch_host_header *h,
 }
 
 /* A Java payload is all data: none of the loader's fields apply. */
-static int validate_java_bounds(const struct upatch_host_header *h)
+static int validate_signed_only_bounds(const struct upatch_host_header *h)
 {
 	if (h->loader_insns_off || h->loader_insns_len ||
 	    h->log_buf_sz || h->nr_maps || h->nr_progs ||
@@ -132,7 +132,8 @@ static int validate_bounds(const struct upatch_host_header *h,
 	case UPATCH_TYPE_SIGNED_BPF:
 		return validate_bpf_bounds(h, n);
 	case UPATCH_TYPE_JAVA:
-		return validate_java_bounds(h);
+	case UPATCH_TYPE_JOB:
+		return validate_signed_only_bounds(h);
 	default:
 		return -EINVAL;
 	}
@@ -307,6 +308,8 @@ static void forget_signed_sections(struct upatch *u)
 	u->signed_type = NULL;
 	u->signed_jar = NULL;
 	u->signed_jar_len = 0;
+	u->signed_job = NULL;
+	u->signed_job_len = 0;
 	u->signed_config = NULL;
 }
 
@@ -315,6 +318,18 @@ static void forget_signed_sections(struct upatch *u)
  * programs or policy labels: a load fills one slot and attaches no
  * program.
  */
+static bool job_section_valid(const __u8 *p, __u32 len)
+{
+	struct upatch_job_header h;
+
+	if (len <= sizeof(h))
+		return false;
+	memcpy(&h, p, sizeof(h));
+	return le32_to_cpu(h.version) == UPATCH_JOB_VERSION &&
+	       !le32_to_cpu(h.reserved) && le32_to_cpu(h.timeout_s) &&
+	       le64_to_cpu(h.output_max);
+}
+
 static bool config_section_valid(const struct upatch *u, const __u8 *p,
 				 __u32 len)
 {
@@ -420,6 +435,13 @@ static void parse_signed_sections(struct upatch *u)
 			u->signed_jar = data + off;
 			u->signed_jar_len = len;
 			break;
+		case UPATCH_SECTION_JOB:
+			bit = 256;
+			if (!job_section_valid(data + off, len))
+				goto reject;
+			u->signed_job = data + off;
+			u->signed_job_len = len;
+			break;
 		case UPATCH_SECTION_CONFIG:
 			bit = 128;
 			if (!config_section_valid(u, data + off, len))
@@ -435,7 +457,7 @@ static void parse_signed_sections(struct upatch *u)
 	}
 	if (u->signed_config &&
 	    (u->signed_policy_labels || u->signed_unload_payload ||
-	     u->signed_type || u->signed_jar))
+	     u->signed_type || u->signed_jar || u->signed_job))
 		goto reject;
 	return;
 reject:
@@ -657,7 +679,14 @@ bool upatch_is_unload(const struct upatch *u)
 
 const char *upatch_type_str(const struct upatch *u)
 {
-	return u->hdr.type == UPATCH_TYPE_JAVA ? "java" : "bpf";
+	switch (u->hdr.type) {
+	case UPATCH_TYPE_JAVA:
+		return "java";
+	case UPATCH_TYPE_JOB:
+		return "job";
+	default:
+		return "bpf";
+	}
 }
 
 __u32 upatch_signed_type(const struct upatch *u)
@@ -671,6 +700,23 @@ const void *upatch_signed_jar(const struct upatch *u, __u32 *len)
 {
 	*len = u->map ? u->signed_jar_len : 0;
 	return u->map ? u->signed_jar : NULL;
+}
+
+bool upatch_signed_job(const struct upatch *u, struct upatch_job *out)
+{
+	struct upatch_job_header h;
+
+	if (!u->map || !u->signed_job)
+		return false;
+	memcpy(&h, u->signed_job, sizeof(h));
+	out->uid = le32_to_cpu(h.uid);
+	out->gid = le32_to_cpu(h.gid);
+	out->timeout_s = le32_to_cpu(h.timeout_s);
+	out->schedule_s = le32_to_cpu(h.schedule_s);
+	out->output_max = le64_to_cpu(h.output_max);
+	out->script = (const char *)u->signed_job + sizeof(h);
+	out->script_len = u->signed_job_len - sizeof(h);
+	return true;
 }
 
 bool upatch_signed_config(const struct upatch *u, struct upatch_config *out)

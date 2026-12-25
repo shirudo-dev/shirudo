@@ -57,6 +57,8 @@ static const struct cmd commands[] = {
 	  "build and verify config images (operator); activate them (target)" },
 	{ "attest",	cmd_attest,	GROUP_LOCAL,
 	  "evidence, enroll (target); verify, predict, challenge (operator)" },
+	{ "job",	cmd_job,	GROUP_LOCAL,
+	  "run the jobs a target has loaded and report them over OTLP" },
 	{ "keys",	cmd_keys,	GROUP_LOCAL,
 	  "show the certificate and keyrings; vouch for a signer (operator)" },
 	{ "status",	cmd_status,	GROUP_LOCAL,

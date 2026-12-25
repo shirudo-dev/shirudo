@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+
+[Unit]
+Description=shirudo: run loaded job upatches
+After=shirudo.service
+ConditionPathIsMountPoint=/run/shirudo/runtime
+ConditionPathExists=/run/shirudo/bpffs/lsm_link
+
+[Service]
+Type=oneshot
+SyslogIdentifier=shirudo
+LimitMEMLOCK=infinity
+# The runner gives each job a cgroup below this unit's own and kills it
+# there, so the unit needs the subtree and must not be left half killed.
+Delegate=yes
+KillMode=control-group
+TimeoutStartSec=infinity
+EnvironmentFile=-/run/shirudo/config/etc/shirudo/map-export.env
+ExecStart=/run/shirudo/runtime/usr/bin/shirudo job run

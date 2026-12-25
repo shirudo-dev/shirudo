@@ -1256,6 +1256,15 @@ static int boot_restore_locked(bool recorded, int root_fd,
 				names[i]->d_name);
 			goto next;
 		}
+		if (set[cnt].type == UPATCH_TYPE_JOB) {
+			ret = upatch_restore(path, root_fd, NULL) ? -EPERM : 0;
+			if (ret)
+				pr_err("boot-restore: the job %s does not verify",
+				       set[cnt].name);
+			else
+				cnt++;
+			goto next;
+		}
 		if (set[cnt].type == UPATCH_TYPE_JAVA) {
 			ret = java_restore(set[cnt].name, path, recorded,
 					   root_fd);
@@ -1433,6 +1442,8 @@ static int append_init_event(const struct measured_upatch *set,
 			       set[i].payload_hex);
 		if (set[i].type == UPATCH_TYPE_JAVA)
 			json_kv_string(&e, "type", "java");
+		else if (set[i].type == UPATCH_TYPE_JOB)
+			json_kv_string(&e, "type", "job");
 		json_obj_close(&e);
 	}
 	json_arr_close(&e);

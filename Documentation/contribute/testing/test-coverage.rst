@@ -1944,11 +1944,11 @@ OCI registry. The macOS workflow checks the Lima template with
 Unit suites and fuzz targets
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The unit suites in :src:`testing/unit/` cover 49 of the modules in
+The unit suites in :src:`testing/unit/` cover 50 of the modules in
 :src:`util/`: ``attest``, ``bpm_cleanup``, ``bpm_install``, ``bpm_oci``,
 ``bpm_package``, ``bpm_state``,
 ``bpm_tree``, ``bpm_tree_overlap``, ``bpm_tree_state``, ``chain``,
-``chain_history``, ``conditions``, ``config_update``, ``crypto_openssl``,
+``chain_history``, ``conditions``, ``config``, ``config_update``, ``crypto_openssl``,
 ``curl``, ``enroll``, ``eventlog``, ``format``, ``hex``, ``http``,
 ``identity``, ``image_cache``, ``io``,
 ``java_agent``, ``java_agent_sync``, ``java_attach``,

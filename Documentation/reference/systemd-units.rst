@@ -36,6 +36,9 @@ Units
    * - ``shirudo-keepalive.service``
      - ``/run/shirudo/runtime/usr/bin/shirudo status --otel``
      - ``shirudo-keepalive.timer``
+   * - ``shirudo-job.service``
+     - ``/run/shirudo/runtime/usr/bin/shirudo job run``
+     - ``shirudo-job.timer``
    * - ``shirudo-xdp-reconcile.service``
      - ``/run/shirudo/runtime/usr/bin/shirudo upatch reconcile``
      - ``shirudo-xdp-reconcile.timer`` and the udev rule below
@@ -256,6 +259,36 @@ next run of the timer tries again. A sync that fetches and applies for
 minutes therefore leaves a gap of about that length in the node's
 keepalives, which a backend's threshold for a stale node must allow for.
 
+shirudo-job.service
+-------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Setting
+     - Value
+   * - ``ExecStart``
+     - ``/run/shirudo/runtime/usr/bin/shirudo job run``
+   * - ``EnvironmentFile``
+     - ``-/run/shirudo/config/etc/shirudo/map-export.env`` (optional)
+   * - ``ConditionPathIsMountPoint``
+     - ``/run/shirudo/runtime``
+   * - ``After``
+     - ``shirudo.service``
+   * - ``Delegate``
+     - ``yes``
+   * - ``KillMode``
+     - ``control-group``
+   * - ``TimeoutStartSec``
+     - ``infinity``
+
+The unit runs the job upatches the node has loaded, see
+:doc:`/reference/cli/job`. ``Delegate=yes`` gives the runner the cgroup
+subtree it makes a cgroup of its own in for each job. A run is bounded
+by the time limits of its jobs, not by the unit, so a stop of the unit
+kills whatever a job still runs through its control group.
+
 shirudo-xdp-reconcile.service
 -----------------------------
 
@@ -392,6 +425,9 @@ Timers
      - Schedule
    * - ``shirudo-keepalive.timer``
      - ``OnBootSec=5s``, ``OnUnitInactiveSec=60s``, ``AccuracySec=1s``,
+       ``RandomizedDelaySec=15s``
+   * - ``shirudo-job.timer``
+     - ``OnBootSec=30s``, ``OnUnitInactiveSec=60s``, ``AccuracySec=1s``,
        ``RandomizedDelaySec=15s``
    * - ``shirudo-xdp-reconcile.timer``
      - ``OnBootSec=5s``, ``OnUnitInactiveSec=60s``, ``AccuracySec=1s``

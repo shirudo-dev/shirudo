@@ -31,6 +31,7 @@ enum upatch_type {
 	UPATCH_TYPE_SIGNED_BPF = 1,
 	UPATCH_TYPE_JAVA = 2,
 	UPATCH_TYPE_PLAIN_BPF = 3,
+	UPATCH_TYPE_JOB = 4,
 };
 
 #define UPATCH_NAME_MAX		256
@@ -75,10 +76,11 @@ BUILD_BUG_ON(sizeof(struct upatch_header) != UPATCH_HEADER_SIZE);
  * ignores the bytes behind its own.
  * A LOAD carries its name and its attach metadata, an UNLOAD directive
  * the name of its target and the payload digest it expects, and a LOAD
- * carries decoders when its programs declare any. A Java upatch carries
- * its payload type, which the header's type must match, and a Java LOAD
- * its agent .jar. A config LOAD carries its binding to the base whose
- * outer map takes its .rodata, and no programs.
+ * carries decoders when its programs declare any. A Java or job upatch
+ * carries its payload type, which the header's type must match, a Java
+ * LOAD its agent .jar and a job LOAD its spec and its LuaJIT script. A
+ * config LOAD carries its binding to the base whose outer map takes its
+ * .rodata, and no programs.
  */
 #define UPATCH_SIGNED_TRAILER_MAGIC	0x52544753u	/* "SGTR" le */
 #define UPATCH_SIGNED_VERSION		1u
@@ -92,6 +94,7 @@ enum upatch_section_tag {
 	UPATCH_SECTION_POLICY_LABELS	= 0x4c504853u,	/* "SHPL" le */
 	UPATCH_SECTION_TYPE	= 0x50595450u,	/* "PTYP" le */
 	UPATCH_SECTION_JAR	= 0x4156414au,	/* "JAVA" le */
+	UPATCH_SECTION_JOB	= 0x20424f4au,	/* "JOB " le */
 	UPATCH_SECTION_CONFIG	= 0x47464355u,	/* "UCFG" le */
 };
 
@@ -138,6 +141,26 @@ struct upatch_config_binding {
 };
 
 BUILD_BUG_ON(sizeof(struct upatch_config_binding) != 288);
+
+#define UPATCH_JOB_VERSION		1u
+#define UPATCH_JOB_SCHEDULE_ONCE	0u
+
+/*
+ * The JOB section of a job upatch: this header, then the LuaJIT script
+ * up to the end of the section. A schedule_s of zero runs the job once;
+ * otherwise it is the least number of seconds between two starts.
+ */
+struct upatch_job_header {
+	__le32	version;
+	__le32	uid;
+	__le32	gid;
+	__le32	timeout_s;	/* wall-clock limit, at least 1 */
+	__le32	schedule_s;
+	__le32	reserved;	/* zero */
+	__le64	output_max;	/* bytes of output kept, at least 1 */
+};
+
+BUILD_BUG_ON(sizeof(struct upatch_job_header) != 32);
 
 struct upatch_signed_section {
 	__le32		tag;		/* enum upatch_section_tag */

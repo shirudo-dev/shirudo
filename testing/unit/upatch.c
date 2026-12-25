@@ -676,7 +676,7 @@ static void java_header_needs_the_signed_type(void)
 	f.trailer.nr_sections = cpu_to_le32(2);
 	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
 	java_load(&f, UPATCH_TYPE_JAVA);
-	f.header.type = cpu_to_le32(4);
+	f.header.type = cpu_to_le32(5);
 	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
 	java_load(&f, UPATCH_TYPE_JAVA);
 	f.header.type = cpu_to_le32(UPATCH_TYPE_PLAIN_BPF);
@@ -757,6 +757,121 @@ static void java_header_carries_no_loader(void)
 	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
 	java_load(&f, UPATCH_TYPE_JAVA);
 	f.header.signature_len = 0;
+	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
+}
+
+struct job_fixture {
+	struct upatch_header header;
+	__u8 signature[8];
+	struct upatch_job_header spec;
+	char script[16];
+	char name[UPATCH_NAME_MAX];
+	__le32 type;
+	__u8 pad[4];
+	struct upatch_signed_section dir[3];
+	struct upatch_signed_trailer trailer;
+};
+
+#define JOB_DATA_OFF	offsetof(struct job_fixture, spec)
+
+static void job_section(struct job_fixture *f, __u32 i, __u32 tag,
+			size_t off, __u32 len)
+{
+	f->dir[i].tag = cpu_to_le32(tag);
+	f->dir[i].off = cpu_to_le32(off - JOB_DATA_OFF);
+	f->dir[i].len = cpu_to_le32(len);
+}
+
+static void job_load(struct job_fixture *f)
+{
+	memset(f, 0, sizeof(*f));
+	f->header.magic = cpu_to_le64(UPATCH_MAGIC);
+	f->header.version = cpu_to_le32(UPATCH_VERSION);
+	f->header.type = cpu_to_le32(UPATCH_TYPE_JOB);
+	memcpy(f->header.name, "tick", sizeof("tick"));
+	f->header.signature_off =
+		cpu_to_le32(offsetof(struct job_fixture, signature));
+	f->header.signature_len = cpu_to_le32(sizeof(f->signature));
+	f->header.data_off = cpu_to_le32(JOB_DATA_OFF);
+	f->header.data_len = cpu_to_le32(sizeof(*f) - JOB_DATA_OFF);
+	f->spec.version = cpu_to_le32(UPATCH_JOB_VERSION);
+	f->spec.uid = cpu_to_le32(1000);
+	f->spec.gid = cpu_to_le32(1001);
+	f->spec.timeout_s = cpu_to_le32(30);
+	f->spec.schedule_s = cpu_to_le32(300);
+	f->spec.output_max = cpu_to_le64(4096);
+	memcpy(f->script, "print(1)", sizeof("print(1)"));
+	memcpy(f->name, "tick", sizeof("tick"));
+	f->type = cpu_to_le32(UPATCH_TYPE_JOB);
+	/* The job section is the spec and the script after it. */
+	job_section(f, 0, UPATCH_SECTION_NAME,
+		    offsetof(struct job_fixture, name), sizeof(f->name));
+	job_section(f, 1, UPATCH_SECTION_JOB, JOB_DATA_OFF,
+		    sizeof(f->spec) + sizeof(f->script));
+	job_section(f, 2, UPATCH_SECTION_TYPE,
+		    offsetof(struct job_fixture, type), sizeof(f->type));
+	f->trailer.magic = cpu_to_le32(UPATCH_SIGNED_TRAILER_MAGIC);
+	f->trailer.version = cpu_to_le32(UPATCH_SIGNED_VERSION);
+	f->trailer.dir_off =
+		cpu_to_le32(offsetof(struct job_fixture, dir) - JOB_DATA_OFF);
+	f->trailer.nr_sections = cpu_to_le32(3);
+}
+
+static void job_load_opens_with_its_spec_and_script(void)
+{
+	struct job_fixture f;
+	struct upatch_job job;
+	struct upatch u;
+
+	job_load(&f);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	EXPECT_STREQ(upatch_type_str(&u), "job");
+	EXPECT_UEQ(upatch_signed_type(&u), UPATCH_TYPE_JOB);
+	ASSERT_TRUE(upatch_signed_job(&u, &job));
+	EXPECT_UEQ(job.uid, 1000);
+	EXPECT_UEQ(job.gid, 1001);
+	EXPECT_UEQ(job.timeout_s, 30);
+	EXPECT_UEQ(job.schedule_s, 300);
+	EXPECT_UEQ(job.output_max, 4096);
+	EXPECT_UEQ(job.script_len, sizeof(f.script));
+	EXPECT_TRUE(!memcmp(job.script, f.script, sizeof(f.script)));
+	upatch_close(&u);
+}
+
+static void job_spec_is_checked(void)
+{
+	struct job_fixture f;
+	struct upatch u;
+
+	job_load(&f);
+	f.spec.version = cpu_to_le32(2);
+	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
+	job_load(&f);
+	f.spec.timeout_s = 0;
+	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
+	job_load(&f);
+	f.spec.output_max = 0;
+	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
+	job_load(&f);
+	f.spec.reserved = cpu_to_le32(1);
+	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
+	/* A section that holds the spec and no script. */
+	job_load(&f);
+	job_section(&f, 1, UPATCH_SECTION_JOB, JOB_DATA_OFF, sizeof(f.spec));
+	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
+}
+
+static void job_header_needs_the_signed_type(void)
+{
+	struct job_fixture f;
+	struct upatch u;
+
+	job_load(&f);
+	f.type = cpu_to_le32(UPATCH_TYPE_SIGNED_BPF);
+	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
+	job_load(&f);
+	f.header.loader_insns_off = f.header.signature_off;
+	f.header.loader_insns_len = cpu_to_le32(8);
 	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
 }
 
@@ -981,6 +1096,9 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(header_reads_without_the_sections),
 	UNIT_CASE(header_read_refuses_a_short_or_bad_header),
 	UNIT_CASE(header_read_that_fails_is_no_bad_header),
+	UNIT_CASE(job_load_opens_with_its_spec_and_script),
+	UNIT_CASE(job_spec_is_checked),
+	UNIT_CASE(job_header_needs_the_signed_type),
 	UNIT_CASE(one_signature_keeps_its_sections_in_one_split),
 	UNIT_CASE(config_binding_names_a_upatch_and_a_pinned_map),
 	UNIT_CASE(config_section_names_its_own_map_and_no_program),

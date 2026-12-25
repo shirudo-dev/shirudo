@@ -165,6 +165,7 @@ Header
        Java (``UPATCH_TYPE_JAVA``) is ``2`` (see `Java payloads`_).
        PlainBPF (``UPATCH_TYPE_PLAIN_BPF``) is ``3`` (see
        `Unsigned BPF objects`_).
+       Job (``UPATCH_TYPE_JOB``) is ``4`` (see `Job payloads`_).
        For signed artifacts, equal to the signed ``PTYP`` section, or
        ``1`` if absent.
    * - 356
@@ -352,6 +353,11 @@ Section tags
      - variable, non-zero
      - The Java agent ``.jar``, byte for byte. Required in a Java load
        artifact.
+   * - ``JOB``
+     - ``0x20424f4a``, the letters ``JOB`` and a space
+     - variable, over 32
+     - A job's 32-byte spec and its LuaJIT script after it, see
+       `Job payloads`_. Required in a job load artifact.
    * - ``UCFG``
      - ``0x47464355``
      - 288
@@ -363,7 +369,53 @@ For a BPF payload the writer emits ``NAME``, then ``UNLD`` for an unload
 directive, or ``UPGM`` and optional ``DCDB``, ``SHPL`` and ``UCFG``
 sections for a load artifact. For a Java payload it emits ``NAME`` and
 ``PTYP``, then ``UNLD`` for an unload directive or ``JAVA`` for a load
-artifact.
+artifact. A job payload emits the same, with ``JOB`` in place of
+``JAVA``.
+
+Job payloads
+~~~~~~~~~~~~
+
+A job payload (``type`` 4) carries a LuaJIT script and the spec it runs
+under, and is laid out like a Java payload: no loader instructions, a
+``data`` of signed sections only, ``payload_sha256`` the SHA-256 of
+``data``, and a signed ``PTYP`` equal to ``4``. The target verifies it in
+userspace as it does a Java payload. The ``JOB`` section holds a spec of
+32 bytes, little-endian, then the script:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 12 12 76
+
+   * - Offset
+     - Size
+     - Field
+   * - 0
+     - 4
+     - ``version``, ``1``.
+   * - 4
+     - 4
+     - ``uid`` the job runs as.
+   * - 8
+     - 4
+     - ``gid`` the job runs as.
+   * - 12
+     - 4
+     - ``timeout_s``, non-zero. The run is killed after this many
+       seconds.
+   * - 16
+     - 4
+     - ``schedule_s``. ``0`` runs the job once, any other value is the
+       seconds between the starts of two runs.
+   * - 20
+     - 4
+     - ``reserved``, ``0``.
+   * - 24
+     - 8
+     - ``output_max``, non-zero, the most bytes of output a run keeps.
+
+The script is at least one byte. The reader refuses a spec with another
+version, a non-zero ``reserved``, or a zero ``timeout_s`` or
+``output_max``, and a ``JOB`` section beside ``UCFG``.
 
 Java payloads
 ~~~~~~~~~~~~~
@@ -1130,7 +1182,9 @@ above: ``flags`` bit 0 is clear, the name is as in check 4, ``NAME``,
 certificate ``init`` enrolled in the ``.bpf`` keyring
 (``signature_rejected``). A Java unload directive takes the same checks
 with ``UNLD`` in place of ``JAVA`` and bit 0 set. See
-:doc:`/upatches/write/java-agents`.
+:doc:`/upatches/write/java-agents`. A job load artifact takes the same
+checks with ``JOB`` in place of ``JAVA`` and ``PTYP`` 4, and a job unload
+directive with ``UNLD``.
 
 An unload directive passes the reader, then these checks:
 

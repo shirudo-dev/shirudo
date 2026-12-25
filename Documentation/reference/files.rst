@@ -134,6 +134,12 @@ the label as foreign. In the initrd, ``init`` binds
      - ``0644``
      - Archive of every loaded upatch, restored by ``init`` at boot.
        ``upatch unload`` and a revocation purge remove it.
+   * - ``jobs/<name>.state``
+     - ``job run``
+     - ``0600``
+     - The payload digest, start, end and result of the last run of a job
+       upatch, and ``jobs/lock``, which holds one run at a time. A start
+       with no end reads as ``interrupted``.
    * - ``eventlog``
      - measuring commands
      - ``0600``

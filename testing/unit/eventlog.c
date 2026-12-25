@@ -347,7 +347,13 @@ static void upatch_records_name_type_and_direction(void)
 		     "upatch_load");
 	EXPECT_STREQ(eventlog_upatch_record(UPATCH_TYPE_JAVA, false),
 		     "java_unload");
+	EXPECT_STREQ(eventlog_upatch_record(UPATCH_TYPE_JOB, true), "job_load");
+	EXPECT_STREQ(eventlog_upatch_record(UPATCH_TYPE_JOB, false),
+		     "job_unload");
 	EXPECT_FALSE(eventlog_upatch_record(3, true));
+	EXPECT_TRUE(eventlog_upatch_record_parse("job_unload", &type, &load));
+	EXPECT_UEQ(type, UPATCH_TYPE_JOB);
+	EXPECT_FALSE(load);
 	EXPECT_TRUE(eventlog_upatch_record_parse("java_load", &type, &load));
 	EXPECT_UEQ(type, UPATCH_TYPE_JAVA);
 	EXPECT_TRUE(load);

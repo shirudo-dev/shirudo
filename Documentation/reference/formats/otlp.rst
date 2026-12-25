@@ -27,6 +27,10 @@ one ``POST`` from a one-shot command:
    * - :doc:`Map snapshot reference <map-export>`
      - The same, when a snapshot goes to S3
      - One log record
+   * - Job output and result
+     - ``shirudo job run``
+     - One log record per piece of output and one per run, see
+       :doc:`/reference/cli/job`
 
 The timers ``shirudo-keepalive.timer`` and ``shirudo-map-export.timer``
 run these commands, see :doc:`/reference/systemd-units`. Setting up an
@@ -185,7 +189,8 @@ Every document has one resource and one scope.
      - The host name, or ``unknown``.
    * - Scope ``name``
      - ``shirudo.keepalive`` for the keepalive,
-       ``shirudo.upatch.maps`` for map documents.
+       ``shirudo.upatch.maps`` for map documents, ``shirudo.job`` for the
+       output and result of a job.
    * - Scope ``version``
      - Same as ``service.version``.
 

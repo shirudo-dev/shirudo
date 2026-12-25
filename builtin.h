@@ -51,5 +51,6 @@ int cmd_version(int argc, const char **argv);
 int cmd_keys(int argc, const char **argv);
 int cmd_config(int argc, const char **argv);
 int cmd_image(int argc, const char **argv);
+int cmd_job(int argc, const char **argv);
 
 #endif /* SHIRUDO_BUILTIN_H */
