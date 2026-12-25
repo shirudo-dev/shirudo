@@ -109,21 +109,19 @@ int tpm_tcti(char *buf, size_t size)
 	return n < 0 ? (int)n : 0;
 }
 
-/* libtss2 debug logs can expose session keys, even during bootstrap. */
-static int open_tpm(struct tpm **out, bool quiet)
+/*
+ * Connect to the TPM without a session; open_tpm() adds the salted one.
+ * libtss2 debug logs can expose session keys, even during bootstrap.
+ */
+static int connect_tpm(struct tpm **out, bool quiet)
 {
 	char tcti[TPM_TCTI_MAX];
-	int active, err;
 	struct tpm *t;
 	TSS2_RC ret;
+	int err;
 
-	active = enforcement_active();
-	if (active < 0) {
-		pr_err("tpm: cannot determine enforcement state: %s", strerror(-active));
-		return active;
-	}
 	if (setenv("TSS2_LOG", "all+none", 1) || unsetenv("TSS2_LOGFILE")) {
-		err = -errno;
+		err = errno ? -errno : -EIO;
 		pr_err("tpm: cannot disable library logging: %s", strerror(-err));
 		return err;
 	}
@@ -159,6 +157,23 @@ static int open_tpm(struct tpm **out, bool quiet)
 		xfree(t, sizeof(*t));
 		return -EIO;
 	}
+	*out = t;
+	return 0;
+}
+
+static int open_tpm(struct tpm **out, bool quiet)
+{
+	int active, err;
+	struct tpm *t;
+
+	active = enforcement_active();
+	if (active < 0) {
+		pr_err("tpm: cannot determine enforcement state: %s", strerror(-active));
+		return active;
+	}
+	err = connect_tpm(&t, quiet);
+	if (err)
+		return err;
 	err = session_setup(t, active);
 	if (err) {
 		tpm_close(t);
