@@ -1878,6 +1878,14 @@ unit tests offline with the pinned Rust toolchain.
        and, with the window of 7 past both joins at seq 12, different
        ``base_root`` values with one mask and both nodes passing as
        peers
+   * - ``t9131-no-tpm``
+     - A node without a TPM, run by ``host.sh`` after ``t9126`` on an
+       edge node it boots with ``TEST_VM_TPM=0``: ``init`` failing its
+       pre-flight on ``tpm2_reachable`` alone, in the initrd and by hand,
+       with the bpf keyring empty and no image mounted; ``status``
+       reading ``lsm-off``; a signed tree, package and upatch of the
+       operator not loaded; no evidence from ``attest``, and no
+       keepalive sent to a collector that answers
    * - ``t9115-tls-pqc-kex``
      - The ``tls-pqc-kex`` upatch from its sources to a node and back,
        run by ``host.sh`` last, on x86-64, on a sixth fresh edge node
@@ -2331,7 +2339,7 @@ Coverage by area
        Fuzz: ``eventlog``. Unit: ``eventlog``, ``io``
    * - Boot and initrd
      - ``t1006``, ``t4002``, ``t4011``, ``t4101``, ``t5006``, ``t5010``,
-       ``t6115``, ``t6126``, ``t6157``. Unit: ``kernel_prereq``
+       ``t6115``, ``t6126``, ``t6157``, ``t9131``. Unit: ``kernel_prereq``
    * - Config images
      - ``t4004``, ``t5001`` to ``t5008``, ``t5101`` to ``t5105``,
        ``t6112``, ``t6127``, ``t6130``, ``t6132``. Fuzz: ``config``,

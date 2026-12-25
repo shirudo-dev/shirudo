@@ -373,12 +373,13 @@ is the second of the kind: it checks that ``init`` refuses a boot config
 that vouches for a signer whose key is not ML-DSA-87, and runs in a
 separate VM that the ``image`` family boots with such a config.
 
-``t9109`` to ``t9115`` and ``t9121`` to ``t9127`` carry target numbers but
-run on the host: :src:`testing/end2end/host.sh` runs them after node A's
-suite, ``t9109``, ``t9110``, ``t9112``, ``t9111``, ``t9121``, ``t9113``,
-``t9127``, ``t9114``, ``t9122``, ``t9123``, ``t9124``, ``t9125``, ``t9126`` and then
-``t9115``, against other nodes (see :ref:`testing-two-nodes`), and node
-A's runner leaves them out.
+``t9109`` to ``t9115``, ``t9121`` to ``t9127`` and ``t9131`` carry target
+numbers but run on the host: :src:`testing/end2end/host.sh` runs them
+after node A's suite, ``t9109``, ``t9110``, ``t9112``, ``t9111``,
+``t9121``, ``t9113``, ``t9127``, ``t9114``, ``t9122``, ``t9123``,
+``t9124``, ``t9125``, ``t9126``, ``t9131`` and then ``t9115``, against
+other nodes (see :ref:`testing-two-nodes`), and node A's runner leaves
+them out.
 
 Run the tests
 -------------
@@ -1133,8 +1134,9 @@ shows the run in order.
          registry starts again empty, a fourth pair boots and t9124 runs
          on the host; the registry starts again empty, a fifth pair boots
          and t9125 runs on the host; the registry starts again empty, a
-         sixth pair boots and t9126 runs on the host; on x86-64 only, the
-         registry starts
+         sixth pair boots and t9126 runs on the host; the registry
+         starts again empty, an edge node without a TPM boots and t9131
+         runs on the host; on x86-64 only, the registry starts
          again empty, a sixth edge node boots and t9115 runs on the host,
          then teardown.
 
@@ -1197,8 +1199,10 @@ shows the run in order.
    them (:ref:`testing-head-segments`). The registry starts again
    without a volume and a sixth pair boots; ``t9126`` runs on the host
    against them with the keepalive backend
-   (:ref:`testing-join-classes`). On
-   x86-64, the registry then starts again without a volume and a sixth
+   (:ref:`testing-join-classes`). The registry starts again without a
+   volume and an edge node without a TPM boots alone; ``t9131`` runs on
+   the host against it (:ref:`testing-no-tpm`). On x86-64, the registry
+   then starts again without a volume and a sixth
    fresh edge node boots alone; ``t9115`` runs on the host against it
    (:ref:`testing-tls`). Then the nodes and the containers stop.
 
@@ -1215,8 +1219,8 @@ from the files git sees in the checkout and installs it. The operator VM
 and node A name the registry ``registry.test``, at QEMU's address for
 the host, so the tree names it as node A reaches it. The host's own
 build and the operator key it keeps still play the operator for the
-keepalive backend's example tree and for ``t9109`` to ``t9115`` and
-``t9121`` to ``t9127``, which run on the host.
+keepalive backend's example tree and for ``t9109`` to ``t9115``,
+``t9121`` to ``t9127`` and ``t9131``, which run on the host.
 
 To check the collector, :src:`testing/end2end/check-otlp.py` relies on
 the earlier ``kernel-obs`` tests, which export each map snapshot as
@@ -1281,11 +1285,12 @@ operator key and loads it with the backend's tree ingest job, which runs
 ``bpm tree show``. In the guest, ``t9107`` sends the example keepalives
 with their recorded quotes through that collector and queries
 ClickHouse, both through QEMU's address for the host. After node A,
-``host.sh`` runs ``t9109`` to ``t9115`` against the same backend, see
+``host.sh`` runs ``t9109`` to ``t9115`` and ``t9131`` against the same
+backend, see
 :ref:`testing-pipeline`, :ref:`testing-history`,
 :ref:`testing-activation`, :ref:`testing-walk`, :ref:`testing-shield`,
-:ref:`testing-sandbox`, :ref:`testing-join-classes` and
-:ref:`testing-tls`, and ``t9121`` to
+:ref:`testing-sandbox`, :ref:`testing-join-classes`,
+:ref:`testing-no-tpm` and :ref:`testing-tls`, and ``t9121`` to
 ``t9125``, which use no backend, see :ref:`testing-service-retry`,
 :ref:`testing-snapshots`, :ref:`testing-merged`,
 :ref:`testing-merge-update` and :ref:`testing-head-segments`.
@@ -1303,8 +1308,9 @@ failing the family on its skip.
 The nodes
 ~~~~~~~~~
 
-The tier boots up to five targets, at most two at once, each with its
-own software TPM and so its own attestation key. Figure 1 shows when
+The tier boots up to five targets, at most two at once, each but the
+node of ``t9131`` with its own software TPM and so its own attestation
+key. Figure 1 shows when
 each runs. Node A is the family's VM, named ``<name>-end2end``, and runs
 the target tests in number order. Node B is ``<name>-end2end-b``, the
 fresh edge node ``<name>-end2end-edge``, and the second pair
@@ -1381,6 +1387,11 @@ and get a third and a fourth pair the same way. ``t9125`` needs two
 nodes that follow its tree from different points, and gets a fifth;
 ``t9126`` two nodes that join one tree through different snapshots,
 and gets a sixth.
+
+``t9131`` needs a node without a TPM. ``host.sh`` boots it with
+``TEST_VM_TPM=0``, which only node mode takes: the VM gets no vTPM and
+no builder's records. ``init`` refuses the node in the initrd, so node
+mode leaves it as it booted, without the config image of its role.
 
 All nodes declare an image: :src:`testing/vm/files/end2end.os-release`,
 ``IMAGE_ID=fleet-os`` and ``IMAGE_VERSION=end2end-1``, is added to their
@@ -1639,8 +1650,8 @@ and ``node_ops`` the edge node from the two operations of its snapshot
 and node B from seq 1, with no contradiction marked, and both nodes are
 ``healthy`` with ``5 head: pass, seq 5 of 5, generation 10``, ``6 set:
 pass`` and ``7 peers: no peers``.
-:src:`testing/end2end/pipeline-lib.sh` holds what ``t9109`` to ``t9115``
-and ``t9121`` to ``t9127`` do to the nodes, the registry and ClickHouse,
+:src:`testing/end2end/pipeline-lib.sh` holds what ``t9109`` to ``t9115``,
+``t9121`` to ``t9127`` and ``t9131`` do to the nodes, the registry and ClickHouse,
 how they build the packages of the pipeline fixtures, and how they start
 and stop the tree service.
 
@@ -1940,6 +1951,35 @@ its output is ``build/test-vm/end2end/t9126.log``. It:
    at seq 9 and 12. At seq 12 both windows start at seq 5, the nodes
    hold different ``base_root`` values and the same mask and upatches,
    and check 7 reads ``pass, 2 in group`` for both.
+
+.. _testing-no-tpm:
+
+A node without a TPM
+~~~~~~~~~~~~~~~~~~~~
+
+``t9131`` checks that a node without a TPM comes up without enforcement,
+says so, and loads nothing the operator publishes. ``host.sh`` runs it
+after ``t9126``, against an edge node it boots with ``TEST_VM_TPM=0``, a
+registry that holds no tree and the keepalive backend, and its output is
+``build/test-vm/end2end/t9131.log``. It:
+
+#. reads the journal of ``shirudo-initrd.service``: the pre-flight of
+   ``init`` failed ``tpm2_reachable`` and no other check. The bpf keyring
+   is empty, no image is mounted, and there is no private bpffs and no
+   eventlog. ``init`` by hand is refused the same way;
+#. checks that ``status --json`` reads ``lsm-off``, with no TPM reachable
+   and no register bound;
+#. publishes ``xfs-fix`` 1.0.0 in a tree, signed with the key whose
+   certificate the node trusts, and configures the node to follow it.
+   systemd does not start ``shirudo-bpm-tree-sync.service``, because the
+   runtime image is not mounted. ``bpm tree sync`` by hand fetches the
+   tree and fails at the load, with ``last_seq`` still 0;
+#. gives the node the package and its ``.upatch``: ``bpm install`` and
+   ``upatch load`` refuse them;
+#. asks for evidence, and ``attest`` prints none;
+#. points the node at the backend's collector, which answers the node
+   with 200. ``status --otel`` cannot quote the keepalive and sends
+   none, and the backend has no record of the node's boot.
 
 .. _testing-shield:
 

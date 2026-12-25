@@ -17,8 +17,8 @@
 # A fourth fresh edge node and an empty registry are for t9114, a fifth
 # for t9122 and the tree service it starts, a third pair of an edge node
 # and node B for t9123, a fourth pair for t9124, a fifth for t9125, a
-# sixth for t9126, and on x86-64, which tls-pqc-kex is written for, a
-# sixth edge node for t9115.
+# sixth for t9126, an edge node without a TPM for t9131, and on x86-64,
+# which tls-pqc-kex is written for, a sixth edge node for t9115.
 # The trees shard runs t9122 to t9125 with its own registry and nodes.
 # The java shard, which all leaves out, runs t9128 against a lone edge
 # node, at the scale TEST_JAVA_FULL_SHIELDS and TEST_JAVA_FULL_JVMS set,
@@ -95,7 +95,8 @@ node_run_dir() {
 # Boot node $1, b with the core role or edge with the edge role, prepared
 # like node A but without tests, and record in $NODES_DIR/node-$1 how to
 # reach it, the key names its vTPM's builder recorded before it booted and
-# the CA of its vTPM's endorsement certificate.
+# the CA of its vTPM's endorsement certificate. With TEST_VM_TPM=0 the node
+# has no TPM, and so no builder.
 node_boot() {
 	run=$(node_run_dir "$1")
 	mkdir -p "$NODES_DIR/node-$1"
@@ -104,9 +105,9 @@ node_boot() {
 		TEST_VM_CPUS=2 TEST_VM_MEMORY="${TEST_VM_NODE_MEMORY:-2G}" \
 		>"$W/node-$1$NODE_ROUND.log" 2>&1 &&
 	   cp "$run/ssh.port" "$NODES_DIR/node-$1/port" &&
-	   cp "$run/tpm-names" "$NODES_DIR/node-$1/tpm-names" &&
-	   cp "$run/enroll.json" "$NODES_DIR/node-$1/enroll.json" &&
-	   cp "$run/ek-ca.pem" "$NODES_DIR/node-$1/ek-ca.pem" &&
+	   { [ "${TEST_VM_TPM:-1}" = 0 ] ||
+	     cp "$run/tpm-names" "$run/enroll.json" "$run/ek-ca.pem" \
+		"$NODES_DIR/node-$1/"; } &&
 	   install -m 0600 "$run/ssh/id_ed25519" "$NODES_DIR/node-$1/key"; then
 		: >"$NODES_DIR/node-$1/ready"
 	else
@@ -503,6 +504,13 @@ node_down edge ""
 node_clean edge
 node_down b ""
 node_clean b
+
+export TEST_VM_TPM=0
+lone_node -13 "TPM-less"
+unset TEST_VM_TPM
+host_test t9131-no-tpm
+node_down edge ""
+node_clean edge
 
 if [ "$(uname -m)" = x86_64 ]; then
 	lone_node -6 sixth

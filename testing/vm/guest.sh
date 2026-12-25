@@ -520,9 +520,14 @@ log "checking custom-kernel and vTPM prerequisites"
 mountpoint -q /sys/kernel/security || mount -t securityfs securityfs /sys/kernel/security
 grep -qw bpf /sys/kernel/security/lsm
 grep -aq signature_size /sys/kernel/btf/vmlinux
-test -c /dev/tpm0
-test -c /dev/tpmrm0
-tpm2_getrandom 8 >/dev/null
+if [[ "${TEST_VM_TPM:-1}" == 1 ]]; then
+	test -c /dev/tpm0
+	test -c /dev/tpmrm0
+	tpm2_getrandom 8 >/dev/null
+elif [[ -e /dev/tpm0 || -e /dev/tpmrm0 ]]; then
+	log "the node without a TPM has one"
+	exit 1
+fi
 if [[ -r /sys/module/bpf/parameters/keyring_unsealed ]]; then
 	log "bpf.keyring_unsealed=$(</sys/module/bpf/parameters/keyring_unsealed)"
 else
@@ -572,6 +577,12 @@ if [[ "${TEST_VM_SUITE:-}" == signer-algorithm ]]; then
 				sh "$t"
 		done
 	)
+	exit 0
+fi
+
+if [[ "${TEST_VM_TPM:-1}" == 0 ]]; then
+	report_boot_memory
+	log "node without a TPM left as it booted"
 	exit 0
 fi
 

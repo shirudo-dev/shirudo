@@ -12,6 +12,8 @@
 # boots another node of the end2end suite, with the role TEST_VM_NODE_ROLE
 # names, core by default or edge: prepared like the suite's VM, with no
 # tests and no timers, and left running until TEST_VM_TIMEOUT or a --stop.
+# With TEST_VM_TPM=0 the node has no TPM, so init refuses it and it is left
+# as it booted.
 #
 # VM_MODE=test|serve|interactive|node selects the mode. VM_NAME optionally
 # selects a stable state directory; if omitted, a unique name is allocated
@@ -95,6 +97,7 @@ OPERATOR_KEYS="${TEST_VM_OPERATOR_KEYS:-}"
 OPERATOR_DISK_SIZE=16G
 VM_SUITE="${TEST_VM_SUITE:-}"
 NODE_ROLE="${TEST_VM_NODE_ROLE:-core}"
+VM_TPM="${TEST_VM_TPM:-1}"
 TEST_MODE="${TEST_VM_MODE:-verity}"
 SKIP_SEAL="${TEST_VM_SKIP_SEAL:-0}"
 VM_INITRD="${TEST_VM_INITRD:-1}"
@@ -238,6 +241,11 @@ validate_mode()
 		   -d "$REPO_ROOT/testing/functional/$VM_SUITE" ]] ||
 			die "TEST_VM_SUITE must be register, signer-algorithm, end2end or a directory of testing/functional: $VM_SUITE"
 		;;
+	esac
+	case "$VM_TPM" in
+	1) ;;
+	0) [[ "$VM_MODE" == node ]] || die "TEST_VM_TPM=0 requires node mode" ;;
+	*) die "TEST_VM_TPM must be '0' or '1'" ;;
 	esac
 	case "$SKIP_SEAL" in
 	0|1) ;;
@@ -545,7 +553,8 @@ keep_coverage()
 
 vm_has_builder()
 {
-	[[ "$VM_MODE" == node || "$VM_MODE" == interactive ]]
+	[[ "$VM_TPM" == 1 ]] &&
+		[[ "$VM_MODE" == node || "$VM_MODE" == interactive ]]
 }
 
 # The bindings of every VM whose builder wrote an enroll.json, in one file
@@ -650,6 +659,7 @@ start_swtpm()
 {
 	local _
 
+	[[ "$VM_TPM" == 1 ]] || return 0
 	chmod 0700 "$RUN_DIR/tpm"
 	# An end2end node's or an interactive VM's TPM comes from a builder the
 	# operator trusts, which records the names of its keys before the guest
@@ -1885,6 +1895,7 @@ fi
 printf '      export TEST_FILTER=%q\n' "${TEST_FILTER:-}" >>"$USER_DATA"
 printf '      export TEST_JAVA_SHIELDS=%q\n' "${TEST_JAVA_SHIELDS:-}" >>"$USER_DATA"
 printf '      export TEST_VM_NODE_ROLE=%q\n' "$NODE_ROLE" >>"$USER_DATA"
+printf '      export TEST_VM_TPM=%q\n' "$VM_TPM" >>"$USER_DATA"
 printf '      export TEST_VM_SKIP_SEAL=%q\n' "$SKIP_SEAL" >>"$USER_DATA"
 printf '      export TEST_VM_INITRD=%q\n' "$VM_INITRD" >>"$USER_DATA"
 printf '      export TEST_VM_SSH_PUBLIC_KEY=%q\n' "$SSH_PUBLIC_KEY" >>"$USER_DATA"
@@ -2047,7 +2058,7 @@ if [[ -n "$KERNEL_ARTIFACT_DIR" ]]; then
 fi
 
 if [[ "$VM_ROLE" == target ]]; then
-	QEMU_ARGS+=(
+	[[ "$VM_TPM" == 0 ]] || QEMU_ARGS+=(
 		-chardev "socket,id=chrtpm,path=tpm/swtpm-sock"
 		-tpmdev emulator,id=tpm0,chardev=chrtpm
 		-device "$TPM_DEVICE"

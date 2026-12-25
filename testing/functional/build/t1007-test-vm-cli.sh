@@ -60,6 +60,15 @@ test_expect_success 'node mode boots only a core or edge node of the end2end sui
 		vm/guest.sh
 '
 
+test_expect_success 'test-vm boots only a node without a TPM' '
+	! TEST_VM_SUITE=tpm VM_MODE=test TEST_VM_TPM=0 \
+		"$RUNNER" >"$WORK/no-tpm.out" 2>&1 &&
+	grep -q "TEST_VM_TPM=0 requires node mode" "$WORK/no-tpm.out" &&
+	! TEST_VM_SUITE=end2end VM_MODE=node TEST_VM_TPM=no \
+		"$RUNNER" >"$WORK/bad-tpm.out" 2>&1 &&
+	grep -q "TEST_VM_TPM must be .0. or .1." "$WORK/bad-tpm.out"
+'
+
 test_expect_success 'test-vm requires a SHA-256 for a remote kernel' '
 	! TEST_VM_WORK_DIR="$WORK/no-sha" \
 		TEST_VM_KERNEL_URL=https://example.invalid/bzImage "$RUNNER" \
@@ -1028,6 +1037,7 @@ test_expect_success 'the runners split the tests by number' '
 	test -e end2end/t9128-java-full.sh &&
 	test -e end2end/t9129-java-revocation.sh &&
 	test -e end2end/t9130-java-revocation-two.sh &&
+	test -e end2end/t9131-no-tpm.sh &&
 	grep -Fqx "	end2end/t9109-pipeline.sh | end2end/t9110-keepalive-history.sh) continue ;;" \
 		run-target-tests.sh &&
 	grep -Fqx "	end2end/t9111-pipeline-segments.sh | end2end/t9112-activation.sh) continue ;;" \
@@ -1065,7 +1075,9 @@ test_expect_success 'the runners split the tests by number' '
 	grep -Fqx "	end2end/t9129-java-revocation.sh) continue ;;" run-target-tests.sh &&
 	grep -Fqx "	host_test t9129-java-revocation" end2end/host.sh &&
 	grep -Fqx "	end2end/t9130-java-revocation-two.sh) continue ;;" run-target-tests.sh &&
-	grep -Fqx "	host_test t9130-java-revocation-two" end2end/host.sh
+	grep -Fqx "	host_test t9130-java-revocation-two" end2end/host.sh &&
+	grep -Fqx "	end2end/t9131-no-tpm.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "host_test t9131-no-tpm" end2end/host.sh
 '
 
 test_expect_success 'test-vm rejects unknown policy modes before boot' '
