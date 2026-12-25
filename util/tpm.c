@@ -193,6 +193,23 @@ int tpm_open_quiet(struct tpm **out)
 	return open_tpm(out, true);
 }
 
+int tpm_probe(void)
+{
+	TPMS_TIME_INFO *info = NULL;
+	struct tpm *t;
+	TSS2_RC ret;
+	int err;
+
+	err = connect_tpm(&t, true);
+	if (err)
+		return err;
+	ret = Esys_ReadClock(t->esys, ESYS_TR_NONE, ESYS_TR_NONE,
+			     ESYS_TR_NONE, &info);
+	Esys_Free(info);
+	tpm_close(t);
+	return ret == TSS2_RC_SUCCESS ? 0 : -EIO;
+}
+
 void tpm_close(struct tpm *t)
 {
 	if (!t)

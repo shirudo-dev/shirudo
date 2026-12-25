@@ -636,7 +636,7 @@ Meaning
         OK    the kernel can parse every trusted certificate
         OK    the kernel has keyrings and a .bpf keyring
         OK    the embedded enforcement objects are present
-        OK    a TPM 2.0 answers: TCTI from the config: device:/dev/tpmrm0
+        OK    a TPM 2.0 answers: device:/dev/tpmrm0
       Verdict:               OK
 
 Causes

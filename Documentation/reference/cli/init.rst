@@ -142,7 +142,8 @@ Pre-flight checks
    * - ``embedded_loader``
      - The enforcement BPF objects embedded in the binary are present.
    * - ``tpm2_reachable``
-     - A TPM answers on the configured TCTI.
+     - A TPM 2.0 answers ``TPM2_ReadClock`` on the configured TCTI,
+       ``tpm.tcti`` or by default ``device:/dev/tpmrm0``.
 
 The checklist prints a check as ``OK``, ``FAIL`` with its reason, or
 ``NOTE`` when it could not run because an earlier one failed, such as
@@ -231,7 +232,7 @@ Run the pre-flight checks on a target:
      OK    the kernel can parse every trusted certificate
      OK    the kernel has keyrings and a .bpf keyring
      OK    the embedded enforcement objects are present
-     OK    a TPM 2.0 answers: TCTI from the config: device:/dev/tpmrm0
+     OK    a TPM 2.0 answers: device:/dev/tpmrm0
    Verdict:               OK
 
 Related

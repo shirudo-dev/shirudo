@@ -659,6 +659,11 @@ unit tests offline with the pinned Rust toolchain.
        its retries and the exit status it does not retry, that it does
        not hold up the boot, and the packages
        that enable it.
+   * - ``t4011-preflight-tpm``
+     - ``init --check-only`` fails ``tpm2_reachable`` for a TPM device
+       that does not exist, a device that is no TPM and a TPM that sends
+       no response, and passes it for the libtpms simulator where that
+       is built.
    * - ``t4101-initrd``
      - The production configuration: ``init`` from the initrd, its
        messages in the journal once, adoption, PCR 11 after the binding,
@@ -2325,7 +2330,7 @@ Coverage by area
      - ``t4002``, ``t4007``, ``t4102``, ``t5007``, ``t6114``, ``t6128``.
        Fuzz: ``eventlog``. Unit: ``eventlog``, ``io``
    * - Boot and initrd
-     - ``t1006``, ``t4002``, ``t4101``, ``t5006``, ``t5010``,
+     - ``t1006``, ``t4002``, ``t4011``, ``t4101``, ``t5006``, ``t5010``,
        ``t6115``, ``t6126``, ``t6157``. Unit: ``kernel_prereq``
    * - Config images
      - ``t4004``, ``t5001`` to ``t5008``, ``t5101`` to ``t5105``,

@@ -506,8 +506,8 @@ Pre-flight checks
    * - ``embedded_loader``
      - The binary carries its two embedded BPF objects.
    * - ``tpm2_reachable``
-     - ``/dev/tpmrm0`` is readable and writable, or ``tpm.tcti`` names a
-       TCTI.
+     - A TPM 2.0 answers a command on the TCTI ``tpm.tcti`` names, by
+       default ``device:/dev/tpmrm0``.
 
 Run the checks as root on a target:
 
@@ -527,7 +527,7 @@ Run the checks as root on a target:
      OK    the kernel can parse every trusted certificate
      OK    the kernel has keyrings and a .bpf keyring
      OK    the embedded enforcement objects are present
-     OK    a TPM 2.0 answers: TCTI from the config: device:/dev/tpmrm0
+     OK    a TPM 2.0 answers: device:/dev/tpmrm0
    Verdict:               OK
 
 A failed check prints ``FAIL`` and its reason, and the command exits 1

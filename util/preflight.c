@@ -32,6 +32,7 @@
 #include "malloc.h"
 #include "paths.h"
 #include "preflight.h"
+#include "tpm.h"
 
 #ifndef KEY_SPEC_USER_KEYRING
 #define KEY_SPEC_USER_KEYRING	(-4)
@@ -436,38 +437,43 @@ static void check_embedded_loader(struct preflight_result *r)
 		fail(r, c, "embedded BPF objects missing");
 }
 
+/* libtss2 has one code for every device it cannot open. */
+static int tcti_device_error(const char *tcti, int err)
+{
+	const char *path = tcti;
+
+	if (str_skip_prefix(&path, "device:") && access(path, R_OK | W_OK))
+		return -errno;
+	return err;
+}
+
 static void check_tpm(struct preflight_result *r)
 {
 	struct preflight_check *c =
 		next_slot(r, PRE_TPM, "tpm2_reachable");
+	char tcti[TPM_TCTI_MAX];
+	int ret;
 
-	/*
-	 * A TCTI override points at a software TPM, where the kernel resource
-	 * manager is not in play, so the device check would refuse a valid
-	 * setup. The operator's expectation still rejects what a fake TPM
-	 * produces, so this is a convenience, not a relaxation.
-	 */
-	{
-		struct config cfg __cleanup(config_clear) = {};
-		bool override = config_load(&cfg) == 0 && cfg.tpm_tcti[0];
-
-		if (override) {
-			pass(c);
-			if (strsprintf(c->detail, sizeof(c->detail),
-				       "TCTI from the config: %s",
-				       cfg.tpm_tcti) < 0)
-				strscpy_literal(c->detail,
-						"TCTI from the config");
-		}
-		if (override)
-			return;
+	ret = tpm_tcti(tcti, sizeof(tcti));
+	if (ret == -EACCES) {
+		fail(r, c, "tpm.tcti does not begin with device:, as an authenticated image requires");
+		return;
 	}
-	if (access("/dev/tpmrm0", R_OK | W_OK) == 0)
-		pass(c);
-	else
-		fail(r, c,
-		     "/dev/tpmrm0: %s (shirudo requires a TPM 2.0; for swtpm set tpm.tcti = swtpm:host=...,port=... in /etc/shirudo/shirudo.conf)",
-		     strerror(errno));
+	if (ret) {
+		fail(r, c, "the TCTI is longer than %d bytes",
+		     TPM_TCTI_MAX - 1);
+		return;
+	}
+	ret = tpm_probe();
+	if (ret) {
+		ret = tcti_device_error(tcti, ret);
+		fail(r, c, "%s: %s (shirudo requires a TPM 2.0 at tpm.tcti)",
+		     tcti, strerror(-ret));
+		return;
+	}
+	pass(c);
+	if (strscpy(c->detail, tcti, sizeof(c->detail)) < 0)
+		strscpy_literal(c->detail, "?");
 }
 
 void preflight_run(struct preflight_result *out, int settings_err)

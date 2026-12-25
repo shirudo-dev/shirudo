@@ -25,6 +25,14 @@ struct tpm;
 int tpm_tcti(char *buf, size_t size);
 int tpm_open(struct tpm **out);
 int tpm_open_quiet(struct tpm **out);
+/*
+ * Whether a TPM 2.0 carries out a command on the configured TCTI. The
+ * command has no session, so the answer is not authenticated. Prints no
+ * message for a TPM that does not answer: -EIO, or what tpm_tcti()
+ * returns for a TCTI it refuses.
+ */
+int tpm_probe(void)
+	__must_check;
 void tpm_close(struct tpm *t);
 /* The name of the key that salts the sessions of this connection. */
 void tpm_session_key_name(struct tpm *t, __u8 out[TPM_NAME_LEN]);
