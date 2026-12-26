@@ -2487,9 +2487,11 @@ R19 Raw device and offline writes bypass the seal
 R20 The TPM owner password is not a secret on the target
    ``tpm.owner_auth`` lives in the runtime image's ``shirudo.conf``,
    where root reads it. shirudo uses it in HMAC authorization, but this
-   does not hide it on disk. Root can undefine the register, which makes
-   every measuring command refuse until the next TPM reset, or use the
-   owner hierarchy.
+   does not hide it on disk. With it root uses the owner hierarchy for
+   whatever ``lsm/tpm_command`` leaves open (:ref:`T5 <tm-t5>`): other
+   NV indices and keys, not the register's index, a clear or a change of
+   the hierarchy's authorization. On a boot without enforcement
+   (:ref:`R6 <tm-r6>`) it also removes the register's index.
    An image shared across a fleet shares the password.
 
 .. _tm-r21:
