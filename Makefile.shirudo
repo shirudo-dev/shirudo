@@ -300,6 +300,7 @@ UTIL_SRCS := \
     util/enroll.c \
     util/enroll_service.c \
     util/node_key.c \
+    util/node_session.c \
     util/node_token.c \
     util/tenant.c \
     util/tree_service.c \
@@ -1348,6 +1349,10 @@ FUZZ_BASE := util/json.c util/string.c util/hex.c util/malloc.c \
              testing/fuzz/log.c
 FUZZ_CONFIG := util/config.c util/image_config.c
 FUZZ_SEAL := util/seal.c $(FUZZ_CONFIG)
+FUZZ_NODE_SESSION := util/node_session.c util/node_token.c util/node_key.c \
+                     util/enroll.c util/enroll_service.c util/attest.c \
+                     util/config_attest.c util/config_measure.c \
+                     util/config_update.c util/version_id.c
 FUZZ_OCI := util/bpm_oci.c util/curl.c util/io.c $(FUZZ_SEAL) \
             util/crypto_openssl.c util/tls_openssl.c
 FUZZ_PACKAGE := util/bpm_package.c util/bpm_tree.c util/chain_history.c \
@@ -1554,7 +1559,7 @@ $(FUZZ_OUT)/fuzz-attest-report: testing/fuzz/fuzz-attest-report.c \
                                util/config_attest.c util/config_measure.c \
                                util/config_update.c util/crypto_openssl.c \
                                util/curl.c \
-                               util/enroll.c util/enroll_service.c \
+                               $(FUZZ_NODE_SESSION) \
                                util/eventlog.c util/help.c \
                                util/http.c util/identity.c \
                                util/initrd.c util/io.c util/keyring.c \

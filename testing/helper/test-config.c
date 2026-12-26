@@ -116,6 +116,19 @@ static int check_tenant(const char *path)
 	       config_load_path(&cfg, path) || cfg.tenant_valid;
 }
 
+/* The token provider enrolls into the tenant of a token file. */
+static int check_enroll_token(const char *path)
+{
+	struct config cfg;
+
+	return write_config(path,
+			    "enroll.url = https://enroll.example\n"
+			    "enroll.provider = token\n"
+			    "tenant.token_file = /etc/shirudo/tenant-token\n") ||
+	       config_load_path(&cfg, path) != 0 || !cfg.enroll_valid ||
+	       strcmp(cfg.enroll_provider, "token") != 0;
+}
+
 /* Unset, self-enrollment is off and the settings are valid. */
 static int check_enroll_off(const char *path)
 {
@@ -200,6 +213,13 @@ int main(void)
 	failed += check_enroll_userinfo(path,
 		"enroll.url = svc:pass@enroll.example\n"
 		"enroll.provider = aws\n");
+	failed += check_enroll_token(path);
+	failed += check_enroll_invalid(path,
+		"enroll.url = https://enroll.example\n"
+		"enroll.provider = token\n");
+	failed += check_enroll_invalid(path,
+		"enroll.provider = token\n"
+		"tenant.token_file = /etc/shirudo/tenant-token\n");
 	failed += check_enroll_invalid(path, "enroll.provider = gcp\n");
 	failed += check_enroll_invalid(path, "enroll.provider = AWS\n");
 	failed += check_enroll_invalid(path, "enroll.ca_file = ca.pem\n");

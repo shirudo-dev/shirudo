@@ -78,6 +78,11 @@ unset, and the attestation key of this TPM, ``not enrolled`` otherwise.
   record the TPM cannot check never counts as enrolled. A user other
   than root usually has no access to the TPM either.
 
+With ``enroll.provider = token`` the record names the node key instead,
+the second line is ``Node key:`` with the key's ID, and another tenant
+token leaves the target enrolled. A user who cannot read the node key,
+as any but root, sees ``unconfirmed, the node key cannot be read``.
+
 The line repeats what the service answered
 ``attest enroll`` (:doc:`attest-enroll`) and is no evidence of
 enrollment, which only the backend holds.

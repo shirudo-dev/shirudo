@@ -302,17 +302,20 @@ int enroll_marker_emit(const struct enroll_marker *marker, char *out,
 		       size_t cap, size_t *len)
 {
 	char tenant_digest[2 * ENROLL_TENANT_DIGEST_LEN + 1];
-	char ak_name[2 * TPM_NAME_LEN + 1];
+	char key[2 * TPM_NAME_LEN + 1];
 	int n;
 
 	if (!marker->node_id[0] || !marker->url[0] ||
 	    !line_valid(marker->node_id, ENROLL_NODE_ID_MAX) ||
 	    !line_valid(marker->url, ENROLL_URL_MAX - 1))
 		return -EINVAL;
-	hex_encode(marker->ak_name, sizeof(marker->ak_name), ak_name);
+	if (marker->by_node_key)
+		hex_encode(marker->node_key, sizeof(marker->node_key), key);
+	else
+		hex_encode(marker->ak_name, sizeof(marker->ak_name), key);
 	hex_encode(marker->tenant_digest, sizeof(marker->tenant_digest),
 		   tenant_digest);
-	n = strsprintf(out, cap, "%s\n%s\n%s\n%s\n", ak_name, marker->node_id,
+	n = strsprintf(out, cap, "%s\n%s\n%s\n%s\n", key, marker->node_id,
 		       marker->url, tenant_digest);
 	if (n < 0)
 		return -EINVAL;
@@ -336,21 +339,30 @@ static int marker_line(const char **text, size_t *len, char *out, size_t cap)
 	return 0;
 }
 
+/* A node key's ID and an attestation key's name differ in length. */
+static int marker_key(const char *hex, struct enroll_marker *marker)
+{
+	marker->by_node_key = strlen(hex) == 2 * sizeof(marker->node_key);
+	return marker->by_node_key ?
+	       hex_decode(hex, marker->node_key, sizeof(marker->node_key)) :
+	       hex_decode(hex, marker->ak_name, sizeof(marker->ak_name));
+}
+
 int enroll_marker_parse(const char *text, size_t len,
 			struct enroll_marker *out)
 {
 	char tenant_digest[2 * ENROLL_TENANT_DIGEST_LEN + 1];
-	char ak_name[2 * TPM_NAME_LEN + 1];
+	char key[2 * TPM_NAME_LEN + 1];
 	struct enroll_marker parsed = {};
 
 	*out = (struct enroll_marker){};
 	if (len > ENROLL_MARKER_MAX ||
-	    marker_line(&text, &len, ak_name, sizeof(ak_name)) ||
+	    marker_line(&text, &len, key, sizeof(key)) ||
 	    marker_line(&text, &len, parsed.node_id, sizeof(parsed.node_id)) ||
 	    marker_line(&text, &len, parsed.url, sizeof(parsed.url)) ||
 	    marker_line(&text, &len, tenant_digest, sizeof(tenant_digest)) ||
 	    len ||
-	    hex_decode(ak_name, parsed.ak_name, sizeof(parsed.ak_name)) ||
+	    marker_key(key, &parsed) ||
 	    hex_decode(tenant_digest, parsed.tenant_digest,
 		       sizeof(parsed.tenant_digest)) ||
 	    !parsed.node_id[0] || !parsed.url[0] ||

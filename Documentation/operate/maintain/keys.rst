@@ -186,6 +186,12 @@ infrastructure, and the TPM keys exist only in the TPM.
        image of the tenant as ``etc/shirudo/tenant-token``.
      - The tenant, to both services and to the collector.
      - Every config image of the tenant holds a copy.
+   * - Node key
+     - ``shirudo attest enroll`` with ``enroll.provider = token``
+     - ``/var/lib/shirudo/node.key`` of one target, and nowhere else.
+     - The target, to the enrollment service, for each node token.
+     - The target enrolls as a new node with the tenant token. Remove the
+       old one from the enrollment service.
    * - Registry credentials
      - The registry
      - The operator's environment or auth file, for pushes. The
@@ -714,6 +720,27 @@ can read one of them holds it.
 
 5. Read the enrollment service's records and log for requests made with
    the old token after it leaked.
+
+With ``enroll.provider = token`` the holder of a tenant token can also
+enroll keys of their own into the tenant, and each then gets node tokens
+until you block it (:ref:`R31 <tm-r31>`). A new tenant token stops
+further enrollments and leaves the nodes enrolled, so step 3 does not
+apply. Compare the keys enrolled since the leak with your machines, and
+block the ones that are not yours.
+
+A node key
+~~~~~~~~~~
+
+Whoever read ``/var/lib/shirudo/node.key``, as root on the target or from
+a copy of its disk, can get node tokens as that node.
+
+1. Block the key at the enrollment service. The holder and the target get
+   no further token, and the ones issued end with their life, at most a
+   day. The target keeps what it has loaded.
+
+2. Install the target again, or remove ``/var/lib/shirudo/node.key`` where
+   ``shirudo`` is not enforcing, and run ``shirudo attest enroll``. It
+   enrolls as a new node.
 
 A registry credential
 ~~~~~~~~~~~~~~~~~~~~~

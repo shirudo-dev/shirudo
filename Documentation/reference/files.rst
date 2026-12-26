@@ -248,10 +248,20 @@ the label as foreign. In the initrd, ``init`` binds
        attestation key's name, the node ID, the ``enroll.url`` of the
        service and a digest of the tenant token, one per line, the
        digest under a dedicated tag, never the token's plain SHA-256,
-       which a backend may keep to check the token. ``attest enroll``
+       which a backend may keep to check the token. With
+       ``enroll.provider = token`` the first line is the node key's ID
+       and the last holds zeros. ``attest enroll``
        sends no request while it names the TPM's attestation key, the
        configured service and the configured token, and ``status``
        reports it. Removing it makes the target enroll again.
+   * - ``node.key``
+     - ``attest enroll``
+     - ``0600``
+     - The node key of ``enroll.provider = token``: the 32-byte seed of
+       an ML-DSA-87 key, in hex. A file that does not read as one is
+       reported and never replaced, because the backend would take a new
+       key for another node. Removing it makes the target enroll as a
+       new node.
 
 The paths in the table are relative to ``/var/lib/shirudo/``.
 
@@ -277,6 +287,13 @@ carries ``/run`` from the initrd into the root file system.
      - The initrd's eventlog record. The next append on the root file
        system adopts it into ``/var/lib/shirudo/eventlog`` and removes
        it.
+   * - ``/run/shirudo/node-token``
+     - ``attest enroll``
+     - seal, ``0600``
+     - The node token (:doc:`/reference/formats/node-token`): the node
+       key's ID, the ``enroll.url`` it came from, when it was asked for
+       in seconds since boot, how long it lives, and the token, one per
+       line.
    * - ``/run/shirudo/bpffs/``
      - ``init``
      - bpffs

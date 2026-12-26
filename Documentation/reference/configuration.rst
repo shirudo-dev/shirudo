@@ -217,7 +217,7 @@ Settings
      - Empty
      - Config image
    * - ``enroll.provider``
-     - ``aws`` or ``tpm``, or empty
+     - ``aws``, ``tpm`` or ``token``, or empty
      - Empty
      - Config image
    * - ``enroll.ca_file``
@@ -288,7 +288,11 @@ Settings
        ``enroll.provider``.
    * - ``enroll.provider``
      - What the target names itself by to the service: ``aws`` for its
-       EC2 instance, ``tpm`` for its endorsement key and certificate.
+       EC2 instance, ``tpm`` for its endorsement key and certificate,
+       ``token`` for a node key it makes itself, which
+       ``tenant.token_file`` admits to the tenant. ``token`` proves no
+       machine: whoever holds the tenant token can enroll a key
+       (:doc:`/reference/formats/node-token`).
    * - ``enroll.ca_file``
      - PEM certificate of the authority that issued the service's TLS
        certificate, trusted for that connection in addition to the
@@ -360,8 +364,9 @@ How each reader treats a bad value:
        status 2, ``upatch map --all`` and ``shirudo config`` with status
        1.
    * - Unknown ``enroll.*`` key, an ``enroll.*`` value that is not one
-       of those the settings table allows, or ``enroll.url`` without
-       ``enroll.provider``
+       of those the settings table allows, ``enroll.url`` without
+       ``enroll.provider``, or ``enroll.provider = token`` without
+       ``enroll.url`` or ``tenant.token_file``
      - Warning. Self-enrollment is invalid: ``shirudo config`` exits
        with status 1.
    * - Unknown ``tenant.*`` key, or a ``tenant.token_file`` that is not

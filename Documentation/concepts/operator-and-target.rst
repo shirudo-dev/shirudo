@@ -283,7 +283,9 @@ export with a tenant token then fails rather than send the token
    * - Target to enrollment service
      - ``attest enroll``
      - The tenant token, the name of the attestation key, and the
-       endorsement key with its certificate or the EC2 instance ID.
+       endorsement key with its certificate or the EC2 instance ID. With
+       ``enroll.provider = token``, the tenant token once and signatures
+       of the node key.
      - The system's authorities and the one ``enroll.ca_file`` names.
    * - Target to collector
      - ``status --otel`` and ``upatch map --all``

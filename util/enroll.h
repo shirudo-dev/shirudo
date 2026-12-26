@@ -14,6 +14,7 @@
 #include "attest.h"
 #include "config.h"
 #include "json.h"
+#include "node_key.h"
 #include "paths.h"
 #include "tenant.h"
 #include "tpm.h"
@@ -117,13 +118,18 @@ const char *enroll_reason_name(enum enroll_reason reason);
 
 /*
  * What a service enrolled this target as, kept in ENROLL_MARKER_PATH as
- * four lines: the attestation key's name in hex, the node ID, the
- * service's URL and, in hex, the digest of the tenant token the target
- * enrolled with, or of the empty token when it sent none. It is what
- * the service said, and proves nothing.
+ * four lines: in hex the attestation key's name or, with the token
+ * provider, the node key's ID, which is shorter; the node ID; the
+ * service's URL; and, in hex, the digest of the tenant token the target
+ * enrolled with, or of the empty token when it sent none. A node key's
+ * marker has zeros there: a rotated tenant token does not enroll the key
+ * again. It is what the service said, and proves nothing.
  */
 struct enroll_marker {
+	/* Which of the two keys the marker names, and compares by. */
+	bool	by_node_key;
 	__u8	ak_name[TPM_NAME_LEN];
+	__u8	node_key[NODE_KEY_ID_LEN];
 	char	node_id[ENROLL_NODE_ID_MAX + 1];
 	char	url[ENROLL_URL_MAX];
 	__u8	tenant_digest[ENROLL_TENANT_DIGEST_LEN];

@@ -205,7 +205,7 @@ one usually still compiles and passes tests.
   exactly the 64 lowercase ASCII root bytes and never authorize executables.
   Do not add a target shell-out or a custom userspace verity hash-tree
   implementation.
-- **Operator code does not ship to targets.** Signing (`util/sign.c`)
+- **Operator code does not ship to targets.** Signing artifacts (`util/sign.c`)
   and the package builder and publisher (`tools/shirudo-build/`) are
   linked only into `shirudo-build`. The core binary only dispatches.
 - **The signature-gated `BPF_PROG_LOAD` is the upatch trust boundary.**
@@ -220,7 +220,10 @@ one usually still compiles and passes tests.
   discriminator: calls from inside a signed loader are allowed,
   userspace calls are filtered.
 - **The operator never touches the kernel keyring or the TPM; the
-  target never touches the private key.**
+  target never touches the operator's private key.** The one key a
+  target makes is its node key (`util/node_key.c`, `enroll.provider =
+  token`), which signs an enrollment service's nonces and nothing a
+  target loads or trusts.
 - **The bpf keyring is the trust anchor.** Every target requires the kernel
   `.bpf` keyring. Boot with `bpf.keyring_unsealed=1`; init verifies the runtime
   and signed config, enrolls the initial certificate and vouched boot signer

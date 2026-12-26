@@ -33,6 +33,7 @@
 #include "util/bpm_tree.h"
 #include "util/conditions.h"
 #include "util/measured.h"
+#include "util/node_session.h"
 #include "util/config.h"
 #include "util/crypto.h"
 #include "util/eventlog.h"
@@ -1754,6 +1755,37 @@ static bool enroll_marker_of_this_token(const struct config *cfg,
 	return same;
 }
 
+/*
+ * The same for a node key's marker. The key is root's to read, so for
+ * anyone else the marker stays unconfirmed.
+ */
+static enum enrollment_state node_marker_state(const struct enroll_marker *marker)
+{
+	struct node_key key;
+	bool same;
+	int ret;
+
+	ret = node_key_load(&key);
+	if (ret)
+		return ret == -ENOENT ? ENROLLMENT_NOT_ENROLLED :
+		       ENROLLMENT_UNCONFIRMED;
+	same = !memcmp(marker->node_key, key.id, sizeof(key.id));
+	node_key_clear(&key);
+	return same ? ENROLLMENT_ENROLLED : ENROLLMENT_NOT_ENROLLED;
+}
+
+static enum enrollment_state
+status_marker_state(const struct config *cfg, const struct enroll_marker *marker)
+{
+	if (marker->by_node_key != node_token_configured(cfg) ||
+	    strcmp(marker->url, cfg->enroll_url))
+		return ENROLLMENT_NOT_ENROLLED;
+	if (marker->by_node_key)
+		return node_marker_state(marker);
+	return enroll_marker_of_this_token(cfg, marker) ?
+	       enroll_marker_state(marker) : ENROLLMENT_NOT_ENROLLED;
+}
+
 static noinline_for_stack void
 status_read_enrollment(struct status_enrollment *enrollment)
 {
@@ -1763,10 +1795,9 @@ status_read_enrollment(struct status_enrollment *enrollment)
 	if (config_load(&cfg) || !cfg.enroll_valid || !cfg.enroll_url[0])
 		return;
 	enrollment->state = ENROLLMENT_NOT_ENROLLED;
-	if (!enroll_marker_read(&enrollment->marker) &&
-	    !strcmp(enrollment->marker.url, cfg.enroll_url) &&
-	    enroll_marker_of_this_token(&cfg, &enrollment->marker))
-		enrollment->state = enroll_marker_state(&enrollment->marker);
+	if (!enroll_marker_read(&enrollment->marker))
+		enrollment->state = status_marker_state(&cfg,
+							&enrollment->marker);
 }
 
 /*
@@ -2125,18 +2156,27 @@ static void emit_config_json(struct json_emit *e, const struct status_view *v)
 	}
 }
 
+static void marker_key_hex(const struct enroll_marker *marker,
+			   char hex[2 * TPM_NAME_LEN + 1])
+{
+	if (marker->by_node_key)
+		hex_encode(marker->node_key, sizeof(marker->node_key), hex);
+	else
+		hex_encode(marker->ak_name, sizeof(marker->ak_name), hex);
+}
+
 static void emit_enrollment_json(struct json_emit *e,
 				 const struct status_enrollment *enrollment)
 {
-	char ak_name[2 * TPM_NAME_LEN + 1];
+	char key[2 * TPM_NAME_LEN + 1];
 
 	json_obj_open_key(e, "enrollment");
 	json_kv_string(e, "state", enrollment_names[enrollment->state]);
 	if (enrollment->state == ENROLLMENT_ENROLLED) {
-		hex_encode(enrollment->marker.ak_name,
-			   sizeof(enrollment->marker.ak_name), ak_name);
+		marker_key_hex(&enrollment->marker, key);
 		json_kv_string_lossy(e, "node_id", enrollment->marker.node_id);
-		json_kv_string(e, "ak_name", ak_name);
+		json_kv_string(e, enrollment->marker.by_node_key ? "node_key" :
+			       "ak_name", key);
 		json_kv_string_lossy(e, "service", enrollment->marker.url);
 	}
 	json_obj_close(e);
@@ -2335,11 +2375,13 @@ static void unfold_sections(const struct condition *conds, size_t nc,
 /* The service's word for it, which the line says. */
 static void print_enrollment(const struct status_enrollment *enrollment)
 {
-	char ak_name[2 * TPM_NAME_LEN + 1];
+	char key[2 * TPM_NAME_LEN + 1];
 
 	printf("%-22s ", "Enrollment:");
 	if (enrollment->state == ENROLLMENT_UNCONFIRMED) {
-		puts("unconfirmed, the TPM did not answer for its attestation key");
+		puts(enrollment->marker.by_node_key ?
+		     "unconfirmed, the node key cannot be read" :
+		     "unconfirmed, the TPM did not answer for its attestation key");
 		return;
 	}
 	if (enrollment->state != ENROLLMENT_ENROLLED) {
@@ -2351,9 +2393,9 @@ static void print_enrollment(const struct status_enrollment *enrollment)
 	fputs(", as reported by ", stdout);
 	fputs_sanitized(enrollment->marker.url, stdout);
 	putchar('\n');
-	hex_encode(enrollment->marker.ak_name,
-		   sizeof(enrollment->marker.ak_name), ak_name);
-	printf("%-22s %s\n", "AK name:", ak_name);
+	marker_key_hex(&enrollment->marker, key);
+	printf("%-22s %s\n", enrollment->marker.by_node_key ? "Node key:" :
+	       "AK name:", key);
 }
 
 static void print_summary(const struct status_view *v, const char *verdict,

@@ -40,6 +40,7 @@
 #include "util/log.h"
 #include "util/malloc.h"
 #include "util/measured.h"
+#include "util/node_session.h"
 #include "util/options.h"
 #include "util/paths.h"
 #include "util/seal.h"
@@ -1539,7 +1540,7 @@ static bool enroll_recorded(const struct config *cfg,
 {
 	struct enroll_marker marker;
 
-	return !enroll_marker_read(&marker) &&
+	return !enroll_marker_read(&marker) && !marker.by_node_key &&
 	       !memcmp(marker.ak_name, id->ak_name, sizeof(id->ak_name)) &&
 	       !strcmp(marker.url, cfg->enroll_url) &&
 	       !memneq_explicit(marker.tenant_digest, tenant_digest,
@@ -1598,6 +1599,8 @@ static int enroll_once(struct enroll_service *service,
 
 static int enroll_exit(int failure)
 {
+	if (failure == ENROLL_OK)
+		return 0;
 	return failure == ENROLL_REFUSED || failure == ENROLL_PROTOCOL ?
 	       ENROLL_EXIT_FINAL : 1;
 }
@@ -1646,6 +1649,63 @@ static int enroll_with_token(struct enroll_service *service,
 	text_sanitize(result.node_id, strlen(result.node_id), false);
 	pr_info("attest enroll: enrolled as %s", result.node_id);
 	return 0;
+}
+
+/* Whether the marker says key is enrolled with this service. */
+static bool node_enrolled(const struct config *cfg, const struct node_key *key)
+{
+	struct enroll_marker marker;
+
+	return !enroll_marker_read(&marker) && marker.by_node_key &&
+	       !memcmp(marker.node_key, key->id, sizeof(key->id)) &&
+	       !strcmp(marker.url, cfg->enroll_url);
+}
+
+static int enroll_node_key(struct enroll_service *service,
+			   const struct node_key *key, const char *tenant_token)
+{
+	char node_id[NODE_ID_MAX + 1];
+	int ret;
+
+	ret = enroll_service_open(service);
+	if (!ret)
+		ret = enroll_exit(node_session_enroll(service, key,
+						      tenant_token, node_id));
+	else
+		ret = 1;
+	enroll_service_close(service);
+	if (ret)
+		return ret;
+	text_sanitize(node_id, strlen(node_id), false);
+	pr_info("attest enroll: enrolled as %s", node_id);
+	return 0;
+}
+
+/* The token provider: the node key, made here on the first run. */
+static int enroll_node(struct enroll_service *service, bool force)
+{
+	char tenant_token[TENANT_TOKEN_SIZE] __sensitive;
+	struct node_key key;
+	int ret;
+
+	ret = node_key_load_or_create(&key);
+	if (ret) {
+		pr_err("attest enroll: the node key %s: %s (enroll_not_ready)",
+		       NODE_KEY_PATH, strerror(-ret));
+		return ret == -EINVAL ? ENROLL_EXIT_FINAL : 1;
+	}
+	if (!force && node_enrolled(service->cfg, &key)) {
+		ret = 0;
+	} else {
+		ret = enroll_tenant_read(service, tenant_token);
+		if (ret)
+			ret = ret == -EINVAL ? ENROLL_EXIT_FINAL : 1;
+		else
+			ret = enroll_node_key(service, &key, tenant_token);
+		memzero_explicit(tenant_token, sizeof(tenant_token));
+	}
+	node_key_clear(&key);
+	return ret;
 }
 
 static int enroll(struct enroll_service *service, bool force)
@@ -1712,7 +1772,8 @@ static int cmd_attest_enroll(int argc, const char **argv)
 		pr_err("attest enroll: the tenant.* settings are invalid; `shirudo config` prints them");
 		return ENROLL_EXIT_FINAL;
 	}
-	return enroll(&service, force);
+	return node_token_configured(&cfg) ? enroll_node(&service, force) :
+	       enroll(&service, force);
 }
 
 int cmd_attest(int argc, const char **argv)

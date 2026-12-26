@@ -785,15 +785,22 @@ records are.
        record as it reads and counts as named; ``unconfirmed`` when it
        names the first two and the TPM does not answer for its
        attestation key; ``not_enrolled`` otherwise, as for a token file
-       that holds another token or no valid one.
+       that holds another token or no valid one. With
+       ``enroll.provider = token`` the record names the node key in
+       place of the attestation key and no tenant token, and
+       ``unconfirmed`` means that the node key cannot be read.
    * - ``node_id``
      - string
      - With ``enrolled`` only. The name the service gave the node, with
        U+FFFD for each byte that is no UTF-8.
    * - ``ak_name``
      - string
-     - With ``enrolled`` only. The attestation key the service
-       enrolled, 68 hex digits.
+     - With ``enrolled`` only, and not with ``enroll.provider =
+       token``. The attestation key the service enrolled, 68 hex digits.
+   * - ``node_key``
+     - string
+     - With ``enrolled`` and ``enroll.provider = token`` only. The ID of
+       the node key the service enrolled, 64 hex digits.
    * - ``service``
      - string
      - With ``enrolled`` only. The ``enroll.url`` of the service.

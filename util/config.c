@@ -106,7 +106,8 @@ static bool tls_classical_hosts_valid(const char *value)
 
 static bool enroll_provider_known(const char *val)
 {
-	return !strcmp(val, "aws") || !strcmp(val, "tpm");
+	return !strcmp(val, "aws") || !strcmp(val, "tpm") ||
+	       !strcmp(val, "token");
 }
 
 /*
@@ -161,7 +162,7 @@ static void set_enroll(struct config *cfg, const char *key, const char *val)
 			setting_bad(&cfg->enroll_valid, key, val, "path must be absolute");
 	} else if (!strcmp(key, "enroll.provider")) {
 		if (val[0] && !enroll_provider_known(val))
-			setting_bad(&cfg->enroll_valid, key, val, "expected aws or tpm");
+			setting_bad(&cfg->enroll_valid, key, val, "expected aws, tpm or token");
 		else if (!set_string(cfg->enroll_provider,
 				     sizeof(cfg->enroll_provider), val))
 			setting_bad(&cfg->enroll_valid, key, val, "value too long");
@@ -380,6 +381,12 @@ static int config_finish(struct config *cfg, int ret)
 	if (cfg->enroll_url[0] && !cfg->enroll_provider[0])
 		setting_bad(&cfg->enroll_valid, "enroll.url", cfg->enroll_url,
 			    "requires enroll.provider");
+	if (!strcmp(cfg->enroll_provider, "token") && !cfg->tenant_token_file[0])
+		setting_bad(&cfg->enroll_valid, "enroll.provider", "token",
+			    "requires tenant.token_file");
+	if (!strcmp(cfg->enroll_provider, "token") && !cfg->enroll_url[0])
+		setting_bad(&cfg->enroll_valid, "enroll.provider", "token",
+			    "requires enroll.url");
 	return ret;
 }
 

@@ -2778,9 +2778,9 @@ a proof covers.
        ``node-token`` fuzz target holds the parsers to the form of what
        they take, and the ``node_token`` unit cases to each refusal. No
        harness is written for it yet
-   * - :src:`util/enroll_service.c`
-     - One request to the enrollment service, through libcurl; ``t4105``
-       runs it against a service
+   * - :src:`util/node_session.c`, :src:`util/enroll_service.c`
+     - The order of the requests that get a token, each through libcurl;
+       ``t4105`` runs one request against a service
    * - :src:`util/jar.c`
      - The builder's check of a jar the operator hands it, which reads
        the zip directory and has zlib inflate the manifest. The ``jar``

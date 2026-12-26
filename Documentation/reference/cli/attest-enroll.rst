@@ -8,7 +8,8 @@
 shirudo attest enroll
 =====================
 
-Enroll this target's attestation key with the enrollment service of
+Enroll this target's attestation key, or its node key with
+``enroll.provider = token``, with the enrollment service of
 ``enroll.url``, once per key.
 
 Runs on: target, as root with the runtime binary. Requires: a TPM, a
@@ -54,6 +55,21 @@ its endorsement key and name the node, in two HTTPS exchanges
 #. When the service answers ``enrolled`` for this attestation key, it
    writes ``/var/lib/shirudo/enrolled`` and logs ``attest enroll:
    enrolled as <node>``.
+
+With ``enroll.provider = token`` the steps after the first are others
+(:doc:`/reference/formats/node-token`):
+
+#. It reads the node key from ``/var/lib/shirudo/node.key``, or makes one
+   and writes it there when the file does not exist. No other command
+   makes one.
+#. When ``/var/lib/shirudo/enrolled`` names this node key and this
+   ``enroll.url``, it exits 0 without a request. ``--force`` skips this
+   step.
+#. It sends the public key with the tenant token, signs the nonce of the
+   service's challenge with the node key, and sends the signature.
+#. When the service issues a node token, it writes
+   ``/run/shirudo/node-token`` and ``/var/lib/shirudo/enrolled`` and logs
+   ``attest enroll: enrolled as <node>``.
 
 When the service no longer knows the session, because the token expired
 or the service restarted, the command starts over once in the same run.
@@ -113,8 +129,8 @@ A failure message ends with one of four words in parentheses.
      - The service did not answer, or answered with a status that is no
        decision: 429, 5xx, or a session lost twice in one run.
    * - ``enroll_refused``
-     - The service refused, with its reason ``policy``, ``verify`` or
-       ``rebound`` in the message; the TPM refused to activate the
+     - The service refused, with its reason ``policy``, ``verify``,
+       ``rebound`` or ``blocked`` in the message; the TPM refused to activate the
        credential; or the target lacks what its provider needs, an
        endorsement certificate for ``tpm`` or a DMI instance ID for
        ``aws``.
@@ -150,9 +166,10 @@ Exit status
    * - 3
      - ``enroll_refused`` or ``enroll_protocol``; invalid ``enroll.*``
        settings, or invalid ``tenant.*`` settings with ``enroll.url``
-       set; or a ``tenant.token_file`` that holds no token: running the
-       command again gives the same answer until the service or the
-       config changes.
+       set; a ``tenant.token_file`` that holds no token; or a
+       ``/var/lib/shirudo/node.key`` that holds no node key: running the
+       command again gives the same answer until the service, the config
+       or that file changes.
        ``shirudo-enroll.service`` does not restart on it.
 
 Examples
@@ -169,4 +186,5 @@ Related
 
 - :doc:`attest`
 - :doc:`/reference/formats/enroll`
+- :doc:`/reference/formats/node-token`
 - :doc:`/operate/run/attest`

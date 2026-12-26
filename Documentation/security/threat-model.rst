@@ -2748,9 +2748,11 @@ R27 Self-enrollment takes input from the network with seal authority
    the OTLP export would. What it reads is small: a challenge and a
    result of bounded size, through ``json_parse()`` and the parser
    ``attest`` reads a challenge file with, each with a fuzz target and
-   a proof, and on the ``aws`` provider the DMI board asset tag, held
+   a proof or, for the ``token`` provider's, a fuzz target alone
+   (``node-token``), and on the ``aws`` provider the DMI board asset tag, held
    to the form of an instance ID. It writes one sealed file,
-   ``/var/lib/shirudo/enrolled``.
+   ``/var/lib/shirudo/enrolled``, and with the ``token`` provider the
+   node key and the node token beside it.
 
    Nothing the target sends is trusted by the service, and nothing the
    service answers changes what the target enforces. TLS to the
@@ -2868,6 +2870,26 @@ R30 No node checks a snapshot against the segments it stands for
    passes whether or not the snapshot is right. Mitigation, not built:
    a node already on the tree compares the snapshot with what it has
    loaded when it crosses into the segment that names it.
+
+.. _tm-r31:
+
+R31 A node key proves an install, not a machine
+   With ``enroll.provider = token`` a target enrolls a key it made
+   itself, and the tenant token is all that admits it. Whoever reads one
+   config image of the tenant can enroll keys of their own and ask the
+   tree service and file telemetry as nodes that do not exist. No TPM
+   vouches for the key, which lies in ``/var/lib/shirudo/node.key``. The
+   seal keeps tasks without runtime authority from changing or replacing
+   it, not from reading it: root on the target can copy it, and so can
+   whoever reads the disk while ``shirudo`` does not run. A copy gets
+   node tokens from another machine until an operator blocks the key. A
+   copied node token works wherever it is sent, for at most a day.
+
+   None of this loads code. The tree a stolen token learns is signed, a
+   target verifies it as any tree, and the keepalive's quote still names
+   the attestation key of the TPM that made it (:ref:`G5 <tm-g5>`).
+   Detection: the enrollment service's records, compared with the
+   machines the operator has, and two hosts that renew with one key.
 
 Threats to resolve
 ------------------

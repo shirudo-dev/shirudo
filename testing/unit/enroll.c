@@ -413,6 +413,26 @@ static void marker_is_four_lines_and_reads_back(void)
 		  -EINVAL);
 }
 
+static void marker_of_a_node_key_names_it_in_the_first_line(void)
+{
+	struct enroll_marker marker = { .by_node_key = true }, read;
+	char text[ENROLL_MARKER_MAX + 1];
+	size_t len;
+
+	memset(marker.node_key, 0x33, sizeof(marker.node_key));
+	strscpy_literal(marker.node_id, "rack3 node07");
+	strscpy_literal(marker.url, "https://enroll.example:8443");
+	ASSERT_EQ(enroll_marker_emit(&marker, text, sizeof(text), &len), 0);
+	EXPECT_EQ(text[2 * NODE_KEY_ID_LEN], '\n');
+	ASSERT_EQ(enroll_marker_parse(text, len, &read), 0);
+	EXPECT_TRUE(read.by_node_key);
+	EXPECT_MEMEQ(read.node_key, marker.node_key, sizeof(marker.node_key));
+	EXPECT_STREQ(read.node_id, "rack3 node07");
+
+	/* A line of neither length names no key. */
+	EXPECT_EQ(enroll_marker_parse(text + 1, len - 1, &read), -EINVAL);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(instance_id_is_i_and_8_to_17_hex),
 	UNIT_CASE(request_names_the_instance_or_the_endorsement_key),
@@ -425,6 +445,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(result_out_of_form_is_refused_whole),
 	UNIT_CASE(tenant_digest_is_tagged),
 	UNIT_CASE(marker_is_four_lines_and_reads_back),
+	UNIT_CASE(marker_of_a_node_key_names_it_in_the_first_line),
 	{}
 };
 
