@@ -259,7 +259,8 @@ unit tests offline with the pinned Rust toolchain.
      - Decoder metadata, Lua sandbox limits, refusal of bytecode, a
        decoder of a upatch named with 255 characters, one decoder per map.
    * - ``t3003-upatch-map-types``
-     - Map type labels, arena maps only through a serializer.
+     - Map type labels, arena maps only through a serializer, socket
+       storage maps skipped with the reason.
    * - ``t3004-upatch-serializer-metadata``
      - Serializer metadata and the builder's refusals, including global
        arena variables.

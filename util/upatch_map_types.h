@@ -44,6 +44,8 @@ static inline const char *map_type_name(__u32 type)
 		return "hash_of_maps";
 	case BPF_MAP_TYPE_TASK_STORAGE:
 		return "task_storage";
+	case BPF_MAP_TYPE_SK_STORAGE:
+		return "sk_storage";
 	default:
 		return "unknown";
 	}
@@ -69,6 +71,8 @@ static inline const char *map_skip_reason(__u32 type)
 		return "map of maps: read the maps of its config upatches";
 	case BPF_MAP_TYPE_TASK_STORAGE:
 		return "task storage map entries require a pidfd";
+	case BPF_MAP_TYPE_SK_STORAGE:
+		return "socket storage map entries require a socket fd";
 	default:
 		return NULL;
 	}

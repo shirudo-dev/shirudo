@@ -18,6 +18,11 @@ test_expect_success 'arena maps are skipped when no serializer is pinned' '
 	"$H" arena-skip | grep -q "serializer"
 '
 
+test_expect_success 'socket storage maps are skipped with the reason' '
+	[ "$("$H" sk-storage-name)" = sk_storage ] &&
+	[ "$("$H" sk-storage-skip)" = "socket storage map entries require a socket fd" ]
+'
+
 test_expect_success 'plain array maps are still generic-readable' '
 	[ -z "$("$H" array-skip)" ]
 '
