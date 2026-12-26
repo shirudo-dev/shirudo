@@ -127,8 +127,8 @@ The command prints:
    # overrides this in turn.
    tpm.tcti = device:/dev/tpmrm0  # from runtime image
 
-   # Whether this target has a TPM: required or none.
-   # Both bootstrap files set it.
+   # Whether this target has a TPM: required, or none for a register
+   # in a BPF map and no evidence. Both bootstrap files set it.
    tpm.mode = required  # from runtime image
 
    # Exact DNS hosts that may use classical TLS key exchange,

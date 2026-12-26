@@ -24,6 +24,7 @@
 #include "integrity.h"
 #include "io.h"
 #include "paths.h"
+#include "register_map.h"
 #include "seal.h"
 #include "tamper.h"
 #include <shirudo/runtime_entry.h>
@@ -77,6 +78,11 @@ const struct guard_map shirudo_guard_maps[GUARD_MAP_COUNT] = {
 		"shirudo_rt_ent", BPFFS_DIR "/runtime_entry_v1",
 		BPF_MAP_TYPE_ARRAY, sizeof(__u32),
 		sizeof(struct shirudo_runtime_entry), 1, BPF_F_RDONLY_PROG,
+	},
+	[GUARD_REGISTER] = {
+		"shirudo_register", REGISTER_PIN,
+		BPF_MAP_TYPE_ARRAY, sizeof(__u32),
+		sizeof(struct register_state), 1, BPF_F_RDONLY_PROG,
 	},
 };
 

@@ -667,6 +667,10 @@ int chain_extend(const __u8 event[CHAIN_DIGEST_LEN], __u8 chain[32])
 	return 0;
 }
 
+void chain_event_logged(void)
+{
+}
+
 int eventlog_append(const char *json_line)
 {
 	__CPROVER_assert(torn, "the record of an extend just made");

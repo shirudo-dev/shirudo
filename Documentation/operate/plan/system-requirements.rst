@@ -380,8 +380,9 @@ TPM
    * - Requirement
      - Reason
    * - TPM 2.0 through the kernel resource manager, ``/dev/tpmrm0``
-     - The measurement register and the attestation key. There is no
-       mode without a TPM. An authenticated-image target accepts only a
+     - The measurement register and the attestation key. A target without
+       a TPM needs ``tpm.mode = none`` in both bootstrap files and gives
+       no evidence (:ref:`register-map`). An authenticated-image target accepts only a
        ``device:`` TCTI, so that ``lsm/tpm_command`` sees every command.
        The static target binary contains only the device TCTI.
    * - SHA-256 PCR bank
@@ -507,7 +508,7 @@ Pre-flight checks
      - The binary carries its two embedded BPF objects.
    * - ``tpm2_reachable``
      - A TPM 2.0 answers a command on the TCTI ``tpm.tcti`` names, by
-       default ``device:/dev/tpmrm0``.
+       default ``device:/dev/tpmrm0``. ``NOTE`` with ``tpm.mode = none``.
 
 Run the checks as root on a target:
 

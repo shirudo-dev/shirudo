@@ -266,8 +266,12 @@ one usually still compiles and passes tests.
   index name extended into PCR 9 right after it. Do not reintroduce a
   persistent index or
   an auth value derived from the certificate; the upatch tree measures
-  into the same register. A TPM 2.0 is mandatory; there is no
-  unmeasured mode. Image config activation extends the separate PCR
+  into the same register. A TPM 2.0 is mandatory unless the
+  authenticated bootstrap settings, the initrd's and the runtime image's
+  alike, say `tpm.mode = none`: the register is then a BPF map
+  (`util/register_map.c`) that vouches for the target to itself alone. A
+  TPM that does not answer never selects that mode, a config image cannot
+  carry it, and there is no mode without a register. Image config activation extends the separate PCR
   selected in authenticated bootstrap settings. A durable pending selection
   requires manual reboot after any interruption; shirudo never reboots the
   node automatically. There is no same-boot recovery or

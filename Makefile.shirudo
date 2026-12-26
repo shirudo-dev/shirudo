@@ -274,6 +274,7 @@ UTIL_SRCS := \
     util/keys.c \
     util/identity.c \
     util/nv_writer.c \
+    util/register_map.c \
     util/tamper.c \
     util/integrity.c \
     util/initrd.c \
@@ -945,7 +946,7 @@ REGISTER_OBJS := util/config_attest.o util/config_update.o util/config_measure.o
                  util/hex.o util/crypto_openssl.o util/json.o util/string.o \
                  util/io.o util/seal.o util/config.o util/image_config.o \
                  util/log.o util/malloc.o \
-                 util/initrd.o util/nv_writer.o util/identity.o \
+                 util/initrd.o util/nv_writer.o util/identity.o util/register_map.o \
                  $(VERSION_OBJ) $(LIBBPF_A)
 REGISTER_LIBS := $(LIBCRYPTO_LIBS) $(LIBSSL_LIBS) $(TSS2_LIBS) \
                  $(LIBBPF_A) $(LIBELF_LIBS) $(ZLIB_LIBS)
@@ -1411,6 +1412,7 @@ $(FUZZ_OUT)/fuzz-tpm-wire: testing/fuzz/fuzz-tpm-wire.c $(FUZZ_BASE) \
 $(FUZZ_OUT)/fuzz-attest: testing/fuzz/fuzz-attest.c $(FUZZ_BASE) \
                           util/attest.c util/chain.c util/chain_history.c \
                           util/nv_writer.c util/tpm.c \
+                          util/register_map.c \
                           util/tpm_wire.c util/eventlog.c util/timefmt.c \
                           util/crypto_openssl.c util/io.c $(FUZZ_SEAL) \
                           util/config_attest.c util/config_update.c \
@@ -1423,6 +1425,7 @@ $(FUZZ_OUT)/fuzz-enroll: testing/fuzz/fuzz-enroll.c $(FUZZ_BASE) \
                           util/enroll.c \
                           util/attest.c util/chain.c util/chain_history.c \
                           util/nv_writer.c util/tpm.c \
+                          util/register_map.c \
                           util/tpm_wire.c util/eventlog.c util/timefmt.c \
                           util/crypto_openssl.c util/io.c $(FUZZ_SEAL) \
                           util/config_attest.c util/config_update.c \
@@ -1519,6 +1522,7 @@ $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               util/java_attach_wire.c util/kernel_abi.c \
                               util/keyring.c util/keys.c util/measured.c \
                               util/nv_writer.c \
+                              util/register_map.c \
                               util/options.c util/paths.c util/report.c \
                               util/serializer.c util/similar.c \
                               util/timefmt.c util/tls_openssl.c util/tpm.c \
@@ -1550,6 +1554,7 @@ $(FUZZ_OUT)/fuzz-bpm-info: testing/fuzz/fuzz-bpm-info.c $(FUZZ_BASE) \
                            util/kernel_build_id.c \
                            util/kernel_release.c util/keyring.c \
                            util/nv_writer.c util/options.c util/paths.c \
+                           util/register_map.c \
                            util/similar.c util/tenant.c \
                            $(FUZZ_NODE_SESSION) util/timefmt.c \
                            util/tpm.c util/tpm_wire.c \
@@ -1569,6 +1574,7 @@ $(FUZZ_OUT)/fuzz-attest-report: testing/fuzz/fuzz-attest-report.c \
                                util/http.c util/identity.c \
                                util/initrd.c util/io.c util/keyring.c \
                                util/keys.c util/measured.c util/nv_writer.c \
+                               util/register_map.c \
                                util/options.c util/paths.c util/similar.c \
                                util/tenant.c util/timefmt.c \
                                util/tls_openssl.c util/tpm.c util/tpm_wire.c \

@@ -49,11 +49,13 @@ older kernels too, for environments where root is trusted.
 Does a target need a TPM?
 -------------------------
 
-Yes. Every target currently needs a Trusted Platform Module (TPM) 2.0,
-which records every change to the loaded upatches and signs the evidence
-for a remote verifier. Before the first release, the project plans to
-add a mode for older kernels, for environments where root is trusted,
-which uses no TPM. See :doc:`/concepts/background/tpm`.
+Yes, unless you set it up without one. A Trusted Platform Module (TPM)
+2.0 records every change to the loaded upatches and signs the evidence
+for a remote verifier. A target whose images say ``tpm.mode = none``
+enforces the same and still accepts only signed upatches, but it can
+prove its state to no one else (:ref:`register-map`). A target with the
+default setting and no TPM comes up without enforcement. See
+:doc:`/concepts/background/tpm`.
 
 Does a target run in a cloud VM or a microVM?
 ---------------------------------------------

@@ -29,6 +29,7 @@
 #include "malloc.h"
 #include "nv_writer.h"
 #include "paths.h"
+#include "register_map.h"
 #include "tpm.h"
 
 int sha256_2(const void *a, size_t a_len,
@@ -347,6 +348,18 @@ static int register_writer(struct tpm *tpm,
 	return ret ? ret : tpm_nv_set_writer(tpm, seed, public);
 }
 
+/*
+ * This boot's init record, where the register is the TPM's. The record
+ * of a register in a map names no index, and taken for one it would
+ * bind this boot to PCR values and a name of zeros.
+ */
+static int tpm_boot_init(struct eventlog_init *rec)
+{
+	int ret = eventlog_boot_init(rec);
+
+	return !ret && rec->in_map ? -EINVAL : ret;
+}
+
 int chain_init(const __u8 event[32],
 	       struct chain_init_info *info)
 {
@@ -359,6 +372,8 @@ int chain_init(const __u8 event[32],
 	bool recorded;
 	int ret;
 
+	if (register_in_map())
+		return register_map_init(event, info);
 	memset(info, 0, sizeof(*info));
 	ret = tpm_open(&tpm);
 	if (ret)
@@ -381,7 +396,7 @@ int chain_init(const __u8 event[32],
 	 * PCR keeps the record of both bindings. A log that cannot be
 	 * read may hold the record, so it is refused as well.
 	 */
-	ret = eventlog_boot_init(&rec);
+	ret = tpm_boot_init(&rec);
 	if (ret && ret != -ENOENT) {
 		pr_err("tpm: eventlog %s unreadable: %s; not binding register "
 		       "0x%08x", eventlog_path(), strerror(-ret),
@@ -512,7 +527,9 @@ int chain_extend(const __u8 event[32], __u8 out_chain[32])
 	__u32 reset;
 	int ret;
 
-	ret = eventlog_boot_init(&rec);
+	if (register_in_map())
+		return register_map_extend(event, out_chain);
+	ret = tpm_boot_init(&rec);
 	if (ret)
 		return -ENODEV;		/* no register this boot */
 	bind_values(rec.pcr_before, rec.phase_before, values);
@@ -575,11 +592,19 @@ out:
 	return ret;
 }
 
+void chain_event_logged(void)
+{
+	if (register_in_map())
+		register_map_logged();
+}
+
 int chain_read(__u8 out[32])
 {
 	struct tpm *tpm = NULL;
 	int ret;
 
+	if (register_in_map())
+		return register_map_read(out);
 	ret = tpm_open(&tpm);
 	if (ret)
 		return -ENODEV;
@@ -594,6 +619,8 @@ int chain_live(struct chain_live *out)
 	struct tpm_nv_info nv;
 	int ret;
 
+	if (register_in_map())
+		return register_map_live(out);
 	memset(out, 0, sizeof(*out));
 	if (tpm_open(&tpm))
 		return -ENODEV;
@@ -616,6 +643,8 @@ bool chain_bound(void)
 	struct tpm_nv_info nv;
 	bool bound;
 
+	if (register_in_map())
+		return register_map_bound();
 	if (tpm_open_quiet(&tpm))
 		return false;
 	bound = tpm_nv_info(tpm, NV_INDEX, &nv) == 0 &&
@@ -633,8 +662,10 @@ int chain_status(struct chain_status *st)
 	__u32 reset_count = 0;
 	int ret;
 
+	if (register_in_map())
+		return register_map_status(st);
 	memset(st, 0, sizeof(*st));
-	st->logged = eventlog_boot_init(&st->init) == 0;
+	st->logged = tpm_boot_init(&st->init) == 0;
 	st->rebound = st->logged && st->init.records_epoch > 1;
 	ret = tpm_open_quiet(&tpm);
 	if (ret)

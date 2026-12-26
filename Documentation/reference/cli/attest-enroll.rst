@@ -117,6 +117,11 @@ Options
 Failures
 --------
 
+With ``tpm.mode = none`` only ``enroll.provider = token`` enrolls the
+target. The other providers fail with ``attest enroll: enroll.provider =
+<provider> needs a TPM, which tpm.mode = none leaves out; set it to
+token`` and the exit status of a refusal.
+
 A failure message ends with one of four words in parentheses.
 
 .. list-table::

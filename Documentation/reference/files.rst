@@ -302,7 +302,8 @@ carries ``/run`` from the initrd into the root file system.
        ``noexec``) holding every pin. Its root is also the register
        lock: measuring commands ``flock`` it from each register extend to
        its eventlog append, and a load or an unload from before it
-       touches the pins.
+       touches the pins. ``register`` pins the map of the measurement
+       register of a target with ``tpm.mode = none``, empty on any other.
    * - ``/run/shirudo/runtime/``
      - ``init``
      - dm-verity

@@ -832,6 +832,7 @@ static int measure_revoke_locked(const struct trusted_cert *c,
 		pr_err("keys revoke: eventlog append failed after the extend, so the register is ahead of the log");
 		return ret;
 	}
+	chain_event_logged();
 	hex_encode(chain, 32, chain_hex);
 	pr_audit("keys revoke: %s revocation measured, register %s", fp_hex,
 		 chain_hex);

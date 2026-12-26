@@ -103,8 +103,10 @@ when an endpoint is set. The attestation key is the one :doc:`attest`
 uses, created for the quote and flushed after it. When no TPM answers or
 the quote fails, ``status`` sends no keepalive, says why on standard
 error and exits 1, because the backend cannot verify a keepalive without
-a quote. Without an endpoint it neither quotes nor sends, and prints
-nothing but a warning while a config activation is pending or
+a quote. On a target with ``tpm.mode = none`` there is no quote to
+make: ``status --otel`` reads and renews no token, sends no keepalive,
+says so and exits 0. Without an endpoint it neither quotes nor sends,
+and prints nothing but a warning while a config activation is pending or
 unverifiable. ``--otel`` alone leaves standard output empty. Add
 ``--json`` to print the JSON report too; it is the full document, not
 the keepalive body, and ``--include-system`` and ``--include-eventlog``

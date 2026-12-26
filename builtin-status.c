@@ -56,6 +56,7 @@
 #include "util/options.h"
 #include "util/malloc.h"
 #include "util/paths.h"
+#include "util/register_map.h"
 #include "util/initrd.h"
 #include "util/integrity.h"
 #include "util/format.h"
@@ -940,6 +941,10 @@ static int send_keepalive(const struct otel_opts *opts, const char *verdict,
 	const char *severity_text;
 	int severity, ret;
 
+	if (register_in_map()) {
+		pr_info("status: no keepalive without a TPM to quote it (tpm.mode = none)");
+		return 0;
+	}
 	ret = keepalive_quote(body, len, quote, sizeof(quote));
 	if (ret) {
 		pr_err("status: quote the keepalive: %s; nothing is sent",
@@ -1368,6 +1373,7 @@ struct status_tpm {
 	char			nv_index[16];
 	char			chain_hex[2 * CHAIN_DIGEST_LEN + 1];
 	char			name_hex[2 * TPM_NAME_LEN + 1];
+	char			epoch_hex[2 * CHAIN_DIGEST_LEN + 1];
 	char			pcr_before_hex[2 * CHAIN_DIGEST_LEN + 1];
 	char			phase_before_hex[2 * CHAIN_DIGEST_LEN + 1];
 	int			chain_rc;
@@ -1517,7 +1523,8 @@ static int status_otel_load(struct config **out, struct otel_opts *opts,
 	opts->allow_insecure = cfg->map_export_otel_insecure;
 	opts->retries = cfg->map_export_otel_retries;
 	opts->otlp_max_bytes = cfg->map_export_otlp_max_bytes;
-	if (!status_otel_endpoint_configured(cfg))
+	/* send_keepalive() sends nothing without a TPM, so it needs no token. */
+	if (!status_otel_endpoint_configured(cfg) || register_in_map())
 		return 0;
 	return otel_bearer_load(bearer, cfg, "status", opts) ? 1 : 0;
 }
@@ -1828,8 +1835,11 @@ static void status_read_tpm(struct status_tpm *t)
 	if (t->chain_rc == 0) {
 		hex_encode(t->cst.value, sizeof(t->cst.value), t->chain_hex);
 		hex_encode(t->cst.name, t->cst.name_len, t->name_hex);
+		if (t->cst.in_map)
+			hex_encode(t->cst.epoch, sizeof(t->cst.epoch),
+				   t->epoch_hex);
 	}
-	if (t->cst.logged) {
+	if (t->cst.logged && !t->cst.init.in_map) {
 		hex_encode(t->cst.init.pcr_before,
 			   sizeof(t->cst.init.pcr_before),
 			   t->pcr_before_hex);
@@ -1859,6 +1869,7 @@ static void status_cond_input(struct status_view *v)
 		.keyring_serial_matches	= v->keyring_present &&
 					  v->keyring_pinned >= 1 &&
 					  v->keyring_serial == v->keyring_pinned,
+		.no_tpm			= t->cst.in_map,
 		.tpm_reachable		= t->cst.tpm,
 		.ksp_seen		= v->keyring_pinned >= 1,
 		.ksm_seen		= v->keyring_present &&
@@ -2184,14 +2195,30 @@ static void emit_enrollment_json(struct json_emit *e,
 static const char *chain_error(const struct status_tpm *t, char *buf,
 			       size_t size)
 {
-	if (!t->cst.tpm)
+	if (!t->cst.tpm && !t->cst.in_map)
 		return "no TPM answered";
 	if (t->chain_rc == -ENODEV)
 		return "register not bound this boot";
+	if (t->cst.in_map)
+		return "register unreadable";
 	if (strsprintf(buf, size, "TPM error: %s",
 		       strerror(-t->chain_rc)) < 0)
 		return "TPM error";
 	return buf;
+}
+
+static enum tpm_mode status_tpm_mode(const struct status_tpm *t)
+{
+	return t->cst.in_map ? TPM_MODE_NONE : TPM_MODE_REQUIRED;
+}
+
+static void json_kv_string_or_null(struct json_emit *e, const char *key,
+				   const char *value)
+{
+	if (value[0])
+		json_kv_string(e, key, value);
+	else
+		json_kv_null(e, key);
 }
 
 static void emit_tpm_json(struct json_emit *e, const struct status_tpm *t,
@@ -2200,6 +2227,7 @@ static void emit_tpm_json(struct json_emit *e, const struct status_tpm *t,
 	char err[96];
 
 	json_obj_open_key(e, "tpm");
+	json_kv_string(e, "mode", tpm_mode_name(status_tpm_mode(t)));
 	json_kv_bool(e, "reachable", t->cst.tpm);
 	json_kv_string_lossy(e, "tcti", t->tcti);
 	json_kv_string(e, "nv_index", t->nv_index);
@@ -2211,10 +2239,8 @@ static void emit_tpm_json(struct json_emit *e, const struct status_tpm *t,
 		json_kv_string(e, "chain_error",
 			       chain_error(t, err, sizeof(err)));
 	}
-	if (t->chain_rc == 0)
-		json_kv_string(e, "nv_name", t->name_hex);
-	else
-		json_kv_null(e, "nv_name");
+	json_kv_string_or_null(e, "nv_name", t->name_hex);
+	json_kv_string_or_null(e, "register_epoch", t->epoch_hex);
 	json_kv_bool(e, "register_bound", t->chain_rc == 0);
 	json_kv_bool(e, "register_anchored", t->cst.anchored);
 	json_kv_int(e, "init_records",
@@ -2222,16 +2248,10 @@ static void emit_tpm_json(struct json_emit *e, const struct status_tpm *t,
 	json_kv_bool(e, "register_rebound", t->cst.rebound);
 	json_kv_int(e, "pcr", CHAIN_PCR);
 	json_kv_int(e, "phase_pcr", CHAIN_PHASE_PCR);
-	if (t->cst.logged) {
-		json_kv_string(e, "pcr_before", t->pcr_before_hex);
-		json_kv_string(e, "phase_before", t->phase_before_hex);
-		json_kv_string(e, "bound_in",
+	json_kv_string_or_null(e, "pcr_before", t->pcr_before_hex);
+	json_kv_string_or_null(e, "phase_before", t->phase_before_hex);
+	json_kv_string_or_null(e, "bound_in", !t->cst.logged ? "" :
 			       t->cst.init.initrd ? "initrd" : "root");
-	} else {
-		json_kv_null(e, "pcr_before");
-		json_kv_null(e, "phase_before");
-		json_kv_null(e, "bound_in");
-	}
 	if (t->match < 0)
 		json_kv_null(e, "chain_matches_eventlog");
 	else
@@ -2463,39 +2483,60 @@ static void print_keyrings(const struct status_view *v)
 	print_other_links(&v->dmv);
 }
 
+static void print_register_tpm(const struct status_tpm *t)
+{
+	printf("  %-22s %s\n", "NV name:", t->name_hex);
+	printf("  %-22s %s\n", "Anchored:",
+	       t->cst.anchored ? "yes, name on record" :
+	       "no, the index is not the one init bound");
+}
+
+static void print_register_map(const struct status_tpm *t)
+{
+	printf("  %-22s %s\n", "Register epoch:", t->epoch_hex);
+	printf("  %-22s %s\n", "On record:",
+	       t->cst.anchored ? "yes" :
+	       "no, the register is not the one init bound");
+}
+
 static void print_tpm(const struct status_tpm *t)
 {
 	char err[96];
 
 	printf("\nTPM measurement:\n");
-	printf("  %-22s %s (%s)\n", "TPM:",
-	       t->cst.tpm ? "reachable" : "not reachable", t->tcti);
-	printf("  %-22s %s (anchored in PCR %u)\n", "NV index:",
-	       t->nv_index, CHAIN_PCR);
+	if (t->cst.in_map) {
+		printf("  %-22s none (tpm.mode = none)\n", "TPM:");
+	} else {
+		printf("  %-22s %s (%s)\n", "TPM:",
+		       t->cst.tpm ? "reachable" : "not reachable", t->tcti);
+		printf("  %-22s %s (anchored in PCR %u)\n", "NV index:",
+		       t->nv_index, CHAIN_PCR);
+	}
 	if (t->chain_rc == 0) {
 		printf("  %-22s %s\n", "Chain:", t->chain_hex);
-		printf("  %-22s %s\n", "NV name:", t->name_hex);
-		printf("  %-22s %s\n", "Anchored:",
-		       t->cst.anchored ? "yes, name on record" :
-		       "no, the index is not the one init bound");
+		if (t->cst.in_map)
+			print_register_map(t);
+		else
+			print_register_tpm(t);
 	} else {
 		printf("  %-22s unavailable, %s\n", "Chain:",
 		       chain_error(t, err, sizeof(err)));
 	}
-	if (t->cst.logged) {
+	if (t->pcr_before_hex[0]) {
 		printf("  %-22s %s\n", "PCR before init:",
 		       t->pcr_before_hex);
 		printf("  %-22s %s (PCR %u)\n", "Phase at init:",
 		       t->phase_before_hex, CHAIN_PHASE_PCR);
+	}
+	if (t->cst.logged) {
 		printf("  %-22s %s\n", "Bound in:",
 		       t->cst.init.initrd ? "initrd" :
 		       "root file system");
 	}
 	if (t->cst.rebound)
-		printf("  %-22s %u for this TPM reset, "
-		       "rebound after init\n",
-		       "Init records:",
-		       t->cst.init.records_epoch);
+		printf("  %-22s %u for this %s, rebound after init\n",
+		       "Init records:", t->cst.init.records_epoch,
+		       t->cst.in_map ? "boot" : "TPM reset");
 	printf("  %-22s %s\n", "Chain vs eventlog:",
 	       t->match < 0 ? "not evaluated" :
 	       t->match ? "matches" : "mismatch");

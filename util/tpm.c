@@ -22,6 +22,7 @@
 #include "malloc.h"
 #include "nv_writer.h"
 #include "paths.h"
+#include "register_map.h"
 
 #define EK_CERT_NV_RSA		0x01C00002u
 #define EK_CERT_NV_P384		0x01C00016u
@@ -166,6 +167,11 @@ static int open_tpm(struct tpm **out, bool quiet)
 	int active, err;
 	struct tpm *t;
 
+	if (register_in_map()) {
+		if (!quiet)
+			pr_err("tpm: this target runs without a TPM (tpm.mode = none)");
+		return -EOPNOTSUPP;
+	}
 	active = enforcement_active();
 	if (active < 0) {
 		pr_err("tpm: cannot determine enforcement state: %s", strerror(-active));

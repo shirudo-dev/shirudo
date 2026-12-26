@@ -217,9 +217,24 @@ Fields of an init record
    * - ``anchor_digest``
      - string
      - SHA-256 of the ``anchor`` string, extended into PCR 9.
+   * - ``register_epoch``
+     - string
+     - With ``tpm.mode = none`` only: the random value that names this
+       boot's register, 64 hex digits.
    * - ``chain``
      - string
      - The register value after the event.
+
+A target with ``tpm.mode = none`` (:ref:`register-map`) writes
+``register_epoch`` and leaves out the fields that come from a TPM:
+``tpm_reset_count``, ``pcr``, ``pcr_before``, ``phase_pcr``,
+``phase_before``, ``nv_name``, ``nv_writer_public``, ``anchor`` and
+``anchor_digest``. A record with both ``register_epoch`` and ``nv_name``
+is malformed, and so is a boot that holds ``init`` records of both
+kinds. A target with a TPM reads a record with ``register_epoch`` as no
+record of its register: the commands that need one refuse the log as
+unreadable. The ``nv_index`` of every record names the index a TPM would
+hold.
 
 Event digests
 -------------
@@ -319,7 +334,9 @@ namespace it creates, so they select the boot by the TPM instead:
 
 - They start at the last ``init`` record whose ``nv_name`` is the name
   of the live index and whose ``tpm_reset_count`` is the TPM's reset
-  count, both read over the session ``init`` pinned.
+  count, both read over the session ``init`` pinned. With
+  ``tpm.mode = none`` it is the last whose ``register_epoch`` is the
+  live register's.
 - They derive each record's digest from its fields, as the extend that
   wrote it computed it (see `Event digests`_), and refuse a record whose
   ``digest`` differs and a type no writer uses.

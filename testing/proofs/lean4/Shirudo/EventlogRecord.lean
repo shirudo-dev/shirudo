@@ -27,7 +27,7 @@ refuse more, are left out.
 
 For every record the writer gives, with a upatch name that
 `upatch_name_valid()` accepts and its payload's 64 hex digits:
-`read_upatch`, `read_init`, `read_key`, `read_tree`, `read_leave` show
+`read_upatch`, `read_init`, `read_init_map`, `read_key`, `read_tree`, `read_leave` show
 that the reader returns exactly the events of `Measured.Record.events`,
 whatever the
 record's other fields hold. For every line at all, `load_from_fields` and
@@ -260,6 +260,21 @@ def initRecord (set : List (Str × Str)) (digest ts bootId : Str)
      (Events.ascii "nv_writer_public", .str writer),
      (Events.ascii "anchor", .str anchor),
      (Events.ascii "anchor_digest", .str anchorDigest),
+     (Events.ascii "chain", .str chain)])
+
+/-- `append_init_event()` with `tpm.mode = none`: the epoch in place of
+what a TPM reports. -/
+def initMapRecord (set : List (Str × Str)) (digest ts bootId : Str)
+    (cert setDigest treeRoot boundIn epoch chain : Str) (certs : List Str) :
+    JVal :=
+  .obj (openMembers tInit digest ts bootId ++
+    [(Events.ascii "cert_sha256", .str cert),
+     (Events.ascii "certs", .arr (certs.map .str)),
+     (Events.ascii "set_digest", .str setDigest),
+     (Events.ascii "tree_root", .str treeRoot),
+     (kSet, .arr (set.map fun p => .obj [(kName, .str p.1), (kPayload, .str p.2)])),
+     (Events.ascii "bound_in", .str boundIn),
+     (Events.ascii "register_epoch", .str epoch),
      (Events.ascii "chain", .str chain)])
 
 /-- `append_key_event()` of builtin-keys.c. -/
@@ -650,6 +665,98 @@ theorem read_init (set : List (Str × Str)) (digest ts bootId : Str)
       top_skip _ _ _ htail]
     rfl
   rw [initRecord_eq]
+  unfold readLine
+  dsimp only
+  rw [hwalk]
+  dsimp only
+  have hi : decide (tInit = tInit) = true := by simp
+  rw [hi]
+  unfold upatchesLine
+  dsimp only
+  rw [htop]
+  simp [Measured.Record.events]
+
+/-- The members of an init record without a TPM after its first ones, before its set. -/
+def initMapMid (cert setDigest treeRoot : Str) (certs : List Str) :
+    List (Str × JVal) :=
+  [(Events.ascii "cert_sha256", .str cert),
+   (Events.ascii "certs", .arr (certs.map .str)),
+   (Events.ascii "set_digest", .str setDigest),
+   (Events.ascii "tree_root", .str treeRoot)]
+
+/-- The members of an init record without a TPM after its set. -/
+def initMapTail (boundIn epoch chain : Str) : List (Str × JVal) :=
+  [(Events.ascii "bound_in", .str boundIn),
+   (Events.ascii "register_epoch", .str epoch),
+   (Events.ascii "chain", .str chain)]
+
+theorem initMapRecord_eq (set : List (Str × Str)) (digest ts bootId : Str)
+    (cert setDigest treeRoot boundIn epoch chain : Str) (certs : List Str) :
+    initMapRecord set digest ts bootId cert setDigest treeRoot
+        boundIn epoch chain
+        certs =
+      .obj (openMembers tInit digest ts bootId ++
+        (initMapMid cert setDigest treeRoot certs ++
+          ((kSet, .arr (set.map fun p => .obj [(kName, .str p.1),
+            (kPayload, .str p.2)])) ::
+          initMapTail boundIn epoch chain))) := rfl
+
+theorem initMapMid_skips (cert setDigest treeRoot : Str)
+    (certs : List Str) :
+    ((initMapMid cert setDigest treeRoot certs).map Prod.fst).all Skips =
+      true := by
+  show ([Events.ascii "cert_sha256",
+    Events.ascii "certs", Events.ascii "set_digest",
+    Events.ascii "tree_root"] : List Str).all Skips = true
+  decide
+
+theorem initMapTail_skips (boundIn epoch chain : Str) :
+    ((initMapTail boundIn epoch chain).map Prod.fst).all Skips = true := by
+  show ([Events.ascii "bound_in", Events.ascii "register_epoch",
+    Events.ascii "chain"] : List Str).all
+      Skips = true
+  decide
+
+/-- An init record without a TPM reads back as the init event and a load for each
+member of its set, in order, whatever its other fields hold. -/
+theorem read_init_map (set : List (Str × Str)) (digest ts bootId : Str)
+    (cert setDigest treeRoot boundIn epoch chain : Str) (certs : List Str)
+    (hset : ∀ q ∈ set, Written q.1 q.2) (hb : fits bootId 64 = true) :
+    readLine (initMapRecord set digest ts bootId cert setDigest
+        treeRoot boundIn epoch chain certs) =
+      some (Measured.Record.events (.init set)) := by
+  have hmid := initMapMid_skips cert setDigest treeRoot certs
+  have htail := initMapTail_skips boundIn epoch chain
+  have hrest : ((initMapMid cert setDigest treeRoot certs ++
+      ((kSet, JVal.arr (set.map fun p => .obj [(kName, .str p.1),
+        (kPayload, .str p.2)])) ::
+      initMapTail boundIn epoch chain)).map Prod.fst).all WalkSkips = true := by
+    simp only [List.map_append, List.map_cons, List.all_append, List.all_cons,
+      walkSkips_of_skips hmid, walkSkips_of_skips htail, Bool.true_and,
+      Bool.and_true]
+    decide
+  have hwalk := walk_open tInit digest ts bootId _ tInit_fits hb hrest
+  let t0 : Top := { type := tInit, namedType := true, namedSet := true }
+  have hfold := set_fold set hset t0 rfl rfl
+  have htop : (openMembers tInit digest ts bootId ++
+      (initMapMid cert setDigest treeRoot certs ++
+        ((kSet, JVal.arr (set.map fun p => .obj [(kName, .str p.1),
+          (kPayload, .str p.2)])) ::
+        initMapTail boundIn epoch chain))).foldlM (topMember true) {} =
+      some { type := tInit
+             namedType := true
+             namedSet := true
+             loads := set } := by
+    rw [List.foldlM_append, top_open _ _ _ _ _ tInit_fits, Option.bind_eq_bind,
+      Option.bind_some, List.foldlM_append, top_skip _ _ _ hmid,
+      Option.bind_eq_bind, Option.bind_some, List.foldlM_cons,
+      top_set_step _ _ rfl]
+    rw [show ({ type := tInit, namedType := true } : Top) =
+      { type := tInit, namedType := true } from rfl]
+    rw [hfold, Option.bind_eq_bind, Option.bind_some,
+      top_skip _ _ _ htail]
+    rfl
+  rw [initMapRecord_eq]
   unfold readLine
   dsimp only
   rw [hwalk]

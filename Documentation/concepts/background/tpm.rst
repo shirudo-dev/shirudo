@@ -17,8 +17,10 @@ This page explains how shirudo uses the TPM. The event formats and the
 :term:`eventlog` are in :doc:`/internals/measurement-register`, the
 verification procedure in :doc:`/operate/run/attest`.
 
-Every target needs a TPM 2.0 with an active SHA-256 PCR bank. There is
-no unmeasured mode. The :term:`operator host` does not use a TPM.
+A target needs a TPM 2.0 with an active SHA-256 PCR bank unless its
+bootstrap settings say ``tpm.mode = none``. Its register is then kept in
+a BPF map and it gives no evidence (:ref:`register-map`). The
+:term:`operator host` does not use a TPM.
 Table 1 lists the TPM objects shirudo uses, and `How the commands use
 the keys`_ shows which command uses which.
 

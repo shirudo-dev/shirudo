@@ -83,7 +83,7 @@ a keepalive quote. A quote that checks proves that the body is
 unchanged since the key signed it, not that the key lives in a TPM.
 
 When no TPM answers or the quote fails, ``status --otel`` sends no
-keepalive. A body that JSON cannot carry unchanged, one with a NUL byte
+keepalive, and neither does a target with ``tpm.mode = none``. A body that JSON cannot carry unchanged, one with a NUL byte
 or malformed UTF-8, is not sent either; the body ``status`` builds is
 never one.
 

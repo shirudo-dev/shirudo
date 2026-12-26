@@ -110,8 +110,8 @@ int cmd_config(int argc, const char **argv)
 	}
 
 	if (image_mode)
-		printf("# Whether this target has a TPM: required or none.\n"
-		       "# Both bootstrap files set it.\n"
+		printf("# Whether this target has a TPM: required, or none for a register\n"
+		       "# in a BPF map and no evidence. Both bootstrap files set it.\n"
 		       "tpm.mode = %s  # from runtime image\n\n",
 		       tpm_mode_name(image_tpm_mode()));
 

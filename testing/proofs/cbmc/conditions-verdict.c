@@ -155,7 +155,8 @@ static const char *reason_of(const struct conditions_input *in, enum verdict v)
 		return cause_reason[first_cause(in)];
 	case DEGRADED:
 		if (!in->chain_seen)
-			return in->tpm_reachable ? "no register bound this boot" :
+			return in->tpm_reachable || in->no_tpm ?
+			       "no register bound this boot" :
 			       "no TPM answered";
 		if (in->xdp_uncovered)
 			return "a device an XDP upatch selects does not run it";

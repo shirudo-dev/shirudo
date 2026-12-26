@@ -384,6 +384,33 @@ static void a_finished_or_absent_tree_is_ok(void)
 	EXPECT_STREQ(status_verdict(&in), "ok");
 }
 
+static struct conditions_input without_tpm(void)
+{
+	return (struct conditions_input) {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.no_tpm = 1,
+		.chain_seen = 1,
+		.cm_seen = 1,
+		.chain_matches = 1,
+	};
+}
+
+static void a_target_without_a_tpm_is_ok_and_says_so(void)
+{
+	struct conditions_input in = without_tpm();
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	row = condition_of(&in, c, "TpmMeasured");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "WARN");
+	EXPECT_TRUE(str_contains(row->detail, "tpm.mode is none"));
+	EXPECT_STREQ(status_verdict(&in), "ok");
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(changed_xdp_archive_is_tampered),
 	UNIT_CASE(a_changed_archive_outranks_a_pin_warning),
@@ -401,6 +428,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(an_incomplete_tree_operation_degrades),
 	UNIT_CASE(an_unchecked_tree_warns_without_degrading),
 	UNIT_CASE(a_finished_or_absent_tree_is_ok),
+	UNIT_CASE(a_target_without_a_tpm_is_ok_and_says_so),
 	{}
 };
 

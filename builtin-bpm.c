@@ -2123,7 +2123,11 @@ static int tree_record_measure(const struct json_emit *e,
 	if (ret)
 		return ret;
 	ret = tree_record_close(*e, chain);
-	return ret ? ret : eventlog_append(e->buf);
+	if (!ret)
+		ret = eventlog_append(e->buf);
+	if (!ret)
+		chain_event_logged();
+	return ret;
 }
 
 static int tree_measure_locked(const struct tree_operation *op,

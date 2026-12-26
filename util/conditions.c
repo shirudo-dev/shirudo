@@ -155,7 +155,10 @@ static void tpm_condition(const struct conditions_input *in,
 	const char *nv_index = in->nv_index ? in->nv_index : "?";
 
 	c->type = "TpmMeasured";
-	if (in->chain_seen)
+	if (in->no_tpm)
+		set_detail(c, "WARN",
+			   "tpm.mode is none: no TPM vouches for this target");
+	else if (in->chain_seen)
 		set_detail(c, "OK", "NV index %s readable", nv_index);
 	else if (in->tpm_reachable)
 		set_detail(c, "WARN", "NV index %s not bound this boot",
@@ -186,7 +189,7 @@ size_t conditions(const struct conditions_input *in,
 		keyring_condition(in, &c[n++]);
 	if (n < cap) {
 		c[n].type = "ChainIntact";
-		if (!in->chain_seen && in->tpm_reachable) {
+		if (!in->chain_seen && (in->tpm_reachable || in->no_tpm)) {
 			c[n].status = "WARN";
 			strscpy_literal(c[n].detail,
 					"no register bound this boot (init incomplete)");
@@ -376,7 +379,8 @@ const char *status_reason(const struct conditions_input *in)
 	if (strcmp(v, "reboot-pending") == 0)
 		return "a config activation is pending until the next reboot";
 	if (strcmp(v, "degraded") == 0 && !in->chain_seen)
-		return in->tpm_reachable ? "no register bound this boot" :
+		return in->tpm_reachable || in->no_tpm ?
+		       "no register bound this boot" :
 		       "no TPM answered";
 	if (strcmp(v, "degraded") == 0 && in->xdp_uncovered)
 		return "a device an XDP upatch selects does not run it";

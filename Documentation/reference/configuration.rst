@@ -253,9 +253,12 @@ Settings
        that does not begin with ``device:`` is refused with ``EACCES``.
        Read from the same two files as ``tpm.owner_auth``.
    * - ``tpm.mode``
-     - Whether the target has a TPM. ``init`` freezes the value for the
-       boot and refuses two files that differ. It needs a TPM with either
-       value.
+     - ``required``: ``init`` refuses a target whose TPM does not answer.
+       ``none``: the target has no TPM. Its register lives in a BPF map,
+       it gives no evidence and sends no keepalive, and
+       ``enroll.provider = token`` is the only way it enrolls
+       (:ref:`register-map`). ``init`` freezes the value for the boot and
+       refuses two files that differ.
    * - ``tls.classical_hosts``
      - HTTPS hosts that may negotiate ``secp384r1``, ``secp521r1`` or
        ``X25519`` key exchange in addition to the hybrid ML-KEM groups.

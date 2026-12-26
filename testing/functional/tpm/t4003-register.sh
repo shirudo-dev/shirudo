@@ -556,6 +556,24 @@ PY
 	./$R status | grep -qx "rebound=0"
 '
 
+test_expect_success 'the init record of a register in a map is no record of the TPM'"'"'s' '
+	cp "$WORK/eventlog" "$WORK/eventlog.orig" &&
+	boot_id=$(tail -n 1 "$WORK/eventlog" |
+		python3 -c "import json, sys; print(json.load(sys.stdin)[\"boot_id\"])") &&
+	map="{\"type\":\"init\",\"boot_id\":\"$boot_id\",\"register_epoch\":\"$PAYLOAD\",\"bound_in\":\"initrd\"}" &&
+	printf "%s\n" "$map" >>"$WORK/eventlog" &&
+	./$R status | grep -qx "tpm=1 defined=1 written=1 logged=0 anchored=0" &&
+	./$R status | grep -qx "rebound=0" &&
+	./$R load bar "$PAYLOAD" | grep -qx "rc=-19" &&
+	./$R init "$(cat "$WORK/init")" | grep -qx "rc=-22" &&
+	printf "%s\n" "$map" >"$WORK/eventlog" &&
+	./$R status | grep -qx "tpm=1 defined=1 written=1 logged=0 anchored=0" &&
+	./$R load bar "$PAYLOAD" | grep -qx "rc=-19" &&
+	./$R init "$(cat "$WORK/init")" | grep -qx "rc=-22" &&
+	cp "$WORK/eventlog.orig" "$WORK/eventlog" &&
+	./$R status | grep -qx "tpm=1 defined=1 written=1 logged=1 anchored=1"
+'
+
 test_expect_success 'an init record of another TPM reset fails verification' '
 	nonce=cafe &&
 	sed "s/\"tpm_reset_count\":[0-9]*/\"tpm_reset_count\":4000000000/g" \

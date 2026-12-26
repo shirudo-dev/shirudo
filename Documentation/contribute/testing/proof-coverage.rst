@@ -1211,6 +1211,13 @@ Attestation, event logs and TPM
      - Stores only PCRs 0 to 23, the value its 64 hex digits spell under
        its index, and marks exactly that one; the other PCRs stay as they
        were; a refusal marks no PCR
+   * - ``register-settle``
+     - ``register_settle()``
+     - Every register and every replayed value
+     - An event is taken back exactly when the log ends at the value
+       before it and it is not marked as logged; the register then holds
+       the log's value, nothing else in it changes, and a second call
+       changes nothing
    * - ``chain-events``
      - ``chain_upatch_tag()``, ``chain_upatch_event()``,
        ``chain_key_event()``, ``chain_tree_event()``,

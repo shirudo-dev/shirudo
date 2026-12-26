@@ -142,8 +142,16 @@ whose extension command the kernel guards. The register follows the
 construction of systemd's NvPCRs and adds the authorized writer.
 :doc:`measurement-register` has the details.
 
-A TPM 2.0 is mandatory. There is no unmeasured mode, because an
-unmeasured target cannot be told from a tampered one.
+A TPM 2.0 is mandatory unless the authenticated bootstrap settings say
+``tpm.mode = none``. A TPM that does not answer is never taken for that
+setting: ``init`` fails, because a target that fell back by itself could
+not be told from a tampered one. Without a TPM the same events go to a
+register in a BPF map, which catches drift on the target and proves
+nothing to anyone else (:ref:`register-map`). A mode without a register
+was rejected, since the undo of an interrupted load and the check of the
+eventlog both compare with it. So was a sealed file, which outlives the
+boot whose state it describes and which a write to the block device
+changes.
 
 Enforcement from the initrd
 ---------------------------

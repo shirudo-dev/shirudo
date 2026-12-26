@@ -43,6 +43,7 @@
 #include "util/node_session.h"
 #include "util/options.h"
 #include "util/paths.h"
+#include "util/register_map.h"
 #include "util/seal.h"
 #include "util/tenant.h"
 #include "util/upatch.h"
@@ -1299,6 +1300,10 @@ static int cmd_attest_evidence(int argc, const char **argv)
 	}
 	if (attest_enter(argc, argv))
 		return 1;
+	if (register_in_map()) {
+		pr_err("attest: this target has no TPM to sign evidence with (tpm.mode = none)");
+		return 1;
+	}
 
 	request = challenge_path ? &challenge : NULL;
 	ret = attest_evidence_config(nonce, nonce_len, mask, request,
@@ -1772,8 +1777,14 @@ static int cmd_attest_enroll(int argc, const char **argv)
 		pr_err("attest enroll: the tenant.* settings are invalid; `shirudo config` prints them");
 		return ENROLL_EXIT_FINAL;
 	}
-	return node_token_configured(&cfg) ? enroll_node(&service, force) :
-	       enroll(&service, force);
+	if (node_token_configured(&cfg))
+		return enroll_node(&service, force);
+	if (register_in_map()) {
+		pr_err("attest enroll: enroll.provider = %s needs a TPM, which tpm.mode = none leaves out; set it to token",
+		       cfg.enroll_provider);
+		return ENROLL_EXIT_FINAL;
+	}
+	return enroll(&service, force);
 }
 
 int cmd_attest(int argc, const char **argv)

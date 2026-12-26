@@ -29,6 +29,7 @@
 #include "kernel_prereq.h"
 #include "keys.h"
 #include "loader.h"
+#include "image_runtime.h"
 #include "malloc.h"
 #include "paths.h"
 #include "preflight.h"
@@ -454,6 +455,10 @@ static void check_tpm(struct preflight_result *r)
 	char tcti[TPM_TCTI_MAX];
 	int ret;
 
+	if (image_tpm_mode() == TPM_MODE_NONE) {
+		skip(c, "tpm.mode = none");
+		return;
+	}
 	ret = tpm_tcti(tcti, sizeof(tcti));
 	if (ret == -EACCES) {
 		fail(r, c, "tpm.tcti does not begin with device:, as an authenticated image requires");

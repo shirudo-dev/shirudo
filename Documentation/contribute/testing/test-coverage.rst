@@ -611,7 +611,8 @@ unit tests offline with the pinned Rust toolchain.
        ``verify``, ``predict`` and ``challenge``, a TPM reset, the note
        on an endorsement key that is not on P-384 and its refusal with
        ``--require-p384-ek``, the refusal of a challenge made for
-       another endorsement key. Runs in the register VM.
+       another endorsement key, and the ``init`` record of a register
+       in a map read as no record. Runs in the register VM.
    * - ``t4004-config-attest``
      - Config activation in the evidence and its verification. Tests both PCR
        and NvPCR configurations, the qualifying data of the TPM signatures

@@ -6,9 +6,34 @@
  * These hooks track verity devices, restrict DM controls, and protect the
  * runtime/config mounts alongside the shared bpffs and BPF admission checks.
  */
+#include "misc.h"
 #include "verity.h"
 #include <bpf/bpf_endian.h>
 #include <shirudo/pin_grant.h>
+
+/* Frozen ABI shared with struct register_state in util/register_map.h. */
+struct register_state {
+	__u8	epoch[32];
+	__u8	value[32];
+	__u8	prev[32];
+	__u8	config_value[32];
+	__u32	boot_count;
+	__u32	bound;
+};
+
+BUILD_BUG_ON(sizeof(struct register_state) != 136);
+
+/*
+ * This boot's register where tpm.mode is none, frozen and empty otherwise.
+ * No program reads it.
+ */
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__uint(map_flags, BPF_F_RDONLY_PROG);
+	__type(key, __u32);
+	__type(value, struct register_state);
+} shirudo_register SEC(".maps");
 
 /*
  * BPF mutations require a task marked by successful exec from the runtime

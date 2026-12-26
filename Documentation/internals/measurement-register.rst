@@ -806,6 +806,44 @@ that starts at ``SHA256(0^64)``, and a replay that reaches the certified
 contents; ``--expect-config-nvpcr=<name>`` pins the index's name, which the
 platform computes from its PCR public key.
 
+.. _register-map:
+
+Register without a TPM
+----------------------
+
+A target whose bootstrap settings say ``tpm.mode = none`` keeps the
+register in the BPF map ``shirudo_register``, pinned as ``register`` in
+the private bpffs. It folds the same events in the same order, so
+``status``, the undo pass and the eventlog's replay work as they do with
+a TPM. :src:`util/register_map.c` is the reference.
+
+``init`` creates the map with ``BPF_F_RDONLY_PROG`` and seeds it before
+the guards attach. After that the gates on ``bpf()`` give a descriptor of
+it to tasks with runtime authority only. The one entry holds:
+
+- the epoch, 32 random bytes that name this boot's register as the TPM
+  name does the index: the ``init`` record carries them as
+  ``register_epoch``, and a record of another epoch is another boot's
+- the register's value and whether the init event is in it
+- the value before the last event, until that event is in the eventlog
+- the config register, which stands in for the config PCR and starts at
+  the epoch, and a boot count above any a TPM reports, so that an
+  activation record of another boot never matches
+
+A TPM's extend cannot be undone, so a command killed between the extend
+and the append leaves a register the eventlog does not reach until the
+next boot. The map needs no such stop. A later command replays the
+eventlog, and where the replay gives the value before the last event, it
+reads the register without that event, which the next extend then drops.
+It does so only for an event that was never logged: once a command has
+appended its record it drops the earlier value, so a record that
+disappears later is drift, ``tampered``, as it is with a TPM.
+
+Nothing signs the map. ``attest`` refuses, ``status --otel`` sends no
+keepalive, and the target enrolls with a node key
+(:doc:`/reference/formats/node-token`). :ref:`R32 <tm-r32>` gives the
+consequences.
+
 Limits
 ------
 

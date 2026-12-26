@@ -3,7 +3,8 @@
  * Copyright (c) 2026 Authors of shirudo
  *
  * The measurement register: a per-boot NV extend index anchored in a
- * PCR, plus the digest helpers every measuring path shares.
+ * PCR, or a BPF map where a target runs without a TPM, plus the digest
+ * helpers every measuring path shares.
  */
 
 #ifndef SHIRUDO_CHAIN_H
@@ -93,6 +94,8 @@ int chain_anchor(const __u8 name[TPM_NAME_LEN],
 		 char *out, size_t cap) __must_check;
 
 struct chain_init_info {
+	bool		in_map;		/* no TPM: only epoch, reused, initrd, value */
+	__u8		epoch[CHAIN_DIGEST_LEN];
 	__u8		writer_public[TPM_NV_RSA_BYTES];
 	bool		reused;		/* written and on record */
 	bool		initrd;		/* bound while the initrd ran */
@@ -126,11 +129,20 @@ int chain_init(const __u8 event[CHAIN_DIGEST_LEN],
 int chain_extend(const __u8 event[CHAIN_DIGEST_LEN],
 		 __u8 out_chain[CHAIN_DIGEST_LEN]);
 
+/*
+ * The record of the event chain_extend() last took is in the eventlog.
+ * Without a TPM, an event this never followed is taken back by the next
+ * command that finds no record of it.
+ */
+void chain_event_logged(void);
+
 /* The live value; -ENODEV when no register is written this boot. */
 int chain_read(__u8 out[CHAIN_DIGEST_LEN]);
 
 /* The register as the TPM reports it, over the session init pinned. */
 struct chain_live {
+	bool		in_map;		/* no TPM: epoch, not name and count */
+	__u8		epoch[CHAIN_DIGEST_LEN];
 	__u8		name[TPM_NAME_LEN];
 	__u32		reset_count;
 	__u8		value[CHAIN_DIGEST_LEN];
@@ -147,6 +159,8 @@ int chain_live(struct chain_live *out);
 bool chain_bound(void);
 
 struct chain_status {
+	bool		in_map;		/* tpm.mode = none */
+	__u8		epoch[CHAIN_DIGEST_LEN];
 	bool		tpm;		/* a TPM answered */
 	bool		defined;
 	bool		written;

@@ -10,6 +10,7 @@
 #include <shirudo/upatch.h>
 
 #include "eventlog.h"
+#include "hex.h"
 #include "io.h"
 #include "json.h"
 #include "measured.h"
@@ -472,6 +473,93 @@ static void measured_set_has_room_up_to_its_capacity(void)
 	drop_log();
 }
 
+static int init_records(const char *extra, const char *more,
+			struct eventlog_init *rec)
+{
+	char boot_id[64], text[4096];
+	int len;
+
+	eventlog_boot_id(boot_id, sizeof(boot_id));
+	len = strsprintf(text, sizeof(text),
+			 "{\"type\":\"init\",\"boot_id\":\"%s\",%s}\n%s",
+			 boot_id, extra, more);
+	ASSERT_TRUE(len > 0);
+	write_log(text, (size_t)len);
+	return eventlog_boot_init(rec);
+}
+
+#define EPOCH "\"register_epoch\":\"" DIGEST_HEX "\""
+
+static void init_record_of_a_register_in_a_map(void)
+{
+	struct eventlog_init rec;
+	__u8 epoch[32];
+
+	use_log();
+	ASSERT_EQ(hex_decode(DIGEST_HEX, epoch, sizeof(epoch)), 0);
+	ASSERT_EQ(init_records(EPOCH ",\"bound_in\":\"initrd\"", "", &rec), 0);
+	EXPECT_TRUE(rec.in_map);
+	EXPECT_TRUE(rec.initrd);
+	EXPECT_EQ(rec.records, 1);
+	EXPECT_EQ(rec.records_epoch, 1);
+	EXPECT_MEMEQ(rec.epoch, epoch, sizeof(epoch));
+	EXPECT_EQ(init_records("\"register_epoch\":\"00\"", "", &rec), -EINVAL);
+	EXPECT_EQ(init_records(EPOCH ",\"nv_name\":\"00\"", "", &rec), -EINVAL);
+	drop_log();
+}
+
+#define TPM_FIELDS \
+	"\"pcr\":9,\"pcr_before\":\"" DIGEST_HEX "\"," \
+	"\"phase_before\":\"" DIGEST_HEX "\"," \
+	"\"anchor_digest\":\"" DIGEST_HEX "\"," \
+	"\"nv_name\":\"000b" DIGEST_HEX "\"," \
+	"\"nv_writer_public\":\"%s\",\"tpm_reset_count\":7"
+
+/*
+ * Read as the last record, the other kind would speak for the records
+ * before it: a map's record after a TPM's would clear the count that
+ * says the register was bound twice.
+ */
+static void a_boot_keeps_one_kind_of_register(void)
+{
+	char writer[2 * TPM_NV_RSA_BYTES + 1], tpm[2048], more[4096];
+	struct eventlog_init rec;
+	char boot_id[64];
+
+	use_log();
+	memset(writer, 'a', sizeof(writer) - 1);
+	writer[sizeof(writer) - 1] = '\0';
+	eventlog_boot_id(boot_id, sizeof(boot_id));
+	ASSERT_TRUE(strsprintf(tpm, sizeof(tpm), TPM_FIELDS, writer) > 0);
+
+	ASSERT_TRUE(strsprintf(more, sizeof(more),
+			       "{\"type\":\"init\",\"boot_id\":\"%s\",%s}\n",
+			       boot_id, tpm) > 0);
+	ASSERT_EQ(init_records(tpm, more, &rec), 0);
+	EXPECT_FALSE(rec.in_map);
+	EXPECT_EQ(rec.records, 2);
+	EXPECT_EQ(rec.records_epoch, 2);
+
+	ASSERT_TRUE(strsprintf(more, sizeof(more),
+			       "{\"type\":\"init\",\"boot_id\":\"%s\"," EPOCH "}\n",
+			       boot_id) > 0);
+	EXPECT_EQ(init_records(tpm, more, &rec), -EINVAL);
+
+	ASSERT_TRUE(strsprintf(more, sizeof(more),
+			       "{\"type\":\"init\",\"boot_id\":\"%s\",%s}\n",
+			       boot_id, tpm) > 0);
+	EXPECT_EQ(init_records(EPOCH, more, &rec), -EINVAL);
+
+	ASSERT_TRUE(strsprintf(more, sizeof(more),
+			       "{\"type\":\"init\",\"boot_id\":\"old\",%s}\n"
+			       "{\"type\":\"init\",\"boot_id\":\"%s\"," EPOCH "}\n",
+			       tpm, boot_id) > 0);
+	ASSERT_EQ(init_records(EPOCH, more, &rec), 0);
+	EXPECT_TRUE(rec.in_map);
+	EXPECT_EQ(rec.records, 2);
+	drop_log();
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(measured_set_uses_the_decoded_payload),
 	UNIT_CASE(measured_set_has_room_up_to_its_capacity),
@@ -484,6 +572,8 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(upatch_records_name_type_and_direction),
 	UNIT_CASE(java_records_count_as_upatch_events),
 	UNIT_CASE(set_entry_takes_only_its_own_fields),
+	UNIT_CASE(init_record_of_a_register_in_a_map),
+	UNIT_CASE(a_boot_keeps_one_kind_of_register),
 	{}
 };
 

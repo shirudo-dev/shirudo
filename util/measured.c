@@ -63,7 +63,26 @@ static int measured_event(enum eventlog_upatch_event event, const char *name,
 	return 0;
 }
 
-/* Whether line is an init record of the register the TPM reports now. */
+static bool init_of_live_map(const char *line, size_t len,
+			     const struct chain_live *live)
+{
+	char type[8], epoch_hex[2 * 32 + 1];
+	__u8 epoch[32];
+	struct json_field f[] = {
+		{ "type", JSON_T_STRING, type, sizeof(type), 0, NULL, 0 },
+		{ "register_epoch", JSON_T_STRING, epoch_hex,
+		  sizeof(epoch_hex), 0, NULL, 0 },
+	};
+
+	type[0] = '\0';
+	return !json_parse(line, len, f, ARRAY_SIZE(f)) &&
+	       !strcmp(type, "init") && f[1].seen &&
+	       strlen(epoch_hex) == 2 * sizeof(epoch) &&
+	       !hex_decode(epoch_hex, epoch, sizeof(epoch)) &&
+	       !memcmp(epoch, live->epoch, sizeof(epoch));
+}
+
+/* Whether line is an init record of the register as it is now. */
 static bool init_of_live(const char *line, size_t len,
 			 const struct chain_live *live)
 {
@@ -77,6 +96,8 @@ static bool init_of_live(const char *line, size_t len,
 		{ "tpm_reset_count", JSON_T_INT, &reset, 0, 0, NULL, 0 },
 	};
 
+	if (live->in_map)
+		return init_of_live_map(line, len, live);
 	type[0] = '\0';
 	if (json_parse(line, len, f, ARRAY_SIZE(f)) || strcmp(type, "init") ||
 	    !f[1].seen || !f[2].seen || reset != live->reset_count ||

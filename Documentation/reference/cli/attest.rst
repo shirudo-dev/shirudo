@@ -188,6 +188,8 @@ Exit status
      - The evidence was written.
    * - 1
      - No TPM answered (``attest: no TPM answered (tpm_error)``), the
+       target runs without one (``attest: this target has no TPM to sign
+       evidence with (tpm.mode = none)``), the
        register is not bound this boot, the TPM refused the challenge
        (``attest: the TPM refused the challenge; the attestation key or
        the endorsement key is not this TPM's``), this boot's eventlog

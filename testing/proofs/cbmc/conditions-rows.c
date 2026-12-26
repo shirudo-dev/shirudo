@@ -203,7 +203,7 @@ static bool chain_row(const struct conditions_input *in,
 {
 	if (in->cm_seen && !in->chain_matches)
 		return ALERT("live register differs from the eventlog replay");
-	if (!in->chain_seen && !in->tpm_reachable)
+	if (!in->chain_seen && !in->tpm_reachable && !in->no_tpm)
 		return WARN("no TPM answered, no register to replay");
 	if (!in->chain_seen)
 		return WARN("no register bound this boot (init incomplete)");
@@ -243,6 +243,8 @@ static bool upatches_row(const struct conditions_input *in,
 static bool tpm_row(const struct conditions_input *in,
 		    const struct condition *c)
 {
+	if (in->no_tpm)
+		return WARN("tpm.mode is none: no TPM vouches for this target");
 	if (in->chain_seen)
 		return OK("NV index * readable",
 			  .string = or_unknown(in->nv_index));

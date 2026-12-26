@@ -905,6 +905,10 @@ int chain_extend(const __u8 event[CHAIN_DIGEST_LEN],
 	return fail_here() ? -EIO : 0;
 }
 
+void chain_event_logged(void)
+{
+}
+
 /* The extend and its eventlog record are one write of the model. */
 int eventlog_append(const char *json_line)
 {

@@ -143,7 +143,8 @@ Pre-flight checks
      - The enforcement BPF objects embedded in the binary are present.
    * - ``tpm2_reachable``
      - A TPM 2.0 answers ``TPM2_ReadClock`` on the configured TCTI,
-       ``tpm.tcti`` or by default ``device:/dev/tpmrm0``.
+       ``tpm.tcti`` or by default ``device:/dev/tpmrm0``. Not run with
+       ``tpm.mode = none``.
 
 The checklist prints a check as ``OK``, ``FAIL`` with its reason, or
 ``NOTE`` when it could not run because an earlier one failed, such as

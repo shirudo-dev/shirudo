@@ -56,9 +56,12 @@ int eventlog_replay(__u8 out[TPM_DIGEST_LEN]);
 /*
  * What the last init record of this boot says about the register, and
  * how many init records the boot holds: more than one for the TPM reset
- * the last one names means the register was bound again.
+ * the last one names means the register was bound again. -EINVAL for a
+ * boot that holds records of a register in the TPM and of one in a map.
  */
 struct eventlog_init {
+	bool		in_map;		/* tpm.mode = none: only epoch, initrd, records */
+	__u8		epoch[32];
 	__u8		writer_public[TPM_NV_RSA_BYTES];
 	__u32		pcr;
 	bool		initrd;		/* bound while the initrd ran */

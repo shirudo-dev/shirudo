@@ -364,7 +364,8 @@ did not advance`` after one of these lines:
      - Cause and action
    * - ``tpm: not usable; shirudo requires a TPM 2.0 (tpm_error)``
      - No usable TPM answered on ``/dev/tpmrm0``. Check the TPM driver in the
-       initrd and the firmware's TPM setting.
+       initrd and the firmware's TPM setting. A machine that has none
+       needs images with ``tpm.mode = none`` (:ref:`register-map`).
    * - ``tpm: register 0x01818E00 cannot be bound (tpm_error); ...``
      - The TPM refused the authorization, usually because the owner
        hierarchy has a password that shirudo does not have. Set

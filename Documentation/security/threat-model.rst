@@ -1239,8 +1239,9 @@ A target that loads or unloads upatches without a record cannot be told
 apart from a healthy one. Every ``init``, load, unload, revocation and
 tree operation therefore extends the measurement register with a
 domain-separated SHA-256 event and appends the event to
-``/var/lib/shirudo/eventlog``. A TPM 2.0 is mandatory and there is no
-unmeasured mode. :doc:`/internals/measurement-register` describes the
+``/var/lib/shirudo/eventlog``. A target needs a TPM 2.0 for it unless its
+bootstrap settings say ``tpm.mode = none``; :ref:`R32 <tm-r32>` says
+what that gives up. :doc:`/internals/measurement-register` describes the
 register in detail.
 
 The register is a TPM NV extend index, ``0x01818E00``, that the TPM
@@ -2105,6 +2106,14 @@ that it happened. The entries below explain them.
      - ``bpm tree show --walk`` prints every segment. A joined node's
        evidence holds a ``tree_op`` event for each snapshot operation it
        applied, and its keepalive names ``join_seq``.
+   * - R31
+     - :ref:`A node key proves an install, not a machine <tm-r31>`
+     - The enrollment service's records, and two hosts that renew with
+       one key.
+   * - R32
+     - :ref:`A target without a TPM vouches only for itself <tm-r32>`
+     - None on the target. The operator's record of the machines it
+       enrolled with a TPM.
 
 .. _tm-r1:
 
@@ -2227,7 +2236,10 @@ R7 The boot window before init
    process before it, reads its settings from the root file system's
    ``/etc/shirudo/shirudo.conf`` and binds the register after
    ``leave-initrd``. ``--expect-bind-pcr`` with the initrd's values
-   rejects such a binding.
+   rejects such a binding. Where that file and the runtime image it
+   names say ``tpm.mode = none``, the register is a map and there is no
+   binding to reject: the target gives no evidence
+   (:ref:`R32 <tm-r32>`).
 
 .. _tm-r8:
 
@@ -2893,6 +2905,27 @@ R31 A node key proves an install, not a machine
    Detection: the enrollment service's records, compared with the
    machines the operator has, and two hosts that renew with one key.
 
+.. _tm-r32:
+
+R32 A target without a TPM vouches only for itself
+   With ``tpm.mode = none`` the measurement register is an entry of the
+   BPF map ``shirudo_register``. Enforcement does not depend on it: the
+   ``bpf()`` gates refuse root a descriptor of the map
+   (:ref:`T2 <tm-t2>`), so only a task with runtime authority changes it.
+   What is missing is a signature. ``attest`` refuses, no keepalive is
+   sent, and what ``status`` prints is the target's word. An attacker
+   with the kernel, or who boots the machine without shirudo, can claim
+   any state, and nothing shows the operator that the initrd that ran was
+   the operator's.
+
+   The setting is in the initrd's and the runtime image's authenticated
+   settings, a config image cannot carry it, and ``init`` never takes a
+   TPM that does not answer for it. Whoever can boot another UKI, one the
+   operator signed with ``tpm.mode = none`` included, can still move a
+   target that had a TPM off it, and nothing on the target reports that.
+   An enrollment service that knows a machine by its TPM has to refuse it
+   a node key.
+
 Threats to resolve
 ------------------
 
@@ -2994,10 +3027,11 @@ U11 The boot continues when init fails
    :Consequence: The initrd unit is wanted by ``initrd.target`` and has
       conditions, so a failure or a skip lets the target boot
       unprotected. A first ``init`` from the root file system is not
-      refused and takes its settings from the root file system. An
-      ``init`` that crashes once it has pinned the identity map leaves
-      the guards it attached so far, and every later ``init`` of that
-      boot refuses, so enforcement stays partial until the next reboot.
+      refused and takes its settings from the root file system,
+      ``tpm.mode`` among them. An ``init`` that crashes once it has
+      pinned the identity map leaves the guards it attached so far, and
+      every later ``init`` of that boot refuses, so enforcement stays
+      partial until the next reboot.
    :Status: Confirmed in code; what a crash leaves is a code-path
       reading, not reproduced.
    :Meanwhile: Attest every target after every boot with the bind PCRs

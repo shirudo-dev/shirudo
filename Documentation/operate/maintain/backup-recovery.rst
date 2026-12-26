@@ -148,8 +148,8 @@ the failed restore and the lost state. :ref:`status-degraded` covers
 :doc:`/operate/troubleshoot/incident-tampered` covers ``tampered``.
 Replace a bad config with ``image update``, or with ``image stage`` and
 a reboot when the config revoked a key you need again
-(:doc:`/reference/cli/image`). A target without a TPM fails ``init`` at
-boot and reports ``lsm-off`` (:ref:`status-lsm-off`); with a new TPM it
+(:doc:`/reference/cli/image`). A target that lost its TPM fails ``init``
+at boot and reports ``lsm-off`` (:ref:`status-lsm-off`); with a new TPM it
 boots, and its new attestation key needs a new enrollment
 (:doc:`/reference/cli/attest-enroll`).
 

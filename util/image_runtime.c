@@ -47,6 +47,7 @@
 #include "malloc.h"
 #include "log.h"
 #include "paths.h"
+#include "register_map.h"
 #include "runtime_entry.h"
 #include "seal.h"
 #include "tpm.h"
@@ -75,6 +76,7 @@ struct image_context {
 	struct config bootstrap_config;
 	struct image_bootstrap bootstrap;
 	struct tpm *tpm;
+	__u32 boot_count;	/* without a TPM, until init seeds the register */
 	int candidate_fd;
 	struct config_certificate certificates[KEYS_MAX];
 	int config_state;	/* what current_config() refused status with */
@@ -523,13 +525,21 @@ static int boot_identity(void *ctx, __u32 *reset, __u32 *restart)
 {
 	struct image_context *current = ctx;
 
-	return tpm_boot_identity(current->tpm, reset, restart);
+	if (current->bootstrap.tpm_mode != TPM_MODE_NONE)
+		return tpm_boot_identity(current->tpm, reset, restart);
+	*restart = 0;
+	if (!current->boot_count)
+		return register_map_boot_count(reset);
+	*reset = current->boot_count;
+	return 0;
 }
 
 static int pcr_read(void *ctx, __u32 pcr, __u8 out[32])
 {
 	struct image_context *current = ctx;
 
+	if (current->bootstrap.tpm_mode == TPM_MODE_NONE)
+		return register_map_config_read(out);
 	if (config_measure_nvpcr(pcr))
 		return tpm_nv_read(current->tpm, pcr, out);
 	return tpm_pcr_read(current->tpm, pcr, out);
@@ -564,6 +574,8 @@ static int pcr_extend(void *ctx, __u32 pcr, const __u8 event[32])
 	__u8 authorize[32];
 	int ret;
 
+	if (current->bootstrap.tpm_mode == TPM_MODE_NONE)
+		return register_map_config_extend(event);
 	if (!config_measure_nvpcr(pcr))
 		return tpm_pcr_extend(current->tpm, pcr, event);
 	ret = nvpcr_authorize(authorize);
@@ -879,13 +891,36 @@ static int open_update(void)
 	if (image.update.lock_fd >= 0)
 		return 0;
 	ret = mkdir_owned(CONFIG_UPDATE_DIR);
-	if (!ret)
+	if (!ret && image.bootstrap.tpm_mode != TPM_MODE_NONE)
 		ret = tpm_open(&image.tpm);
 	if (!ret)
 		ret = config_update_open(CONFIG_UPDATE_DIR,
 					 &update_ops, &image,
 					 &image.update);
 	return ret;
+}
+
+/*
+ * The journal tells boots apart by the TPM's reset count. Without a TPM,
+ * init counts on from the journal's last boot, from a start no TPM's count
+ * reaches, so that a later boot with a TPM is never taken for this one.
+ */
+#define BOOT_COUNT_BASE		(1U << 31)
+
+static int boot_count_next(__u32 *out)
+{
+	struct config_update_record previous = {};
+	__u32 last;
+	int ret;
+
+	ret = config_update_read(&image.update, &previous);
+	if (ret && ret != -ENOENT)
+		return ret;
+	last = max(previous.reset_count, BOOT_COUNT_BASE);
+	if (last == UINT32_MAX)
+		return -EOVERFLOW;
+	*out = last + 1;
+	return 0;
 }
 
 static int boot_target(struct config_update_target *target)
@@ -904,7 +939,7 @@ static int boot_target(struct config_update_target *target)
 	if (ret && ret != -ENOENT)
 		return ret;
 	if (selected) {
-		ret = tpm_boot_identity(image.tpm, &reset, &restart);
+		ret = boot_identity(&image, &reset, &restart);
 		if (!ret)
 			ret = config_update_staged(&image.update, &previous,
 						   reset, &staged);
@@ -995,6 +1030,10 @@ int image_boot_keys(struct trusted_set *set)
 	ret = open_update();
 	if (ret)
 		return boot_keys_error("open config update state", ret);
+	if (image.bootstrap.tpm_mode == TPM_MODE_NONE)
+		ret = boot_count_next(&image.boot_count);
+	if (ret)
+		return boot_keys_error("count this boot", ret);
 	ret = boot_target(&image.boot_target);
 	if (ret)
 		return boot_keys_error("select boot config", ret);
@@ -1445,6 +1484,11 @@ int image_stage_cancel(void)
 __u32 shirudo_image_config_pcr(void)
 {
 	return image.bootstrap.pcr;
+}
+
+__u32 image_boot_count(void)
+{
+	return image.boot_count;
 }
 
 enum tpm_mode image_tpm_mode(void)

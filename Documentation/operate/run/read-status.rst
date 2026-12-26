@@ -353,6 +353,11 @@ The details other than ``OK`` are below, with what each means.
      - ``NV index 0x01818E00 not bound this boot`` or ``no TPM
        answered``
      - The register is not bound this boot, or no TPM is reachable.
+   * - ``TpmMeasured``
+     - ``WARN``
+     - ``tpm.mode is none: no TPM vouches for this target``
+     - The target is set up to run without a TPM
+       (:ref:`register-map`). The verdict can still be ``ok``.
    * - ``ConfigActive``
      - ``WARN``
      - ``the activation of config <root>.. is pending until the next

@@ -24,7 +24,7 @@ Plan
      - Item
      - Page
    * - 1
-     - Hardware with a TPM 2.0, a kernel with the signed BPF loader
+     - Hardware with a TPM 2.0 (or, by choice, ``tpm.mode = none``), a kernel with the signed BPF loader
        interface, the BPF LSM and the dm-verity keyring, and systemd and
        dracut in the initrd.
      - :doc:`/operate/plan/system-requirements`

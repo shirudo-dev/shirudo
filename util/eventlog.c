@@ -430,11 +430,43 @@ int eventlog_replay(__u8 out[32])
 	return ret;
 }
 
+/*
+ * A boot keeps its register in the TPM or in a map, never both: a record
+ * of the other kind is root's, and read as the last one it would stand
+ * for the records before it.
+ */
+static bool init_kind_changes(const struct eventlog_init *out, bool in_map)
+{
+	return out->records && out->in_map != in_map;
+}
+
+/* The init record of a register in a BPF map, which no TPM field describes. */
+static int init_line_map(const char *epoch_hex, bool initrd,
+			 struct eventlog_init *out)
+{
+	__u8 epoch[32];
+
+	if (init_kind_changes(out, true) ||
+	    strlen(epoch_hex) != 2 * sizeof(epoch) ||
+	    hex_decode(epoch_hex, epoch, sizeof(epoch)))
+		return -EINVAL;
+	out->records++;
+	if (out->in_map && !memcmp(out->epoch, epoch, sizeof(epoch)))
+		out->records_epoch++;
+	else
+		out->records_epoch = 1;
+	out->in_map = true;
+	out->initrd = initrd;
+	memcpy(out->epoch, epoch, sizeof(epoch));
+	return 0;
+}
+
 static int init_line(const char *line, size_t len, bool is_init, void *ctx)
 {
 	char writer_public[2 * TPM_NV_RSA_BYTES + 1];
 	char pcr_before[2 * 32 + 1], name[2 * TPM_NAME_LEN + 1];
 	char phase_before[2 * 32 + 1], anchor[2 * 32 + 1], bound_in[8];
+	char epoch[2 * 32 + 1];
 	struct eventlog_init *out = ctx;
 	__s64 pcr = -1, reset_count = -1;
 	struct json_field f[] = {
@@ -453,14 +485,22 @@ static int init_line(const char *line, size_t len, bool is_init, void *ctx)
 		  0, NULL, 0 },
 		{ "nv_writer_public", JSON_T_STRING, writer_public,
 		  sizeof(writer_public), 0, NULL, 0 },
+		{ "register_epoch", JSON_T_STRING, epoch, sizeof(epoch), 0,
+		  NULL, 0 },
 	};
 	bool have_reset_count;
 
 	if (!is_init)
 		return 0;
 	bound_in[0] = '\0';
-	if (json_parse(line, len, f, 8) || !f[0].seen || !f[1].seen ||
-	    !f[2].seen || !f[3].seen || !f[5].seen || pcr < 0 || pcr >= 24 ||
+	if (json_parse(line, len, f, ARRAY_SIZE(f)))
+		return -EINVAL;
+	if (f[8].seen && !f[1].seen)
+		return init_line_map(epoch, f[6].seen &&
+				     !strcmp(bound_in, "initrd"), out);
+	if (init_kind_changes(out, false) || f[8].seen || !f[0].seen ||
+	    !f[1].seen || !f[2].seen || !f[3].seen || !f[5].seen ||
+	    pcr < 0 || pcr >= 24 ||
 	    (f[4].seen && (reset_count < 0 || reset_count > UINT32_MAX)) ||
 	    strlen(name) != 2 * TPM_NAME_LEN ||
 	    hex_decode(pcr_before, out->pcr_before, 32) ||
@@ -477,6 +517,7 @@ static int init_line(const char *line, size_t len, bool is_init, void *ctx)
 	 * reset in between.
 	 */
 	have_reset_count = f[4].seen;
+	out->in_map = false;
 	out->records++;
 	if (out->records == 1 ||
 	    (have_reset_count && out->have_reset_count &&

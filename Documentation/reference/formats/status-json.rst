@@ -327,6 +327,10 @@ bytes: a longer one, such as a long list of names, is cut and ends with
    * -
      - ``WARN``
      - ``no TPM answered``
+   * -
+     - ``WARN``
+     - ``tpm.mode is none: no TPM vouches for this target``. The verdict
+       is not affected.
    * - ``ConfigActive``
      - ``OK``
      - ``config <root>.. is active``
@@ -651,6 +655,11 @@ tpm
    * - Field
      - Type
      - Value
+   * - ``mode``
+     - string
+     - ``tpm.mode`` as ``init`` froze it: ``required`` or ``none``. With
+       ``none`` the register is a BPF map (:ref:`register-map`) and
+       ``reachable`` is ``false``.
    * - ``reachable``
      - boolean
      - A TPM answered.
@@ -671,15 +680,22 @@ tpm
        value.
    * - ``nv_name``
      - string or ``null``
-     - The register's TPM name. ``null`` when no register is bound.
+     - The register's TPM name. ``null`` when no register is bound, and
+       with ``mode`` ``none``.
+   * - ``register_epoch``
+     - string or ``null``
+     - The random value that names this boot's register with ``mode``
+       ``none``, 64 hex digits, else ``null``.
    * - ``register_bound``
      - boolean
-     - The NV index is defined and written.
+     - The NV index is defined and written, or the map's register holds
+       the ``init`` event.
    * - ``register_anchored``
      - boolean
      - The register's name equals the name this boot's ``init``
        record gives, for the TPM's current reset count, and the
-       recorded PCR values and writer key give that name.
+       recorded PCR values and writer key give that name. With ``mode``
+       ``none``, its epoch is the one the ``init`` record gives.
    * - ``init_records``
      - integer
      - ``init`` records this boot.
@@ -695,11 +711,11 @@ tpm
    * - ``pcr_before``
      - string or ``null``
      - PCR 9 before the binding, from the ``init`` record. ``null``
-       without one.
+       without one and with ``mode`` ``none``.
    * - ``phase_before``
      - string or ``null``
      - PCR 11 at the binding, from the ``init`` record. ``null``
-       without one.
+       without one and with ``mode`` ``none``.
    * - ``bound_in``
      - string or ``null``
      - ``initrd`` or ``root``, from the ``init`` record. ``null``

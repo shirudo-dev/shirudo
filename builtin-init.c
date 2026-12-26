@@ -53,6 +53,7 @@
 #include "util/options.h"
 #include "util/malloc.h"
 #include "util/nv_writer.h"
+#include "util/register_map.h"
 #include "util/paths.h"
 #include "util/preflight.h"
 #include "util/measured.h"
@@ -393,6 +394,9 @@ static int share_policy_maps(struct bpf_object *source,
 	int ret;
 
 	for (i = 0; i < ARRAY_SIZE(shirudo_guard_maps); i++) {
+		/* No program reads the register, so the seal object lacks it. */
+		if (i == GUARD_REGISTER)
+			continue;
 		from = bpf_object__find_map_by_name(source,
 						    shirudo_guard_maps[i].name);
 		to = bpf_object__find_map_by_name(destination,
@@ -638,7 +642,14 @@ static int dm_verity_anchor(struct identity *id)
 	return 0;
 }
 
-/* Seed bootstrap and freeze shared state except the expected config root. */
+/* Expected roots change for each mapping, a register in a map per event. */
+static bool guard_map_written(enum guard_map_index i)
+{
+	return i == GUARD_ROOTS || i == GUARD_RUNTIME_ENTRY ||
+	       (i == GUARD_REGISTER && image_tpm_mode() == TPM_MODE_NONE);
+}
+
+/* Seed bootstrap and freeze shared state that no later command writes. */
 static int freeze_task_maps(struct bpf_object *obj)
 {
 	struct task_authority authority = {
@@ -666,9 +677,12 @@ static int freeze_task_maps(struct bpf_object *obj)
 			ret = -errno;
 			break;
 		}
-		/* Expected roots change for each mapping. */
-		if ((i != GUARD_ROOTS && i != GUARD_RUNTIME_ENTRY &&
-		     bpf_map_freeze(fd)) ||
+		if (i == GUARD_REGISTER && guard_map_written(i)) {
+			ret = register_map_seed(fd, image_boot_count());
+			if (ret)
+				break;
+		}
+		if ((!guard_map_written(i) && bpf_map_freeze(fd)) ||
 		    bpf_obj_pin(fd, expected->pin)) {
 			ret = -errno;
 			break;
@@ -735,6 +749,8 @@ static int identity_build(struct identity *id)
 	err = dm_verity_anchor(id);
 	if (err)
 		return err;
+	if (id->tpm_mode == TPM_MODE_NONE)
+		return 0;
 	err = nv_writer_create(id->nv_writer_seed, id->nv_writer_public);
 	if (err) {
 		pr_err("init: create TPM RSA-3072 NV writer: %s", strerror(-err));
@@ -903,6 +919,7 @@ static const enum guard_map_index map_release_order[] = {
 	GUARD_SOCKET_POLICY,
 	GUARD_DEVICES,
 	GUARD_ROOTS,
+	GUARD_REGISTER,
 };
 
 static void release_link_group(struct bpf_link **links, size_t count,
@@ -951,7 +968,8 @@ static int lsm_check_attached(void)
 	int err;
 
 	err = identity_read(&id);
-	if (err || !(id.nv_writer_public[0] & 0x80) ||
+	if (err || (id.tpm_mode != TPM_MODE_NONE &&
+		    !(id.nv_writer_public[0] & 0x80)) ||
 	    id.nv_index != NV_INDEX ||
 	    access(TPM_COMMAND_LINK_PIN, F_OK)) {
 		pr_err("init: TPM NV index guard missing or changed; reboot with the updated initrd");
@@ -1379,7 +1397,44 @@ static int boot_restore(bool recorded,
 	return ret;
 }
 
+static const char *bound_in(const struct chain_init_info *info)
+{
+	return info->initrd ? "initrd" : "root";
+}
+
 /* The binding a verifier needs to recompute the register's public area. */
+static void init_event_tpm(struct json_emit *e,
+			   const struct chain_init_info *info)
+{
+	char pcr_hex[HEXLEN(32)], phase_hex[HEXLEN(32)], anchor_hex[HEXLEN(32)];
+	char writer_hex[HEXLEN(TPM_NV_RSA_BYTES)], name_hex[HEXLEN(TPM_NAME_LEN)];
+
+	hex_encode(info->pcr_before, 32, pcr_hex);
+	hex_encode(info->phase_before, 32, phase_hex);
+	hex_encode(info->name, TPM_NAME_LEN, name_hex);
+	hex_encode(info->anchor_digest, 32, anchor_hex);
+	hex_encode(info->writer_public, sizeof(info->writer_public), writer_hex);
+	json_kv_int(e, "pcr", CHAIN_PCR);
+	json_kv_string(e, "pcr_before", pcr_hex);
+	json_kv_int(e, "phase_pcr", CHAIN_PHASE_PCR);
+	json_kv_string(e, "phase_before", phase_hex);
+	json_kv_string(e, "bound_in", bound_in(info));
+	json_kv_string(e, "nv_name", name_hex);
+	json_kv_string(e, "nv_writer_public", writer_hex);
+	json_kv_string(e, "anchor", info->anchor);
+	json_kv_string(e, "anchor_digest", anchor_hex);
+}
+
+static void init_event_map(struct json_emit *e,
+			   const struct chain_init_info *info)
+{
+	char epoch_hex[HEXLEN(32)];
+
+	hex_encode(info->epoch, sizeof(info->epoch), epoch_hex);
+	json_kv_string(e, "bound_in", bound_in(info));
+	json_kv_string(e, "register_epoch", epoch_hex);
+}
+
 static int append_init_event(const struct measured_upatch *set,
 			     size_t n,
 			     const __u8 cert_sha[32],
@@ -1388,14 +1443,11 @@ static int append_init_event(const struct measured_upatch *set,
 			     const __u8 init_digest[32],
 			     const struct chain_init_info *info)
 {
-	char pcr_hex[HEXLEN(32)], anchor_hex[HEXLEN(32)], chain_hex[HEXLEN(32)];
+	char chain_hex[HEXLEN(32)], tree_hex[HEXLEN(32)];
 	/* Every set entry is a name, its digest and their keys. */
 	size_t cap = size_add(64 * 1024, size_mul(n, UPATCH_NAME_MAX + 128));
-	char name_hex[HEXLEN(TPM_NAME_LEN)], tree_hex[HEXLEN(32)];
-	char writer_hex[HEXLEN(TPM_NV_RSA_BYTES)];
 	char cert_hex[HEXLEN(32)], set_hex[HEXLEN(32)];
 	struct json_emit e = { .cap = cap };
-	char phase_hex[HEXLEN(32)];
 	size_t i;
 	int ret;
 
@@ -1406,15 +1458,11 @@ static int append_init_event(const struct measured_upatch *set,
 	hex_encode(cert_sha, 32, cert_hex);
 	hex_encode(set_digest, 32, set_hex);
 	hex_encode(tree_root, 32, tree_hex);
-	hex_encode(info->pcr_before, 32, pcr_hex);
-	hex_encode(info->phase_before, 32, phase_hex);
-	hex_encode(info->name, TPM_NAME_LEN, name_hex);
-	hex_encode(info->anchor_digest, 32, anchor_hex);
 	hex_encode(info->value, 32, chain_hex);
-	hex_encode(info->writer_public, sizeof(info->writer_public), writer_hex);
 
 	eventlog_record_open(&e, "init", init_digest);
-	json_kv_int(&e, "tpm_reset_count", info->reset_count);
+	if (!info->in_map)
+		json_kv_int(&e, "tpm_reset_count", info->reset_count);
 	json_kv_string(&e, "cert_sha256", cert_hex);
 	json_arr_open(&e, "certs");
 	for (i = 0; i < enrolled.n; i++) {
@@ -1437,16 +1485,10 @@ static int append_init_event(const struct measured_upatch *set,
 		json_obj_close(&e);
 	}
 	json_arr_close(&e);
-	json_kv_int(&e, "pcr", CHAIN_PCR);
-	json_kv_string(&e, "pcr_before", pcr_hex);
-	json_kv_int(&e, "phase_pcr", CHAIN_PHASE_PCR);
-	json_kv_string(&e, "phase_before", phase_hex);
-	json_kv_string(&e, "bound_in",
-		       info->initrd ? "initrd" : "root");
-	json_kv_string(&e, "nv_name", name_hex);
-	json_kv_string(&e, "nv_writer_public", writer_hex);
-	json_kv_string(&e, "anchor", info->anchor);
-	json_kv_string(&e, "anchor_digest", anchor_hex);
+	if (info->in_map)
+		init_event_map(&e, info);
+	else
+		init_event_tpm(&e, info);
 	json_kv_string(&e, "chain", chain_hex);
 	json_obj_close(&e);
 
@@ -1494,13 +1536,50 @@ static int tree_root_at_boot(__u8 out[32])
 	return ret;
 }
 
+static int chain_init_failed(int ret)
+{
+	if (ret == -EEXIST)
+		pr_err("init: the register this boot recorded is gone or replaced; refusing to bind another before the next %s (tampered)",
+		       register_in_map() ? "boot" : "TPM reset");
+	else if (register_in_map())
+		pr_err("init: the register was not bound: %s", strerror(-ret));
+	else if (ret == -ENODEV)
+		pr_err("tpm: not usable; shirudo requires a TPM 2.0 (tpm_error)");
+	else if (ret == -EACCES)
+		pr_err("tpm: register 0x%08X cannot be bound (tpm_error); on a TPM with owner auth set, supply it via tpm.owner_auth in /etc/shirudo/shirudo.conf",
+		       NV_INDEX);
+	else
+		pr_err("tpm: register extend failed while the LSM is active, so the chain did not advance (tpm_error)");
+	return ret;
+}
+
+static void chain_init_report(const struct chain_init_info *info, size_t n)
+{
+	const char *where = info->initrd ? "initrd" : "root file system";
+
+	if (info->in_map) {
+		pr_info("init: register bound in the %s without a TPM (tpm.mode = none, %zu upatch%s in set); this target can prove its state to no one else",
+			where, n, n == 1 ? "" : "es");
+		return;
+	}
+	pr_info("tpm: register bound in the %s and extended (index 0x%08X, PCR %u anchored, %zu upatch%s in set)",
+		where, NV_INDEX, CHAIN_PCR, n, n == 1 ? "" : "es");
+	if (!info->initrd)
+		pr_warn("tpm: init ran after the initrd; the register's binding can be told from an initrd one by PCR %u",
+			CHAIN_PHASE_PCR);
+	else if (phase_unmeasured(info->phase_before))
+		pr_warn("tpm: PCR %u holds no phase measurement; systemd measures enter-initrd only for a measured UKI boot, so a verifier cannot pin this binding to the initrd by it",
+			CHAIN_PHASE_PCR);
+}
+
 /*
  * Bind this boot's register and extend it by one "init" event covering
  * the restored set, then append the matching eventlog entry. One
  * extension per boot regardless of upatch count (architecture.rst,
  * boot restore); a re-run of init finds the register written and on
- * record and leaves it alone. The register is mandatory: a TPM that
- * cannot be opened or an index that cannot be bound is a hard error
+ * record and leaves it alone. The register is mandatory, in a BPF map
+ * where the images set tpm.mode = none and in the TPM otherwise: a TPM
+ * that cannot be opened or an index that cannot be bound is a hard error
  * (category tpm_error), never an unmeasured init, because an
  * unmeasured target is indistinguishable from a tampered one.
  */
@@ -1559,26 +1638,14 @@ static int chain_extend_init(struct measured_upatch *set, size_t n)
 		return ret;
 	}
 	ret = chain_init(init_digest, &info);
-	if (ret == -ENODEV) {
-		pr_err("tpm: not usable; shirudo requires a TPM 2.0 (tpm_error)");
-		return ret;
-	}
-	if (ret == -EEXIST) {
-		pr_err("tpm: the register this boot recorded is gone or replaced; refusing to bind another before the next TPM reset (tampered)");
-		return ret;
-	}
-	if (ret == -EACCES) {
-		pr_err("tpm: register 0x%08X cannot be bound (tpm_error); on a TPM with owner auth set, supply it via tpm.owner_auth in /etc/shirudo/shirudo.conf",
-		       NV_INDEX);
-		return ret;
-	}
-	if (ret) {
-		pr_err("tpm: register extend failed while the LSM is active, so the chain did not advance (tpm_error)");
-		return ret;
-	}
+	if (ret)
+		return chain_init_failed(ret);
 	if (info.reused) {
-		pr_info("tpm: register already bound this boot; chain unchanged (index 0x%08X)",
-			NV_INDEX);
+		if (info.in_map)
+			pr_info("init: register already bound this boot; chain unchanged");
+		else
+			pr_info("tpm: register already bound this boot; chain unchanged (index 0x%08X)",
+				NV_INDEX);
 		return 0;
 	}
 
@@ -1589,15 +1656,7 @@ static int chain_extend_init(struct measured_upatch *set, size_t n)
 		return ret;
 	}
 
-	pr_info("tpm: register bound in the %s and extended (index 0x%08X, PCR %u anchored, %zu upatch%s in set)",
-		info.initrd ? "initrd" : "root file system", NV_INDEX,
-		CHAIN_PCR, n, n == 1 ? "" : "es");
-	if (!info.initrd)
-		pr_warn("tpm: init ran after the initrd; the register's binding can be told from an initrd one by PCR %u",
-			CHAIN_PHASE_PCR);
-	else if (phase_unmeasured(info.phase_before))
-		pr_warn("tpm: PCR %u holds no phase measurement; systemd measures enter-initrd only for a measured UKI boot, so a verifier cannot pin this binding to the initrd by it",
-			CHAIN_PHASE_PCR);
+	chain_init_report(&info, n);
 	return 0;
 }
 
@@ -1778,8 +1837,8 @@ static int run_init(void)
 
 	/*
 	 * The record is the eventlog's, which root can hide behind a mount;
-	 * the register is the TPM's, written once this boot by whoever bound
-	 * it. Either says the restore has happened.
+	 * the register is the TPM's, or in the private bpffs, written once
+	 * this boot by whoever bound it. Either says the restore has happened.
 	 */
 	ret = eventlog_boot_init(&rec);
 	if (ret && ret != -ENOENT) {
@@ -1798,8 +1857,8 @@ static int run_init(void)
 	ret = chain_extend_init(set, n);
 	xfree(set, n * sizeof(*set));
 	if (ret) {
-		pr_err("init: incomplete: LSM active and upatches loaded, but the TPM register did not advance");
-		return init_phase_error(ret, "binding the TPM register");
+		pr_err("init: incomplete: LSM active and upatches loaded, but the register did not advance");
+		return init_phase_error(ret, "binding the register");
 	}
 
 	ret = image_boot_complete();

@@ -83,6 +83,8 @@
 #define BPM_TREE_LEFT_PATH BPM_VAR_DIR "/tree-left.json"
 #define BPM_TREE_LEFT_DIR_NAME BPM_TREE_DIR_NAME ".left"
 #define BPM_LOCK_PATH	LOCKS_DIR "/bpm.lock"
+#define REGISTER_PIN_NAME	"register"
+#define REGISTER_PIN		BPFFS_DIR "/" REGISTER_PIN_NAME
 #define LSM_LINK_PIN		BPFFS_DIR "/lsm_link"
 #define LSM_PROG_LOAD_LINK_PIN	BPFFS_DIR "/bpf2_bpf_prog_load_link"
 #define LSM_BPF_MAP_LINK_PIN	BPFFS_DIR "/bpf2_bpf_map_link"

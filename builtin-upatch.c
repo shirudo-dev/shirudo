@@ -3896,6 +3896,7 @@ static int upatch_chain_event_locked(__u32 payload_type, bool load,
 		       op);
 		return ret;
 	}
+	chain_event_logged();
 	hex_encode(chain, 32, chain_hex);
 	if (out_chain)
 		memcpy(out_chain, chain_hex, sizeof(chain_hex));
