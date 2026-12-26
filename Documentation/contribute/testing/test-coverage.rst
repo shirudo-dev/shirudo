@@ -706,6 +706,16 @@ unit tests offline with the pinned Rust toolchain.
        result for another key, a session lost twice and once, the marker
        and ``status``, an enrolled key that sends the service no request
        and reads no asset tag, and ``--force``.
+   * - ``t4106-node-token``
+     - The node token of ``enroll.provider = token`` against
+       :src:`testing/helper/node-mock.py`, which verifies each signature
+       with ``openssl``: no key before ``attest enroll``, the enrollment
+       and its marker, ``status``, the token in a keepalive and a tree
+       query, a renewal after a 401 and past half of a token's life, the
+       old token used while the enrollment service is down or answers
+       with no message, and not once it expired or the key is blocked, a
+       key the service forgot enrolled again, and a blocked key that is
+       not
 
 ``image`` (5)
 ~~~~~~~~~~~~~
@@ -1886,6 +1896,17 @@ unit tests offline with the pinned Rust toolchain.
        reading ``lsm-off``; a signed tree, package and upatch of the
        operator not loaded; no evidence from ``attest``, and no
        keepalive sent to a collector that answers
+   * - ``t9132-node-token``
+     - A node its backend knows by a node token, run by ``host.sh`` after
+       ``t9131`` on a fresh edge node, with
+       :src:`testing/helper/node-mock.py` on the host as the enrollment
+       service, the tree service and the collector: the enroll, sync and
+       keepalive units enrolling the node key, loading the tree and
+       sending the keepalive with the token; a renewal inside a unit
+       after a 401 and past half of the token's life; a sync that fails
+       once the token expired; a blocked node that keeps its upatches
+       and does not enroll again, and catches up once unblocked; the
+       same key enrolled again after the service lost it
    * - ``t9115-tls-pqc-kex``
      - The ``tls-pqc-kex`` upatch from its sources to a node and back,
        run by ``host.sh`` last, on x86-64, on a sixth fresh edge node

@@ -62,6 +62,7 @@
 !/testing/helper/*.c
 !/testing/helper/*.h
 !/testing/helper/enroll-mock.py
+!/testing/helper/node-mock.py
 !/testing/helper/check_socket_file.py
 !/testing/helper/check_tracing.py
 !/testing/helper/check_rust_core.py

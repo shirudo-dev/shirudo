@@ -158,6 +158,7 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 	config-otel config-jsonl config-jsonl-bad config-interrupted config-end2end \
 	config-edge config-core config-assign \
 	config-enroll-local config-enroll-badtoken \
+	config-node-token config-assign-token \
 	config-local-stack \
 	config-builtin config-untrusted; do
 	[ "$name" != config-builtin ] || [ -n "$builtin_key" ] || continue
@@ -314,6 +315,27 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa
 		chmod 0644 "$root/etc/shirudo/enroll-ca.pem"
 		printf 'abcdefghijklmnopqrstu\n' >"$root/etc/shirudo/tenant-token"
 		chmod 0600 "$root/etc/shirudo/tenant-token"
+		;;
+	config-node-token|config-assign-token)
+		# t4106 on the target and t9132 on the host: one node-mock.py
+		# enrolls the node by its node key, assigns it a tree and
+		# takes its telemetry, each for the token it issued.
+		mkdir -p "$root/etc/shirudo/bpm"
+		host=127.0.0.1
+		[ "$name" = config-node-token ] || host=10.0.2.2
+		printf 'role=edge\n' >"$root/etc/shirudo/node.labels"
+		printf '%s\n' "endpoint = shirudo://$host:15447" \
+			'ca_file = /etc/shirudo/enroll-ca.pem' \
+			>"$root/etc/shirudo/bpm/upatch-tree.conf"
+		sed "s/@HOST@/$host/" "$templates/node-token.conf" \
+			>"$root/etc/shirudo/shirudo.conf"
+		printf '%s=%s\n' OTEL_EXPORTER_OTLP_CERTIFICATE \
+			/run/shirudo/config/etc/shirudo/enroll-ca.pem \
+			>"$root/etc/shirudo/map-export.env"
+		cp "$output/public/enroll-ca.pem" "$root/etc/shirudo/enroll-ca.pem"
+		chmod 0644 "$root/etc/shirudo/enroll-ca.pem"
+		install -m 0600 "$output/public/tenant-token" \
+			"$root/etc/shirudo/tenant-token"
 		;;
 	config-jsonl|config-jsonl-bad)
 		cp "$templates/${name#config-}.conf" "$root/etc/shirudo/shirudo.conf"

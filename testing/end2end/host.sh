@@ -17,8 +17,9 @@
 # A fourth fresh edge node and an empty registry are for t9114, a fifth
 # for t9122 and the tree service it starts, a third pair of an edge node
 # and node B for t9123, a fourth pair for t9124, a fifth for t9125, a
-# sixth for t9126, an edge node without a TPM for t9131, and on x86-64,
-# which tls-pqc-kex is written for, a sixth edge node for t9115.
+# sixth for t9126, an edge node without a TPM for t9131, an edge
+# node for t9132 and the services it starts, and on x86-64, which
+# tls-pqc-kex is written for, a sixth edge node for t9115.
 # The trees shard runs t9122 to t9125 with its own registry and nodes.
 # The java shard, which all leaves out, runs t9128 against a lone edge
 # node, at the scale TEST_JAVA_FULL_SHIELDS and TEST_JAVA_FULL_JVMS set,
@@ -509,6 +510,11 @@ export TEST_VM_TPM=0
 lone_node -13 "TPM-less"
 unset TEST_VM_TPM
 host_test t9131-no-tpm
+node_down edge ""
+node_clean edge
+
+lone_node -14 "node-token"
+host_test t9132-node-token
 node_down edge ""
 node_clean edge
 

@@ -373,13 +373,13 @@ is the second of the kind: it checks that ``init`` refuses a boot config
 that vouches for a signer whose key is not ML-DSA-87, and runs in a
 separate VM that the ``image`` family boots with such a config.
 
-``t9109`` to ``t9115``, ``t9121`` to ``t9127`` and ``t9131`` carry target
+``t9109`` to ``t9115``, ``t9121`` to ``t9127``, ``t9131`` and ``t9132`` carry target
 numbers but run on the host: :src:`testing/end2end/host.sh` runs them
 after node A's suite, ``t9109``, ``t9110``, ``t9112``, ``t9111``,
 ``t9121``, ``t9113``, ``t9127``, ``t9114``, ``t9122``, ``t9123``,
-``t9124``, ``t9125``, ``t9126``, ``t9131`` and then ``t9115``, against
-other nodes (see :ref:`testing-two-nodes`), and node A's runner leaves
-them out.
+``t9124``, ``t9125``, ``t9126``, ``t9131``, ``t9132`` and then
+``t9115``, against other nodes (see :ref:`testing-two-nodes`), and node
+A's runner leaves them out.
 
 Run the tests
 -------------
@@ -1136,7 +1136,9 @@ shows the run in order.
          and t9125 runs on the host; the registry starts again empty, a
          sixth pair boots and t9126 runs on the host; the registry
          starts again empty, an edge node without a TPM boots and t9131
-         runs on the host; on x86-64 only, the registry starts
+         runs on the host; the registry starts again empty, a fresh
+         edge node boots and t9132 runs on the host; on x86-64 only, the
+         registry starts
          again empty, a sixth edge node boots and t9115 runs on the host,
          then teardown.
 
@@ -1201,9 +1203,11 @@ shows the run in order.
    against them with the keepalive backend
    (:ref:`testing-join-classes`). The registry starts again without a
    volume and an edge node without a TPM boots alone; ``t9131`` runs on
-   the host against it (:ref:`testing-no-tpm`). On x86-64, the registry
-   then starts again without a volume and a sixth
-   fresh edge node boots alone; ``t9115`` runs on the host against it
+   the host against it (:ref:`testing-no-tpm`). The registry starts again
+   without a volume and a fresh edge node boots alone; ``t9132`` runs on
+   the host against it (:ref:`testing-node-token`). On x86-64, the
+   registry then starts again without a volume and a sixth fresh edge
+   node boots alone; ``t9115`` runs on the host against it
    (:ref:`testing-tls`). Then the nodes and the containers stop.
 
 The operator VM boots from the runtime image with clang 23 and the build
@@ -1220,7 +1224,7 @@ and node A name the registry ``registry.test``, at QEMU's address for
 the host, so the tree names it as node A reaches it. The host's own
 build and the operator key it keeps still play the operator for the
 keepalive backend's example tree and for ``t9109`` to ``t9115``,
-``t9121`` to ``t9127`` and ``t9131``, which run on the host.
+``t9121`` to ``t9127``, ``t9131`` and ``t9132``, which run on the host.
 
 To check the collector, :src:`testing/end2end/check-otlp.py` relies on
 the earlier ``kernel-obs`` tests, which export each map snapshot as
@@ -1651,7 +1655,7 @@ and node B from seq 1, with no contradiction marked, and both nodes are
 ``healthy`` with ``5 head: pass, seq 5 of 5, generation 10``, ``6 set:
 pass`` and ``7 peers: no peers``.
 :src:`testing/end2end/pipeline-lib.sh` holds what ``t9109`` to ``t9115``,
-``t9121`` to ``t9127`` and ``t9131`` do to the nodes, the registry and ClickHouse,
+``t9121`` to ``t9127``, ``t9131`` and ``t9132`` do to the nodes, the registry and ClickHouse,
 how they build the packages of the pipeline fixtures, and how they start
 and stop the tree service.
 
@@ -1980,6 +1984,36 @@ registry that holds no tree and the keepalive backend, and its output is
 #. points the node at the backend's collector, which answers the node
    with 200. ``status --otel`` cannot quote the keepalive and sends
    none, and the backend has no record of the node's boot.
+
+.. _testing-node-token:
+
+A node with a node token
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9132`` checks that a node with ``enroll.provider = token`` enrolls,
+follows its tree and reports with a node token
+(:doc:`/reference/formats/node-token`), and that its units renew the
+token without a timer of their own. ``host.sh`` runs it after ``t9131``,
+against a fresh edge node and a registry that holds no tree, and its
+output is ``build/test-vm/end2end/t9132.log``. The enrollment service,
+the tree service and the collector are
+:src:`testing/helper/node-mock.py`, which the test starts on the host
+and which verifies the node key's signatures with ``openssl``. It:
+
+#. publishes ``xfs-fix`` in a tree, activates ``config-assign-token``
+   on the node, and checks that the sync fails before the node has a key;
+#. starts the enroll, sync and keepalive units and checks that the node
+   enrolls its key, loads ``xfs-fix`` and sends its keepalive, the last
+   two with the same token;
+#. has the service refuse the token while the operator appends
+   ``net-guard``: the sync renews it, asks again and applies the append;
+#. waits for a token that lives a minute to pass half of its life, which
+   the keepalive renews first, and with the service down to expire, after
+   which the sync fails and both upatches stay loaded;
+#. blocks the node: the sync and the keepalive fail, the node sends no
+   enrollment and keeps its upatches. Unblocked, it applies what the
+   operator appended meanwhile;
+#. has the service forget the node, which enrolls the same key again.
 
 .. _testing-shield:
 

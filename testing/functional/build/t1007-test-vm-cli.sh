@@ -1038,6 +1038,7 @@ test_expect_success 'the runners split the tests by number' '
 	test -e end2end/t9129-java-revocation.sh &&
 	test -e end2end/t9130-java-revocation-two.sh &&
 	test -e end2end/t9131-no-tpm.sh &&
+	test -e end2end/t9132-node-token.sh &&
 	grep -Fqx "	end2end/t9109-pipeline.sh | end2end/t9110-keepalive-history.sh) continue ;;" \
 		run-target-tests.sh &&
 	grep -Fqx "	end2end/t9111-pipeline-segments.sh | end2end/t9112-activation.sh) continue ;;" \
@@ -1077,7 +1078,9 @@ test_expect_success 'the runners split the tests by number' '
 	grep -Fqx "	end2end/t9130-java-revocation-two.sh) continue ;;" run-target-tests.sh &&
 	grep -Fqx "	host_test t9130-java-revocation-two" end2end/host.sh &&
 	grep -Fqx "	end2end/t9131-no-tpm.sh) continue ;;" run-target-tests.sh &&
-	grep -Fqx "host_test t9131-no-tpm" end2end/host.sh
+	grep -Fqx "host_test t9131-no-tpm" end2end/host.sh &&
+	grep -Fqx "	end2end/t9132-node-token.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "host_test t9132-node-token" end2end/host.sh
 '
 
 test_expect_success 'test-vm rejects unknown policy modes before boot' '

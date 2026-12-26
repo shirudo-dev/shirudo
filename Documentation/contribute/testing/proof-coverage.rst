@@ -2781,7 +2781,7 @@ a proof covers.
    * - :src:`util/node_session.c`, :src:`util/enroll_service.c`,
        :src:`util/otel_bearer.c`
      - The order of the requests that get a token, each through libcurl;
-       ``t4105`` runs one request against a service
+       ``t4105`` and ``t4106`` run them against a service
    * - :src:`util/jar.c`
      - The builder's check of a jar the operator hands it, which reads
        the zip directory and has zlib inflate the manifest. The ``jar``
