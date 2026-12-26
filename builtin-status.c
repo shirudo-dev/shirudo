@@ -34,6 +34,7 @@
 #include "util/conditions.h"
 #include "util/measured.h"
 #include "util/node_session.h"
+#include "util/otel_bearer.h"
 #include "util/config.h"
 #include "util/crypto.h"
 #include "util/eventlog.h"
@@ -1497,7 +1498,7 @@ static int status_parse_args(struct status_args *a, int argc,
 /* 0, or the exit status for a configuration that cannot be used. */
 /* opts points into *out, which the caller frees with xfree(). */
 static int status_otel_load(struct config **out, struct otel_opts *opts,
-			    char token[TENANT_TOKEN_SIZE])
+			    struct otel_bearer *bearer)
 {
 	struct config *cfg = xmalloc(sizeof(*cfg));
 	int err = cfg ? config_load(cfg) : -ENOMEM;
@@ -1518,10 +1519,7 @@ static int status_otel_load(struct config **out, struct otel_opts *opts,
 	opts->otlp_max_bytes = cfg->map_export_otlp_max_bytes;
 	if (!status_otel_endpoint_configured(cfg))
 		return 0;
-	if (otel_tenant_token_load(cfg, "status", token))
-		return 1;
-	opts->tenant_token = token[0] ? token : NULL;
-	return 0;
+	return otel_bearer_load(bearer, cfg, "status", opts) ? 1 : 0;
 }
 
 static bool lsm_link_pinned(void)
@@ -2695,8 +2693,7 @@ int cmd_status(int argc, const char **argv)
 {
 	struct config *otel_cfg __cleanup(status_config_free) = NULL;
 	bool otel_endpoint_configured = false;
-	char tenant_token[TENANT_TOKEN_SIZE] __sensitive
-		__cleanup(otel_tenant_token_wipe) = {};
+	struct otel_bearer bearer __cleanup(otel_bearer_wipe) = {};
 	struct otel_opts otel_opts = {};
 	struct status_args a = {};
 	struct status_view *v;
@@ -2706,7 +2703,7 @@ int cmd_status(int argc, const char **argv)
 	if (ret)
 		return ret == OPT_DONE ? 0 : EXIT_USAGE;
 	if (a.otel) {
-		ret = status_otel_load(&otel_cfg, &otel_opts, tenant_token);
+		ret = status_otel_load(&otel_cfg, &otel_opts, &bearer);
 		if (ret)
 			return ret;
 		otel_endpoint_configured =

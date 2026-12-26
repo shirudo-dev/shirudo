@@ -300,7 +300,7 @@ static int send_log_limits(const char *url, __u32 retries, __u32 record_max,
 		.log_record_max_bytes = record_max,
 		.otlp_max_bytes = request_max,
 		/* What tenant.token_file would give, for t8006. */
-		.tenant_token = use_environment ?
+		.bearer = use_environment ?
 			getenv("SHIRUDO_TEST_TENANT_TOKEN") : NULL,
 	};
 	struct fixture f;
@@ -632,7 +632,7 @@ static int security_check(void)
 	 * is refused before anything is sent.
 	 */
 	opts.allow_insecure = true;
-	opts.tenant_token = "YWNtZS10ZW5hbnQtdG9rZW4tMDE";
+	opts.bearer = "YWNtZS10ZW5hbnQtdG9rZW4tMDE";
 	for (i = 0; i < ARRAY_SIZE(endpoints); i++) {
 		opts.endpoint = endpoints[i];
 		ret = upatch_maps_otel_send(&f.view, OTEL_FORCE_LOG, &opts);

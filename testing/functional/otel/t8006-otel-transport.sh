@@ -124,7 +124,7 @@ test_expect_success 'signal headers replace the generic ones, trimmed and decode
 	[ "$(meta headers.user-agent)" = "shirudo OTel-OTLP-Exporter-C/1" ]
 '
 
-test_expect_success 'the tenant token goes as a bearer token, and no other Authorization beside it' '
+test_expect_success 'a token goes as a bearer token, and no other Authorization beside it' '
 	mock success &&
 	SHIRUDO_TEST_TENANT_TOKEN=YWNtZS10ZW5hbnQtdG9rZW4tMDE \
 	OTEL_EXPORTER_OTLP_HEADERS=X-Fleet=eu \
@@ -135,7 +135,7 @@ test_expect_success 'the tenant token goes as a bearer token, and no other Autho
 	refused SHIRUDO_TEST_TENANT_TOKEN=YWNtZS10ZW5hbnQtdG9rZW4tMDE \
 		OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20other &&
 	refused SHIRUDO_TEST_TENANT_TOKEN="YWNtZS10ZW5hbnQ dG9rZW4tMDE" &&
-	refused SHIRUDO_TEST_TENANT_TOKEN=short
+	refused SHIRUDO_TEST_TENANT_TOKEN="$(printf "%04097d" 0)"
 '
 
 test_expect_success 'malformed, reserved and oversized headers are refused before any request' '

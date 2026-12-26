@@ -76,7 +76,10 @@ as read, in text or JSON alike:
   settings (:doc:`/reference/configuration`): the endpoint, TLS, retry,
   size and S3 settings, and the tenant token of the file
   ``tenant.token_file`` names as
-  ``Authorization: Bearer`` when the setting is set. A map with a signed
+  ``Authorization: Bearer`` when the setting is set. With
+  ``enroll.provider = token`` it sends the node token instead, renewed
+  first when that is past half of its life
+  (:doc:`/reference/formats/node-token`). A map with a signed
   Lua decoder is sent as the log or metric the decoder declares. A map
   without one is classified by shirudo (see
   :doc:`/reference/formats/map-export`).
@@ -89,6 +92,13 @@ Every map
 ``map_export.json_path`` turns on JSON output to that file and
 ``map_export.otel_endpoint`` turns on OTLP, together with the tenant,
 TLS, retry, size and S3 settings, as for one map.
+
+With an OTLP destination, a run that gets no token to send stops before
+it reads a map. It writes no JSON either, exits 1, and leaves the
+records in the maps for a later run. With ``enroll.provider = token``
+that is every run while the kept node token has expired and the
+enrollment service issues no other. A map that fills up meanwhile loses
+records as its upatch handles a full map.
 
 With neither a JSON nor an OTLP destination, ``--all`` prints every map in
 full detail on standard output, draining every serializer-backed map
@@ -157,7 +167,8 @@ Exit status
        the other maps are still handled. Also, with ``--all`` or
        ``--otel``, the configuration cannot be loaded or its
        ``map_export`` settings are invalid; with ``--otel``, the tenant
-       settings are invalid or the tenant token cannot be read.
+       settings are invalid, the tenant token cannot be read or the
+       node gets no node token.
    * - 2
      - A usage error: an unknown or repeated option, a value missing,
        empty or invalid, positional arguments with

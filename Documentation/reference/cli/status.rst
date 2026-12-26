@@ -96,7 +96,9 @@ sends one OTLP log record named ``shirudo.keepalive`` with the body as a
 string and the quote as its one attribute, ``shirudo.quote``
 (:doc:`/reference/formats/keepalive`). When ``tenant.token_file`` names
 a file, the request carries its tenant token as ``Authorization:
-Bearer``, for a backend that checks it. ``status`` reads the token only
+Bearer``, for a backend that checks it. With ``enroll.provider = token``
+it carries the node token, which ``status`` renews first when it is past
+half of its life (:doc:`/reference/formats/node-token`). ``status`` reads the token only
 when an endpoint is set. The attestation key is the one :doc:`attest`
 uses, created for the quote and flushed after it. When no TPM answers or
 the quote fails, ``status`` sends no keepalive, says why on standard

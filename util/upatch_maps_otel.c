@@ -39,10 +39,10 @@
 #include "http.h"
 #include "curl.h"
 #include "hex.h"
-#include "image_config.h"
 #include "json.h"
 #include "log.h"
 #include "malloc.h"
+#include "node_token.h"
 #include "paths.h"
 #include "upatch_decode.h"
 #include "upatch_maps_otel.h"
@@ -87,6 +87,7 @@ struct otel_state {
 	/* http:// to a host other than loopback, by map_export.otel_insecure. */
 	bool cleartext_remote;
 	bool s3_reference;
+	bool bearer_renewed;
 	struct curl_slist *headers;
 };
 
@@ -879,7 +880,7 @@ static int add_configured_headers(struct otel_state *st, const char *input)
 		     p > value && isspace((__u8)p[-1]); p--)
 			p[-1] = '\0';
 		if (!header_name_ok(name) || reserved_header(name) ||
-		    (st->opts.tenant_token &&
+		    (st->opts.bearer &&
 		     str_equals_nocase(name, "authorization")) ||
 		    percent_decode(value) != 0 || !header_value_ok(value)) {
 			ret = -EINVAL;
@@ -903,12 +904,12 @@ static int add_configured_headers(struct otel_state *st, const char *input)
 	return ret;
 }
 
-static int add_tenant_token(struct otel_state *st, const char *token)
+static int add_bearer(struct otel_state *st, const char *token)
 {
-	char line[sizeof("Authorization: Bearer ") + TENANT_TOKEN_MAX] __sensitive;
+	char line[sizeof("Authorization: Bearer ") + NODE_TOKEN_MAX] __sensitive;
 	int ret;
 
-	if (!tenant_token_valid(token, strlen(token)))
+	if (!node_token_valid(token, strlen(token)))
 		return -EINVAL;
 	ret = strsprintf(line, sizeof(line), "Authorization: Bearer %s",
 			 token) < 0 ? -E2BIG : append_header(st, line);
@@ -916,32 +917,31 @@ static int add_tenant_token(struct otel_state *st, const char *token)
 	return ret;
 }
 
-int otel_tenant_token_load(const struct config *cfg, const char *who,
-			   char token[TENANT_TOKEN_SIZE])
+static int build_headers(struct otel_state *st)
 {
-	const char *path = cfg->tenant_token_file;
 	int ret;
 
-	memzero_explicit(token, TENANT_TOKEN_SIZE);
-	if (!cfg->tenant_valid) {
-		pr_err("%s: the tenant settings are invalid; see shirudo config",
-		       who);
-		return -EINVAL;
-	}
-	if (!path[0])
-		return 0;
-	ret = tenant_token_read(path, token);
-	if (ret)
-		pr_err("%s: tenant.token_file %s cannot be read%s: %s", who,
-		       path, image_config_active() ? " from the config image" : "",
-		       ret == -EINVAL ? "it holds no tenant token" :
-		       strerror(-ret));
+	curl_slist_free_sensitive(st->headers);
+	st->headers = NULL;
+	ret = append_header(st, "Content-Type: application/json");
+	if (!ret && st->gzip)
+		ret = append_header(st, "Content-Encoding: gzip");
+	if (!ret)
+		ret = add_configured_headers(st, otel_env(st->signal,
+							  "HEADERS"));
+	if (!ret && st->opts.bearer)
+		ret = add_bearer(st, st->opts.bearer);
 	return ret;
 }
 
-void otel_tenant_token_wipe(void *token)
+/* Another bearer, once for each transport, after the collector refused one. */
+static bool bearer_replaced(struct otel_state *st)
 {
-	memzero_explicit(token, TENANT_TOKEN_SIZE);
+	if (!st->opts.bearer_renew || st->bearer_renewed)
+		return false;
+	st->bearer_renewed = true;
+	return !st->opts.bearer_renew(st->opts.bearer_ctx) &&
+	       !build_headers(st);
 }
 
 static int configure_state(struct otel_state *st, const char *spec,
@@ -949,7 +949,6 @@ static int configure_state(struct otel_state *st, const char *spec,
 {
 	const char *protocol = otel_env(st->signal, "PROTOCOL");
 	const char *compression = otel_env(st->signal, "COMPRESSION");
-	const char *headers = otel_env(st->signal, "HEADERS");
 	int ret;
 
 	if (protocol && strcmp(protocol, "http/json") != 0)
@@ -973,27 +972,16 @@ static int configure_state(struct otel_state *st, const char *spec,
 	if (ret)
 		return ret;
 	/*
-	 * The token is a secret every node of the tenant holds: whoever reads
-	 * it asks the tree service and files telemetry as the tenant.
+	 * Whoever reads the token asks the tree service and files telemetry
+	 * as the node or, with a tenant's token, as any node of the tenant.
 	 */
-	if (st->opts.tenant_token &&
+	if (st->opts.bearer &&
 	    (st->cleartext_remote || st->insecure_tls)) {
-		pr_err("otel: the tenant token is not sent to %s without TLS that verifies the collector; drop map_export.otel_insecure",
+		pr_err("otel: the bearer token is not sent to %s without TLS that verifies the collector; drop map_export.otel_insecure",
 		       st->host);
 		return -EPERM;
 	}
-	ret = append_header(st, "Content-Type: application/json");
-	if (ret)
-		return ret;
-	if (st->gzip) {
-		ret = append_header(st, "Content-Encoding: gzip");
-		if (ret)
-			return ret;
-	}
-	ret = add_configured_headers(st, headers);
-	if (!ret && st->opts.tenant_token)
-		ret = add_tenant_token(st, st->opts.tenant_token);
-	return ret;
+	return build_headers(st);
 }
 
 /* A reply of OTEL_RESPONSE_MAX bytes or more ends the transfer. */
@@ -1333,6 +1321,10 @@ static noinline_for_stack int otel_post(struct otel_state *st,
 				attempt + 1, max_attempts, status);
 		ret = cc != CURLE_OK ? http_curl_errno(cc) : -EREMOTEIO;
 		curl_easy_cleanup(curl);
+		if (cc == CURLE_OK && status == 401 && bearer_replaced(st)) {
+			attempt--;
+			continue;
+		}
 		if (!retry || attempt + 1 == max_attempts)
 			break;
 		retry_wait(attempt, response.retry_after,

@@ -288,7 +288,8 @@ carries ``/run`` from the initrd into the root file system.
        system adopts it into ``/var/lib/shirudo/eventlog`` and removes
        it.
    * - ``/run/shirudo/node-token``
-     - ``attest enroll``, ``bpm tree sync``
+     - ``attest enroll``, ``bpm tree sync``, ``status --otel``,
+       ``upatch map --otel``
      - seal, ``0600``
      - The node token (:doc:`/reference/formats/node-token`): the node
        key's ID, the ``enroll.url`` it came from, when it was asked for

@@ -54,7 +54,9 @@ Transport
        ``User-Agent: shirudo OTel-OTLP-Exporter-C/1``, the configured
        headers and ``Authorization: Bearer <token>``
        with the token of the file ``tenant.token_file`` names, when it
-       names one.
+       names one, or the node token (:doc:`node-token`) with
+       ``enroll.provider = token``. A collector that answers 401 to a
+       node token gets the request once more, with a new one.
    * - Compression
      - ``none`` (default) or ``gzip``.
    * - TLS

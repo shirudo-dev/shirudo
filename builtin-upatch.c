@@ -58,6 +58,7 @@
 #include "util/tpm.h"
 #include "util/log.h"
 #include "util/measured.h"
+#include "util/otel_bearer.h"
 #include "util/options.h"
 #include "util/hex.h"
 #include "util/malloc.h"
@@ -5697,11 +5698,11 @@ static int export_one_map(const char *upatch, const char *map,
 }
 
 /*
- * An OTLP export takes the map_export settings, and the tenant token
- * when tenant.token_file names one.
+ * An OTLP export takes the map_export settings, and the token the
+ * settings have this node show its backend.
  */
 static int map_export_settings(const struct config *cfg,
-			       char token[TENANT_TOKEN_SIZE],
+			       struct otel_bearer *bearer,
 			       struct otel_opts *opts)
 {
 	if (cfg->map_export_otel_endpoint[0])
@@ -5712,10 +5713,7 @@ static int map_export_settings(const struct config *cfg,
 	opts->otlp_max_bytes = cfg->map_export_otlp_max_bytes;
 	if (cfg->map_export_s3_uri[0])
 		opts->s3_uri = cfg->map_export_s3_uri;
-	if (otel_tenant_token_load(cfg, "upatch map", token))
-		return 1;
-	opts->tenant_token = token[0] ? token : NULL;
-	return 0;
+	return otel_bearer_load(bearer, cfg, "upatch map", opts) ? 1 : 0;
 }
 
 static int map_export_config_load(struct config *cfg)
@@ -5737,8 +5735,7 @@ static int map_export_config_load(struct config *cfg)
 static int cmd_upatch_map(int argc, const char **argv)
 {
 	struct config export_cfg __cleanup(config_clear) = {};
-	char tenant_token[TENANT_TOKEN_SIZE] __sensitive
-		__cleanup(otel_tenant_token_wipe) = {};
+	struct otel_bearer bearer __cleanup(otel_bearer_wipe) = {};
 	struct map_summary *list = NULL;
 	struct otel_opts otel_opts = {
 		.retries = 3,
@@ -5799,7 +5796,7 @@ static int cmd_upatch_map(int argc, const char **argv)
 		}
 		if (!otel && export_cfg.map_export_otel_endpoint[0])
 			otel = true;
-		if (otel && map_export_settings(&export_cfg, tenant_token,
+		if (otel && map_export_settings(&export_cfg, &bearer,
 						&otel_opts))
 			return 1;
 	}
@@ -5847,7 +5844,7 @@ static int cmd_upatch_map(int argc, const char **argv)
 	if (upatch && map) {
 		/* --all loaded the configuration above; one map loads it here. */
 		if (otel && (map_export_config_load(&export_cfg) ||
-			     map_export_settings(&export_cfg, tenant_token,
+			     map_export_settings(&export_cfg, &bearer,
 						 &otel_opts)))
 			return 1;
 		return export_one_map(upatch, map, json_output, json_path, otel,

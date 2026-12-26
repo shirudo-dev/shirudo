@@ -290,9 +290,11 @@ Settings
      - What the target names itself by to the service: ``aws`` for its
        EC2 instance, ``tpm`` for its endorsement key and certificate,
        ``token`` for a node key it makes itself, which
-       ``tenant.token_file`` admits to the tenant. ``token`` proves no
-       machine: whoever holds the tenant token can enroll a key
-       (:doc:`/reference/formats/node-token`).
+       ``tenant.token_file`` admits to the tenant. With ``token``, ``bpm
+       tree sync``, ``status --otel`` and ``upatch map --otel`` send the
+       node token the service issues for that key in place of the tenant
+       token (:doc:`/reference/formats/node-token`). ``token`` proves no
+       machine: whoever holds the tenant token can enroll a key.
    * - ``enroll.ca_file``
      - PEM certificate of the authority that issued the service's TLS
        certificate, trusted for that connection in addition to the
@@ -307,7 +309,8 @@ Settings
        request, and ``status --otel`` and ``upatch map --otel`` send it
        as ``Authorization: Bearer``. Each sends none while this is unset.
        ``bpm tree sync`` sends it with its query of a tree service and
-       refuses to ask one without it.
+       refuses to ask one without it. With ``enroll.provider = token``
+       only the enrollment of the node key sends it.
        The file holds 22 to 256 characters of ``A-Z``,
        ``a-z``, ``0-9``, ``-``, ``.``, ``_``, ``~``, ``+``, ``/`` and
        ``=``, and one newline may end it. With a config image active the

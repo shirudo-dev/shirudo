@@ -2778,7 +2778,8 @@ a proof covers.
        ``node-token`` fuzz target holds the parsers to the form of what
        they take, and the ``node_token`` unit cases to each refusal. No
        harness is written for it yet
-   * - :src:`util/node_session.c`, :src:`util/enroll_service.c`
+   * - :src:`util/node_session.c`, :src:`util/enroll_service.c`,
+       :src:`util/otel_bearer.c`
      - The order of the requests that get a token, each through libcurl;
        ``t4105`` runs one request against a service
    * - :src:`util/jar.c`

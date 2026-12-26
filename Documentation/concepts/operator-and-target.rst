@@ -290,7 +290,8 @@ export with a tenant token then fails rather than send the token
      - The system's authorities and the one ``enroll.ca_file`` names.
    * - Target to collector
      - ``status --otel`` and ``upatch map --all``
-     - The tenant token as ``Authorization: Bearer``, and the headers
+     - The tenant token or the node token as ``Authorization: Bearer``,
+       and the headers
        and the client certificate that ``map-export.env`` gives.
      - The CA file ``OTEL_EXPORTER_OTLP_CERTIFICATE`` names in
        ``map-export.env``.
