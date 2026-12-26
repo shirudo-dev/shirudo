@@ -179,6 +179,10 @@ Settings
      - TCTI string, at most 255 bytes. ``device:<path>`` on a target
      - ``device:/dev/tpmrm0``
      - Both bootstrap files
+   * - ``tpm.mode``
+     - ``required`` or ``none``
+     - ``required``
+     - Both bootstrap files, with the same value
    * - ``tls.classical_hosts``
      - Comma-separated exact DNS names, at most 1023 bytes
      - Empty
@@ -248,6 +252,10 @@ Settings
      - TPM connection for tpm2-tss. With a config image active, a value
        that does not begin with ``device:`` is refused with ``EACCES``.
        Read from the same two files as ``tpm.owner_auth``.
+   * - ``tpm.mode``
+     - Whether the target has a TPM. ``init`` freezes the value for the
+       boot and refuses two files that differ. It needs a TPM with either
+       value.
    * - ``tls.classical_hosts``
      - HTTPS hosts that may negotiate ``secp384r1``, ``secp521r1`` or
        ``X25519`` key exchange in addition to the hybrid ML-KEM groups.
@@ -325,8 +333,8 @@ Settings
 
 On a target, the effective settings combine the files as follows:
 
-- ``tpm.owner_auth``, ``tpm.tcti`` and ``tls.classical_hosts`` come from
-  the bootstrap. The config image cannot carry them.
+- ``tpm.owner_auth``, ``tpm.tcti``, ``tpm.mode`` and
+  ``tls.classical_hosts`` come from the bootstrap. The config image cannot carry them.
 - ``eventlog.max_bytes``, ``map_export.*``, ``enroll.*`` and
   ``tenant.*`` come from the config image.
   A value in a bootstrap file applies only while no config image is

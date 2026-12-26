@@ -60,6 +60,30 @@ static int bootstrap_add_certificate(struct image_bootstrap *boot,
 	return 0;
 }
 
+const char *tpm_mode_name(enum tpm_mode mode)
+{
+	static const char *const names[TPM_MODE_COUNT] = {
+		[TPM_MODE_REQUIRED]	= "required",
+		[TPM_MODE_NONE]		= "none",
+	};
+
+	return mode < TPM_MODE_COUNT ? names[mode] : "?";
+}
+
+static int bootstrap_set_tpm_mode(struct image_bootstrap *boot,
+				  const char *value)
+{
+	enum tpm_mode mode;
+
+	for (mode = 0; mode < TPM_MODE_COUNT; mode++) {
+		if (!strcmp(value, tpm_mode_name(mode))) {
+			boot->tpm_mode = mode;
+			return 0;
+		}
+	}
+	return -EINVAL;
+}
+
 /* The stream is consumed and closed. */
 static int bootstrap_parse(FILE *file, struct image_bootstrap *boot,
 			   bool initial)
@@ -68,6 +92,7 @@ static int bootstrap_parse(FILE *file, struct image_bootstrap *boot,
 	char *line = NULL;
 	int got, ret = 0;
 
+	boot->tpm_mode = TPM_MODE_REQUIRED;
 	while ((got = read_text_line(file, &line, &capacity,
 				     PATH_MAX + 127)) != 0) {
 		char *key, *value;
@@ -126,6 +151,8 @@ static int bootstrap_parse(FILE *file, struct image_bootstrap *boot,
 				boot->pcr = TPM_CONFIG_NVPCR_INDEX;
 				boot->have_pcr = true;
 			}
+		} else if (!strcmp(key, "tpm.mode")) {
+			ret = bootstrap_set_tpm_mode(boot, value);
 		} else if (str_has_prefix(key, "config.") ||
 			   str_has_prefix(key, "runtime.")) {
 			ret = -EINVAL;

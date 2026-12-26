@@ -142,6 +142,7 @@ int image_bootstrap_load(void)
 	if (!ret) {
 		memcpy(image.bootstrap.runtime_root, identity.runtime_root, 32);
 		image.bootstrap.have_root = true;
+		image.bootstrap.tpm_mode = identity.tpm_mode;
 		ret = load_runtime_config(false);
 	} else {
 		ret = image_bootstrap_read(CONF_PATH,
@@ -349,8 +350,23 @@ static int verify_config_root(const struct config_image_open *opened, void *ctx)
 	return ret;
 }
 
+/*
+ * The initrd acts on its own setting before the runtime image is mounted,
+ * and init freezes that one, so the two files must agree.
+ */
+static int tpm_mode_check(enum tpm_mode booted)
+{
+	if (image.bootstrap.tpm_mode == booted)
+		return 0;
+	pr_err("image: tpm.mode is %s in %s, but this boot uses %s",
+	       tpm_mode_name(image.bootstrap.tpm_mode), RUNTIME_CONF_PATH,
+	       tpm_mode_name(booted));
+	return -EINVAL;
+}
+
 static int load_runtime_config(bool trusted_boot)
 {
+	enum tpm_mode booted = image.bootstrap.tpm_mode;
 	struct stat root;
 	int fd, ret;
 	size_t i;
@@ -375,6 +391,8 @@ static int load_runtime_config(bool trusted_boot)
 		return fd;
 	image.bootstrap.n_certificates = 0;
 	ret = image_bootstrap_read_fd(fd, &image.bootstrap, false);
+	if (!ret)
+		ret = tpm_mode_check(booted);
 	if (!ret)
 		ret = config_load_fd(&image.bootstrap_config, fd,
 				     RUNTIME_CONF_PATH);
@@ -1427,4 +1445,9 @@ int image_stage_cancel(void)
 __u32 shirudo_image_config_pcr(void)
 {
 	return image.bootstrap.pcr;
+}
+
+enum tpm_mode image_tpm_mode(void)
+{
+	return image.bootstrap.tpm_mode;
 }

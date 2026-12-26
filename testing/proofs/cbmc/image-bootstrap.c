@@ -49,6 +49,8 @@ void harness(void)
 		return;
 	__CPROVER_assert(boot.n_certificates == 0,
 			 "a short line cannot add a certificate");
+	__CPROVER_assert(boot.tpm_mode == TPM_MODE_REQUIRED,
+			 "a short line cannot give up the TPM");
 	__CPROVER_assert(!boot.have_pcr,
 			 "a short line cannot set a PCR");
 	__CPROVER_assert(boot.have_root == had_root &&

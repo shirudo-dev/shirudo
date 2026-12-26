@@ -1343,7 +1343,8 @@ Config activation and system inputs
      - One settings line of 0 to 8 bytes, too short to hold a complete
        setting, failed reads and allocations, and an initially empty state
        with the root flag and runtime presence varied
-     - A short line cannot add a certificate or set a PCR; the runtime
+     - A short line cannot add a certificate, set a PCR or give up the
+       TPM; the runtime
        and root presence flags stay unchanged
    * - ``image-bootstrap-certificates``
      - ``bootstrap_add_certificate()``

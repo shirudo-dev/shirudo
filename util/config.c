@@ -331,7 +331,8 @@ static int config_parse(struct config *cfg, FILE *f,
 		} else if (str_has_prefix(key, "tenant.")) {
 			set_tenant(cfg, key, val);
 		} else if (str_has_prefix(key, "config.") ||
-			   str_has_prefix(key, "runtime.")) {
+			   str_has_prefix(key, "runtime.") ||
+			   !strcmp(key, "tpm.mode")) {
 			continue;
 		} else {
 			if (str_has_prefix(key, "map_export.")) {

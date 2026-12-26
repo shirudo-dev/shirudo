@@ -20,6 +20,13 @@
 /* The most keys the anchor keyring holds; util/keys.h bounds the set. */
 #define IDENTITY_KEYS_MAX	16u
 
+/* Whether the target measures into a TPM, fixed by the images it boots. */
+enum tpm_mode {
+	TPM_MODE_REQUIRED,
+	TPM_MODE_NONE,
+	TPM_MODE_COUNT,
+};
+
 /* The frozen ABI shared with bpf/lib/identity.h. */
 struct identity {
 	__u32	sb_dev;
@@ -39,6 +46,7 @@ struct identity {
 	__u32	config_pcr;
 	__u64	state_dev;
 	__u64	state_ino;
+	__u32	tpm_mode;
 };
 
 #define TASK_TRUSTED	1
@@ -77,7 +85,7 @@ struct task_policy {
 
 BUILD_BUG_ON(sizeof(struct device_authority) != 48);
 BUILD_BUG_ON(sizeof(struct task_authority) != 8);
-BUILD_BUG_ON(sizeof(struct identity) != 664);
+BUILD_BUG_ON(sizeof(struct identity) != 672);
 BUILD_BUG_ON(sizeof(struct task_policy) != 16);
 
 /* The bpffs mount init made, which the unmount guard keeps mounted. */

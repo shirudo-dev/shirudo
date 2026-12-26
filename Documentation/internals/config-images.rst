@@ -72,14 +72,15 @@ file refuses none of the runtime image's keys.
    * - ``/etc/shirudo/shirudo.conf`` in the initrd, inside the UKI
      - ``runtime.image``, the cache prefix of the runtime image, and
        ``runtime.root_hash``, its 64-character root hash
-     - ``tpm.tcti``, ``tpm.owner_auth``, and the ``config.*`` keys
+     - ``tpm.tcti``, ``tpm.owner_auth``, ``tpm.mode``, and the
+       ``config.*`` keys
    * - ``etc/shirudo/shirudo.conf`` on the runtime image
      - ``config.image``, the initial config prefix;
        ``config.verification_key``, one or more certificate paths under
        ``/run/shirudo/runtime/``; ``config.pcr``, a PCR from 0 to 15
        other than 9 and 11, or ``config.nvpcr``, the config NvPCR
-     - ``tpm.tcti``, ``tpm.owner_auth``, ``tls.classical_hosts``. Any
-       ``runtime.*`` key is refused.
+     - ``tpm.tcti``, ``tpm.owner_auth``, ``tpm.mode``,
+       ``tls.classical_hosts``. Any ``runtime.*`` key is refused.
 
 The initrd's file must exist before the runtime image is known, and the
 runtime root hash it names is known only once the runtime image is built,

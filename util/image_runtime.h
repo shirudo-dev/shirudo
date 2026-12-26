@@ -8,6 +8,8 @@
 
 #include <stdint.h>
 
+#include "identity.h"
+
 struct config_update;
 struct trusted_set;
 
@@ -48,5 +50,7 @@ int image_config_state(__u8 root[32]);
 int image_config_next_boot(__u8 root[32]);
 
 __u32 shirudo_image_config_pcr(void);
+/* What the bootstrap settings of this boot say; required without them. */
+enum tpm_mode image_tpm_mode(void);
 
 #endif /* SHIRUDO_IMAGE_RUNTIME_H */

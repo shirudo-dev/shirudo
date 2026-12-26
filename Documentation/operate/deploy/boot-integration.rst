@@ -88,11 +88,12 @@ A target reads two different bootstrap files. Both are called
        ``/run/shirudo/runtime/etc/shirudo/shirudo.conf``
      - Required: ``config.image``, ``config.verification_key``,
        ``config.pcr``. Optional: ``tpm.tcti``, ``tpm.owner_auth``,
-       ``tls.classical_hosts``. A ``runtime.*`` key is refused.
+       ``tpm.mode``, ``tls.classical_hosts``. A ``runtime.*`` key is refused.
    * - UKI bootstrap file
      - ``/etc/shirudo/shirudo.conf`` in the initrd, inside the signed UKI
      - Required: ``runtime.image``, ``runtime.root_hash``. Optional:
-       ``tpm.owner_auth``.
+       ``tpm.owner_auth``, and ``tpm.mode`` with the value of the
+       runtime bootstrap file.
 
 At boot each file authenticates the next, as Figure 2 shows. Write the
 runtime bootstrap file first: the UKI bootstrap file names the root hash

@@ -17,6 +17,8 @@
 #include "builtin.h"
 #include "util/config.h"
 #include "util/help.h"
+#include "util/image_bootstrap.h"
+#include "util/image_runtime.h"
 #include "util/log.h"
 #include "util/options.h"
 #include "util/paths.h"
@@ -106,6 +108,12 @@ int cmd_config(int argc, const char **argv)
 	} else {
 		printf("# tpm.tcti = (unset, using device:/dev/tpmrm0)\n\n");
 	}
+
+	if (image_mode)
+		printf("# Whether this target has a TPM: required or none.\n"
+		       "# Both bootstrap files set it.\n"
+		       "tpm.mode = %s  # from runtime image\n\n",
+		       tpm_mode_name(image_tpm_mode()));
 
 	printf("# Exact DNS hosts that may use classical TLS key exchange,\n"
 	       "# on P-384, P-521 or X25519.\n"
