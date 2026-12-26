@@ -2769,6 +2769,10 @@ a proof covers.
        time against the token68 alphabet; the ``tenant`` unit cases
        run that check on each bound and each character class. No
        harness is written for it yet
+   * - :src:`util/node_key.c`
+     - OpenSSL derives the node key and signs with it. The file of the
+       seed is held to 64 hex digits and a newline; the ``node_key`` unit
+       cases read it
    * - :src:`util/enroll_service.c`
      - One request to the enrollment service, through libcurl; ``t4105``
        runs it against a service
