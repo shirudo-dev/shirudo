@@ -298,6 +298,7 @@ UTIL_SRCS := \
     util/curl.c \
     util/http.c \
     util/enroll.c \
+    util/enroll_service.c \
     util/tenant.c \
     util/tree_service.c \
     util/bpm_cleanup.c \
@@ -1545,7 +1546,8 @@ $(FUZZ_OUT)/fuzz-attest-report: testing/fuzz/fuzz-attest-report.c \
                                util/config_attest.c util/config_measure.c \
                                util/config_update.c util/crypto_openssl.c \
                                util/curl.c \
-                               util/enroll.c util/eventlog.c util/help.c \
+                               util/enroll.c util/enroll_service.c \
+                               util/eventlog.c util/help.c \
                                util/http.c util/identity.c \
                                util/initrd.c util/io.c util/keyring.c \
                                util/keys.c util/measured.c util/nv_writer.c \

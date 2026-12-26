@@ -2769,6 +2769,9 @@ a proof covers.
        time against the token68 alphabet; the ``tenant`` unit cases
        run that check on each bound and each character class. No
        harness is written for it yet
+   * - :src:`util/enroll_service.c`
+     - One request to the enrollment service, through libcurl; ``t4105``
+       runs it against a service
    * - :src:`util/jar.c`
      - The builder's check of a jar the operator hands it, which reads
        the zip directory and has zlib inflate the manifest. The ``jar``
