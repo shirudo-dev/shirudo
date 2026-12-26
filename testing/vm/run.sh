@@ -13,7 +13,8 @@
 # names, core by default or edge: prepared like the suite's VM, with no
 # tests and no timers, and left running until TEST_VM_TIMEOUT or a --stop.
 # With TEST_VM_TPM=0 the node has no TPM, so init refuses it and it is left
-# as it booted.
+# as it booted. With TEST_VM_TPM=none it has no TPM either, and boots the
+# images whose settings say so, tpm.mode = none. A test may reboot that node.
 #
 # VM_MODE=test|serve|interactive|node selects the mode. VM_NAME optionally
 # selects a stable state directory; if omitted, a unique name is allocated
@@ -244,8 +245,11 @@ validate_mode()
 	esac
 	case "$VM_TPM" in
 	1) ;;
-	0) [[ "$VM_MODE" == node ]] || die "TEST_VM_TPM=0 requires node mode" ;;
-	*) die "TEST_VM_TPM must be '0' or '1'" ;;
+	0 | none)
+		[[ "$VM_MODE" == node ]] ||
+			die "TEST_VM_TPM=$VM_TPM requires node mode"
+		;;
+	*) die "TEST_VM_TPM must be '0', '1' or 'none'" ;;
 	esac
 	case "$SKIP_SEAL" in
 	0|1) ;;
@@ -1366,6 +1370,7 @@ build_initrd()
 	# A node boots from this config image of the bundle in place of
 	# config-boot-keys: the signers it enrolls are those it trusts.
 	local boot_config="${TEST_VM_BOOT_CONFIG:-}"
+	local bootstrap_conf=bootstrap.conf
 	work_dir="${RUN_DIR}"
 	if [[ -n "${INITRD_CACHE_BUILD_DIR:-}" ]]; then
 		work_dir="$INITRD_CACHE_BUILD_DIR"
@@ -1415,7 +1420,16 @@ build_initrd()
 				"$seed/shirudo-test-images/config-boot-keys.$suffix"
 		done
 	fi
-	cp "$TEST_VM_HOST_BUNDLE/verity/bootstrap.conf" \
+	if [[ "$VM_TPM" == none ]]; then
+		bootstrap_conf=bootstrap-no-tpm.conf
+		for suffix in img verity roothash p7s; do
+			mv "$seed/shirudo-test-images/runtime-no-tpm.$suffix" \
+				"$seed/shirudo-test-images/runtime.$suffix"
+		done
+	else
+		rm -f "$seed/shirudo-test-images/runtime-no-tpm."*
+	fi
+	cp "$TEST_VM_HOST_BUNDLE/verity/$bootstrap_conf" \
 		"$seed/shirudo-test-images/bootstrap.conf"
 	cp "$REPO_ROOT/testing/vm/files/seed-images.sh" \
 		"$seed/shirudo-test-seed-images.sh"
@@ -1454,6 +1468,7 @@ initrd_cache_key()
 	{
 		printf '%s\n' "$kver" "$(dracut --version)"
 		[[ "$VM_SUITE" != signer-algorithm ]] || printf '%s\n' "$VM_SUITE"
+		[[ "$VM_TPM" != none ]] || printf '%s\n' "tpm.mode = none"
 		[[ -z "${TEST_VM_BOOT_CONFIG:-}" ]] || printf '%s\n' "$TEST_VM_BOOT_CONFIG"
 		sha256sum "$KERNEL"
 		if [[ -n "$KERNEL_ARTIFACT_DIR" ]]; then
@@ -2049,7 +2064,7 @@ QEMU_ARGS=(
 	-monitor none
 )
 # Any reboot but the one a two-boot family asks for ends the run.
-[[ "$VM_BOOTS" == 2 ]] || QEMU_ARGS+=(-no-reboot)
+[[ "$VM_BOOTS" == 2 || "$VM_TPM" == none ]] || QEMU_ARGS+=(-no-reboot)
 
 if [[ -n "$KERNEL_ARTIFACT_DIR" ]]; then
 	QEMU_ARGS+=(
@@ -2058,7 +2073,7 @@ if [[ -n "$KERNEL_ARTIFACT_DIR" ]]; then
 fi
 
 if [[ "$VM_ROLE" == target ]]; then
-	[[ "$VM_TPM" == 0 ]] || QEMU_ARGS+=(
+	[[ "$VM_TPM" != 1 ]] || QEMU_ARGS+=(
 		-chardev "socket,id=chrtpm,path=tpm/swtpm-sock"
 		-tpmdev emulator,id=tpm0,chardev=chrtpm
 		-device "$TPM_DEVICE"

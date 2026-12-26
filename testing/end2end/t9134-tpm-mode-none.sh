@@ -1,0 +1,253 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+#
+# t9134 -- a node without a TPM whose settings say so, tpm.mode = none. It
+# boots the runtime image and the initrd settings of that mode, and init
+# brings enforcement up in the initrd with this boot's register in a BPF
+# map. The node enrolls with a node key at helper/node-mock.py on the host,
+# syncs its upatch tree with the node token and measures the load. It gives
+# no evidence and sends no keepalive, which only a TPM can sign.
+#
+# A reboot restores the upatch over a register of another epoch. Then the
+# eventlog gets the init record of a boot with a TPM, as a node that had one
+# holds, and the next boot is a rollback: enforcement and the upatch stay,
+# status reports tampered and no other command runs.
+#
+# end2end/host.sh runs it on the host against a fresh edge node it boots
+# with TEST_VM_TPM=none and a registry that holds no tree.
+
+cd "$(dirname "$0")/.."
+. ./test-lib.sh
+
+REPO=$(cd .. && pwd)
+E2E=${E2E:-$REPO/build/test-vm/end2end}
+FIX=$PWD/fixtures/pipeline
+S=$REPO/shirudo
+REGISTRY=${REGISTRY:-127.0.0.1:15443}
+TREE=oci://$REGISTRY/shirudo/no-tpm-tree
+TREE_ID=no-tpm
+FIXTURES=${TEST_VM_HOST_BUNDLE-}/verity
+PORT=15447
+RUNTIME=/usr/local/bin/shirudo-runtime
+REGISTER=/run/shirudo/bpffs/register
+SYNC=shirudo-bpm-tree-sync.service
+KEEPALIVE=shirudo-keepalive.service
+ENROLL=shirudo-enroll.service
+
+[ -n "${END2END_KEYS-}" ] ||
+	test_skip_all "end2end/host.sh runs it on a node without a TPM"
+KEYS=$END2END_KEYS
+command -v python3 >/dev/null 2>&1 || test_skip_all "no python3"
+[ -s "$E2E/ca.pem" ] || test_skip_all "no registry CA in $E2E"
+[ -s "$FIXTURES/enroll-server.pem" ] && [ -s "$FIXTURES/enroll-server.key" ] ||
+	test_skip_all "the bundle holds no TLS identity for the services"
+. ./end2end/node-lib.sh
+. ./end2end/pipeline-lib.sh
+node_wait edge 0 || test_skip_all "the node without a TPM is not up"
+W=$(mktemp -d)
+LOG=$W/mock
+
+# Under the library's errexit a failing step would end the cleanup.
+cleanup() {
+	mock_stop || true
+	rm -rf "$W"
+}
+trap cleanup EXIT
+
+services_start() {
+	python3 helper/node-mock.py "$PORT" "$W/mock.port" "$LOG" \
+		"$W/tenant-token" t9134-node "$TREE_ID" "$TREE" stable \
+		"$FIXTURES/enroll-server.pem" "$FIXTURES/enroll-server.key" \
+		>"$W/mock.out" 2>&1 &
+	echo $! >"$W/mock.pid"
+	i=0
+	until [ -s "$W/mock.port" ]; do
+		i=$((i + 1))
+		[ "$i" -lt 100 ] || {
+			cat "$W/mock.out" >&2
+			return 1
+		}
+		sleep 0.1
+	done
+}
+
+# status_is <file> <expression>...: status --json of the edge node, kept
+# as $W/<file>, for which each Python expression over s and s["tpm"] as t
+# holds.
+status_is() {
+	name=$1
+	shift
+	on edge "$RUNTIME status --json" >"$W/$name" &&
+	python3 - "$W/$name" "$@" <<-\PY
+	import json, sys
+	s = json.load(open(sys.argv[1]))
+	t = s["tpm"]
+	bad = [e for e in sys.argv[2:] if not eval(e)]
+	if bad:
+	    sys.exit("does not hold: %s\n%s %s\n%s" %
+	             (bad, s["status"], s["reason"], t))
+	PY
+}
+
+# refused <file> <command> <status>: the edge node's shirudo exits with it.
+refused() {
+	rc=0
+	on edge "$RUNTIME $2" >"$W/$1" 2>&1 || rc=$?
+	cat "$W/$1" >&2
+	test "$rc" = "$3"
+}
+
+# The unit of the enrollment, started again, ends failed after one run.
+enroll_unit_gives_up() {
+	on edge "systemctl restart $ENROLL" &&
+	i=0 &&
+	until on edge "systemctl show -p SubState --value $ENROLL" \
+			>"$W/unit" && grep -Eq "^(failed|auto-restart)" "$W/unit"; do
+		i=$((i + 1))
+		[ "$i" -lt 30 ] || break
+		sleep 1
+	done &&
+	on edge "systemctl show -p SubState,ExecMainStatus,NRestarts $ENROLL" \
+		>"$W/unit" &&
+	cat "$W/unit" >&2 &&
+	grep -qx "SubState=failed" "$W/unit" &&
+	grep -qx "ExecMainStatus=3" "$W/unit" &&
+	grep -qx "NRestarts=0" "$W/unit"
+}
+
+boot_id() {
+	on edge cat /proc/sys/kernel/random/boot_id
+}
+
+# Reboot the edge node and wait until the unit of init in the root file
+# system has run.
+reboot_node() {
+	before=$(boot_id) || return 1
+	on edge "systemctl reboot" || true
+	i=0
+	until now=$(boot_id 2>/dev/null) && [ -n "$now" ] &&
+	      [ "$now" != "$before" ]; do
+		i=$((i + 1))
+		[ "$i" -lt 150 ] || return 1
+		sleep 1
+	done
+	on edge "$RUNTIME init" >&2
+}
+
+test_expect_success 'the node has no TPM and init brought enforcement up in the initrd' '
+	on edge "test ! -e /dev/tpm0 && test ! -e /dev/tpmrm0" &&
+	status_is boot.json "s[\"status\"] == \"ok\"" \
+		"s[\"lsm_attached\"] is True" \
+		"t[\"mode\"] == \"none\"" "t[\"rollback\"] is False" \
+		"t[\"reachable\"] is False" "t[\"bound_in\"] == \"initrd\"" \
+		"t[\"register_anchored\"] is True" \
+		"t[\"chain_matches_eventlog\"] is True" \
+		"len(t[\"register_epoch\"]) == 64" "t[\"nv_name\"] is None" \
+		"t[\"pcr_before\"] is None" &&
+	on edge "$RUNTIME status" >"$W/status" &&
+	grep -Eq "^  TPM: +none [(]tpm.mode = none[)]$" "$W/status" &&
+	grep -Eq "TpmMeasured +WARN +tpm.mode is none" "$W/status"
+'
+
+# bpf(BPF_OBJ_GET), without and with BPF_F_RDONLY.
+test_expect_success 'root gets no descriptor for the register' '
+	on edge "test -e $REGISTER" &&
+	node_sh edge "python3 - $REGISTER" <<-\PY
+	import ctypes, errno, platform, sys
+	nr = {"x86_64": 321}.get(platform.machine(), 280)
+	libc = ctypes.CDLL(None, use_errno=True)
+	path = ctypes.create_string_buffer(sys.argv[1].encode())
+	for flags in 0, 8:
+	    attr = (ctypes.c_uint64 * 2)(ctypes.addressof(path), flags << 32)
+	    fd = libc.syscall(nr, 7, ctypes.byref(attr), ctypes.sizeof(attr))
+	    assert fd < 0 and ctypes.get_errno() == errno.EACCES, (flags, fd)
+	PY
+'
+
+test_expect_success 'the operator publishes a tree with xfs-fix' '
+	packages_build 1.0.0/xfs-fix 1.0.0/net-guard &&
+	"$S" bpm tree create "$TREE" --tree-id "$TREE_ID" --keys-dir "$KEYS" >&2 &&
+	"$S" bpm tree append "$W/pkg/1.0.0/xfs-fix-1.0.0.bee" "$TREE" \
+		--keys-dir "$KEYS" --tree-id "$TREE_ID" >&2 &&
+	node_reach edge
+'
+
+test_expect_success 'the keepalive unit succeeds before the node has a key' '
+	on edge "systemctl stop shirudo-bpm-tree-sync.timer shirudo-keepalive.timer" &&
+	mkdir "$LOG" &&
+	on edge "$RUNTIME image update /var/lib/shirudo/images/config-assign-token" &&
+	on edge cat /run/shirudo/config/etc/shirudo/tenant-token >"$W/tenant-token" &&
+	on edge "test ! -e /var/lib/shirudo/node.key" &&
+	unit_ok edge "$KEEPALIVE" &&
+	on edge "journalctl -b -u $KEEPALIVE --no-pager" >"$W/journal" &&
+	grep -q "status: no keepalive without a TPM" "$W/journal"
+'
+
+test_expect_success 'the node enrolls with its node key' '
+	services_start &&
+	on edge "$RUNTIME attest enroll" >&2 &&
+	on edge "test -e /run/shirudo/node-token" &&
+	on edge "$RUNTIME status" >"$W/status" &&
+	grep -q "enrolled as t9134-node" "$W/status"
+'
+
+test_expect_success 'the sync unit loads xfs-fix and the register follows' '
+	unit_ok edge "$SYNC" &&
+	status_is loaded.json "s[\"status\"] == \"ok\"" \
+		"[u[\"name\"] for u in s[\"upatches_loaded\"]] == [\"xfs-fix\"]" \
+		"t[\"chain_matches_eventlog\"] is True" &&
+	python3 - "$W/boot.json" "$W/loaded.json" <<-\PY
+	import json, sys
+	a, b = (json.load(open(f))["tpm"] for f in sys.argv[1:])
+	assert a["register_epoch"] == b["register_epoch"]
+	assert a["chain"] != b["chain"]
+	PY
+'
+
+test_expect_success 'the node gives no evidence and its keepalive unit sends nothing' '
+	refused attest "attest --nonce=00112233445566778899aabbccddeeff" 1 &&
+	grep -Fqx "attest: this target has no TPM to sign evidence with (tpm.mode = none)" \
+		"$W/attest" &&
+	: >"$LOG/log" &&
+	unit_ok edge "$KEEPALIVE" &&
+	! grep -q logs "$LOG/log"
+'
+
+test_expect_success 'a reboot restores xfs-fix over a register of another epoch' '
+	reboot_node &&
+	status_is reboot.json "s[\"status\"] == \"ok\"" \
+		"t[\"bound_in\"] == \"initrd\"" "t[\"init_records\"] == 1" \
+		"t[\"chain_matches_eventlog\"] is True" \
+		"[u[\"name\"] for u in s[\"upatches_loaded\"]] == [\"xfs-fix\"]" &&
+	python3 - "$W/boot.json" "$W/reboot.json" <<-\PY
+	import json, sys
+	a, b = (json.load(open(f))["tpm"] for f in sys.argv[1:])
+	assert a["register_epoch"] != b["register_epoch"]
+	PY
+'
+
+test_expect_success 'a node whose eventlog records a TPM keeps running locked and tampered' '
+	on edge "grep \"\\\"type\\\":\\\"init\\\"\" /var/lib/shirudo/eventlog" \
+		>"$W/inits" &&
+	tail -n 1 "$W/inits" |
+		sed "s/\"register_epoch\":\"[0-9a-f]*\"/\"nv_name\":\"000b\"/" \
+			>"$W/tpm-init" &&
+	grep -q "\"nv_name\":\"000b\"" "$W/tpm-init" &&
+	grep -q "\"name\":\"xfs-fix\"" "$W/tpm-init" &&
+	node_sh edge "cat >/var/tmp/shirudo-test-eventlog" <"$W/tpm-init" &&
+	reboot_node &&
+	status_is rollback.json "s[\"status\"] == \"tampered\"" \
+		"s[\"lsm_attached\"] is True" "t[\"rollback\"] is True" \
+		"\"TPM\" in s[\"reason\"]" \
+		"[u[\"name\"] for u in s[\"upatches_loaded\"]] == [\"xfs-fix\"]" &&
+	on edge "$RUNTIME image status" >&2 &&
+	refused sync "bpm tree sync" 1 &&
+	grep -q "^bpm tree: refused: tpm.mode is none on a target that booted with a TPM" \
+		"$W/sync" &&
+	enroll_unit_gives_up &&
+	refused enroll "attest enroll" 3 &&
+	refused update "image update /var/lib/shirudo/images/config-edge" 1
+'
+
+test_done

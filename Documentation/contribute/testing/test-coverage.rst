@@ -1910,6 +1910,19 @@ unit tests offline with the pinned Rust toolchain.
        once the token expired; a blocked node that keeps its upatches
        and does not enroll again, and catches up once unblocked; the
        same key enrolled again after the service lost it
+   * - ``t9134-tpm-mode-none``
+     - A node without a TPM and with ``tpm.mode = none``, run by
+       ``host.sh`` after ``t9132`` on an edge node it boots with
+       ``TEST_VM_TPM=none``: enforcement up from the initrd over a
+       register in a BPF map, of which root gets no descriptor; a
+       keepalive unit that succeeds before the node has a key;
+       enrollment with a node key, a tree sync and its load measured; no
+       evidence and no keepalive; the upatch restored at a reboot over a
+       register of another epoch; and, once the eventlog holds an
+       ``init`` record with an ``nv_name``, the next boot protected,
+       ``tampered`` and refusing ``bpm tree sync``, ``attest enroll`` and
+       ``image update``, with ``status`` and ``image status`` running
+       and the enrollment unit failed after one run
    * - ``t9115-tls-pqc-kex``
      - The ``tls-pqc-kex`` upatch from its sources to a node and back,
        run by ``host.sh`` last, on x86-64, on a sixth fresh edge node

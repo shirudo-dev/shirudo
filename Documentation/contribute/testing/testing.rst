@@ -373,11 +373,11 @@ is the second of the kind: it checks that ``init`` refuses a boot config
 that vouches for a signer whose key is not ML-DSA-87, and runs in a
 separate VM that the ``image`` family boots with such a config.
 
-``t9109`` to ``t9115``, ``t9121`` to ``t9127``, ``t9131`` and ``t9132`` carry target
+``t9109`` to ``t9115``, ``t9121`` to ``t9127``, ``t9131``, ``t9132`` and ``t9134`` carry target
 numbers but run on the host: :src:`testing/end2end/host.sh` runs them
 after node A's suite, ``t9109``, ``t9110``, ``t9112``, ``t9111``,
 ``t9121``, ``t9113``, ``t9127``, ``t9114``, ``t9122``, ``t9123``,
-``t9124``, ``t9125``, ``t9126``, ``t9131``, ``t9132`` and then
+``t9124``, ``t9125``, ``t9126``, ``t9131``, ``t9132``, ``t9134`` and then
 ``t9115``, against other nodes (see :ref:`testing-two-nodes`), and node
 A's runner leaves them out.
 
@@ -1137,7 +1137,9 @@ shows the run in order.
          sixth pair boots and t9126 runs on the host; the registry
          starts again empty, an edge node without a TPM boots and t9131
          runs on the host; the registry starts again empty, a fresh
-         edge node boots and t9132 runs on the host; on x86-64 only, the
+         edge node boots and t9132 runs on the host; the registry
+         starts again empty, an edge node with tpm.mode = none boots and
+         t9134 runs on the host; on x86-64 only, the
          registry starts
          again empty, a sixth edge node boots and t9115 runs on the host,
          then teardown.
@@ -1205,7 +1207,10 @@ shows the run in order.
    volume and an edge node without a TPM boots alone; ``t9131`` runs on
    the host against it (:ref:`testing-no-tpm`). The registry starts again
    without a volume and a fresh edge node boots alone; ``t9132`` runs on
-   the host against it (:ref:`testing-node-token`). On x86-64, the
+   the host against it (:ref:`testing-node-token`). The registry
+   starts again without a volume and an edge node with
+   ``tpm.mode = none`` boots alone; ``t9134`` runs on the host against it
+   (:ref:`testing-tpm-mode-none`). On x86-64, the
    registry then starts again without a volume and a sixth fresh edge
    node boots alone; ``t9115`` runs on the host against it
    (:ref:`testing-tls`). Then the nodes and the containers stop.
@@ -1224,7 +1229,7 @@ and node A name the registry ``registry.test``, at QEMU's address for
 the host, so the tree names it as node A reaches it. The host's own
 build and the operator key it keeps still play the operator for the
 keepalive backend's example tree and for ``t9109`` to ``t9115``,
-``t9121`` to ``t9127``, ``t9131`` and ``t9132``, which run on the host.
+``t9121`` to ``t9127``, ``t9131``, ``t9132`` and ``t9134``, which run on the host.
 
 To check the collector, :src:`testing/end2end/check-otlp.py` relies on
 the earlier ``kernel-obs`` tests, which export each map snapshot as
@@ -1396,6 +1401,12 @@ and gets a sixth.
 ``TEST_VM_TPM=0``, which only node mode takes: the VM gets no vTPM and
 no builder's records. ``init`` refuses the node in the initrd, so node
 mode leaves it as it booted, without the config image of its role.
+``t9134`` needs one that is meant to have none. ``TEST_VM_TPM=none``
+boots the bundle's second runtime image and the initrd settings that go
+with it, both with ``tpm.mode = none``. The test may reboot that node,
+and the initrd's seed appends what the test left in
+``/var/tmp/shirudo-test-eventlog`` to the eventlog before ``init`` runs,
+as someone with the disk could.
 
 All nodes declare an image: :src:`testing/vm/files/end2end.os-release`,
 ``IMAGE_ID=fleet-os`` and ``IMAGE_VERSION=end2end-1``, is added to their
@@ -1655,7 +1666,7 @@ and node B from seq 1, with no contradiction marked, and both nodes are
 ``healthy`` with ``5 head: pass, seq 5 of 5, generation 10``, ``6 set:
 pass`` and ``7 peers: no peers``.
 :src:`testing/end2end/pipeline-lib.sh` holds what ``t9109`` to ``t9115``,
-``t9121`` to ``t9127``, ``t9131`` and ``t9132`` do to the nodes, the registry and ClickHouse,
+``t9121`` to ``t9127``, ``t9131``, ``t9132`` and ``t9134`` do to the nodes, the registry and ClickHouse,
 how they build the packages of the pipeline fixtures, and how they start
 and stop the tree service.
 
@@ -2014,6 +2025,33 @@ and which verifies the node key's signatures with ``openssl``. It:
    enrollment and keeps its upatches. Unblocked, it applies what the
    operator appended meanwhile;
 #. has the service forget the node, which enrolls the same key again.
+
+.. _testing-tpm-mode-none:
+
+A node set up without a TPM
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9134`` checks what ``tpm.mode = none`` keeps and gives up
+(:ref:`register-map`). ``host.sh`` runs it after ``t9132``, against an
+edge node it boots with ``TEST_VM_TPM=none`` and a registry that holds no
+tree, and its output is ``build/test-vm/end2end/t9134.log``. It:
+
+#. checks that ``init`` brought enforcement up in the initrd and bound a
+   register with an epoch, that ``status`` reads ``ok``, and that root
+   gets no descriptor of the register's map;
+#. activates a config and starts the keepalive unit before the node has a
+   key, which succeeds and sends nothing;
+#. enrolls the node's key at :src:`testing/helper/node-mock.py`, syncs a
+   tree with the node token and checks that the register moved with the
+   load and equals the eventlog's replay;
+#. asks for evidence, which is refused, and starts the keepalive unit,
+   which succeeds and sends nothing;
+#. reboots the node: the upatch is restored and the register has another
+   epoch;
+#. leaves the ``init`` record of a boot with a TPM for the initrd to
+   append to the eventlog, and reboots. The upatch and enforcement are
+   still there, ``status`` reads ``tampered``, and ``bpm tree sync``,
+   ``attest enroll`` and ``image update`` refuse.
 
 .. _testing-shield:
 

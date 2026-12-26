@@ -2,3 +2,4 @@
 # Copyright (c) 2026 Authors of shirudo
 runtime.image = /var/lib/shirudo/images/runtime
 runtime.root_hash = @root_hash@
+tpm.mode = @tpm_mode@

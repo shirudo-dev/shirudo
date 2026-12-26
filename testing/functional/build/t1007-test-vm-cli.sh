@@ -66,7 +66,7 @@ test_expect_success 'test-vm boots only a node without a TPM' '
 	grep -q "TEST_VM_TPM=0 requires node mode" "$WORK/no-tpm.out" &&
 	! TEST_VM_SUITE=end2end VM_MODE=node TEST_VM_TPM=no \
 		"$RUNNER" >"$WORK/bad-tpm.out" 2>&1 &&
-	grep -q "TEST_VM_TPM must be .0. or .1." "$WORK/bad-tpm.out"
+	grep -q "TEST_VM_TPM must be .0., .1. or .none." "$WORK/bad-tpm.out"
 '
 
 test_expect_success 'test-vm requires a SHA-256 for a remote kernel' '
@@ -1039,6 +1039,7 @@ test_expect_success 'the runners split the tests by number' '
 	test -e end2end/t9130-java-revocation-two.sh &&
 	test -e end2end/t9131-no-tpm.sh &&
 	test -e end2end/t9132-node-token.sh &&
+	test -e end2end/t9134-tpm-mode-none.sh &&
 	grep -Fqx "	end2end/t9109-pipeline.sh | end2end/t9110-keepalive-history.sh) continue ;;" \
 		run-target-tests.sh &&
 	grep -Fqx "	end2end/t9111-pipeline-segments.sh | end2end/t9112-activation.sh) continue ;;" \
@@ -1080,7 +1081,9 @@ test_expect_success 'the runners split the tests by number' '
 	grep -Fqx "	end2end/t9131-no-tpm.sh) continue ;;" run-target-tests.sh &&
 	grep -Fqx "host_test t9131-no-tpm" end2end/host.sh &&
 	grep -Fqx "	end2end/t9132-node-token.sh) continue ;;" run-target-tests.sh &&
-	grep -Fqx "host_test t9132-node-token" end2end/host.sh
+	grep -Fqx "host_test t9132-node-token" end2end/host.sh &&
+	grep -Fqx "	end2end/t9134-tpm-mode-none.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "host_test t9134-tpm-mode-none" end2end/host.sh
 '
 
 test_expect_success 'test-vm rejects unknown policy modes before boot' '
