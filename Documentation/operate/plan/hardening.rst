@@ -206,6 +206,14 @@ TPM
    * - A ``device:`` TCTI
      - A software TPM or another TCTI is for development.
      - init fails: an active target refuses any other TCTI
+   * - A Secure Boot key of their own for images with ``tpm.mode =
+       none``, where a fleet has targets of both modes
+     - A machine boots every UKI its firmware trusts. Root on a target
+       with a TPM that trusts the key of both installs the other UKI,
+       and the target comes up without evidence. ``init`` locks it only
+       while its eventlog or its TPM shows the earlier boots
+       (:ref:`R32 <tm-r32>`).
+     - no
    * - Custody of the TPM owner password, when the TPM has one
      - The password is in the UKI's initrd and readable by root in the
        runtime image.

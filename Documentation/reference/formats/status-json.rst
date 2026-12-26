@@ -336,7 +336,7 @@ bytes: a longer one, such as a long list of names, is cut and ends with
        is not affected.
    * -
      - ``ALERT``
-     - ``tpm.mode is none, but the eventlog records a boot with a TPM``
+     - ``tpm.mode is none, but this target kept its register in a TPM``
    * - ``ConfigActive``
      - ``OK``
      - ``config <root>.. is active``
@@ -668,7 +668,8 @@ tpm
        ``reachable`` is ``false``.
    * - ``rollback``
      - boolean
-     - ``mode`` is ``none`` and the eventlog records a boot with a TPM.
+     - ``mode`` is ``none``, and the eventlog records a boot with a TPM
+       or a TPM that answered ``init`` holds the register's index.
    * - ``reachable``
      - boolean
      - A TPM answered.

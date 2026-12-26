@@ -259,7 +259,9 @@ Settings
        ``enroll.provider = token`` is the only way it enrolls
        (:ref:`register-map`). ``init`` freezes the value for the boot and
        refuses two files that differ. A target that booted with a TPM
-       before is locked when it boots with ``none``.
+       before is locked when it boots with ``none``: ``init`` finds the
+       boot in the eventlog or the register's index in a TPM that
+       answers (:ref:`register-map`).
    * - ``tls.classical_hosts``
      - HTTPS hosts that may negotiate ``secp384r1``, ``secp521r1`` or
        ``X25519`` key exchange in addition to the hybrid ML-KEM groups.

@@ -2113,8 +2113,8 @@ that it happened. The entries below explain them.
    * - R32
      - :ref:`A target without a TPM vouches only for itself <tm-r32>`
      - A target that had a TPM and lost it: ``status`` reports
-       ``tampered`` while its eventlog records the TPM. A target that
-       lies about its state: none.
+       ``tampered`` while its eventlog records the TPM or its TPM holds
+       the register's index. A target that lies about its state: none.
 
 .. _tm-r1:
 
@@ -2925,12 +2925,28 @@ R32 A target without a TPM vouches only for itself
    settings, a config image cannot carry it, and ``init`` never takes a
    TPM that does not answer for it. Whoever can boot another UKI, one the
    operator signed with ``tpm.mode = none`` included, can still move a
-   target that had a TPM off it. ``init`` looks for a boot with a TPM in
-   the eventlog and locks such a target, which holds only while the
-   eventlog is there: root can have the next boot mount another
-   ``/var`` (:ref:`R19 <tm-r19>`). The record that counts is the
-   operator's. An enrollment service that knows a machine by its TPM has
-   to refuse it a node key.
+   target that had a TPM off it. Sign the images of the two modes with
+   different Secure Boot keys, so that a machine that boots one never
+   boots the other.
+
+   ``init`` locks a target that has ``tpm.mode = none`` and a trace of a
+   register in a TPM. The eventlog is one trace, and holds only while it
+   is there: root can have the next boot mount another ``/var``
+   (:ref:`R19 <tm-r19>`), and a boot whose ``init`` never ran from the
+   root file system left its record under ``/run``. The register's index
+   is the other. It stays defined in the TPM over every boot, and
+   ``lsm/tpm_command`` refuses root its deletion and a clear of the TPM
+   under any boot of shirudo's (:ref:`T5 <tm-t5>`). It is gone with the
+   TPM, as when a hypervisor detaches a virtual one, and after a clear
+   from the firmware or from a boot without shirudo. A TPM that answers
+   and cannot say what it holds only draws a warning.
+
+   A locked target sends no keepalive, and neither does one that was
+   moved off its TPM unseen, so the record that counts is the operator's:
+   a target whose keepalives stop is one to look at, whatever reports
+   under its name. The enrollment of a node key names no machine, so an
+   enrollment service cannot refuse one machine a node key. It can take
+   node keys only into tenants whose targets have no TPM.
 
 Threats to resolve
 ------------------

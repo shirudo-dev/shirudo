@@ -33,6 +33,13 @@ int tpm_open_quiet(struct tpm **out);
  */
 int tpm_probe(void)
 	__must_check;
+/*
+ * Whether a TPM answers on the configured TCTI and holds the NV index: 1
+ * or 0, 0 also where none answers, -errno when one answers and cannot
+ * say. Like tpm_probe() it opens no session and prints nothing for a
+ * TPM that is not there.
+ */
+int tpm_nv_defined(__u32 index) __must_check;
 void tpm_close(struct tpm *t);
 /* The name of the key that salts the sessions of this connection. */
 void tpm_session_key_name(struct tpm *t, __u8 out[TPM_NAME_LEN]);

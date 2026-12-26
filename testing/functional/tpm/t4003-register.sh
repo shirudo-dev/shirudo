@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# t4003 -- register lifecycle with a TPM-held writer in a pre-init VM.
+# t4003 -- register lifecycle with a TPM-held writer in a pre-init VM, and
+# the index a boot without a TPM finds the register by afterwards.
 
 cd "$(dirname "$0")/../.."
 . ./test-lib.sh
@@ -70,6 +71,12 @@ test_expect_success 'attest tells no TPM apart from an unbound register' '
 		>/dev/null 2>"$WORK/attest-notpm.err" &&
 	grep -qx "attest: no TPM answered (tpm_error)" "$WORK/attest-notpm.err" &&
 	! grep -q "shirudo init" "$WORK/attest-notpm.err"
+'
+
+test_expect_success 'a TPM that bound no register, and no TPM, hold no trace of one' '
+	./$R index-defined | grep -qx "rc=0" &&
+	SHIRUDO_TPM_TCTI=device:/nonexistent/tpm ./$R index-defined |
+		grep -qx "rc=0"
 '
 
 test_expect_success 'init binds the register to PCRs 9 and 11 from the initrd and anchors in PCR 9' '
@@ -494,8 +501,10 @@ test_expect_success 'init refuses a second binding before the next TPM reset' '
 '
 
 test_expect_success 'a TPM reset clears the register; a late init binds it in the root file system' '
+	./$R index-defined | grep -qx "rc=1" &&
 	rm -f "$WORK/tpm/volatile" &&
 	./$R read | grep -qx "rc=-19" &&
+	./$R index-defined | grep -qx "rc=1" &&
 	out=$(env -u SHIRUDO_INITRD_RELEASE ./$R init "$(cat "$WORK/init")") &&
 	echo "$out" | grep -qx "rc=0" &&
 	echo "$out" | grep -qx "reused=0" &&

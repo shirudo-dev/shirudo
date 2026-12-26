@@ -360,11 +360,14 @@ The details other than ``OK`` are below, with what each means.
        (:ref:`register-map`). The verdict can still be ``ok``.
    * - ``TpmMeasured``
      - ``ALERT``
-     - ``tpm.mode is none, but the eventlog records a boot with a TPM``
-     - The target had a TPM and booted images with ``tpm.mode = none``.
-       Its upatches run, and every command but ``status`` and ``image
+     - ``tpm.mode is none, but this target kept its register in a TPM``
+     - The target had a TPM and booted images with ``tpm.mode = none``:
+       its eventlog records a boot with a TPM, or its TPM holds the
+       register's index, and the journal of ``init`` says which. Its
+       upatches run, and every command but ``status`` and ``image
        status`` refuses. Boot it with ``tpm.mode = required`` again, or
-       provision it as a new target.
+       provision it as a new target, with the index removed from its TPM
+       (:ref:`register-map`).
    * - ``ConfigActive``
      - ``WARN``
      - ``the activation of config <root>.. is pending until the next
@@ -810,7 +813,7 @@ order ``status`` checks them.
    * - ``this target booted with a TPM before and runs without one``
      - ``TpmMeasured``
      - The images it booted say ``tpm.mode = none``, and its eventlog
-       records a boot with a TPM.
+       records a boot with a TPM or its TPM holds the register's index.
    * - ``the config key init froze is gone``
      - ``KeyringSealed``
      - The config key is gone from ``.dm-verity``.

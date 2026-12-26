@@ -357,6 +357,12 @@ int main(int argc, char **argv)
 		printf("rc=%d\n", ret);
 		return ret ? 1 : 0;
 	}
+	/* What a boot with tpm.mode = none asks a TPM that answers. */
+	if (strcmp(argv[1], "index-defined") == 0) {
+		ret = tpm_nv_defined(NV_INDEX);
+		printf("rc=%d\n", ret);
+		return ret < 0;
+	}
 	/* The attack: recreate the index with the same public area. */
 	if (strcmp(argv[1], "recreate") == 0) {
 		struct tpm_nv_info nv;

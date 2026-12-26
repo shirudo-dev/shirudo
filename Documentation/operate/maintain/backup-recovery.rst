@@ -463,7 +463,10 @@ service is a reboot into a boot path without shirudo.
 The register's NV index ``0x01818E00`` stays defined in the TPM. If the
 TPM goes to another use, remove the index with the owner hierarchy's
 authorization, for example with ``tpm2_nvundefine 0x01818E00`` from
-tpm2-tools.
+tpm2-tools. Remove it as well before the machine boots images with
+``tpm.mode = none``: ``init`` locks a target of that mode whose TPM
+holds the index (:ref:`register-map`). Run the command from a boot
+without shirudo, as the TPM guard refuses it on a target.
 
 Next steps
 ----------

@@ -216,6 +216,19 @@ int tpm_probe(void)
 	return ret == TSS2_RC_SUCCESS ? 0 : -EIO;
 }
 
+int tpm_nv_defined(__u32 index)
+{
+	struct tpm_nv_info info;
+	struct tpm *t;
+	int err;
+
+	if (connect_tpm(&t, true))
+		return 0;
+	err = tpm_nv_info(t, index, &info);
+	tpm_close(t);
+	return err ? err : info.defined;
+}
+
 void tpm_close(struct tpm *t)
 {
 	if (!t)

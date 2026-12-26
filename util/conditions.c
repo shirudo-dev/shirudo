@@ -157,7 +157,7 @@ static void tpm_condition(const struct conditions_input *in,
 	c->type = "TpmMeasured";
 	if (in->tpm_rollback)
 		set_detail(c, "ALERT",
-			   "tpm.mode is none, but the eventlog records a boot with a TPM");
+			   "tpm.mode is none, but this target kept its register in a TPM");
 	else if (in->no_tpm)
 		set_detail(c, "WARN",
 			   "tpm.mode is none: no TPM vouches for this target");

@@ -844,14 +844,29 @@ keepalive, and the target enrolls with a node key
 (:doc:`/reference/formats/node-token`). :ref:`R32 <tm-r32>` gives the
 consequences.
 
-Every ``init`` that binds a TPM's register writes ``nv_name`` to the
-eventlog. When ``init`` runs with ``tpm.mode = none`` and finds such a
-record, of any boot, the target was moved off its TPM. It attaches the
-guards and restores the upatches as usual, so that the workload stays
-protected, and freezes the finding for the boot: ``status`` reports
-``tampered``, and every other command but ``image status`` refuses. The
-way out is to boot with ``tpm.mode = required``. A target may go from
-``none`` to ``required`` at any boot.
+Every ``init`` that binds a TPM's register leaves two traces: it writes
+``nv_name`` to the eventlog, and the index ``0x01818E00`` stays defined
+in the TPM, although its value clears at every TPM reset. When ``init``
+runs with ``tpm.mode = none``, it looks for such a record, of any boot,
+and asks a TPM that answers on ``tpm.tcti`` whether it holds the index.
+That one read is all a target without a TPM asks of one. Either trace
+means the target was moved off its TPM. ``init`` attaches the guards and
+restores the upatches as usual, so that the workload stays protected,
+and freezes the finding for the boot: ``status`` reports ``tampered``,
+and every other command but ``image status`` refuses. The way out is to
+boot with ``tpm.mode = required``. A target may go from ``none`` to
+``required`` at any boot.
+
+The index is the trace root does not reach. The TPM guard refuses a task
+without runtime authority its deletion and a clear of the TPM in either
+mode (`TPM command authority`_), while the eventlog is in a ``/var``
+root chooses for the next boot. A machine that is to run without a TPM
+from now on has the index removed before its first such boot, from an
+installer or a rescue system, where no guard is attached:
+
+.. code-block:: console
+
+   rescue# tpm2_nvundefine 0x01818E00
 
 Limits
 ------

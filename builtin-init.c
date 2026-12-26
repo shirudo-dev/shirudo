@@ -731,24 +731,41 @@ static int identity_devices(struct identity *id)
 }
 
 /*
- * A log that cannot be read is no rollback: the bind that follows reads it
- * too, and fails init over it as it does on a target with a TPM.
+ * A boot that kept its register in a TPM leaves two traces. Root chooses
+ * the /var the next boot reads the eventlog from, so the log alone says
+ * little. The register's index stays defined in the TPM over every boot,
+ * and the TPM guard keeps root from removing it under any boot of
+ * shirudo's.
+ *
+ * A log that cannot be read is no trace: the bind that follows reads it
+ * too, and fails init over it as it does on a target with a TPM. A TPM
+ * that answers and cannot say what it holds is none either, or a target
+ * whose settings do without a TPM would fail over one.
  */
 static bool tpm_rolled_back(void)
 {
-	bool had_tpm;
+	bool logged = false;
 	int ret;
 
-	ret = eventlog_had_tpm(&had_tpm);
-	if (ret) {
-		pr_warn("init: whether this target had a TPM is not checked: %s",
+	ret = eventlog_had_tpm(&logged);
+	if (ret)
+		pr_warn("init: whether %s records a boot with a TPM is not checked: %s",
+			eventlog_path(), strerror(-ret));
+	if (logged) {
+		pr_err("init: tpm.mode is none, but %s records a boot with a TPM; upatches are restored and no command but status runs",
+		       eventlog_path());
+		return true;
+	}
+	ret = tpm_nv_defined(NV_INDEX);
+	if (ret < 0) {
+		pr_warn("init: whether the TPM holds a register is not checked: %s",
 			strerror(-ret));
 		return false;
 	}
-	if (had_tpm)
-		pr_err("init: tpm.mode is none, but %s records a boot with a TPM; upatches are restored and no command but status runs",
-		       eventlog_path());
-	return had_tpm;
+	if (ret)
+		pr_err("init: tpm.mode is none, but the TPM holds register 0x%08x of a boot with tpm.mode = required; upatches are restored and no command but status runs",
+		       NV_INDEX);
+	return ret;
 }
 
 static int identity_build(struct identity *id)
