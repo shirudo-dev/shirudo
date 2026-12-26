@@ -300,6 +300,7 @@ UTIL_SRCS := \
     util/enroll.c \
     util/enroll_service.c \
     util/node_key.c \
+    util/node_token.c \
     util/tenant.c \
     util/tree_service.c \
     util/bpm_cleanup.c \
@@ -1469,6 +1470,10 @@ $(FUZZ_OUT)/fuzz-oci-ref: testing/fuzz/fuzz-oci-ref.c $(FUZZ_BASE) \
                            $(FUZZ_OCI)
 $(FUZZ_OUT)/fuzz-tree-service: testing/fuzz/fuzz-tree-service.c \
                                 $(FUZZ_BASE) util/tree_service.c $(FUZZ_OCI)
+$(FUZZ_OUT)/fuzz-node-token: testing/fuzz/fuzz-node-token.c $(FUZZ_BASE) \
+                              util/node_token.c util/node_key.c \
+                              util/tenant.c util/crypto_openssl.c \
+                              util/io.c $(FUZZ_SEAL)
 $(FUZZ_OUT)/fuzz-registry-auth: testing/fuzz/fuzz-registry-auth.c \
                                  $(FUZZ_BASE) $(FUZZ_OCI)
 $(FUZZ_OUT)/fuzz-config: testing/fuzz/fuzz-config.c $(FUZZ_BASE) \

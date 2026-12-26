@@ -26,4 +26,5 @@ and the evidence and challenge of remote attestation.
    keepalive
    map-export
    enroll
+   node-token
    evidence

@@ -2772,7 +2772,12 @@ a proof covers.
    * - :src:`util/node_key.c`
      - OpenSSL derives the node key and signs with it. The file of the
        seed is held to 64 hex digits and a newline; the ``node_key`` unit
-       cases read it
+       cases and the ``node-token`` fuzz target read it
+   * - :src:`util/node_token.c`
+     - The messages about a node token and the file that keeps it. The
+       ``node-token`` fuzz target holds the parsers to the form of what
+       they take, and the ``node_token`` unit cases to each refusal. No
+       harness is written for it yet
    * - :src:`util/enroll_service.c`
      - One request to the enrollment service, through libcurl; ``t4105``
        runs it against a service
