@@ -28,6 +28,7 @@ struct sb_id {
 	__u64	state_dev;
 	__u64	state_ino;
 	__u32	tpm_mode;
+	__u32	tpm_rollback;
 };
 
 struct {

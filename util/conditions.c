@@ -155,7 +155,10 @@ static void tpm_condition(const struct conditions_input *in,
 	const char *nv_index = in->nv_index ? in->nv_index : "?";
 
 	c->type = "TpmMeasured";
-	if (in->no_tpm)
+	if (in->tpm_rollback)
+		set_detail(c, "ALERT",
+			   "tpm.mode is none, but the eventlog records a boot with a TPM");
+	else if (in->no_tpm)
 		set_detail(c, "WARN",
 			   "tpm.mode is none: no TPM vouches for this target");
 	else if (in->chain_seen)
@@ -321,7 +324,7 @@ const char *status_verdict(const struct conditions_input *in)
 		return "unparseable";
 	if ((in->cm_seen && !in->chain_matches) || in->pins_unmeasured ||
 	    in->pins_rc == -EBADMSG || in->xdp_tampered || in->links_lost ||
-	    keyring_tampered(in) || config_untrusted(in))
+	    keyring_tampered(in) || config_untrusted(in) || in->tpm_rollback)
 		return "tampered";
 	if (!in->lsm_attached)
 		return "lsm-off";
@@ -359,6 +362,8 @@ static const char *tampered_reason(const struct conditions_input *in)
 		return "dm-verity keyring serial swap detected";
 	if (in->bpf_unfrozen || in->dmv_unfrozen)
 		return "a keyring holds a link init did not freeze";
+	if (in->tpm_rollback)
+		return "this target booted with a TPM before and runs without one";
 	return "the config key init froze is gone";
 }
 

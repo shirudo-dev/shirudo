@@ -47,6 +47,7 @@ struct identity {
 	__u64	state_dev;
 	__u64	state_ino;
 	__u32	tpm_mode;
+	__u32	tpm_rollback;	/* tpm.mode = none on a target that had a TPM */
 };
 
 #define TASK_TRUSTED	1

@@ -844,6 +844,15 @@ keepalive, and the target enrolls with a node key
 (:doc:`/reference/formats/node-token`). :ref:`R32 <tm-r32>` gives the
 consequences.
 
+Every ``init`` that binds a TPM's register writes ``nv_name`` to the
+eventlog. When ``init`` runs with ``tpm.mode = none`` and finds such a
+record, of any boot, the target was moved off its TPM. It attaches the
+guards and restores the upatches as usual, so that the workload stays
+protected, and freezes the finding for the boot: ``status`` reports
+``tampered``, and every other command but ``image status`` refuses. The
+way out is to boot with ``tpm.mode = required``. A target may go from
+``none`` to ``required`` at any boot.
+
 Limits
 ------
 

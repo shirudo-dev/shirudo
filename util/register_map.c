@@ -283,10 +283,12 @@ bool register_map_bound(void)
 int register_map_status(struct chain_status *st)
 {
 	struct register_state state;
+	struct identity id;
 	int ret;
 
 	memset(st, 0, sizeof(*st));
 	st->in_map = true;
+	st->rollback = !identity_read(&id) && id.tpm_rollback;
 	st->logged = eventlog_boot_init(&st->init) == 0;
 	st->rebound = st->logged && st->init.records_epoch > 1;
 	ret = state_current(&state);

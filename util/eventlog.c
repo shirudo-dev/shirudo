@@ -532,6 +532,40 @@ static int init_line(const char *line, size_t len, bool is_init, void *ctx)
 	return 0;
 }
 
+static bool is_tpm_init(const char *line, size_t len)
+{
+	char type[32], name[2 * TPM_NAME_LEN + 1];
+	struct json_field f[] = {
+		{ "type", JSON_T_STRING, type, sizeof(type), 0, NULL, 0 },
+		{ "nv_name", JSON_T_STRING, name, sizeof(name), 0, NULL, 0 },
+	};
+
+	type[0] = '\0';
+	return !json_parse(line, len, f, ARRAY_SIZE(f)) && f[1].seen &&
+	       !strcmp(type, "init");
+}
+
+int eventlog_had_tpm(bool *out)
+{
+	const char *line;
+	size_t len = 0, n;
+	char *buf = NULL;
+	int ret;
+
+	*out = false;
+	ret = read_log(&buf, &len);
+	if (ret)
+		return ret == -ENOENT ? 0 : ret;
+	for_each_token(line, n, buf, strlen(buf), "\n") {
+		if (is_tpm_init(line, n)) {
+			*out = true;
+			break;
+		}
+	}
+	xfree(buf, len + 1);
+	return 0;
+}
+
 int eventlog_boot_init(struct eventlog_init *out)
 {
 	memset(out, 0, sizeof(*out));

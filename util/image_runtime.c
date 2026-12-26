@@ -32,6 +32,7 @@
 #include "config_update.h"
 #include "crypto.h"
 #include "dm_verity.h"
+#include "enroll_service.h"
 #include "hex.h"
 #include "identity.h"
 #include "image_bootstrap.h"
@@ -1234,6 +1235,21 @@ static bool refuse_operator_option(const char *command, int argc,
 	return false;
 }
 
+static bool runs_after_rollback(const char *command, int argc,
+				const char **argv)
+{
+	return !strcmp(command, "status") ||
+	       (!strcmp(command, "image") && argc > 1 &&
+		!strcmp(argv[1], "status"));
+}
+
+/* The lock holds until the next boot, so an enrollment is not retried. */
+static int rollback_exit(const char *command, int argc, const char **argv)
+{
+	return !strcmp(command, "attest") && argc > 1 &&
+	       !strcmp(argv[1], "enroll") ? ENROLL_EXIT_FINAL : 1;
+}
+
 static int image_gate(const char *command, int argc, const char **argv)
 {
 	const char *sub = argc > 1 && argv[1][0] != '-' ? argv[1] : NULL;
@@ -1264,6 +1280,11 @@ static int image_gate(const char *command, int argc, const char **argv)
 		return ret == -ENOENT || ret == -EPERM || ret == -EACCES ? 0 : ret;
 	if (!mode)
 		return -EPROTO;
+	if (identity.tpm_rollback && !runs_after_rollback(command, argc, argv)) {
+		pr_err("%s: refused: tpm.mode is none on a target that booted with a TPM; boot it with tpm.mode = required",
+		       image.command);
+		return rollback_exit(command, argc, argv);
+	}
 	ret = image_bootstrap_load();
 	if (ret < 0)
 		return ret;

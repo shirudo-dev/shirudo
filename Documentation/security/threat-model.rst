@@ -2112,8 +2112,9 @@ that it happened. The entries below explain them.
        one key.
    * - R32
      - :ref:`A target without a TPM vouches only for itself <tm-r32>`
-     - None on the target. The operator's record of the machines it
-       enrolled with a TPM.
+     - A target that had a TPM and lost it: ``status`` reports
+       ``tampered`` while its eventlog records the TPM. A target that
+       lies about its state: none.
 
 .. _tm-r1:
 
@@ -2922,9 +2923,12 @@ R32 A target without a TPM vouches only for itself
    settings, a config image cannot carry it, and ``init`` never takes a
    TPM that does not answer for it. Whoever can boot another UKI, one the
    operator signed with ``tpm.mode = none`` included, can still move a
-   target that had a TPM off it, and nothing on the target reports that.
-   An enrollment service that knows a machine by its TPM has to refuse it
-   a node key.
+   target that had a TPM off it. ``init`` looks for a boot with a TPM in
+   the eventlog and locks such a target, which holds only while the
+   eventlog is there: root can have the next boot mount another
+   ``/var`` (:ref:`R19 <tm-r19>`). The record that counts is the
+   operator's. An enrollment service that knows a machine by its TPM has
+   to refuse it a node key.
 
 Threats to resolve
 ------------------

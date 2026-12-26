@@ -243,6 +243,8 @@ static bool upatches_row(const struct conditions_input *in,
 static bool tpm_row(const struct conditions_input *in,
 		    const struct condition *c)
 {
+	if (in->tpm_rollback)
+		return ALERT("tpm.mode is none, but the eventlog records a boot with a TPM");
 	if (in->no_tpm)
 		return WARN("tpm.mode is none: no TPM vouches for this target");
 	if (in->chain_seen)

@@ -178,7 +178,9 @@ Exit status
        set; a ``tenant.token_file`` that holds no token; or a
        ``/var/lib/shirudo/node.key`` that holds no node key: running the
        command again gives the same answer until the service, the config
-       or that file changes.
+       or that file changes. Also with ``tpm.mode = none`` on a target
+       that booted with a TPM, until it boots with ``tpm.mode =
+       required``.
        ``shirudo-enroll.service`` does not restart on it.
 
 Examples

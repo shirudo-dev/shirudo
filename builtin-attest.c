@@ -1595,13 +1595,9 @@ static int enroll_once(struct enroll_service *service,
 /*
  * The exit status of a failed enrollment. A refusal, a broken exchange,
  * invalid settings and a token file that holds no token come back the
- * same until the operator changes something, so they exit with
- * ENROLL_EXIT_FINAL, which shirudo-enroll.service does not restart on; a
- * TPM that is not ready or a service that does not answer can pass on the
- * next try.
+ * same until the operator changes something; a TPM that is not ready or a
+ * service that does not answer can pass on the next try.
  */
-#define ENROLL_EXIT_FINAL	3
-
 static int enroll_exit(int failure)
 {
 	if (failure == ENROLL_OK)
@@ -1800,6 +1796,7 @@ int cmd_attest(int argc, const char **argv)
 	}
 	if (argc >= 2 && argv[1][0] != '-') {
 		const char *sub;
+		int ret;
 
 		sub = resolve_subcommand("attest", argv[1],
 					 attest_subcmds,
@@ -1807,9 +1804,11 @@ int cmd_attest(int argc, const char **argv)
 
 		if (!sub)
 			return EXIT_USAGE;
-		if ((!strcmp(sub, "enroll") || !strcmp(sub, "predict")) &&
-		    attest_enter(argc, argv))
-			return 1;
+		if (!strcmp(sub, "enroll") || !strcmp(sub, "predict")) {
+			ret = attest_enter(argc, argv);
+			if (ret)
+				return ret;
+		}
 		if (!strcmp(sub, "verify")) {
 			attest_cmd = "attest verify";
 			return cmd_attest_verify(argc, argv);

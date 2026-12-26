@@ -78,6 +78,12 @@ struct eventlog_init {
 
 int eventlog_boot_init(struct eventlog_init *out);
 
+/*
+ * Whether init bound a TPM's register on any boot the log holds. A line
+ * that does not parse says neither and is skipped.
+ */
+int eventlog_had_tpm(bool *out) __must_check;
+
 int eventlog_boot_lines(int (*cb)(const char *line, size_t len,
 				  void *ctx), void *ctx);
 

@@ -60,6 +60,7 @@ enum cause {
 	DMV_KEYRING_GONE,
 	DMV_KEYRING_SWAPPED,
 	LINK_UNFROZEN,
+	TPM_ROLLBACK,
 	CONFIG_KEY_GONE,
 	NR_CAUSES,
 };
@@ -76,6 +77,7 @@ static const char *const cause_reason[NR_CAUSES] = {
 	[DMV_KEYRING_GONE]	= "the dm-verity keyring init froze is gone",
 	[DMV_KEYRING_SWAPPED]	= "dm-verity keyring serial swap detected",
 	[LINK_UNFROZEN]		= "a keyring holds a link init did not freeze",
+	[TPM_ROLLBACK]		= "this target booted with a TPM before and runs without one",
 	[CONFIG_KEY_GONE]	= "the config key init froze is gone",
 };
 
@@ -105,6 +107,8 @@ static bool cause_holds(const struct conditions_input *in, enum cause cause)
 		return in->dmvm_seen && !in->dmv_serial_matches;
 	case LINK_UNFROZEN:
 		return in->bpf_unfrozen || in->dmv_unfrozen;
+	case TPM_ROLLBACK:
+		return in->tpm_rollback;
 	case CONFIG_KEY_GONE:
 		return in->dmv_key_missing;
 	default:

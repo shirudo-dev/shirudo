@@ -22,9 +22,11 @@ int image_boot_keys_close(void);
 int image_boot(void);
 int image_boot_complete(void);
 /*
- * 0 when the command may run, or 1 when it may not and the reason is
- * printed under the command's name: an option a target refuses, or what
- * the runtime authority, the TPM or the config activation failed with.
+ * 0 when the command may run, or its exit status when it may not and the
+ * reason is printed under the command's name: an option a target refuses,
+ * or what the runtime authority, the TPM or the config activation failed
+ * with. ENROLL_EXIT_FINAL for an `attest enroll` a retry cannot help, 1
+ * otherwise.
  */
 int image_enter(const char *command, int argc, const char **argv);
 void image_leave(void);

@@ -1870,6 +1870,7 @@ static void status_cond_input(struct status_view *v)
 					  v->keyring_pinned >= 1 &&
 					  v->keyring_serial == v->keyring_pinned,
 		.no_tpm			= t->cst.in_map,
+		.tpm_rollback		= t->cst.rollback,
 		.tpm_reachable		= t->cst.tpm,
 		.ksp_seen		= v->keyring_pinned >= 1,
 		.ksm_seen		= v->keyring_present &&
@@ -2228,6 +2229,7 @@ static void emit_tpm_json(struct json_emit *e, const struct status_tpm *t,
 
 	json_obj_open_key(e, "tpm");
 	json_kv_string(e, "mode", tpm_mode_name(status_tpm_mode(t)));
+	json_kv_bool(e, "rollback", t->cst.rollback);
 	json_kv_bool(e, "reachable", t->cst.tpm);
 	json_kv_string_lossy(e, "tcti", t->tcti);
 	json_kv_string(e, "nv_index", t->nv_index);

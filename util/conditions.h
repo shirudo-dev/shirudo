@@ -39,6 +39,7 @@ struct conditions_input {
 	int		dmv_unfrozen;
 	int		dmv_key_missing;	/* a config key init froze is gone */
 	int		no_tpm;		/* tpm.mode = none: the register is a map */
+	int		tpm_rollback;	/* no_tpm on a target that had one */
 	int		tpm_reachable;
 	int		chain_seen;
 	int		chain_matches;		/* 0/1 if cm_seen */

@@ -212,6 +212,9 @@ the one unit that retries itself, where the others run from a timer:
   unit stays ``failed``: a retry would get the same answer. Once the
   service or the config changed, ``systemctl restart
   shirudo-enroll.service`` tries again.
+- With ``tpm.mode = none`` on a target that booted with a TPM, the
+  command is refused with exit status 3 as well, and the unit stays
+  ``failed`` for the rest of the boot.
 - ``Type=exec`` ends the start job as soon as the command runs, so a
   service that cannot be reached delays neither ``multi-user.target``
   nor a unit ordered after this one.

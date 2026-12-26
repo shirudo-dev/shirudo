@@ -358,6 +358,13 @@ The details other than ``OK`` are below, with what each means.
      - ``tpm.mode is none: no TPM vouches for this target``
      - The target is set up to run without a TPM
        (:ref:`register-map`). The verdict can still be ``ok``.
+   * - ``TpmMeasured``
+     - ``ALERT``
+     - ``tpm.mode is none, but the eventlog records a boot with a TPM``
+     - The target had a TPM and booted images with ``tpm.mode = none``.
+       Its upatches run, and every command but ``status`` and ``image
+       status`` refuses. Boot it with ``tpm.mode = required`` again, or
+       provision it as a new target.
    * - ``ConfigActive``
      - ``WARN``
      - ``the activation of config <root>.. is pending until the next
@@ -800,6 +807,10 @@ order ``status`` checks them.
      - The kernel trusts that link for signatures from then on. The
        keyring section lists it under ``Other links`` with ``FROZEN``
        ``no``.
+   * - ``this target booted with a TPM before and runs without one``
+     - ``TpmMeasured``
+     - The images it booted say ``tpm.mode = none``, and its eventlog
+       records a boot with a TPM.
    * - ``the config key init froze is gone``
      - ``KeyringSealed``
      - The config key is gone from ``.dm-verity``.

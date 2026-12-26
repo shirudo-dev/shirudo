@@ -411,6 +411,21 @@ static void a_target_without_a_tpm_is_ok_and_says_so(void)
 	EXPECT_STREQ(status_verdict(&in), "ok");
 }
 
+static void a_target_that_lost_its_tpm_is_tampered(void)
+{
+	struct conditions_input in = without_tpm();
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	in.tpm_rollback = 1;
+	row = condition_of(&in, c, "TpmMeasured");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "ALERT");
+	EXPECT_STREQ(status_verdict(&in), "tampered");
+	EXPECT_STREQ(status_reason(&in),
+		     "this target booted with a TPM before and runs without one");
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(changed_xdp_archive_is_tampered),
 	UNIT_CASE(a_changed_archive_outranks_a_pin_warning),
@@ -429,6 +444,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(an_unchecked_tree_warns_without_degrading),
 	UNIT_CASE(a_finished_or_absent_tree_is_ok),
 	UNIT_CASE(a_target_without_a_tpm_is_ok_and_says_so),
+	UNIT_CASE(a_target_that_lost_its_tpm_is_tampered),
 	{}
 };
 

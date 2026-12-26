@@ -730,6 +730,27 @@ static int identity_devices(struct identity *id)
 	return 0;
 }
 
+/*
+ * A log that cannot be read is no rollback: the bind that follows reads it
+ * too, and fails init over it as it does on a target with a TPM.
+ */
+static bool tpm_rolled_back(void)
+{
+	bool had_tpm;
+	int ret;
+
+	ret = eventlog_had_tpm(&had_tpm);
+	if (ret) {
+		pr_warn("init: whether this target had a TPM is not checked: %s",
+			strerror(-ret));
+		return false;
+	}
+	if (had_tpm)
+		pr_err("init: tpm.mode is none, but %s records a boot with a TPM; upatches are restored and no command but status runs",
+		       eventlog_path());
+	return had_tpm;
+}
+
 static int identity_build(struct identity *id)
 {
 	int err;
@@ -749,8 +770,10 @@ static int identity_build(struct identity *id)
 	err = dm_verity_anchor(id);
 	if (err)
 		return err;
-	if (id->tpm_mode == TPM_MODE_NONE)
+	if (id->tpm_mode == TPM_MODE_NONE) {
+		id->tpm_rollback = tpm_rolled_back();
 		return 0;
+	}
 	err = nv_writer_create(id->nv_writer_seed, id->nv_writer_public);
 	if (err) {
 		pr_err("init: create TPM RSA-3072 NV writer: %s", strerror(-err));

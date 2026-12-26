@@ -560,6 +560,32 @@ static void a_boot_keeps_one_kind_of_register(void)
 	drop_log();
 }
 
+static bool had_tpm(const char *text)
+{
+	bool ret;
+
+	write_log(text, strlen(text));
+	EXPECT_EQ(eventlog_had_tpm(&ret), 0);
+	return ret;
+}
+
+#define TPM_INIT "{\"type\":\"init\",\"boot_id\":\"old\",\"nv_name\":\"000b\"}\n"
+
+static void a_boot_with_a_tpm_is_found_whatever_surrounds_it(void)
+{
+	bool ret = true;
+
+	use_log();
+	EXPECT_EQ(eventlog_had_tpm(&ret), 0);
+	EXPECT_FALSE(ret);
+	EXPECT_TRUE(had_tpm(TPM_INIT));
+	EXPECT_TRUE(had_tpm("not json\n" TPM_INIT "{\"type\":\n"));
+	EXPECT_FALSE(had_tpm("{\"type\":\"init\"," EPOCH "}\n"));
+	EXPECT_FALSE(had_tpm("{\"type\":\"config\",\"nv_name\":\"000b\"}\n"));
+	EXPECT_FALSE(had_tpm("not json\n"));
+	drop_log();
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(measured_set_uses_the_decoded_payload),
 	UNIT_CASE(measured_set_has_room_up_to_its_capacity),
@@ -574,6 +600,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(set_entry_takes_only_its_own_fields),
 	UNIT_CASE(init_record_of_a_register_in_a_map),
 	UNIT_CASE(a_boot_keeps_one_kind_of_register),
+	UNIT_CASE(a_boot_with_a_tpm_is_found_whatever_surrounds_it),
 	{}
 };
 

@@ -160,6 +160,7 @@ bool chain_bound(void);
 
 struct chain_status {
 	bool		in_map;		/* tpm.mode = none */
+	bool		rollback;	/* the target booted with a TPM before */
 	__u8		epoch[CHAIN_DIGEST_LEN];
 	bool		tpm;		/* a TPM answered */
 	bool		defined;

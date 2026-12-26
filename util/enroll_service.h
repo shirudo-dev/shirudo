@@ -16,6 +16,12 @@
 #include "tenant.h"
 
 /*
+ * The exit status of an `attest enroll` that a retry repeats:
+ * shirudo-enroll.service does not restart on it.
+ */
+#define ENROLL_EXIT_FINAL	3
+
+/*
  * How an exchange ended short of success. Each is a word the message
  * carries in parentheses, as tpm_error is in attest's.
  */

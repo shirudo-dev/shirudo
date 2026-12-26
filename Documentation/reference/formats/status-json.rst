@@ -187,6 +187,9 @@ the condition that is not ``OK`` with it.
        ``.dm-verity``
      - ``KeyringSealed`` ``ALERT``
    * -
+     - ``this target booted with a TPM before and runs without one``
+     - ``TpmMeasured`` ``ALERT``
+   * -
      - ``the config key init froze is gone``: from ``.dm-verity``
      - ``KeyringSealed`` ``ALERT``
    * - ``lsm-off``
@@ -331,6 +334,9 @@ bytes: a longer one, such as a long list of names, is cut and ends with
      - ``WARN``
      - ``tpm.mode is none: no TPM vouches for this target``. The verdict
        is not affected.
+   * -
+     - ``ALERT``
+     - ``tpm.mode is none, but the eventlog records a boot with a TPM``
    * - ``ConfigActive``
      - ``OK``
      - ``config <root>.. is active``
@@ -660,6 +666,9 @@ tpm
      - ``tpm.mode`` as ``init`` froze it: ``required`` or ``none``. With
        ``none`` the register is a BPF map (:ref:`register-map`) and
        ``reachable`` is ``false``.
+   * - ``rollback``
+     - boolean
+     - ``mode`` is ``none`` and the eventlog records a boot with a TPM.
    * - ``reachable``
      - boolean
      - A TPM answered.
