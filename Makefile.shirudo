@@ -1081,9 +1081,10 @@ testing/helper/test-otel-map: testing/helper/test-otel-map.c util/upatch_maps.o 
 	@printf '  CC      $@\n'
 	$(Q)$(CC) $(CFLAGS) -o $@ $^ $(DYNAMIC_LIBS)
 
-testing/helper/test-upatch-map-types: testing/helper/test-upatch-map-types.c
+testing/helper/test-upatch-map-types: testing/helper/test-upatch-map-types.c \
+                                    util/upatch_map_types.h
 	@printf '  CC      $@\n'
-	$(Q)$(CC) $(CFLAGS) -o $@ $^
+	$(Q)$(CC) $(CFLAGS) -o $@ $<
 
 testing/helper/test-upatch-prog-metadata: testing/helper/test-upatch-prog-metadata.c \
                                     util/upatch.o util/malloc.o util/string.o \
