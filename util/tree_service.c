@@ -85,6 +85,19 @@ int tree_query_emit(const __u8 ak_name[TPM_NAME_LEN], const char *tenant_token,
 	return 0;
 }
 
+int tree_node_query_emit(char *buf, size_t cap, size_t *len)
+{
+	struct json_emit e = { .buf = buf, .cap = cap };
+
+	json_obj_open(&e);
+	json_kv_string(&e, "schema", SCHEMA_QUERY);
+	json_obj_close(&e);
+	if (e.err)
+		return e.err;
+	*len = e.len;
+	return 0;
+}
+
 /* A repository a registry client may be pointed at: oci:// and a host. */
 static bool endpoint_valid(const char *endpoint)
 {

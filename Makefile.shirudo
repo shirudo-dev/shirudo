@@ -1546,7 +1546,8 @@ $(FUZZ_OUT)/fuzz-bpm-info: testing/fuzz/fuzz-bpm-info.c $(FUZZ_BASE) \
                            util/kernel_build_id.c \
                            util/kernel_release.c util/keyring.c \
                            util/nv_writer.c util/options.c util/paths.c \
-                           util/similar.c util/tenant.c util/timefmt.c \
+                           util/similar.c util/tenant.c \
+                           $(FUZZ_NODE_SESSION) util/timefmt.c \
                            util/tpm.c util/tpm_wire.c \
                            util/tree_service.c util/upatch_pins.c \
                            util/upatch_rodata.c util/format.c $(LIBBPF_A)

@@ -803,7 +803,8 @@ about each phase.
      - The subscription names a tree service and the name of the
        target's attestation key cannot be read from the TPM, or
        ``tenant.token_file`` is unset, invalid or cannot be read, which
-       a line before it names. Nothing is asked or applied.
+       a line before it names. With ``enroll.provider = token``: the
+       target has no node key, or got no node token. Nothing is applied.
    * - ``assignment_fetch``
      - The tree service cannot be reached (``ECONNREFUSED``,
        ``EHOSTUNREACH``, ``ETIMEDOUT``, ``EKEYREJECTED`` for a

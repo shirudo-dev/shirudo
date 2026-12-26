@@ -277,7 +277,8 @@ export with a tenant token then fails rather than send the token
      - The system's authorities.
    * - Target to tree service
      - ``bpm tree sync``
-     - The tenant token and the name of the attestation key.
+     - The tenant token and the name of the attestation key, or the node
+       token with ``enroll.provider = token``.
      - The system's authorities and the one ``ca_file`` of
        ``upatch-tree.conf`` names.
    * - Target to enrollment service

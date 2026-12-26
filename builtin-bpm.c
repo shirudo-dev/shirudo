@@ -61,6 +61,7 @@
 #include "util/options.h"
 #include "util/malloc.h"
 #include "util/measured.h"
+#include "util/node_session.h"
 #include "util/paths.h"
 #include "util/seal.h"
 #include "util/tenant.h"
@@ -5179,9 +5180,60 @@ static int tree_node_name(__u8 ak_name[TPM_NAME_LEN])
 
 /*
  * The token of this node's tenant, from the file tenant.token_file of
- * shirudo.conf names: a tree service answers a node only with it.
+ * shirudo.conf names: a tree service answers a node only with it, or with
+ * a node token.
  */
-static int tree_tenant_token(char token[TENANT_TOKEN_SIZE])
+static int tree_tenant_token(const struct config *cfg,
+			     char token[TENANT_TOKEN_SIZE])
+{
+	int ret;
+
+	if (!cfg->tenant_valid || !cfg->tenant_token_file[0]) {
+		bpm_err("bpm tree sync: tenant.token_file is %s; a tree service answers a node only with its tenant's token",
+			cfg->tenant_valid ? "not set" : "invalid");
+		return -EINVAL;
+	}
+	ret = tenant_token_read(cfg->tenant_token_file, token);
+	if (ret)
+		bpm_err("bpm tree sync: tenant.token_file %s cannot be read%s: %s",
+			cfg->tenant_token_file,
+			image_config_active() ? " from the config image" : "",
+			ret == -EINVAL ? "it holds no tenant token" :
+			strerror(-ret));
+	return ret;
+}
+
+/*
+ * What this node asks a tree service with: a node token as the bearer,
+ * where it has one, or else the name of its attestation key and its
+ * tenant's token in the query.
+ */
+struct tree_question {
+	bool	by_node_token;
+	char	bearer[NODE_TOKEN_SIZE] __sensitive;
+	char	query[TREE_QUERY_MAX] __sensitive;
+	size_t	len;
+};
+
+static int tree_question_by_key(const struct config *cfg,
+				struct tree_question *question)
+{
+	char token[TENANT_TOKEN_SIZE] __sensitive;
+	__u8 ak_name[TPM_NAME_LEN];
+	int ret;
+
+	ret = tree_node_name(ak_name);
+	if (!ret)
+		ret = tree_tenant_token(cfg, token);
+	if (!ret)
+		ret = tree_query_emit(ak_name, token, question->query,
+				      sizeof(question->query), &question->len);
+	memzero_explicit(token, sizeof(token));
+	return ret;
+}
+
+/* refused asks for another node token than the service just refused. */
+static int tree_question(struct tree_question *question, bool refused)
 {
 	struct config cfg __cleanup(config_clear);
 	int ret;
@@ -5191,63 +5243,68 @@ static int tree_tenant_token(char token[TENANT_TOKEN_SIZE])
 		bpm_err("bpm tree sync: settings: %s", strerror(-ret));
 		return ret;
 	}
-	if (!cfg.tenant_valid || !cfg.tenant_token_file[0]) {
-		bpm_err("bpm tree sync: tenant.token_file is %s; a tree service answers a node only with its tenant's token",
-			cfg.tenant_valid ? "not set" : "invalid");
-		return -EINVAL;
-	}
-	ret = tenant_token_read(cfg.tenant_token_file, token);
+	question->by_node_token = node_token_configured(&cfg);
+	if (!question->by_node_token)
+		return tree_question_by_key(&cfg, question);
+	ret = node_session_token(&cfg, "bpm tree sync", refused,
+				 question->bearer);
 	if (ret)
-		bpm_err("bpm tree sync: tenant.token_file %s cannot be read%s: %s",
-			cfg.tenant_token_file,
-			image_config_active() ? " from the config image" : "",
-			ret == -EINVAL ? "it holds no tenant token" :
-			strerror(-ret));
-	return ret;
+		return ret;
+	return tree_node_query_emit(question->query, sizeof(question->query),
+				    &question->len);
 }
 
-/* The query of this node: the name of its key and its tenant's token. */
-static int tree_query(char query[TREE_QUERY_MAX], size_t *len)
+/* One request with a question of its own: the service's reply. */
+static int tree_question_send(const char *url, struct tls_ca *ca,
+			      bool refused, bool *by_node_token,
+			      struct http_reply *reply)
 {
-	char token[TENANT_TOKEN_SIZE] __sensitive;
-	__u8 ak_name[TPM_NAME_LEN];
+	struct tree_question question = {};
+	struct http_request request = {
+		.method = "POST", .url = url, .ca = ca,
+		.body = question.query,
+	};
 	int ret;
 
-	ret = tree_node_name(ak_name);
-	if (!ret)
-		ret = tree_tenant_token(token);
-	if (!ret)
-		ret = tree_query_emit(ak_name, token, query, TREE_QUERY_MAX,
-				      len);
-	memzero_explicit(token, sizeof(token));
+	ret = tree_question(&question, refused);
+	if (ret) {
+		tree_sync_report_error("assignment_identity", NULL, ret);
+	} else {
+		if (question.by_node_token)
+			request.bearer = question.bearer;
+		request.len = question.len;
+		ret = http_request(&request, TREE_ASSIGNMENT_MAX, reply);
+		if (ret)
+			tree_sync_report_error("assignment_fetch", NULL, ret);
+	}
+	*by_node_token = question.by_node_token;
+	memzero_explicit(&question, sizeof(question));
 	return ret;
 }
 
-/* One query of the service at url: its answer, parsed. */
+/*
+ * One query of the service at url: its answer, parsed. A node token the
+ * service refuses is replaced and the query sent once more.
+ */
 static int tree_assignment_query(const char *url, struct tls_ca *ca,
 				 struct tree_assignment *out)
 {
 	struct http_reply reply = {};
-	char query[TREE_QUERY_MAX] __sensitive;
-	size_t len;
+	bool by_node_token;
 	int ret;
 
-	ret = tree_query(query, &len);
-	if (ret) {
-		tls_ca_cleanup(ca);
-		tree_sync_report_error("assignment_identity", NULL, ret);
-		return ret;
+	ret = tree_question_send(url, ca, false, &by_node_token, &reply);
+	if (!ret && reply.status == 401 && by_node_token) {
+		http_reply_free(&reply);
+		ret = tree_question_send(url, ca, true, &by_node_token, &reply);
 	}
-	ret = http_post_json(url, ca, query, len, TREE_ASSIGNMENT_MAX, &reply);
-	memzero_explicit(query, sizeof(query));
 	tls_ca_cleanup(ca);
 	if (!ret && reply.status != 200) {
 		bpm_err("bpm tree sync: %s answered HTTP %d", url, reply.status);
 		ret = -EPROTO;
-	}
-	if (ret) {
 		tree_sync_report_error("assignment_fetch", NULL, ret);
-	} else {
+	}
+	if (!ret) {
 		ret = tree_assignment_parse(reply.body, reply.len, out);
 		if (ret)
 			tree_sync_report_error("assignment_parse", NULL, ret);

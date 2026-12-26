@@ -53,6 +53,9 @@ int tree_service_url(const char *endpoint, char *url, size_t size)
 int tree_query_emit(const __u8 ak_name[TPM_NAME_LEN], const char *tenant_token,
 		    char *buf, size_t cap, size_t *len) __must_check;
 
+/* The query beside a node token, which names the node and its tenant. */
+int tree_node_query_emit(char *buf, size_t cap, size_t *len) __must_check;
+
 /*
  * The assignment in a service's answer. -EINVAL for what is no whole
  * assignment: another schema or status, an assigned one without a tree

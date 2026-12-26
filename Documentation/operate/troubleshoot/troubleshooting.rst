@@ -950,7 +950,12 @@ Causes
      answers a node only with its tenant's token``, or ``bpm tree sync:
      tenant.token_file <path> cannot be read from the config image:
      <error>``, where the error ``it holds no tenant token`` means a file
-     that holds no valid token.
+     that holds no valid token. With ``enroll.provider = token``, the
+     node has no node key (``bpm tree sync: this node has no node key
+     yet; shirudo attest enroll makes it``), or the enrollment service
+     gave it no node token: a line before names the reason, such as
+     ``the service refused: blocked (enroll_refused)`` for a node an
+     operator blocked.
    - ``assignment_fetch``: the service cannot be reached within 30
      seconds, its certificate does not chain to ``ca_file`` or to a
      system authority (``Key was rejected by service``), the handshake

@@ -97,6 +97,18 @@ static void query_names_the_attestation_key_and_the_tenant(void)
 	EXPECT_EQ(tree_query_emit(ak, longest, buf, sizeof(buf), &len), 0);
 }
 
+static void query_with_a_node_token_names_nothing(void)
+{
+	char buf[TREE_QUERY_MAX], small[16];
+	size_t len = 0;
+
+	ASSERT_EQ(tree_node_query_emit(buf, sizeof(buf), &len), 0);
+	ASSERT_TRUE(len < sizeof(buf));
+	buf[len] = '\0';
+	EXPECT_STREQ(buf, "{\"schema\":\"shirudo.tree.query/1\"}");
+	EXPECT_NE(tree_node_query_emit(small, sizeof(small), &len), 0);
+}
+
 static void assignment_names_a_tree_and_where_it_is(void)
 {
 	struct tree_assignment a;
@@ -196,6 +208,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(endpoint_names_a_service_by_its_scheme),
 	UNIT_CASE(url_is_https_with_the_query_path),
 	UNIT_CASE(query_names_the_attestation_key_and_the_tenant),
+	UNIT_CASE(query_with_a_node_token_names_nothing),
 	UNIT_CASE(assignment_names_a_tree_and_where_it_is),
 	UNIT_CASE(unassigned_names_nothing),
 	UNIT_CASE(assignment_is_whole_or_refused),

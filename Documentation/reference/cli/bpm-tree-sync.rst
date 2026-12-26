@@ -54,7 +54,10 @@ that an earlier sync recorded, as step 1 says, and otherwise exits with
    ``tenant.token_file`` of ``shirudo.conf`` names
    (:doc:`/reference/configuration`), to the service and reads the tree
    ID, the repository and the reference from the answer
-   (:doc:`/reference/formats/tree-service`). They take the place of the
+   (:doc:`/reference/formats/tree-service`). With ``enroll.provider =
+   token`` it sends its node token instead, renewed first when that is
+   past half of its life (:doc:`/reference/formats/node-token`). The
+   answer's values take the place of the
    file's from there on, with one difference: the target leaves its tree
    for the one the service names only when that tree's publication lists
    the target's tree in ``accepts``. A service that answers

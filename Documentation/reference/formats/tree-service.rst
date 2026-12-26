@@ -108,6 +108,12 @@ asks no service without a token: the sync then fails under
 show that it holds the key it names, and every config image of a tenant
 holds the tenant's token.
 
+With ``enroll.provider = token`` the query is ``{"schema":
+"shirudo.tree.query/1"}`` alone, and the target sends its node token as
+``Authorization: Bearer``. The service knows the node by the token and
+answers 401 to one that is missing, expired or not its own. The target
+then renews the token and asks once more (:doc:`node-token`).
+
 Assignment
 ----------
 

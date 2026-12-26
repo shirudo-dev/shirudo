@@ -71,6 +71,10 @@ With ``enroll.provider = token`` the steps after the first are others
    ``/run/shirudo/node-token`` and ``/var/lib/shirudo/enrolled`` and logs
    ``attest enroll: enrolled as <node>``.
 
+The commands that use the token renew it. One that learns from the
+service that it does not know the node key enrolls the same key again,
+as this command does. A key an operator blocked stays refused.
+
 When the service no longer knows the session, because the token expired
 or the service restarted, the command starts over once in the same run.
 

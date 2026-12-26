@@ -2752,7 +2752,8 @@ R27 Self-enrollment takes input from the network with seal authority
    (``node-token``), and on the ``aws`` provider the DMI board asset tag, held
    to the form of an instance ID. It writes one sealed file,
    ``/var/lib/shirudo/enrolled``, and with the ``token`` provider the
-   node key and the node token beside it.
+   node key and the node token beside it. ``bpm tree sync`` reads the
+   same replies when it renews a node token.
 
    Nothing the target sends is trusted by the service, and nothing the
    service answers changes what the target enforces. TLS to the
