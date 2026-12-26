@@ -149,6 +149,21 @@ static void tree_condition(const struct conditions_input *in,
 		set_detail(c, "OK", "no operation left incomplete");
 }
 
+static void tpm_condition(const struct conditions_input *in,
+			  struct condition *c)
+{
+	const char *nv_index = in->nv_index ? in->nv_index : "?";
+
+	c->type = "TpmMeasured";
+	if (in->chain_seen)
+		set_detail(c, "OK", "NV index %s readable", nv_index);
+	else if (in->tpm_reachable)
+		set_detail(c, "WARN", "NV index %s not bound this boot",
+			   nv_index);
+	else
+		set_detail(c, "WARN", "no TPM answered");
+}
+
 size_t conditions(const struct conditions_input *in,
 		  struct condition *c, size_t cap)
 {
@@ -232,24 +247,8 @@ size_t conditions(const struct conditions_input *in,
 				   "every pinned or archived upatch is in this boot's records");
 		n++;
 	}
-	if (n < cap) {
-		c[n].type = "TpmMeasured";
-		c[n].status = in->chain_seen ? "OK" : "WARN";
-		if (in->chain_seen) {
-			if (strsprintf(c[n].detail, sizeof(c[n].detail),
-				       "NV index %s readable",
-				       in->nv_index ? in->nv_index : "?") < 0)
-				strscpy_literal(c[n].detail, "?");
-		} else if (in->tpm_reachable) {
-			if (strsprintf(c[n].detail, sizeof(c[n].detail),
-				       "NV index %s not bound this boot",
-				       in->nv_index ? in->nv_index : "?") < 0)
-				strscpy_literal(c[n].detail, "?");
-		} else {
-			strscpy_literal(c[n].detail, "no TPM answered");
-		}
-		n++;
-	}
+	if (n < cap)
+		tpm_condition(in, &c[n++]);
 	if (n < cap) {
 		const char *root = in->config_root ? in->config_root : "?";
 
