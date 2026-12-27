@@ -499,8 +499,8 @@ Related
 
 - :doc:`/start/guides/post-quantum-java` to hold the JVMs of a target to
   post-quantum TLS with ``java-pqc-tls``
-- :doc:`/upatches/learn/examples` for the ``java-pqc-tls`` and
-  ``java-watch`` packages
+- :doc:`/upatches/learn/examples` for the ``java-pqc-tls``,
+  ``java-xxe`` and ``java-watch`` packages
 - :doc:`/reference/cli/upatch-load` for the phases and failure
   categories of a Java upatch's load
 - :doc:`/upatches/test/debugging` for a JVM that starts without the

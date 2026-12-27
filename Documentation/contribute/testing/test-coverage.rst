@@ -1724,7 +1724,7 @@ unit tests offline with the pinned Rust toolchain.
        the one that kept running taking every peer on SunJSSE, with
        ``5 head`` and ``6 set`` of the node's status at each step
    * - ``t9127-java-shields``
-     - Every Java shield in one ``java-agent``, run by ``host.sh`` on
+     - Three Java shields in one ``java-agent``, run by ``host.sh`` on
        x86-64 after ``t9113``, on its node and tree: ``java-base64``,
        ``java-pqc-tls`` and ``java-sql-inj`` appended at seq 6 to 8 and
        loaded in one sync, a JVM its user manager starts and one that

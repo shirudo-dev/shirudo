@@ -16,9 +16,9 @@ each a separate package, ``app-sandbox``, which enforces with
 policy labels and takes its rules from a config upatch of generated
 ``.rodata``, ``tls-pqc-kex``, which
 changes what a function of a userspace library answers in the tasks
-its policy labels select, ``java-pqc-tls``, a Java shield,
-``java-watch``, which keeps a table of state rather than of events in
-its arena, and ``metrics-bridge``, which lets Java shields report
+its policy labels select, ``java-pqc-tls`` and ``java-xxe``, two Java
+shields, ``java-watch``, which keeps a table of state rather than of
+events in its arena, and ``metrics-bridge``, which lets Java shields report
 counters and gauges with a ``stat()``.
 
 Beyond the packages in this tree, third-party projects publish
@@ -326,6 +326,49 @@ from OpenSSL's side, with ``java-agent`` installing it.
 against the peers ``t9115`` checks ``tls-pqc-kex`` with
 (:ref:`testing-shield`), and :doc:`/start/guides/post-quantum-java`
 takes it through the same steps by hand on the test VM.
+
+java-xxe
+--------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Item
+     - Content
+   * - Package
+     - ``java-xxe``, from :src:`upatches/java-xxe/Beefile`
+   * - upatch
+     - ``java-xxe``, a Java upatch (``type = "java"``) built from
+       ``java-xxe.jar`` by :src:`upatches/java-xxe/build.sh`
+   * - Reaches
+     - the JVMs the ``java-agent`` upatch runs in, see
+       :doc:`/upatches/write/java-agents`
+   * - Enforces
+     - the JDK's XML parsers fetch no external DTD and no external
+       entity, over any protocol
+   * - Tree entry
+     - ``java-xxe``, without a selector and without ``fixes``: it
+       mitigates a class of flaws, not one advisory
+
+A document can name a local file or a URL as an external entity, and the
+JDK's parsers read it into the document by default. The shield sets the
+system property ``javax.xml.accessExternalDTD``, from which these parsers
+take the protocols they may fetch over, to the empty list. It rewrites no
+class and runs on Java 8 and later.
+
+A value that the command line or the application gave the property
+stays. Unless that value is the empty list, the shield then fails to
+install and the agent prints why, because a shield that returns from
+``install()`` counts as installed. When the target unloads the shield, it
+removes the property only while it holds the shield's value.
+
+The shield does not reach a parser made before an attach, a parser that
+is not the JDK's, or a DTD that the application's own resolver returns. A
+document whose external DTD the parser itself has to fetch no longer
+parses. The package's ``README.md`` gives these limits in full, and
+``test/run-tests.sh`` runs the shield in JVMs on one or several JDKs,
+with ``java-agent`` installing it.
 
 java-watch
 ----------
