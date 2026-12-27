@@ -16,10 +16,10 @@ each a separate package, ``app-sandbox``, which enforces with
 policy labels and takes its rules from a config upatch of generated
 ``.rodata``, ``tls-pqc-kex``, which
 changes what a function of a userspace library answers in the tasks
-its policy labels select, ``java-pqc-tls``, a Java shield,
-``java-watch``, which keeps a table of state rather than of events in
-its arena, and ``metrics-bridge``, which lets Java shields report
-counters and gauges with a ``stat()``.
+its policy labels select, ``java-pqc-tls`` and ``java-xmldecoder``, two
+Java shields, ``java-watch``, which keeps a table of state rather than
+of events in its arena, and ``metrics-bridge``, which lets Java shields
+report counters and gauges with a ``stat()``.
 
 Beyond the packages in this tree, third-party projects publish
 registries of upatches, which the `community page
@@ -326,6 +326,44 @@ from OpenSSL's side, with ``java-agent`` installing it.
 against the peers ``t9115`` checks ``tls-pqc-kex`` with
 (:ref:`testing-shield`), and :doc:`/start/guides/post-quantum-java`
 takes it through the same steps by hand on the test VM.
+
+java-xmldecoder
+---------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Item
+     - Content
+   * - Package
+     - ``java-xmldecoder``, from :src:`upatches/java-xmldecoder/Beefile`
+   * - upatch
+     - ``java-xmldecoder``, a Java upatch (``type = "java"``) built from
+       ``java-xmldecoder.jar`` by :src:`upatches/java-xmldecoder/build.sh`
+   * - Reaches
+     - the JVMs the ``java-agent`` upatch runs in, see
+       :doc:`/upatches/write/java-agents`
+   * - Enforces
+     - the method calls, constructions and public-field access that
+       ``java.beans.XMLDecoder`` makes on JDK classes for a document are
+       refused unless the class is on a short allow list
+   * - Tree entry
+     - none: the build needs the ASM jar that ``fetch-libs.sh`` fetches
+
+A document names the classes and methods ``XMLDecoder`` calls, so one
+that reaches the decoder can start a process. The shield rewrites six
+classes of the decoder through ``ctx.transform()``: where they make a
+call for a document, they first call a check through a
+``ShirudoHooks`` slot. Most of these calls go to ``MethodUtil.invoke``,
+which the shield does not change, because JMX and Swing call it too. A
+JVM of release 24 or newer rewrites the classes with its own Class-File
+API, an older one with ASM.
+
+A document can still use the application's own classes, a gadget class
+among them. The package's ``README.md`` gives the allow list, the limits
+and the build, and ``test/run-tests.sh`` runs the shield on one or
+several JDKs.
 
 java-watch
 ----------
