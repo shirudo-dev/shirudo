@@ -459,10 +459,10 @@ not sealed, and what reads it is outside shirudo:
   edit the file, and so start a JVM without the agent, and can start it
   with ``-XX:+DisableAttachMechanism`` so that a later load does not
   reach it either.
-- A Java 8 JVM reads at most 1024 bytes and 64 options from
-  ``JAVA_TOOL_OPTIONS`` and drops options past that without an error
-  (JDK-8288483). The agent's option takes 124 bytes of them, whatever
-  the number of shields.
+- A Java 8 HotSpot JVM ignores ``JAVA_TOOL_OPTIONS`` as a whole at 1024
+  bytes or more, and drops options past 64, without an error
+  (JDK-8288483). The agent's option takes 124 bytes, whatever the number
+  of shields.
 
 The ``java-watch`` package of :src:`upatches/java-watch` lists the
 JVMs that run on a node and, for each, the jars of ``/run/shirudo-java``
