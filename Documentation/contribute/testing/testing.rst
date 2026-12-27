@@ -2035,8 +2035,8 @@ fails a node whose tamper counters rose since its first record.
 
 .. _testing-java-shields:
 
-Every Java shield at once
-~~~~~~~~~~~~~~~~~~~~~~~~~
+Three Java shields at once
+~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``t9127`` loads ``java-base64``, ``java-pqc-tls`` and
 :src:`upatches/java-sql-inj/` into one ``java-agent`` and takes them out
