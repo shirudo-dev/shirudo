@@ -67,12 +67,14 @@ check() {
 command -v "${bin}javac" >/dev/null || die "no javac; install a JDK of release 24 or newer"
 "$pkg/build.sh" --jar-only >/dev/null || die "the agent does not build"
 
-# The test shield, the application and the attach driver.
+# The test shield, the application, the attach driver and a second agent.
 mkdir -p "$work/shield" "$work/app" "$work/driver" "$work/unit" "$work/run"
 "${bin}javac" -d "$work/app" "$here"/app/com/test/*.java
 "${bin}javac" -cp "$pkg/target/classes:$pkg/target/hooks" -d "$work/shield" \
 	"$here/shield/com/test/shield/Upper.java"
-"${bin}javac" -d "$work/driver" "$here/driver/com/test/Attach.java"
+"${bin}javac" -d "$work/driver" "$here"/driver/com/test/*.java
+printf 'Agent-Class: com.test.Retransformer\nCan-Retransform-Classes: true\n' >"$work/second.mf"
+"${bin}jar" cfm "$work/second.jar" "$work/second.mf" -C "$work/driver" com/test/Retransformer.class
 "${bin}javac" -cp "$pkg/target/classes" -d "$work/unit" \
 	"$here/unit/com/shirudo/agent/impl/AffectsCheck.java" \
 	"$here/unit/com/shirudo/agent/impl/ReadersFuzz.java"
@@ -147,6 +149,14 @@ attach() {
 		"2:shirudo.agent=$2" 2>>"$work/attach.err"
 }
 
+# Has another agent retransform the class the shield rewrites in the JVM of
+# <pid>. The JVM starts from the class as it was loaded, so the shield has to
+# rewrite it again.
+retransform() {
+	"${bin}java" -cp "$work/driver" com.test.Attach "$1" "$work/second.jar" com.test.Greeter \
+		2>>"$work/attach.err"
+}
+
 place upper
 digest=$(index "upper:$payload_b")
 
@@ -160,6 +170,11 @@ check "the agent sets the index digest" "$(ask one 3 'prop shirudo.agent')" "$di
 check "the agent sets the shield's payload" "$(ask one 3 'prop shirudo.agent.upper')" "$payload_b"
 check "application code gets no capability and cannot rebind a slot" \
 	"$(ask one 3 steal)" "claim=null bind=SecurityException"
+
+# The shield rewrote the class as it loaded.
+retransform "$one" && ok "another agent retransforms the class" ||
+	fail "another agent retransforms the class"
+check "the shield's change is still there" "$(ask one 3 greet)" "shielded:hello"
 
 # An index without the shield takes it out of the running JVM.
 digest=$(index)
@@ -204,6 +219,11 @@ check "a JVM without the agent runs the class as it is" "$(ask two 4 greet)" "he
 attach "$two" "$digest" && ok "an attach starts the agent in a running JVM" ||
 	fail "an attach starts the agent in a running JVM"
 check "the shield runs after the first attach" "$(ask two 4 greet)" "shielded:hello"
+
+# Here the shield retransformed a class already loaded, as java-base64 does.
+retransform "$two" && ok "another agent retransforms the class after the attach" ||
+	fail "another agent retransforms the class after the attach"
+check "the shield's change is still there after the attach" "$(ask two 4 greet)" "shielded:hello"
 
 # A shield that fails: the attach fails, the other shield stays, the digest goes.
 place fails
