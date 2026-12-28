@@ -72,6 +72,30 @@ Before you begin
   .. code-block:: console
 
      operator$ sudo ln -s systemd-pcrextend /usr/lib/systemd/systemd-pcrphase
+- On a Raspberry Pi 4 with Raspberry Pi OS, Debian's arm64 kernel if
+  libguestfs picks the ``rpi-2712`` kernel of the Raspberry Pi 5, which
+  can be installed as well. That kernel uses 16 KiB pages and does not
+  boot on a Pi 4. The libguestfs appliance, the small VM that prepares
+  the test VM's disk image, then does not start, and ``make -C testing
+  vm`` can appear to hang. In that case, name the Debian kernel and its
+  modules, where ``<version>`` is the one in ``/boot`` that ends in
+  ``-arm64``:
+
+  .. guide-check: skip
+
+  .. code-block:: console
+
+     operator$ export SUPERMIN_KERNEL=/boot/vmlinuz-<version> \
+         SUPERMIN_MODULES=/lib/modules/<version>
+
+  After such a run, also remove the cached appliance, because libguestfs
+  can reuse it with the earlier kernel. The next run builds it again:
+
+  .. guide-check: skip
+
+  .. code-block:: console
+
+     operator$ rm -rf "${TMPDIR:-/tmp}/shirudo-guestfs-cache/host"
 - ``jq`` and the ``openssl`` command, for the attestation step.
 
 :doc:`/operate/plan/system-requirements` lists the requirements in full.
