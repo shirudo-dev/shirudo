@@ -835,9 +835,16 @@ and the append leaves a register the eventlog does not reach until the
 next boot. The map needs no such stop. A later command replays the
 eventlog, and where the replay gives the value before the last event, it
 reads the register without that event, which the next extend then drops.
-It does so only for an event that was never logged: once a command has
-appended its record it drops the earlier value, so a record that
-disappears later is drift, ``tampered``, as it is with a TPM.
+Right after a command has appended its record it drops the earlier value,
+so a record that disappears later is drift, ``tampered``, as it is with a
+TPM.
+
+A command killed between the append and that write leaves the earlier
+value in the map until the next extend. The event is then logged and can
+still be taken back: by a later load or unload that reads another
+eventlog, one without the record, as root could arrange in a mount
+namespace (:ref:`R22 <tm-r22>`). The target's own eventlog keeps the
+record, so ``status`` outside that namespace then reads ``tampered``.
 
 Nothing signs the map. ``attest`` refuses, ``status --otel`` sends no
 keepalive, and the target enrolls with a node key

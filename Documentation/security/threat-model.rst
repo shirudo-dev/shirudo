@@ -2915,6 +2915,11 @@ R32 A target without a TPM vouches only for itself
    BPF map ``shirudo_register``. Enforcement does not depend on it: the
    ``bpf()`` gates refuse root a descriptor of the map
    (:ref:`T2 <tm-t2>`), so only a task with runtime authority changes it.
+   An event whose command was killed right after it logged it can still
+   be dropped from the map, by a load or unload that reads a shorter
+   eventlog (:ref:`register-map`). The target's own eventlog then no
+   longer matches the register.
+
    What is missing is a signature. ``attest`` refuses, no keepalive is
    sent, and what ``status`` prints is the target's word. An attacker
    with the kernel, or who boots the machine without shirudo, can claim
