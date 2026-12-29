@@ -72,24 +72,6 @@ services_start() {
 	done
 }
 
-# status_is <file> <expression>...: status --json of the edge node, kept
-# as $W/<file>, for which each Python expression over s and s["tpm"] as t
-# holds.
-status_is() {
-	name=$1
-	shift
-	on edge "$RUNTIME status --json" >"$W/$name" &&
-	python3 - "$W/$name" "$@" <<-\PY
-	import json, sys
-	s = json.load(open(sys.argv[1]))
-	t = s["tpm"]
-	bad = [e for e in sys.argv[2:] if not eval(e)]
-	if bad:
-	    sys.exit("does not hold: %s\n%s %s\n%s" %
-	             (bad, s["status"], s["reason"], t))
-	PY
-}
-
 # refused <file> <command> <status>: the edge node's shirudo exits with it.
 refused() {
 	rc=0
@@ -114,25 +96,6 @@ enroll_unit_gives_up() {
 	grep -qx "SubState=failed" "$W/unit" &&
 	grep -qx "ExecMainStatus=3" "$W/unit" &&
 	grep -qx "NRestarts=0" "$W/unit"
-}
-
-boot_id() {
-	on edge cat /proc/sys/kernel/random/boot_id
-}
-
-# Reboot the edge node and wait until the unit of init in the root file
-# system has run.
-reboot_node() {
-	before=$(boot_id) || return 1
-	on edge "systemctl reboot" || true
-	i=0
-	until now=$(boot_id 2>/dev/null) && [ -n "$now" ] &&
-	      [ "$now" != "$before" ]; do
-		i=$((i + 1))
-		[ "$i" -lt 150 ] || return 1
-		sleep 1
-	done
-	on edge "$RUNTIME init" >&2
 }
 
 test_expect_success 'the node has no TPM and init brought enforcement up in the initrd' '
