@@ -266,7 +266,8 @@ No timer renews it. Each of these commands looks at its age first:
    * - Expired, or of another key or ``enroll.url``
      - Renews it, and fails when it gets none.
    * - Refused with status 401 by the service it was sent to
-     - Renews it and sends the request again, once.
+     - Renews it and sends the request again, once, whatever the body of
+       the refusal.
 
 The target counts a token's life from before it asked for it, on a clock
 that a change of the time of day does not move.

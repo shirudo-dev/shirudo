@@ -86,9 +86,10 @@ struct http_request {
  * and no redirect is followed. 0 with the service's status and a body
  * of at most max bytes, whatever the status; -EINVAL for a method it
  * does not take, -EPROTONOSUPPORT for a URL that is not https, -EFBIG
- * for a reply past max, and what http_curl_errno() gives for a transfer
- * that failed otherwise. The caller frees the reply with
- * http_reply_free(), after a failure too.
+ * for a reply past max, with its status and no body, and what
+ * http_curl_errno() gives for a transfer that failed otherwise, with
+ * status 0. The caller frees the reply with http_reply_free(), after a
+ * failure too.
  */
 int http_request(const struct http_request *request, size_t max,
 		 struct http_reply *reply) __must_check;

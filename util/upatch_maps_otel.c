@@ -1303,7 +1303,7 @@ static noinline_for_stack int otel_post(struct otel_state *st,
 			break;
 		}
 		cc = curl_easy_perform(curl);
-		if (cc == CURLE_OK)
+		if (cc == CURLE_OK || response.body.too_big)
 			curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
 		if (cc == CURLE_OK && status == 200) {
 			ret = check_partial_success(st->signal, response.buf,
@@ -1321,7 +1321,7 @@ static noinline_for_stack int otel_post(struct otel_state *st,
 				attempt + 1, max_attempts, status);
 		ret = cc != CURLE_OK ? http_curl_errno(cc) : -EREMOTEIO;
 		curl_easy_cleanup(curl);
-		if (cc == CURLE_OK && status == 401 && bearer_replaced(st)) {
+		if (status == 401 && bearer_replaced(st)) {
 			attempt--;
 			continue;
 		}

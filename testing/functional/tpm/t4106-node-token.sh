@@ -177,6 +177,20 @@ test_expect_success 'a refused token is renewed by a tree query as well' '
 	asked "tree: 401" "node/renew: 200" "node/answer: 200" "tree: 200"
 '
 
+# A tree query takes 4 KiB of a reply and an export 64 KiB.
+test_expect_success 'a refusal with a page past the limit of a reply renews the token as well' '
+	echo 6000 >"$LOG/control/page" &&
+	: >"$LOG/control/revoke" &&
+	! "$SHIRUDO_BIN" bpm tree sync 2>"$W/err" &&
+	! grep -q "assignment_" "$W/err" &&
+	asked "tree: 401" "node/renew: 200" "node/answer: 200" "tree: 200" &&
+	echo 200000 >"$LOG/control/page" &&
+	: >"$LOG/control/revoke" &&
+	keepalive &&
+	asked "logs: 401" "node/renew: 200" "node/answer: 200" "logs: 200" &&
+	rm "$LOG/control/page"
+'
+
 test_expect_success 'a refused token and an enrollment service that is down end the command' '
 	: >"$LOG/control/unavailable" &&
 	: >"$LOG/control/revoke" &&

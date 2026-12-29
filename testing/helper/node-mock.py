@@ -28,6 +28,8 @@ for each request:
   blocked      refuse every key as blocked
   revoke       refuse the tokens issued so far, then remove the file
   forget       forget the enrolled keys, then remove the file
+  page         answer a refused token with a page of as many bytes as the
+               file says, as a proxy does
 
 In <log-dir> it keeps the nth request as <n>-request, the bearer token
 it came with as <n>-bearer, and a line per request in log.
@@ -185,6 +187,13 @@ def authorized(bearer):
     return tokens.get(bearer, 0) > time.monotonic()
 
 
+def unauthorized():
+    try:
+        return b"x" * int((control / "page").read_text())
+    except FileNotFoundError:
+        return b"unauthorized"
+
+
 def service(path, raw):
     if path == "/v1/logs":
         return 200, {}
@@ -210,7 +219,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(payload)))
         self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(payload)
+        try:
+            self.wfile.write(payload)
+        except OSError:
+            pass  # a client that stops reading at its limit
 
     def do_POST(self):
         global requests
@@ -227,7 +239,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         elif self.path not in ("/v1/tree", "/v1/logs"):
             status, body = 404, b"no such route"
         elif scheme != "Bearer" or not authorized(bearer):
-            status, body = 401, b"unauthorized"
+            status, body = 401, unauthorized()
         else:
             status, body = service(self.path, raw)
         note(f"{self.path}: {status}")

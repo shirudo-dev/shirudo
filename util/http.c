@@ -17,11 +17,6 @@
 #define HTTP_CONNECT_SECONDS	10L
 #define HTTP_TOTAL_SECONDS	30L
 
-static int transfer_error(CURLcode result, const struct curl_sink_buffer *sink)
-{
-	return sink->too_big ? -EFBIG : http_curl_errno(result);
-}
-
 /* How libcurl sends the method, with the body where there is one. */
 static int request_method(CURL *curl, const struct http_request *request)
 {
@@ -74,15 +69,14 @@ static int perform(CURL *curl, struct curl_slist *headers,
 	    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &sink) != CURLE_OK)
 		return -EINVAL;
 	result = curl_easy_perform(curl);
-	ret = transfer_error(result, &sink);
-	if (ret)
-		return ret;
+	if (result != CURLE_OK && !sink.too_big)
+		return http_curl_errno(result);
 	reply->len = sink.len;
 	if (curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE,
 			      &status) != CURLE_OK)
 		return -EIO;
 	reply->status = (int)status;
-	return 0;
+	return sink.too_big ? -EFBIG : 0;
 }
 
 /* The headers of request, or NULL when memory or the bearer's size fail. */

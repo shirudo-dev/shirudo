@@ -5254,7 +5254,17 @@ static int tree_question(struct tree_question *question, bool refused)
 				    &question->len);
 }
 
-/* One request with a question of its own: the service's reply. */
+/* Whatever came with the status: a proxy's page can be past the limit. */
+static bool node_token_refused(bool by_node_token,
+			       const struct http_reply *reply)
+{
+	return by_node_token && reply->status == 401;
+}
+
+/*
+ * One request with a question of its own: the service's reply. The first
+ * refusal of a node token is the caller's to answer and not reported.
+ */
 static int tree_question_send(const char *url, struct tls_ca *ca,
 			      bool refused, bool *by_node_token,
 			      struct http_reply *reply)
@@ -5274,7 +5284,8 @@ static int tree_question_send(const char *url, struct tls_ca *ca,
 			request.bearer = question.bearer;
 		request.len = question.len;
 		ret = http_request(&request, TREE_ASSIGNMENT_MAX, reply);
-		if (ret)
+		if (ret && (refused ||
+			    !node_token_refused(question.by_node_token, reply)))
 			tree_sync_report_error("assignment_fetch", NULL, ret);
 	}
 	*by_node_token = question.by_node_token;
@@ -5294,7 +5305,7 @@ static int tree_assignment_query(const char *url, struct tls_ca *ca,
 	int ret;
 
 	ret = tree_question_send(url, ca, false, &by_node_token, &reply);
-	if (!ret && reply.status == 401 && by_node_token) {
+	if (node_token_refused(by_node_token, &reply)) {
 		http_reply_free(&reply);
 		ret = tree_question_send(url, ca, true, &by_node_token, &reply);
 	}
