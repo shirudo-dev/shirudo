@@ -136,8 +136,18 @@ test_expect_success 'the operator publishes a tree with xfs-fix' '
 	node_reach edge
 '
 
-test_expect_success 'the keepalive unit succeeds before the node has a key' '
+# config-assign names a tree service and no enroll.provider.
+test_expect_success 'a sync without a node token names the setting and asks no TPM' '
 	on edge "systemctl stop shirudo-bpm-tree-sync.timer shirudo-keepalive.timer" &&
+	on edge "$RUNTIME image update /var/lib/shirudo/images/config-assign" &&
+	refused provider "bpm tree sync" 1 &&
+	grep -Fq "by its node token alone; set enroll.provider = token" \
+		"$W/provider" &&
+	grep -q "assignment_identity" "$W/provider" &&
+	! grep -q "^tpm:" "$W/provider"
+'
+
+test_expect_success 'the keepalive unit succeeds before the node has a key' '
 	mkdir "$LOG" &&
 	on edge "$RUNTIME image update /var/lib/shirudo/images/config-assign-token" &&
 	on edge cat /run/shirudo/config/etc/shirudo/tenant-token >"$W/tenant-token" &&

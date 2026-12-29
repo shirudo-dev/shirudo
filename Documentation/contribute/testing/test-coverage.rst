@@ -1918,7 +1918,8 @@ unit tests offline with the pinned Rust toolchain.
      - A node without a TPM and with ``tpm.mode = none``, run by
        ``host.sh`` after ``t9132`` on an edge node it boots with
        ``TEST_VM_TPM=none``: enforcement up from the initrd over a
-       register in a BPF map, of which root gets no descriptor; a
+       register in a BPF map, of which root gets no descriptor; a sync
+       that names ``enroll.provider`` where it is not ``token``; a
        keepalive unit that succeeds before the node has a key;
        enrollment with a node key, a tree sync and its load measured; no
        evidence and no keepalive; the upatch restored at a reboot over a

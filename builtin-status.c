@@ -1715,7 +1715,8 @@ static void status_read_tree_leaving(struct status_view *v)
  * Whether marker names the attestation key of this TPM: ENROLLED, or
  * NOT_ENROLLED for a marker that came with a disk image or outlived its
  * TPM. A TPM that does not answer leaves it UNCONFIRMED, never enrolled,
- * so that a copied marker does not count while the TPM is away.
+ * so that a copied marker does not count while the TPM is away. A target
+ * that runs without one has no attestation key to have enrolled.
  */
 static enum enrollment_state enroll_marker_state(const struct enroll_marker *marker)
 {
@@ -1723,6 +1724,8 @@ static enum enrollment_state enroll_marker_state(const struct enroll_marker *mar
 	struct tpm *tpm;
 	int ret;
 
+	if (register_in_map())
+		return ENROLLMENT_NOT_ENROLLED;
 	if (tpm_open(&tpm))
 		return ENROLLMENT_UNCONFIRMED;
 	ret = tpm_ak_name(tpm, ak_name);

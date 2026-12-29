@@ -63,6 +63,7 @@
 #include "util/measured.h"
 #include "util/node_session.h"
 #include "util/paths.h"
+#include "util/register_map.h"
 #include "util/seal.h"
 #include "util/tenant.h"
 #include "util/tpm.h"
@@ -5226,6 +5227,10 @@ static int tree_question_by_key(const struct config *cfg,
 	__u8 ak_name[TPM_NAME_LEN];
 	int ret;
 
+	if (register_in_map()) {
+		bpm_err("bpm tree sync: a tree service knows a target with tpm.mode = none by its node token alone; set enroll.provider = token");
+		return -EOPNOTSUPP;
+	}
 	ret = tree_node_name(ak_name);
 	if (!ret)
 		ret = tree_tenant_token(cfg, token);

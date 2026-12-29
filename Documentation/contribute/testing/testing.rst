@@ -2057,6 +2057,8 @@ tree, and its output is ``build/test-vm/end2end/t9134.log``. It:
 #. checks that ``init`` brought enforcement up in the initrd and bound a
    register with an epoch, that ``status`` reads ``ok``, and that root
    gets no descriptor of the register's map;
+#. activates a config with a tree service and no ``enroll.provider``:
+   ``bpm tree sync`` fails and names the setting;
 #. activates a config and starts the keepalive unit before the node has a
    key, which succeeds and sends nothing;
 #. enrolls the node's key at :src:`testing/helper/node-mock.py`, syncs a

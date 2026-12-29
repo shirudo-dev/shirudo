@@ -804,7 +804,8 @@ about each phase.
        target's attestation key cannot be read from the TPM, or
        ``tenant.token_file`` is unset, invalid or cannot be read, which
        a line before it names. With ``enroll.provider = token``: the
-       target has no node key, or got no node token. Nothing is applied.
+       target has no node key, or got no node token. With ``tpm.mode =
+       none``: ``enroll.provider`` is not ``token``. Nothing is applied.
    * - ``assignment_fetch``
      - The tree service cannot be reached (``ECONNREFUSED``,
        ``EHOSTUNREACH``, ``ETIMEDOUT``, ``EKEYREJECTED`` for a
