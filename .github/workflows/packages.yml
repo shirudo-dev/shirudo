@@ -231,10 +231,17 @@ jobs:
           docker push "${image}:${GITHUB_SHA}"
           docker push "${image}:main"
 
+  # The operator package depends on the libraries of Debian unstable, where
+  # the deb job builds it, so it installs only there.
   image-assets:
     needs: deb
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container:
+      image: debian:unstable@sha256:b6b3b9515e9797b85ec02b3025ff043caeabc2480a985e6817687decc51ab76d
+      # build-image-assets.sh gives shirudo cap_ipc_lock, and the kernel
+      # refuses to run it where the bounding set lacks that capability.
+      options: --cap-add IPC_LOCK
 
     steps:
       - name: Check out repository
@@ -244,8 +251,8 @@ jobs:
 
       - name: Install image tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          apt-get update
+          apt-get install -y --no-install-recommends \
             binutils \
             ca-certificates \
             clang \
@@ -255,37 +262,36 @@ jobs:
             e2fsprogs \
             file \
             libcap2-bin \
-            libcurl4 \
-            libssl3t64 \
-            libtss2-tctildr0 \
             openssl \
             python3 \
+            sudo \
             xz-utils
 
       - name: Install clang 23
-        run: sudo sh .github/scripts/install-clang.sh
+        run: sh .github/scripts/install-clang.sh
 
       - name: Download Debian packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: shirudo-deb
-          path: ${{ runner.temp }}/shirudo-packages
+          path: shirudo-packages
 
       - name: Build image assets with a temporary signer
         env:
-          SHIRUDO_DIR: ${{ github.workspace }}
-          SHIRUDO_PACKAGE_DIR: ${{ runner.temp }}/shirudo-packages
-          OUTPUT_DIR: ${{ runner.temp }}/shirudo-image-assets
           SHIRUDO_ADDITIONAL_CONFIG_CERT_B64: ${{ github.event.inputs.additional_config_cert }}
-        run: .github/scripts/build-image-assets.sh
+        run: |
+          SHIRUDO_DIR="$GITHUB_WORKSPACE" \
+            SHIRUDO_PACKAGE_DIR="$GITHUB_WORKSPACE/shirudo-packages" \
+            OUTPUT_DIR="$GITHUB_WORKSPACE/shirudo-image-assets" \
+            .github/scripts/build-image-assets.sh
 
       - name: Upload image assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: shirudo-image-assets-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/shirudo-image-assets/shirudo-image-assets.tar.gz
-            ${{ runner.temp }}/shirudo-image-assets/shirudo-image-assets.tar.gz.sha256
+            shirudo-image-assets/shirudo-image-assets.tar.gz
+            shirudo-image-assets/shirudo-image-assets.tar.gz.sha256
           if-no-files-found: error
           retention-days: 14
 
