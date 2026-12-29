@@ -10,6 +10,9 @@
 # node trusts, in a tree the node is configured to follow, and the node
 # loads it neither through the tree, nor as a package, nor as a upatch.
 # It gives no evidence, and sends no keepalive to a collector it reaches.
+# Root then writes tpm.mode = none into the settings an init from the root
+# file system reads, and init refuses a runtime image that says another
+# mode.
 #
 # end2end/host.sh runs it on the host against a fresh edge node it boots
 # with TEST_VM_TPM=0, a registry that holds no tree and the keepalive
@@ -172,6 +175,32 @@ test_expect_success 'the node sends no keepalive to the collector it reaches' '
 	boot=$(on edge cat /proc/sys/kernel/random/boot_id) &&
 	test "$(ch "SELECT count() FROM shirudo.keepalive
 		WHERE boot_id = '\''$boot'\''")" = 0
+'
+
+# It runs last: an init that gets past its pre-flight leaves the private
+# bpffs mounted.
+test_expect_success 'init refuses tpm.mode = none of root over the runtime image of this boot' '
+	on edge "cp /etc/shirudo/shirudo.conf /root/shirudo.conf.booted &&
+		grep -qx \"tpm.mode = required\" /etc/shirudo/shirudo.conf &&
+		sed -i \"s/^tpm.mode = required\$/tpm.mode = none/\" \
+			/etc/shirudo/shirudo.conf" &&
+	refused mode init &&
+	on edge "cp /root/shirudo.conf.booted /etc/shirudo/shirudo.conf" &&
+	grep -Fqx "  NOTE  a TPM 2.0 answers: tpm.mode = none" "$W/mode" &&
+	grep -Fqx "image: tpm.mode is required in /run/shirudo/runtime/etc/shirudo/shirudo.conf, but this boot uses none" \
+		"$W/mode" &&
+	on edge "! mountpoint -q /run/shirudo/runtime &&
+		test ! -e /run/shirudo/bpffs/lsm_link &&
+		test ! -e /run/shirudo/bpffs/register &&
+		grep -Eq \"keyring +[.]bpf: empty\" /proc/keys &&
+		test ! -e /var/lib/shirudo/eventlog" &&
+	on edge "$SHIRUDO status --json" >"$W/status.json" &&
+	python3 - "$W/status.json" <<-\PY
+	import json, sys
+	status = json.load(open(sys.argv[1]))
+	assert status["status"] == "lsm-off", status["status"]
+	assert status["lsm_attached"] is False, status["lsm_attached"]
+	PY
 '
 
 test_done

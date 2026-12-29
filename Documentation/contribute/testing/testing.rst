@@ -1994,7 +1994,11 @@ registry that holds no tree and the keepalive backend, and its output is
 #. asks for evidence, and ``attest`` prints none;
 #. points the node at the backend's collector, which answers the node
    with 200. ``status --otel`` cannot quote the keepalive and sends
-   none, and the backend has no record of the node's boot.
+   none, and the backend has no record of the node's boot;
+#. writes ``tpm.mode = none`` into ``/etc/shirudo/shirudo.conf``, as root
+   can, and runs ``init``, which passes its pre-flight and refuses the
+   runtime image, whose settings say ``required``. The node stays
+   ``lsm-off``, with no guard attached and no register.
 
 .. _testing-node-token:
 

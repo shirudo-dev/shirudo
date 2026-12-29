@@ -1900,7 +1900,9 @@ unit tests offline with the pinned Rust toolchain.
        with the bpf keyring empty and no image mounted; ``status``
        reading ``lsm-off``; a signed tree, package and upatch of the
        operator not loaded; no evidence from ``attest``, and no
-       keepalive sent to a collector that answers
+       keepalive sent to a collector that answers; ``init`` refusing
+       ``tpm.mode = none`` that root wrote over a runtime image with
+       ``tpm.mode = required``
    * - ``t9132-node-token``
      - A node its backend knows by a node token, run by ``host.sh`` after
        ``t9131`` on a fresh edge node, with
