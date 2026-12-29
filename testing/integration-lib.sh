@@ -30,6 +30,8 @@ target_guard() {
 }
 
 # TPM startup can sleep before the task reaches its blocking FIFO open.
+# The open releases the task, which can refuse the FIFO and close it
+# before the write.
 fifo_release() {
 	python3 -c '
 import errno, os, sys, time
@@ -43,6 +45,8 @@ for _ in range(100):
         continue
     try:
         os.write(fd, b"x")
+    except BrokenPipeError:
+        pass
     finally:
         os.close(fd)
     break
