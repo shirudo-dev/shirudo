@@ -1579,7 +1579,7 @@ static int tree_root_at_boot(__u8 out[32])
 static int chain_init_failed(int ret)
 {
 	if (ret == -EEXIST)
-		pr_err("init: the register this boot recorded is gone or replaced; refusing to bind another before the next %s (tampered)",
+		pr_err("init: the register and this boot's record of it do not match; refusing to bind another before the next %s (tampered)",
 		       register_in_map() ? "boot" : "TPM reset");
 	else if (register_in_map())
 		pr_err("init: the register was not bound: %s", strerror(-ret));
@@ -1623,7 +1623,8 @@ static void chain_init_report(const struct chain_init_info *info, size_t n)
  * (category tpm_error), never an unmeasured init, because an
  * unmeasured target is indistinguishable from a tampered one.
  */
-static int chain_extend_init(struct measured_upatch *set, size_t n)
+static int chain_extend_init(struct measured_upatch *set, size_t n,
+			     bool bootstrap)
 {
 	__u8 cert_sha[32], set_digest[32], tree_root[32], init_digest[32];
 	struct chain_init_info info;
@@ -1677,7 +1678,7 @@ static int chain_extend_init(struct measured_upatch *set, size_t n)
 		pr_err("chain: cannot hash the init event: %s", strerror(-ret));
 		return ret;
 	}
-	ret = chain_init(init_digest, &info);
+	ret = chain_init(init_digest, bootstrap, &info);
 	if (ret)
 		return chain_init_failed(ret);
 	if (info.reused) {
@@ -1820,7 +1821,10 @@ static int run_init(void)
 	size_t n = 0;
 	int ret;
 
-	/* Only the run that brings enforcement up may label an unlabelled tree. */
+	/*
+	 * Only the run that brings enforcement up may label an unlabelled
+	 * tree or bind over a register that is already written.
+	 */
 	ret = enforcement_active();
 	if (ret < 0)
 		return init_phase_error(ret, "reading the enforcement state");
@@ -1894,7 +1898,7 @@ static int run_init(void)
 		return init_phase_error(ret, "restoring boot upatches");
 	}
 
-	ret = chain_extend_init(set, n);
+	ret = chain_extend_init(set, n, bootstrap);
 	xfree(set, n * sizeof(*set));
 	if (ret) {
 		pr_err("init: incomplete: LSM active and upatches loaded, but the register did not advance");

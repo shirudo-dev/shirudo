@@ -178,6 +178,30 @@ test_expect_success 'the sync unit loads xfs-fix and the register follows' '
 	PY
 '
 
+# Another boot's ID bound over /proc hides this boot's record from init.
+test_expect_success 'init without a record of this boot leaves the register alone' '
+	node_sh edge "cat >/tmp/hidden-record.sh" <<-EOF &&
+	echo 00000000-0000-0000-0000-000000000000 >/tmp/boot_id &&
+	mount --bind /tmp/boot_id /proc/sys/kernel/random/boot_id &&
+	exec $RUNTIME init
+	EOF
+	rc=0 &&
+	on edge "unshare -m sh /tmp/hidden-record.sh" >"$W/hidden" 2>&1 || rc=$? &&
+	cat "$W/hidden" >&2 &&
+	[ "$rc" != 0 ] &&
+	grep -q "^register: written this boot without a record; not binding another before the next boot" \
+		"$W/hidden" &&
+	status_is hidden.json "s[\"status\"] == \"ok\"" \
+		"t[\"init_records\"] == 1" \
+		"t[\"chain_matches_eventlog\"] is True" &&
+	python3 - "$W/loaded.json" "$W/hidden.json" <<-\PY
+	import json, sys
+	a, b = (json.load(open(f))["tpm"] for f in sys.argv[1:])
+	assert a["register_epoch"] == b["register_epoch"]
+	assert a["chain"] == b["chain"]
+	PY
+'
+
 test_expect_success 'the node gives no evidence and its keepalive unit sends nothing' '
 	refused attest "attest --nonce=00112233445566778899aabbccddeeff" 1 &&
 	grep -Fqx "attest: this target has no TPM to sign evidence with (tpm.mode = none)" \

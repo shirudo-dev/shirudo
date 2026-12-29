@@ -137,6 +137,20 @@ test_expect_success 'a load extends through the written branch and replays' '
 	./$R status | grep -qx "tpm=1 defined=1 written=1 logged=1 anchored=1"
 '
 
+# The record is hidden as root hides it, behind another eventlog; the
+# written bit is the TPM's own.
+test_expect_success 'a later run of init that finds no record leaves the written register alone' '
+	before=$(./$R read | field value) &&
+	touch "$WORK/hidden" &&
+	SHIRUDO_EVENTLOG_PATH="$WORK/hidden" ./$R init-again "$(cat "$WORK/init")" \
+		2>"$WORK/hidden.err" | grep -qx "rc=-17" &&
+	grep -q "register 0x01818e00 is written this boot without a record; not binding another before the next TPM reset" \
+		"$WORK/hidden.err" &&
+	[ ! -s "$WORK/hidden" ] &&
+	./$R status | grep -qx "tpm=1 defined=1 written=1 logged=1 anchored=1" &&
+	[ "$(./$R read | field value)" = "$before" ]
+'
+
 test_expect_success 'evidence verifies against the pinned key, the binding and the predicted state' '
 	nonce=0102030405060708090a0b0c0d0e0f10 &&
 	./$R evidence $nonce >"$WORK/evidence.json" &&
@@ -505,7 +519,7 @@ test_expect_success 'a TPM reset clears the register; a late init binds it in th
 	rm -f "$WORK/tpm/volatile" &&
 	./$R read | grep -qx "rc=-19" &&
 	./$R index-defined | grep -qx "rc=1" &&
-	out=$(env -u SHIRUDO_INITRD_RELEASE ./$R init "$(cat "$WORK/init")") &&
+	out=$(env -u SHIRUDO_INITRD_RELEASE ./$R init-again "$(cat "$WORK/init")") &&
 	echo "$out" | grep -qx "rc=0" &&
 	echo "$out" | grep -qx "reused=0" &&
 	echo "$out" | grep -qx "bound_in=root" &&

@@ -197,8 +197,16 @@ int register_map_init(const __u8 event[32], struct chain_init_info *info)
 		info->initrd = rec.initrd;
 		return register_map_read(info->value);
 	}
-	if (state.bound)
-		pr_warn("register: written this boot without a record; rebinding it");
+	/*
+	 * The map is this boot's and only init binds it, so a bound
+	 * register without a record is one whose record is hidden from
+	 * this run or was never appended. Binding again would restart its
+	 * history.
+	 */
+	if (state.bound) {
+		pr_err("register: written this boot without a record; not binding another before the next boot");
+		return -EEXIST;
+	}
 	info->initrd = in_initrd();
 	memset(state.value, 0, sizeof(state.value));
 	ret = chain_fold(state.value, event);

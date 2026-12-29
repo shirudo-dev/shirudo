@@ -113,11 +113,13 @@ struct chain_init_info {
  * Bind the register to this boot and write the init event. A register
  * written this boot and on record is reused; a record whose index is
  * gone, unwritten or renamed is -EEXIST, since binding again would
- * restart the history it vouches for. -ENODEV without a TPM, -EACCES
- * when the owner hierarchy refuses, -EPROTO when the TPM's name is not
- * the computed one.
+ * restart the history it vouches for. So is a register written this
+ * boot without a record, except with bootstrap, in the run that brings
+ * enforcement up, which binds over what a process before it left.
+ * -ENODEV without a TPM, -EACCES when the owner hierarchy refuses,
+ * -EPROTO when the TPM's name is not the computed one.
  */
-int chain_init(const __u8 event[CHAIN_DIGEST_LEN],
+int chain_init(const __u8 event[CHAIN_DIGEST_LEN], bool bootstrap,
 	       struct chain_init_info *info);
 
 /*

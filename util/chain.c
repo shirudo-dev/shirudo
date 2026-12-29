@@ -360,7 +360,7 @@ static int tpm_boot_init(struct eventlog_init *rec)
 	return !ret && rec->in_map ? -EINVAL : ret;
 }
 
-int chain_init(const __u8 event[32],
+int chain_init(const __u8 event[32], bool bootstrap,
 	       struct chain_init_info *info)
 {
 	__u8 unwritten[TPM_NAME_LEN], written[TPM_NAME_LEN];
@@ -395,6 +395,14 @@ int chain_init(const __u8 event[32],
 	 * bound, after a warning if someone wrote it before we ran; the
 	 * PCR keeps the record of both bindings. A log that cannot be
 	 * read may hold the record, so it is refused as well.
+	 *
+	 * Only the run that brings enforcement up binds over a written
+	 * index. In a later run the record is whatever eventlog and boot
+	 * ID root shows it, while the written bit is the TPM's: it says
+	 * that this TPM boot has a binding, so the record is hidden or
+	 * was never appended. Replacing the index would restart that
+	 * history, and root could stop the run between the two commands
+	 * of register_define() and leave the TPM without the index.
 	 */
 	ret = tpm_boot_init(&rec);
 	if (ret && ret != -ENOENT) {
@@ -451,9 +459,17 @@ int chain_init(const __u8 event[32],
 		ret = -EEXIST;
 		goto out;
 	}
-	if (nv.defined && nv.written)
+	if (nv.defined && nv.written) {
+		if (!bootstrap) {
+			pr_err("tpm: register 0x%08x is written this boot "
+			       "without a record; not binding another before "
+			       "the next TPM reset", NV_INDEX);
+			ret = -EEXIST;
+			goto out;
+		}
 		pr_warn("tpm: register 0x%08x written this boot without a "
 			"record; rebinding it", NV_INDEX);
+	}
 
 	ret = tpm_pcr_read_mask(tpm, CHAIN_PCR_MASK, pcrs);
 	if (ret)

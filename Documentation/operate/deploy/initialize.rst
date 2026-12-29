@@ -375,10 +375,13 @@ did not advance`` after one of these lines:
        chain did not advance (tpm_error)``
      - The register could not be defined or extended. Read the journal
        for the TPM error before it.
-   * - ``tpm: the register this boot recorded is gone or replaced;
+   * - ``init: the register and this boot's record of it do not match;
        refusing to bind another before the next TPM reset (tampered)``
      - Something removed or replaced the register after init bound it
-       this boot. Handle it as an incident:
+       this boot, or this run of init found a written register and no
+       record of it: the record is hidden from the run, or an earlier
+       run stopped before it wrote one. The line before it says which.
+       Handle it as an incident:
        :doc:`/operate/troubleshoot/incident-tampered`.
 
 The threat model lists the boot paths that leave a target unprotected and

@@ -608,7 +608,10 @@ unit tests offline with the pinned Rust toolchain.
      - The initrd's pending record and its adoption.
    * - ``t4003-register``
      - Register lifecycle before ``init``, binding, ``attest``,
-       ``verify``, ``predict`` and ``challenge``, a TPM reset, the note
+       ``verify``, ``predict`` and ``challenge``, a later run of
+       ``init`` that finds no record and refuses to bind over the
+       written register, a TPM reset and the late binding after it, the
+       note
        on an endorsement key that is not on P-384 and its refusal with
        ``--require-p384-ek``, the refusal of a challenge made for
        another endorsement key, the ``init`` record of a register in a
@@ -1044,6 +1047,11 @@ unit tests offline with the pinned Rust toolchain.
        ships them, with no drop-in, start the runtime image's binary: no
        run of the timer and reconcile services is refused the identity
        pin or counts as ``ObjGet``
+   * - ``t6161-hidden-init-record``
+     - A run of ``init`` in a namespace with another boot ID bound over
+       ``/proc`` finds no record of this boot and refuses to bind over
+       the written register, which keeps its name and value; a plain
+       re-run still reuses it
 
 ``bpm`` (7)
 ~~~~~~~~~~~
@@ -1921,7 +1929,9 @@ unit tests offline with the pinned Rust toolchain.
        register in a BPF map, of which root gets no descriptor; a sync
        that names ``enroll.provider`` where it is not ``token``; a
        keepalive unit that succeeds before the node has a key;
-       enrollment with a node key, a tree sync and its load measured; no
+       enrollment with a node key, a tree sync and its load measured; a
+       run of ``init`` with another boot ID bound over ``/proc``, which
+       refuses to bind the register in the map again; no
        evidence and no keepalive; the upatch restored at a reboot over a
        register of another epoch; and, once the eventlog holds an
        ``init`` record with an ``nv_name``, the next boot protected,
@@ -2381,7 +2391,8 @@ Coverage by area
        ``io``, ``keys``
    * - TPM register
      - ``t4001``, ``t4003``, ``t4101``, ``t4102``, ``t4103``,
-       ``t6125``, ``t6128``, ``t6143``, ``t6144``. Unit: ``chain``, ``tpm``
+       ``t6125``, ``t6128``, ``t6143``, ``t6144``, ``t6161``. Unit:
+       ``chain``, ``tpm``
    * - Attestation
      - ``t2003``, ``t2005``, ``t4003``, ``t4004``, ``t4008``,
        ``t4102``, ``t4104``, ``t9105``, ``t9109``, ``t9112``. Fuzz:
@@ -2478,7 +2489,7 @@ The threats are those of :doc:`/security/threat-model`.
        ``t6138``
    * - :ref:`T5 <tm-t5>` Silent state change
      - ``t2005``, ``t4002``, ``t4003``, ``t4102``, ``t4103``,
-       ``t5007``, ``t6115``, ``t6122``, ``t6125``, ``t6128``
+       ``t5007``, ``t6115``, ``t6122``, ``t6125``, ``t6128``, ``t6161``
    * - :ref:`T6 <tm-t6>` The boot window
      - ``t1006``, ``t4101``, ``t6115``, ``t6126``
    * - :ref:`T7 <tm-t7>` The delivery path

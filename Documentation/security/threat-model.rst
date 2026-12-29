@@ -582,8 +582,8 @@ ADV-C, root with mount-namespace and device control
    namespaces, bind mounts over shirudo's paths, overlays, substitute
    device nodes and ``/proc`` substitution to show a shirudo command a
    different world. :ref:`T3 <tm-t3>`, :ref:`T11 <tm-t11>` and
-   :ref:`T14 <tm-t14>` address parts of it. :ref:`R22 <tm-r22>` and
-   :ref:`U9 <tm-u9>` are the parts that remain.
+   :ref:`T14 <tm-t14>` address parts of it. :ref:`R22 <tm-r22>` is the
+   part that remains.
 
 .. _tm-adv-d:
 
@@ -1256,7 +1256,7 @@ before ``leave-initrd`` moves PCR 11, and extends PCR 9 with the index
 name right after it. An index recreated at run time under the same
 policy cannot be written, because PCR 11 has moved. One recreated under
 a policy over the runtime PCR values has another name, which a verifier
-that pins the binding values rejects (:ref:`U9 <tm-u9>`).
+that pins the binding values rejects.
 
 The NV writer is an RSA-3072 primary key in the owner hierarchy. Its
 private key never leaves the TPM, but the seed it is recreated from is
@@ -1312,8 +1312,12 @@ next reboot.
 ``init`` binds one register per TPM reset. On a re-run with this boot's
 record it reuses the register and adds no event; when the register it
 recorded is gone or replaced it refuses ``tampered``. Which record
-counts as this boot's depends on what the caller sees
-(:ref:`U9 <tm-u9>`). A load or an unload refuses ``eventlog_full``
+counts as this boot's depends on what the caller sees, so a run that
+root shows no record, behind another boot ID bound over ``/proc`` or
+another eventlog, goes by the TPM: it refuses ``tampered`` when the
+index is written, and only the run that brings enforcement up binds
+over a written index (``t4003``, ``t6161``). A load or an unload
+refuses ``eventlog_full``
 before it touches the TPM when the log would exceed
 ``eventlog.max_bytes``, and ``init`` checks the limit before it binds;
 each refuses as well when the settings that hold the limit cannot be
@@ -1332,12 +1336,12 @@ concurrent commands, and package and tree operations run without it.
    ``tpm_error`` and ``eventlog_full`` from shirudo
 :Counters: ``TpmExtend``, ``TpmWrite``
 :Tests: ``t0057``, ``t4002``, ``t4003``, ``t4102``, ``t4103``, ``t6115``,
-   ``t6122``, ``t6128``, ``t6143``, ``t6144``, ``t6147``
+   ``t6122``, ``t6128``, ``t6143``, ``t6144``, ``t6147``, ``t6161``
 :Proofs: ``Shirudo.Chain``, ``Shirudo.Events``, ``Shirudo.Measured``,
    ``Shirudo.UpatchLoad``, ``chain-events``, ``measured-fold-model``,
    ``eventlog-records``, ``tpm-digest``
 :Residual: :ref:`R4 <tm-r4>`, :ref:`R12 <tm-r12>`, :ref:`R20 <tm-r20>`,
-   :ref:`U6 <tm-u6>`, :ref:`U9 <tm-u9>`
+   :ref:`U6 <tm-u6>`
 
 .. _tm-t6:
 
@@ -1632,8 +1636,7 @@ document can carry a software key's signatures (:ref:`U1 <tm-u1>`).
    ``tpm-public``, ``attest-pcr``, ``attest-fields``,
    ``attest-name-digest``, ``config-evidence-parse``,
    ``config-evidence-verify``, ``Shirudo.Chain``, ``Shirudo.Events``
-:Residual: :ref:`R10 <tm-r10>`, :ref:`R11 <tm-r11>`, :ref:`U1 <tm-u1>`,
-   :ref:`U9 <tm-u9>`
+:Residual: :ref:`R10 <tm-r10>`, :ref:`R11 <tm-r11>`, :ref:`U1 <tm-u1>`
 
 .. _tm-t10:
 
@@ -2587,9 +2590,9 @@ R22 Labeled inodes are interchangeable
    checks at any sealed path, and ``lsm/sb_mount`` does not guard the
    file system that holds ``/var/lib/shirudo``. In a mount namespace it
    creates, root can bind one labeled inode over another sealed path for
-   a shirudo command it runs there. :ref:`U9 <tm-u9>` is one
-   consequence; others are a hidden eventlog, which makes measuring
-   commands fail, and package or tree state read from the wrong file.
+   a shirudo command it runs there. The consequences are a hidden
+   eventlog, which makes measuring commands and a re-run of ``init``
+   fail, and package or tree state read from the wrong file.
    This is a reading of the code and is not reproduced. Root can bind
    only what shirudo labeled, and no target command writes a temporary
    file, which a sealed directory bound over ``/tmp`` would label with
@@ -2939,12 +2942,18 @@ R32 A target without a TPM vouches only for itself
    is there: root can have the next boot mount another ``/var``
    (:ref:`R19 <tm-r19>`), and a boot whose ``init`` never ran from the
    root file system left its record under ``/run``. The register's index
-   is the other. It stays defined in the TPM over every boot, and
-   ``lsm/tpm_command`` refuses root its deletion and a clear of the TPM
-   under any boot of shirudo's (:ref:`T5 <tm-t5>`). It is gone with the
-   TPM, as when a hypervisor detaches a virtual one, and after a clear
-   from the firmware or from a boot without shirudo. A TPM that answers
-   and cannot say what it holds only draws a warning.
+   is the other. It stays defined in the TPM from one boot to the next,
+   and ``lsm/tpm_command`` refuses root its deletion and a clear of the
+   TPM under any boot of shirudo's (:ref:`T5 <tm-t5>`). ``init`` itself
+   deletes the index to define the one of its boot, and a run that root
+   shows no record of the boot does not do so to a written index
+   (``t6161``). Root can still stop a run between the two commands where
+   one binds an unwritten index with enforcement up: after a TPM reset
+   in the same boot, or after a run that failed before it bound the
+   register. The index is gone with the TPM as well, as when a
+   hypervisor detaches a virtual one, and after a clear from the
+   firmware or from a boot without shirudo. A TPM that answers and
+   cannot say what it holds only draws a warning.
 
    A locked target sends no keepalive, and neither does one that was
    moved off its TPM unseen, so the record that counts is the operator's:
@@ -3017,22 +3026,6 @@ U6 The eventlog becomes unreadable at 8 MiB
    :Status: Confirmed in code for the limits; the effect is a code-path
       reading, not reproduced.
    :Meanwhile: Watch the size of ``/var/lib/shirudo/eventlog``.
-
-.. _tm-u9:
-
-U9 init can rebind the register after hiding this boot's record
-   :Affects: The one-binding-per-reset rule (:ref:`T5 <tm-t5>`).
-   :Consequence: ``init`` decides whether it bound the register this
-      boot from the eventlog and the boot ID it reads by path in its
-      mount namespace. When it finds no record, it undefines and
-      redefines the register under the current PCR values
-      (:ref:`R22 <tm-r22>`). Once the earlier init record is dropped
-      from the document, the evidence of such a binding passes every
-      check except a pin of the binding PCRs.
-   :Status: Code-path reading, not reproduced.
-   :Meanwhile: Always pass ``--expect-bind-pcr=9`` and
-      ``--expect-bind-pcr=11`` with the initrd's values, or
-      ``--expect-pcr=9`` with the predicted value.
 
 .. _tm-u10:
 
@@ -3305,8 +3298,8 @@ The verifier:
   and passes ``--ak-name`` on every verification (:ref:`U1 <tm-u1>`,
   :ref:`R10 <tm-r10>`)
 - Pins the binding with ``--expect-bind-pcr=9=<value>`` and
-  ``--expect-bind-pcr=11=<value>`` (:ref:`U9 <tm-u9>`,
-  :ref:`R7 <tm-r7>`, :ref:`R12 <tm-r12>`)
+  ``--expect-bind-pcr=11=<value>`` (:ref:`R7 <tm-r7>`,
+  :ref:`R12 <tm-r12>`)
 - Gives an expected state: ``--cert`` with ``--upatch`` or ``--expect``
   and ``--tree-root``, or ``--expect-chain`` (:ref:`U1 <tm-u1>`)
 - Gives ``--expect-config-root`` with ``--expect-config-pcr``

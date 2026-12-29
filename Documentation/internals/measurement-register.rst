@@ -233,7 +233,10 @@ The binding takes these steps:
    index is written under the recorded name, ``init`` reuses it and adds
    no event; if it is gone, unwritten or renamed, ``init`` refuses with
    ``tampered`` and does not bind the register again before the next TPM
-   reset.
+   reset. A run that finds enforcement up and no such record refuses a
+   written index the same way: the TPM says that a register was bound
+   since its last reset, so the record is hidden from that run or was
+   never written.
 #. Otherwise read PCR 9 and PCR 11 (``pcr_before``, ``phase_before``),
    compute both policy branches, the policy digest and the two names in
    software, and define the index with the owner authorization,
@@ -864,9 +867,11 @@ and every other command but ``image status`` refuses. The way out is to
 boot with ``tpm.mode = required``. A target may go from ``none`` to
 ``required`` at any boot.
 
-The index is the trace root does not reach. The TPM guard refuses a task
-without runtime authority its deletion and a clear of the TPM in either
-mode (`TPM command authority`_), while the eventlog is in a ``/var``
+The index is the trace root does not reach on a target whose register is
+bound. The TPM guard refuses a task without runtime authority its
+deletion and a clear of the TPM in either mode (`TPM command
+authority`_), and ``init`` replaces a written index only in the run that
+brings enforcement up (`Limits`_), while the eventlog is in a ``/var``
 root chooses for the next boot. A machine that is to run without a TPM
 from now on has the index removed before its first such boot, from an
 installer or a rescue system, where no guard is attached:
@@ -887,14 +892,25 @@ The first TPM contact must be trusted.
     a bootstrap already controlled by an attacker. The operator's
     enrollment and attestation checks remain necessary.
 
-Rebinding depends on the record.
+Only the first run binds over a written index.
     ``init`` decides that the register is already bound this boot from
     the eventlog, which it reads through the caller's view of the file
-    system. Without a record for the current reset count, it binds the
-    register again, with a warning when the index was already written,
-    and PCR 9 then carries both anchors. A verifier that pins both
-    binding PCRs to their initrd values with ``--expect-bind-pcr``
-    rejects such evidence.
+    system, and root arranges that view for a run it starts. The run
+    that brings enforcement up binds the register whatever it finds,
+    with a warning when the index was already written, and PCR 9 then
+    carries both anchors. A later run without a record for the current
+    reset count refuses a written index, and binds an unwritten one from
+    the root file system: after a TPM reset in the same boot, or after a
+    run that failed before it bound the register. A verifier that pins
+    both binding PCRs to their initrd values with ``--expect-bind-pcr``
+    rejects the evidence of either binding.
+
+Binding replaces the index in two commands.
+    The policy of the index names the boot's PCR values and writer key,
+    so ``init`` deletes the index of the boot before and defines its
+    own. A run stopped between the two commands leaves the TPM without
+    the index until the next ``init`` binds: a power loss in the initrd,
+    or root stopping a later run that binds an unwritten index.
 
 Owner authorization can remove the register.
     A process with the owner authorization, empty on many TPMs, can

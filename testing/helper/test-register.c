@@ -212,12 +212,15 @@ int main(int argc, char **argv)
 		return 0;
 	}
 
-	if (strcmp(argv[1], "init") == 0 && argc == 3) {
+	/* init-again is a run of init that found enforcement up. */
+	if ((strcmp(argv[1], "init") == 0 ||
+	     strcmp(argv[1], "init-again") == 0) && argc == 3) {
+		bool bootstrap = strcmp(argv[1], "init") == 0;
 		struct chain_init_info info;
 
 		if (hex_decode(argv[2], event, 32))
 			return 2;
-		ret = chain_init(event, &info);
+		ret = chain_init(event, bootstrap, &info);
 		printf("rc=%d\n", ret);
 		if (ret)
 			return 1;

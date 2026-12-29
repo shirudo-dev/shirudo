@@ -50,7 +50,7 @@ What shirudo provides
        salted sessions authenticate TPM acknowledgments and readbacks.
      - Initial session-key enrollment trusts the initrd; the config
        PCR is not guarded.
-     - :ref:`T5 <tm-t5>`, :ref:`R4 <tm-r4>`, :ref:`U9 <tm-u9>`
+     - :ref:`T5 <tm-t5>`, :ref:`R4 <tm-r4>`
    * - A verifier can tell
      - ``shirudo attest`` returns a TPM quote and a certification of the
        register; ``shirudo attest verify`` checks them offline.
