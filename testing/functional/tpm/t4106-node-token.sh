@@ -191,6 +191,19 @@ test_expect_success 'a refusal with a page past the limit of a reply renews the 
 	rm "$LOG/control/page"
 '
 
+# The config operation lock keeps the commands apart, so the second finds
+# the token of the first.
+test_expect_success 'two commands at once renew a refused token once' '
+	: >"$LOG/control/revoke" &&
+	{ "$SHIRUDO_BIN" status --otel >"$W/out1" 2>"$W/err1" & } &&
+	first=$! &&
+	keepalive &&
+	wait "$first" &&
+	asked "logs: 401" "node/renew: 200" "node/answer: 200" "logs: 200" \
+		"logs: 200" &&
+	test "$(cat "$LOG/$(last)-bearer")" = "$(sed -n 5p "$TOKEN")"
+'
+
 test_expect_success 'a refused token and an enrollment service that is down end the command' '
 	: >"$LOG/control/unavailable" &&
 	: >"$LOG/control/revoke" &&

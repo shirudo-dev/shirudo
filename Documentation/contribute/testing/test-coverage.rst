@@ -712,7 +712,8 @@ unit tests offline with the pinned Rust toolchain.
        with ``openssl``: no key before ``attest enroll``, the enrollment
        and its marker, ``status``, the token in a keepalive and a tree
        query, a renewal after a 401, one with a body past the limit of a
-       reply included, and past half of a token's life, the
+       reply included, and past half of a token's life, one renewal for
+       two commands at once, the
        old token used while the enrollment service is down or answers
        with no message, and not once it expired or the key is blocked, a
        key the service forgot enrolled again, and a blocked key that is

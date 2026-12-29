@@ -54,7 +54,11 @@ int node_key_parse(const char *text, size_t len,
  */
 int node_key_load(struct node_key *key) __must_check;
 
-/* node_key_load(), or a new key written to NODE_KEY_PATH on -ENOENT. */
+/*
+ * node_key_load(), or a new key written to NODE_KEY_PATH on -ENOENT. Two
+ * commands do not make a key each: a target command holds the config
+ * operation lock from image_enter() until it ends.
+ */
 int node_key_load_or_create(struct node_key *key) __must_check;
 
 /* The signature over the len bytes at data, with an empty context string. */
