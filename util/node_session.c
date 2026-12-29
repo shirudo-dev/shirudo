@@ -23,8 +23,7 @@
 
 bool node_token_configured(const struct config *cfg)
 {
-	return cfg->enroll_valid && cfg->enroll_url[0] &&
-	       !strcmp(cfg->enroll_provider, "token");
+	return !strcmp(cfg->enroll_provider, "token");
 }
 
 /* Seconds since boot, suspended ones included. */
@@ -294,6 +293,11 @@ int node_session_token(const struct config *cfg, const char *who, bool refused,
 	int ret;
 
 	memzero_explicit(token, NODE_TOKEN_SIZE);
+	if (!cfg->enroll_valid) {
+		pr_err("%s: the enroll.* settings are invalid; see shirudo config",
+		       who);
+		return -EINVAL;
+	}
 	ret = node_key_load(&key);
 	if (ret == -ENOENT)
 		pr_err("%s: this node has no node key yet; shirudo attest enroll makes it",

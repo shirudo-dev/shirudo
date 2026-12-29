@@ -16,7 +16,11 @@
 #include "enroll_service.h"
 #include "node_token.h"
 
-/* Whether the backend's services know this target by a node token. */
+/*
+ * Whether the backend's services know this target by a node token. It
+ * holds with invalid enroll.* settings too, under which the target has no
+ * token to send: the tenant's never takes its place.
+ */
 bool node_token_configured(const struct config *cfg);
 
 /*
@@ -36,7 +40,8 @@ enum enroll_failure node_session_enroll(struct enroll_service *service,
  * enrollment service does not answer. refused asks for a new one alone,
  * as a service just refused the kept one. Only a key the enrollment
  * service says it does not know is enrolled again. 0 or -errno, printed
- * after who; token is scrubbed on failure.
+ * after who, -EINVAL for invalid enroll.* settings; token is scrubbed on
+ * failure.
  */
 int node_session_token(const struct config *cfg, const char *who, bool refused,
 		       char token[NODE_TOKEN_SIZE]) __must_check;

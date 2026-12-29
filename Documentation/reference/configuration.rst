@@ -371,7 +371,9 @@ How each reader treats a bad value:
        ``enroll.provider``, or ``enroll.provider = token`` without
        ``enroll.url`` or ``tenant.token_file``
      - Warning. Self-enrollment is invalid: ``shirudo config`` exits
-       with status 1.
+       with status 1. With ``enroll.provider = token``, a ``bpm tree
+       sync`` that asks a tree service and an OTLP export of ``status``
+       or ``upatch map`` refuse to run, and never send the tenant token.
    * - Unknown ``tenant.*`` key, or a ``tenant.token_file`` that is not
        an absolute path
      - Warning. The config image is refused, ``attest enroll``, a
