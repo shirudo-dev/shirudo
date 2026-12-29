@@ -520,7 +520,7 @@ log "checking custom-kernel and vTPM prerequisites"
 mountpoint -q /sys/kernel/security || mount -t securityfs securityfs /sys/kernel/security
 grep -qw bpf /sys/kernel/security/lsm
 grep -aq signature_size /sys/kernel/btf/vmlinux
-if [[ "${TEST_VM_TPM:-1}" == 1 ]]; then
+if [[ "${TEST_VM_TPM:-1}" == 1 || "${TEST_VM_TPM:-1}" == leave ]]; then
 	test -c /dev/tpm0
 	test -c /dev/tpmrm0
 	tpm2_getrandom 8 >/dev/null

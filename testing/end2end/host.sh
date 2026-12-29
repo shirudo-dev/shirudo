@@ -19,8 +19,8 @@
 # and node B for t9123, a fourth pair for t9124, a fifth for t9125, a
 # sixth for t9126, an edge node without a TPM for t9131, an edge
 # node for t9132 and the services it starts, an edge node with
-# tpm.mode = none for t9134, and on x86-64, which tls-pqc-kex is written
-# for, a sixth edge node for t9115.
+# tpm.mode = none for t9134, an edge node moved off its TPM for t9135, and
+# on x86-64, which tls-pqc-kex is written for, a sixth edge node for t9115.
 # The trees shard runs t9122 to t9125 with its own registry and nodes.
 # The java shard, which all leaves out, runs t9128 against a lone edge
 # node, at the scale TEST_JAVA_FULL_SHIELDS and TEST_JAVA_FULL_JVMS set,
@@ -98,7 +98,8 @@ node_run_dir() {
 # like node A but without tests, and record in $NODES_DIR/node-$1 how to
 # reach it, the key names its vTPM's builder recorded before it booted and
 # the CA of its vTPM's endorsement certificate. With TEST_VM_TPM=0
-# or none the node has no TPM, and so no builder.
+# or none the node has no TPM, and so no builder, and with leave no test
+# reads the records.
 node_boot() {
 	run=$(node_run_dir "$1")
 	mkdir -p "$NODES_DIR/node-$1"
@@ -523,6 +524,13 @@ export TEST_VM_TPM=none
 lone_node -15 "tpm.mode = none"
 unset TEST_VM_TPM
 host_test t9134-tpm-mode-none
+node_down edge ""
+node_clean edge
+
+export TEST_VM_TPM=leave
+lone_node -16 "TPM-leaving"
+unset TEST_VM_TPM
+host_test t9135-tpm-left
 node_down edge ""
 node_clean edge
 

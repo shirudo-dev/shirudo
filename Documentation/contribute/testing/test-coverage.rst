@@ -1927,6 +1927,14 @@ unit tests offline with the pinned Rust toolchain.
        ``tampered`` and refusing ``bpm tree sync``, ``attest enroll`` and
        ``image update``, with ``status`` and ``image status`` running
        and the enrollment unit failed after one run
+   * - ``t9135-tpm-left``
+     - A node moved off its TPM, run by ``host.sh`` after ``t9134`` on an
+       edge node it boots with ``TEST_VM_TPM=leave``: a boot with
+       ``tpm.mode = none`` and no eventlog of an earlier boot, while the
+       TPM holds index ``0x01818E00``, protected, ``tampered`` and
+       refusing ``bpm tree sync`` and ``image update``; root refused the
+       deletion of the index and a clear of the TPM; and the next boot
+       with ``tpm.mode = required`` unlocked
    * - ``t9115-tls-pqc-kex``
      - The ``tls-pqc-kex`` upatch from its sources to a node and back,
        run by ``host.sh`` last, on x86-64, on a sixth fresh edge node

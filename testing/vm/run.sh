@@ -14,7 +14,9 @@
 # tests and no timers, and left running until TEST_VM_TIMEOUT or a --stop.
 # With TEST_VM_TPM=0 the node has no TPM, so init refuses it and it is left
 # as it booted. With TEST_VM_TPM=none it has no TPM either, and boots the
-# images whose settings say so, tpm.mode = none. A test may reboot that node.
+# images whose settings say so, tpm.mode = none. With TEST_VM_TPM=leave it
+# has a TPM and the usual images, and a test may have its next boot use those
+# with tpm.mode = none. A test may reboot a node of the last two kinds.
 #
 # VM_MODE=test|serve|interactive|node selects the mode. VM_NAME optionally
 # selects a stable state directory; if omitted, a unique name is allocated
@@ -245,11 +247,11 @@ validate_mode()
 	esac
 	case "$VM_TPM" in
 	1) ;;
-	0 | none)
+	0 | none | leave)
 		[[ "$VM_MODE" == node ]] ||
 			die "TEST_VM_TPM=$VM_TPM requires node mode"
 		;;
-	*) die "TEST_VM_TPM must be '0', '1' or 'none'" ;;
+	*) die "TEST_VM_TPM must be '0', '1', 'none' or 'leave'" ;;
 	esac
 	case "$SKIP_SEAL" in
 	0|1) ;;
@@ -555,9 +557,14 @@ keep_coverage()
 		"$(mktemp --suffix=.tar "$COVERAGE_DIR/$(basename "$dir").XXXXXX")"
 }
 
+vm_has_tpm()
+{
+	[[ "$VM_TPM" == 1 || "$VM_TPM" == leave ]]
+}
+
 vm_has_builder()
 {
-	[[ "$VM_TPM" == 1 ]] &&
+	vm_has_tpm &&
 		[[ "$VM_MODE" == node || "$VM_MODE" == interactive ]]
 }
 
@@ -663,7 +670,7 @@ start_swtpm()
 {
 	local _
 
-	[[ "$VM_TPM" == 1 ]] || return 0
+	vm_has_tpm || return 0
 	chmod 0700 "$RUN_DIR/tpm"
 	# An end2end node's or an interactive VM's TPM comes from a builder the
 	# operator trusts, which records the names of its keys before the guest
@@ -1426,6 +1433,9 @@ build_initrd()
 			mv "$seed/shirudo-test-images/runtime-no-tpm.$suffix" \
 				"$seed/shirudo-test-images/runtime.$suffix"
 		done
+	elif [[ "$VM_TPM" == leave ]]; then
+		cp "$TEST_VM_HOST_BUNDLE/verity/bootstrap-no-tpm.conf" \
+			"$seed/shirudo-test-images/"
 	else
 		rm -f "$seed/shirudo-test-images/runtime-no-tpm."*
 	fi
@@ -1469,6 +1479,7 @@ initrd_cache_key()
 		printf '%s\n' "$kver" "$(dracut --version)"
 		[[ "$VM_SUITE" != signer-algorithm ]] || printf '%s\n' "$VM_SUITE"
 		[[ "$VM_TPM" != none ]] || printf '%s\n' "tpm.mode = none"
+		[[ "$VM_TPM" != leave ]] || printf '%s\n' "both tpm.mode"
 		[[ -z "${TEST_VM_BOOT_CONFIG:-}" ]] || printf '%s\n' "$TEST_VM_BOOT_CONFIG"
 		sha256sum "$KERNEL"
 		if [[ -n "$KERNEL_ARTIFACT_DIR" ]]; then
@@ -2064,7 +2075,7 @@ QEMU_ARGS=(
 	-monitor none
 )
 # Any reboot but the one a two-boot family asks for ends the run.
-[[ "$VM_BOOTS" == 2 || "$VM_TPM" == none ]] || QEMU_ARGS+=(-no-reboot)
+[[ "$VM_BOOTS" == 2 || "$VM_TPM" == none || "$VM_TPM" == leave ]] || QEMU_ARGS+=(-no-reboot)
 
 if [[ -n "$KERNEL_ARTIFACT_DIR" ]]; then
 	QEMU_ARGS+=(
@@ -2073,7 +2084,7 @@ if [[ -n "$KERNEL_ARTIFACT_DIR" ]]; then
 fi
 
 if [[ "$VM_ROLE" == target ]]; then
-	[[ "$VM_TPM" != 1 ]] || QEMU_ARGS+=(
+	! vm_has_tpm || QEMU_ARGS+=(
 		-chardev "socket,id=chrtpm,path=tpm/swtpm-sock"
 		-tpmdev emulator,id=tpm0,chardev=chrtpm
 		-device "$TPM_DEVICE"
