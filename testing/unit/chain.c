@@ -55,12 +55,16 @@ static void upatch_tags_are_distinct(void)
 		chain_upatch_tag(UPATCH_TYPE_SIGNED_BPF, false),
 		chain_upatch_tag(UPATCH_TYPE_JAVA, true),
 		chain_upatch_tag(UPATCH_TYPE_JAVA, false),
+		chain_upatch_tag(UPATCH_TYPE_JOB, true),
+		chain_upatch_tag(UPATCH_TYPE_JOB, false),
 	};
 
 	EXPECT_STREQ(tags[0], "shirudo-upatch");
 	EXPECT_STREQ(tags[1], "shirudo-unload");
 	EXPECT_STREQ(tags[2], "shirudo-java");
 	EXPECT_STREQ(tags[3], "shirudo-java-unload");
+	EXPECT_STREQ(tags[4], "shirudo-job");
+	EXPECT_STREQ(tags[5], "shirudo-job-unload");
 	EXPECT_FALSE(chain_upatch_tag(3, true));
 }
 

@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 eventlog.max_bytes = 0
+job.enabled = true
+job.uids = 1000
 # config image @name@

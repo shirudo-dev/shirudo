@@ -198,6 +198,7 @@ static int validate_settings(int root_fd)
 			}
 		} else if (!str_has_prefix(p, "map_export.") &&
 			   !str_has_prefix(p, "enroll.") &&
+			   !str_has_prefix(p, "job.") &&
 			   !str_has_prefix(p, "tenant.")) {
 			ret = -EPERM;
 			break;
@@ -229,6 +230,7 @@ int image_config_validate(int root_fd)
 		if (!ret && (!candidate.map_export_valid ||
 			     !candidate.enroll_valid ||
 			     !candidate.tenant_valid ||
+			     !candidate.job_valid ||
 			     !candidate.tls_classical_hosts_valid))
 			ret = -EINVAL;
 	}

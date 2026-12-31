@@ -21,7 +21,7 @@ Usage
 .. code-block:: none
 
    shirudo attest predict --cert <cert.der>... [--upatch <file.upatch>]...
-                          [--expect [java:]<name>=<digest>]... [--tree-root <digest>]
+                          [--expect [java:|job:]<name>=<digest>]... [--tree-root <digest>]
                           [--event <event>]...
                           [--bind-pcr 9=<value> --bind-pcr 11=<value>
                            --writer-public <modulus>] [--json]
@@ -69,6 +69,11 @@ Events
      - ``upatch load`` of the Java upatch ``<name>``
    * - ``java-unload:<name>=<payload-sha256>``
      - ``upatch unload`` of the Java upatch ``<name>``, with the digest
+       the directive names
+   * - ``job-load:<name>=<payload-sha256>``
+     - ``upatch load`` of the job upatch ``<name>``
+   * - ``job-unload:<name>=<payload-sha256>``
+     - ``upatch unload`` of the job upatch ``<name>``, with the digest
        the directive names
    * - ``tree:<sequence>=<operation-digest>``
      - an operation ``bpm tree sync`` applied
@@ -129,9 +134,9 @@ Options
      - An artifact archived on the target at boot. Repeatable, each
        upatch name once across ``--upatch`` and ``--expect``.
    * - ``--expect``
-     - ``[java:]<name>=<digest>``
-     - An archived upatch by name and payload digest, ``java:`` before
-       the name for a Java upatch. Repeatable. The name is one a upatch
+     - ``[java:|job:]<name>=<digest>``
+     - An archived upatch by name and payload digest, ``java:`` or ``job:`` before
+       the name for a Java or job upatch. Repeatable. The name is one a upatch
        can have, see :doc:`/concepts/upatches-and-packages`, and comes
        once.
    * - ``--tree-root``

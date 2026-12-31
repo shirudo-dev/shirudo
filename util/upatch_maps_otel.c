@@ -1449,16 +1449,17 @@ static int otel_close(void *state)
  * The body goes out as a string, so that no collector can re-encode it
  * and the bytes a signature covers arrive as they were signed.
  */
-int otel_send_log_string(const struct otel_opts *opts,
-			 const char *scope_name,
-			 const char *event_name,
-			 int severity_number,
-			 const char *severity_text,
-			 const char *body, size_t body_len,
-			 const char *attr_key, const char *attr_value)
+int otel_send_log_attrs(const struct otel_opts *opts,
+			const char *scope_name,
+			const char *event_name,
+			int severity_number,
+			const char *severity_text,
+			const char *body, size_t body_len,
+			const struct otel_attr *attrs, size_t n)
 {
 	struct json_emit e = { .max = JSON_MAX_BYTES };
 	void *state = NULL;
+	size_t i;
 	int ret;
 
 	log_open(&e, scope_name, severity_number, severity_text, event_name);
@@ -1466,7 +1467,8 @@ int otel_send_log_string(const struct otel_opts *opts,
 	json_kv_string_n(&e, "stringValue", body, body_len);
 	json_obj_close(&e);
 	json_arr_open(&e, "attributes");
-	otlp_kv_string(&e, attr_key, attr_value);
+	for (i = 0; i < n; i++)
+		otlp_kv_string(&e, attrs[i].key, attrs[i].value);
 	json_arr_close(&e);
 	log_close(&e);
 	ret = e.err;
@@ -1479,6 +1481,21 @@ int otel_send_log_string(const struct otel_opts *opts,
 	}
 	xfree(e.buf, e.cap);
 	return ret;
+}
+
+int otel_send_log_string(const struct otel_opts *opts,
+			 const char *scope_name,
+			 const char *event_name,
+			 int severity_number,
+			 const char *severity_text,
+			 const char *body, size_t body_len,
+			 const char *attr_key, const char *attr_value)
+{
+	struct otel_attr attr = { attr_key, attr_value };
+
+	return otel_send_log_attrs(opts, scope_name, event_name,
+				   severity_number, severity_text, body,
+				   body_len, &attr, 1);
 }
 
 struct snapshot_writer {

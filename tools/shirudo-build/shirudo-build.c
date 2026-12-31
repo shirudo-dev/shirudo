@@ -56,6 +56,12 @@ enum build_opt {
 	BUILD_CONFIG_BASE,
 	BUILD_CONFIG_MAP,
 	BUILD_CONFIG_KEY,
+	BUILD_JOB,
+	BUILD_JOB_UID,
+	BUILD_JOB_GID,
+	BUILD_JOB_TIMEOUT,
+	BUILD_JOB_SCHEDULE,
+	BUILD_JOB_OUTPUT_MAX,
 };
 
 static const struct opt_spec build_opts[] = {
@@ -108,6 +114,22 @@ static const struct opt_spec build_opts[] = {
 		".rodata" },
 	[BUILD_CONFIG_KEY] = { "--config-key", 0, 0, "<n>",
 		"with --config-base, the key of the slot in that map" },
+	[BUILD_JOB] = { "--job", 0, 0, NULL,
+		"with --unload, sign the directive of a job upatch, which the "
+		"archive tells otherwise" },
+	[BUILD_JOB_UID] = { "--job-uid", 0, 0, "<uid>",
+		"with a .lua input, the UID the job runs as (default 65534)" },
+	[BUILD_JOB_GID] = { "--job-gid", 0, 0, "<gid>",
+		"with a .lua input, the GID the job runs as (default 65534)" },
+	[BUILD_JOB_TIMEOUT] = { "--job-timeout", 0, 0, "<seconds>",
+		"with a .lua input, the wall-clock limit of a run, at least 1 "
+		"(default 60)" },
+	[BUILD_JOB_SCHEDULE] = { "--job-schedule", 0, 0, "<seconds>",
+		"with a .lua input, the least time between two starts, or 0 "
+		"to run the job once (default 0)" },
+	[BUILD_JOB_OUTPUT_MAX] = { "--job-output-max", 0, 0, "<bytes>",
+		"with a .lua input, the output of a run to keep, at least 1 "
+		"(default 1048576)" },
 };
 
 static const struct help_section build_sections[] = {
@@ -115,21 +137,24 @@ static const struct help_section build_sections[] = {
 };
 
 static const struct help build_help = {
-	.usage	    = "shirudo build <input.bpf.c|.bpf.rs|.bpf.o|.jar> "
+	.usage	    = "shirudo build <input.bpf.c|.bpf.rs|.bpf.o|.jar|.lua> "
 		      "[-o <path>] [options]\n"
 		      "       shirudo build --unload <upatch-name> "
 		      "[-o <path>] [options]",
-	.summary    = "Compile a .bpf.c or .bpf.rs, or take a .bpf.o or a Java agent "
-		      ".jar, and sign it into a\n.upatch, or sign the UNLOAD "
-		      "directive of a loaded upatch.\nprobe.bpf.c becomes "
-		      "probe.bpf.upatch, agent.jar agent.upatch. Runs on the\n"
-		      "operator host, with the signing key.",
+	.summary    = "Compile a .bpf.c or .bpf.rs, or take a .bpf.o, a Java agent "
+		      ".jar or a LuaJIT job .lua, and sign it into a\n.upatch, "
+		      "or sign the UNLOAD directive of a loaded upatch.\n"
+		      "probe.bpf.c becomes probe.bpf.upatch, agent.jar "
+		      "agent.upatch. Runs on the\noperator host, with the "
+		      "signing key.",
 	.sections   = build_sections,
 	.n_sections = ARRAY_SIZE(build_sections),
 	.footer	    = "Examples:\n"
 		      "  shirudo build basic.bpf.c --keys-dir <keys-dir> "
 		      "-o basic.upatch\n"
 		      "  shirudo build --bpf basic.bpf.o -o basic.upatch\n"
+		      "  shirudo build cleanup.lua --keys-dir <keys-dir> "
+		      "--job-uid 0 --job-timeout 300\n"
 		      "  shirudo build policy.bpf.c --keys-dir <keys-dir> "
 		      "--config-base <base-upatch> \\\n"
 		      "      --config-map <outer-map> --config-key 0\n"
@@ -151,6 +176,8 @@ static int derive_output(const char *input, char *buf, size_t buf_sz)
 	else if (name_has_suffix(input, stem, ".bpf.rs"))
 		stem -= 3;
 	else if (name_has_suffix(input, stem, ".jar"))
+		stem -= 4;
+	else if (name_has_suffix(input, stem, ".lua"))
 		stem -= 4;
 
 	if (strsprintf(buf, buf_sz, "%.*s.upatch", (int)stem, input) < 0)
@@ -249,7 +276,14 @@ static int build_upatch_main(int argc, const char **args,
 	char name_buf[256];
 	const char *bpf_o;
 	int emit_artifacts = 0;
-	bool java = false, bpf = false;
+	bool java = false, bpf = false, job = false;
+	struct upatch_job_spec job_spec = {
+		.uid		= 65534,
+		.gid		= 65534,
+		.timeout_s	= 60,
+		.output_max	= 1048576,
+	};
+	__u64 job_value;
 	int pkey_explicit = 0;
 	int cert_explicit = 0;
 	struct opt_parser p;
@@ -297,6 +331,34 @@ static int build_upatch_main(int argc, const char **args,
 			break;
 		case BUILD_JAVA:
 			java = true;
+			break;
+		case BUILD_JOB:
+			job = true;
+			break;
+		case BUILD_JOB_UID:
+			if (opt_u64(&p, 0, UINT32_MAX, &job_value))
+				return EXIT_USAGE;
+			job_spec.uid = (__u32)job_value;
+			break;
+		case BUILD_JOB_GID:
+			if (opt_u64(&p, 0, UINT32_MAX, &job_value))
+				return EXIT_USAGE;
+			job_spec.gid = (__u32)job_value;
+			break;
+		case BUILD_JOB_TIMEOUT:
+			if (opt_u64(&p, 1, UINT32_MAX, &job_value))
+				return EXIT_USAGE;
+			job_spec.timeout_s = (__u32)job_value;
+			break;
+		case BUILD_JOB_SCHEDULE:
+			if (opt_u64(&p, 0, UINT32_MAX, &job_value))
+				return EXIT_USAGE;
+			job_spec.schedule_s = (__u32)job_value;
+			break;
+		case BUILD_JOB_OUTPUT_MAX:
+			if (opt_u64(&p, 1, UINT64_MAX, &job_value))
+				return EXIT_USAGE;
+			job_spec.output_max = job_value;
 			break;
 		case BUILD_BPF:
 			bpf = true;
@@ -361,7 +423,7 @@ static int build_upatch_main(int argc, const char **args,
 		return EXIT_USAGE;
 	}
 	if (!unload_name && !input) {
-		opt_usage(&p, "takes <input.bpf.c|.bpf.rs|.bpf.o|.jar> or --unload <upatch-name>");
+		opt_usage(&p, "takes <input.bpf.c|.bpf.rs|.bpf.o|.jar|.lua> or --unload <upatch-name>");
 		return EXIT_USAGE;
 	}
 	is_config = opt_given(&p, BUILD_CONFIG_BASE);
@@ -375,6 +437,18 @@ static int build_upatch_main(int argc, const char **args,
 	}
 	if (java && (!unload_name || !payload_sha256_hex)) {
 		opt_usage(&p, "--java takes --unload and --payload-sha256");
+		return EXIT_USAGE;
+	}
+	if (job && (!unload_name || !payload_sha256_hex || java)) {
+		opt_usage(&p, "--job takes --unload and --payload-sha256, without --java");
+		return EXIT_USAGE;
+	}
+	if ((opt_given(&p, BUILD_JOB_UID) || opt_given(&p, BUILD_JOB_GID) ||
+	     opt_given(&p, BUILD_JOB_TIMEOUT) ||
+	     opt_given(&p, BUILD_JOB_SCHEDULE) ||
+	     opt_given(&p, BUILD_JOB_OUTPUT_MAX)) &&
+	    (unload_name || !name_has_suffix(input, strlen(input), ".lua"))) {
+		opt_usage(&p, "--job-uid, --job-gid, --job-timeout, --job-schedule and --job-output-max go with a .lua input");
 		return EXIT_USAGE;
 	}
 	if (bpf && (unload_name ||
@@ -462,6 +536,7 @@ static int build_upatch_main(int argc, const char **args,
 				memcpy(payload_sha256, u.hdr.payload_sha256,
 				       sizeof(payload_sha256));
 				java = u.hdr.type == UPATCH_TYPE_JAVA;
+				job = u.hdr.type == UPATCH_TYPE_JOB;
 				upatch_close(&u);
 				pr_info("%s: --payload-sha256 derived from archive %s",
 					build_cmd, archive);
@@ -482,7 +557,11 @@ static int build_upatch_main(int argc, const char **args,
 			output = output_buf;
 		}
 
-		if (java)
+		if (job)
+			ret = build_package_job_unload(unload_name,
+						       payload_sha256, output,
+						       pkey, cert);
+		else if (java)
 			ret = build_package_java_unload(unload_name,
 							payload_sha256, output,
 							pkey, cert);
@@ -520,6 +599,14 @@ static int build_upatch_main(int argc, const char **args,
 			return 2;
 		}
 		name = name_buf;
+	}
+
+	if (name_has_suffix(input, strlen(input), ".lua")) {
+		ret = build_package_job_load(input, output, name, &job_spec,
+					     pkey, cert);
+		if (ret == 0 && emit_artifacts)
+			printf("emitted:\n  upatch: %s\n", output);
+		return ret ? 1 : 0;
 	}
 
 	if (name_has_suffix(input, strlen(input), ".jar")) {
@@ -574,7 +661,7 @@ static int build_upatch_main(int argc, const char **args,
 	} else if (name_has_suffix(input, strlen(input), ".o")) {
 		bpf_o = input;		/* decoder paths resolve from the cwd */
 	} else {
-		pr_err("%s: input must be .bpf.c, .bpf.rs, .bpf.o or .jar", build_cmd);
+		pr_err("%s: input must be .bpf.c, .bpf.rs, .bpf.o, .jar or .lua", build_cmd);
 		return 2;
 	}
 

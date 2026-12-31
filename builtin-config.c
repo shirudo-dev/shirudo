@@ -146,6 +146,23 @@ int cmd_config(int argc, const char **argv)
 	       "# tenant by. Empty sends none.\n");
 	printf("tenant.token_file = %s\n", cfg.tenant_token_file);
 
+	printf("\n# Job upatches, run by `shirudo job run`. Off until enabled.\n"
+	       "# job.uids lists the UIDs a job may name, as numbers and ranges,\n"
+	       "# and root needs job.allow_root as well. A job's own time limit\n"
+	       "# and output limit are capped by the two max settings.\n");
+	printf("job.enabled = %s\n", cfg.job_enabled ? "true" : "false");
+	printf("job.uids = %s\n", cfg.job_uids);
+	printf("job.allow_root = %s\n", cfg.job_allow_root ? "true" : "false");
+	printf("job.timeout_max_s = %u\n", cfg.job_timeout_max_s);
+	printf("job.output_max = %llu\n",
+	       (__u64)cfg.job_output_max);
+	printf("job.memory_max = %llu\n",
+	       (__u64)cfg.job_memory_max);
+	printf("job.pids_max = %u\n", cfg.job_pids_max);
+	printf("job.parallel_max = %u\n", cfg.job_parallel_max);
+	printf("job.dir = %s\n", cfg.job_dir);
+	printf("job.dir_max = %llu\n", (__u64)cfg.job_dir_max);
+
 	return cfg.map_export_valid && cfg.tls_classical_hosts_valid &&
-	       cfg.enroll_valid && cfg.tenant_valid ? 0 : 1;
+	       cfg.enroll_valid && cfg.tenant_valid && cfg.job_valid ? 0 : 1;
 }

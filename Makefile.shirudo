@@ -266,7 +266,7 @@ UTIL_SRCS := \
     util/upatch.c \
     util/xdp.c \
     util/measured.c \
-    util/java_agent.c \
+    util/java_agent.c util/job.c util/job_run.c \
     util/jar.c \
     util/java_attach.c \
     util/java_attach_wire.c \
@@ -354,6 +354,7 @@ BUILTIN_SRCS := \
     $(BUILTIN_GENKEY_SRC) \
     builtin-status.c \
     builtin-keys.c \
+    builtin-job.c \
     builtin-config.c \
     builtin-image.c \
     builtin-upatch.c \
@@ -441,6 +442,8 @@ all: shirudo
 shirudo-build: tools/shirudo-build/shirudo-build
 
 quote-check: tools/quote-check/shirudo-quote-check
+
+job-host: tools/job-host/shirudo-job-host
 
 # ----- phase 1: vendored libbpf and the vmlinux.h generator -------
 
@@ -682,6 +685,12 @@ tools/quote-check/shirudo-quote-check: $(QUOTE_CHECK_LINK_OBJS)
 	$(Q)$(LD) $(CFLAGS) $(QUOTE_CHECK_LDFLAGS) $(LDFLAGS) -o $@ $^ \
 	    $(QUOTE_CHECK_LIBS)
 
+# The program that runs a job's script after the runner drops privileges.
+tools/job-host/shirudo-job-host: tools/job-host/job-host.c Makefile.shirudo \
+				 $(CONFIG_MK_DEP)
+	@printf '  CC      $@\n'
+	$(Q)$(CC) $(CFLAGS) -o $@ $< $(LDFLAGS) $(LUAJIT_LIBS)
+
 # ----- install ----------------------------------------------------
 
 # The reboot-persistence units, with @bindir@ resolved to the install path.
@@ -701,6 +710,12 @@ systemd/shirudo-map-export.service: systemd/shirudo-map-export.service.in
 # The periodic status keepalive is target-only and runs from the runtime image
 # with the optional OTLP environment file.
 systemd/shirudo-keepalive.service: systemd/shirudo-keepalive.service.in
+	@printf '  GEN     $@\n'
+	$(Q)sed 's|@bindir@|$(bindir)|g' $< > $@
+
+# The job runner is target-only and runs from the runtime image; the unit
+# delegates its cgroup subtree to the jobs.
+systemd/shirudo-job.service: systemd/shirudo-job.service.in
 	@printf '  GEN     $@\n'
 	$(Q)sed 's|@bindir@|$(bindir)|g' $< > $@
 
@@ -740,12 +755,14 @@ install-common:
 # Target machines additionally get the reboot-persistence, periodic map
 # export, and status keepalive units. They are deliberately NOT in
 # install-operator.
-install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.service \
+install-target: shirudo-target shirudo-runtime tools/job-host/shirudo-job-host install-common systemd/shirudo.service \
 		systemd/shirudo-initrd.service \
 		systemd/shirudo-map-export.service \
 		systemd/shirudo-map-export.timer \
 		systemd/shirudo-keepalive.service \
 		systemd/shirudo-keepalive.timer \
+		systemd/shirudo-job.service \
+		systemd/shirudo-job.timer \
 		systemd/shirudo-xdp-reconcile.service \
 		systemd/shirudo-xdp-reconcile.timer \
 		systemd/shirudo-bpm-repo-update.service \
@@ -759,6 +776,9 @@ install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.se
 	@printf '  INSTALL $(DESTDIR)$(libexecdir)/shirudo/shirudo-runtime (runtime entry)\n'
 	$(Q)install -d $(DESTDIR)$(libexecdir)/shirudo
 	$(Q)install -m 0755 shirudo-runtime $(DESTDIR)$(libexecdir)/shirudo/shirudo-runtime
+	@printf '  INSTALL $(DESTDIR)$(libexecdir)/shirudo/shirudo-job-host\n'
+	$(Q)install -m 0755 tools/job-host/shirudo-job-host \
+	    $(DESTDIR)$(libexecdir)/shirudo/shirudo-job-host
 	@printf '  INSTALL $(DESTDIR)$(bindir)/shirudo-gen-initrd\n'
 	$(Q)install -m 0755 tools/gen-initrd/shirudo-gen-initrd \
 	    $(DESTDIR)$(bindir)/shirudo-gen-initrd
@@ -774,6 +794,8 @@ install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.se
 	    systemd/shirudo-map-export.timer \
 	    systemd/shirudo-keepalive.service \
 	    systemd/shirudo-keepalive.timer \
+	    systemd/shirudo-job.service \
+	    systemd/shirudo-job.timer \
 	    systemd/shirudo-xdp-reconcile.service \
 	    systemd/shirudo-xdp-reconcile.timer \
 	    systemd/shirudo-bpm-repo-update.service \
@@ -1498,7 +1520,7 @@ $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               builtin.h util/chain.c util/crypto_openssl.c \
                               util/curl.c util/elf_target.c util/eventlog.c \
                               util/help.c util/identity.c util/initrd.c \
-                              util/io.c util/jar.c util/java_agent.c util/java_attach.c \
+                              util/io.c util/jar.c util/java_agent.c util/job.c util/java_attach.c \
                               util/java_attach_wire.c util/kernel_abi.c \
                               util/keyring.c util/keys.c util/measured.c \
                               util/nv_writer.c \
@@ -1525,7 +1547,7 @@ $(FUZZ_OUT)/fuzz-bpm-info: testing/fuzz/fuzz-bpm-info.c $(FUZZ_BASE) \
                            $(FUZZ_PACKAGE) util/bpm_cleanup.c \
                            util/bpm_install.c util/bpm_source_config.c \
                            util/bpm_state.c util/bpm_tree_state.c \
-                           util/java_agent.c \
+                           util/java_agent.c util/job.c \
                            util/chain.c util/eventlog.c util/help.c \
                            util/http.c util/identity.c util/image_keys.c \
                            util/initrd.c util/kconfig.c \
@@ -1613,6 +1635,7 @@ clean:
 	    systemd/shirudo-initrd.service \
 	          systemd/shirudo-map-export.service \
 	          systemd/shirudo-keepalive.service \
+	          systemd/shirudo-job.service \
 	          systemd/shirudo-bpm-repo-update.service \
 	          systemd/shirudo-bpm-tree-sync.service \
 	          systemd/shirudo-enroll.service

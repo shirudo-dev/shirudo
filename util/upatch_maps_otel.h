@@ -88,6 +88,23 @@ int otel_send_log_string(const struct otel_opts *opts,
 			 const char *body, size_t body_len,
 			 const char *attr_key,
 			 const char *attr_value) __must_check;
+/* A string attribute of a log record. */
+struct otel_attr {
+	const char	*key;
+	const char	*value;
+};
+
+/*
+ * As otel_send_log_string(), with n attributes, in the order given. The
+ * keys and values are not copied and are valid UTF-8 without a NUL.
+ */
+int otel_send_log_attrs(const struct otel_opts *opts,
+			const char *scope_name,
+			const char *event_name,
+			int severity_number,
+			const char *severity_text,
+			const char *body, size_t body_len,
+			const struct otel_attr *attrs, size_t n) __must_check;
 int otel_retry_after(const char *value, time_t now, __u64 *seconds);
 int status_otel_severity(const char *status, const char **text);
 

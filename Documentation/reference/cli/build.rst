@@ -30,7 +30,7 @@ Usage
                  [--config-base <upatch-name> --config-map <map>
                   --config-key <n>]
    shirudo build --unload <upatch-name> [-o <path>]
-                 [--payload-sha256 <hex> [--java]]
+                 [--payload-sha256 <hex> [--java | --job]]
                  [--keys-dir <dir>] [--key <signing_key.pem>] [--cert <cert.der>]
    shirudo build --help
    shirudo-build --help
@@ -232,6 +232,15 @@ covers that data alone (see the Java payloads of
 <output> (java sig=<n> data=<n> name=<name>)``.
 :doc:`/upatches/write/java-agents` describes what a target does with it.
 
+Building a job upatch
+~~~~~~~~~~~~~~~~~~~~~
+
+A ``.lua`` input is a LuaJIT script, signed as it is with a spec made of
+the ``--job-*`` options. The artifact carries no loader: its data holds
+the signed name, the payload type and the spec and script in one ``JOB``
+section (see the job payloads of :doc:`/reference/formats/upatch-format`).
+:doc:`/reference/cli/job` describes what a target does with it.
+
 Signing an unload directive
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -376,6 +385,28 @@ Options
      - off
      - Sign the directive of a Java upatch. Only with ``--unload`` and
        ``--payload-sha256``.
+   * - ``--job``
+     - none
+     - off
+     - Sign the directive of a job upatch. Only with ``--unload`` and
+       ``--payload-sha256``.
+   * - ``--job-uid``, ``--job-gid``
+     - UID, GID
+     - ``65534``
+     - With a ``.lua`` input, the UID and GID the job runs as.
+   * - ``--job-timeout``
+     - seconds, at least 1
+     - ``60``
+     - With a ``.lua`` input, the time limit of a run.
+   * - ``--job-schedule``
+     - seconds
+     - ``0``
+     - With a ``.lua`` input, the seconds between two starts of the job,
+       or ``0`` to run it once.
+   * - ``--job-output-max``
+     - bytes, at least 1
+     - ``1048576``
+     - With a ``.lua`` input, the most output of a run the job keeps.
    * - ``-h``, ``--help``
      - none
      -

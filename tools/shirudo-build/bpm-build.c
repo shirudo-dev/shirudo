@@ -1316,7 +1316,8 @@ int build_upatch_name(const char *source, char *out, size_t cap)
 		out[n - 7] = '\0';
 	else if (name_has_suffix(out, n, ".o"))
 		out[n - 2] = '\0';
-	else if (name_has_suffix(out, n, ".jar"))
+	else if (name_has_suffix(out, n, ".jar") ||
+		 name_has_suffix(out, n, ".lua"))
 		out[n - 4] = '\0';
 	return 0;
 }

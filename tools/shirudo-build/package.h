@@ -48,6 +48,25 @@ int build_package_java_unload(const char *name,
 			      const char *out_upatch,
 			      const char *pkey_path, const char *cert_path);
 
+/* The spec a job upatch signs beside its script. */
+struct upatch_job_spec {
+	__u32	uid;
+	__u32	gid;
+	__u32	timeout_s;
+	__u32	schedule_s;
+	__u64	output_max;
+};
+
+/* A LuaJIT job script, and the unload directive of a job upatch. */
+int build_package_job_load(const char *script_path, const char *out_upatch,
+			   const char *upatch_name,
+			   const struct upatch_job_spec *spec,
+			   const char *pkey_path, const char *cert_path);
+int build_package_job_unload(const char *name,
+			     const __u8 payload_sha256[32],
+			     const char *out_upatch,
+			     const char *pkey_path, const char *cert_path);
+
 int build_package_patch_rodata(const char *input, const char *output,
 			       const char *symbol, const __u8 *value,
 				      size_t value_len, const char *pkey_path,

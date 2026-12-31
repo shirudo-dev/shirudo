@@ -398,6 +398,10 @@ int measured_member_type(const char *text, __u32 *type)
 		*type = UPATCH_TYPE_JAVA;
 		return 0;
 	}
+	if (!strcmp(text, "job")) {
+		*type = UPATCH_TYPE_JOB;
+		return 0;
+	}
 	return -EINVAL;
 }
 

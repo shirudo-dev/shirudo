@@ -54,11 +54,18 @@ out:
 
 /*
  * A payload digest is hex alone, so the prefix cannot be read as part of
- * one: a Java member and a BPF member never list alike.
+ * one: a Java, a job and a BPF member never list alike.
  */
 static const char *member_prefix(const struct measured_upatch *m)
 {
-	return m->type == UPATCH_TYPE_JAVA ? "java " : "";
+	switch (m->type) {
+	case UPATCH_TYPE_JAVA:
+		return "java ";
+	case UPATCH_TYPE_JOB:
+		return "job ";
+	default:
+		return "";
+	}
 }
 
 static int member_cmp(const void *a, const void *b)
@@ -119,6 +126,8 @@ const char *chain_upatch_tag(__u32 type, bool load)
 		return load ? "shirudo-upatch" : "shirudo-unload";
 	case UPATCH_TYPE_JAVA:
 		return load ? "shirudo-java" : "shirudo-java-unload";
+	case UPATCH_TYPE_JOB:
+		return load ? "shirudo-job" : "shirudo-job-unload";
 	default:
 		return NULL;
 	}

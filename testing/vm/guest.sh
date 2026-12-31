@@ -505,6 +505,8 @@ TARGET_UNITS=(
 	shirudo-bpm-repo-update.timer
 	shirudo-bpm-tree-sync.service
 	shirudo-bpm-tree-sync.timer
+	shirudo-job.service
+	shirudo-job.timer
 	shirudo-enroll.service
 )
 install -d /usr/lib/systemd/system
@@ -513,6 +515,10 @@ for unit in "${TARGET_UNITS[@]}"; do
 		"$BUNDLE/root/usr/lib/systemd/system/$unit" \
 		"/usr/lib/systemd/system/$unit"
 done
+# The program that runs a job's script. The runner starts it from this path
+# and it is not part of the runtime image.
+install -D -m 0755 "$BUNDLE/root/usr/local/libexec/shirudo/shirudo-job-host" \
+	/usr/libexec/shirudo/shirudo-job-host
 	systemctl daemon-reload
 cp -a "$BUNDLE/test-helpers/." "$WORKSPACE/"
 
@@ -679,6 +685,7 @@ if [[ "$VM_MODE" == interactive ]]; then
 	systemctl enable --now shirudo-xdp-reconcile.timer
 	systemctl enable --now shirudo-bpm-repo-update.timer
 	systemctl enable --now shirudo-bpm-tree-sync.timer
+	systemctl enable --now shirudo-job.timer
 
 	log "guest prepared; interactive mode skipping integration tests"
 	exit 0

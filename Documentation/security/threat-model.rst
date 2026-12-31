@@ -38,7 +38,7 @@ Every entry has a stable ID that commits, issues and other pages cite:
      - Assumptions the goals depend on, and whether shirudo checks them.
    * - ADV-A to ADV-G
      - Adversaries.
-   * - T1 to T15
+   * - T1 to T16
      - Threats shirudo addresses, each with a fact box.
    * - R1 to R30
      - Residual risks: known and bounded limits of the mechanisms.
@@ -1959,6 +1959,53 @@ is measured or trusted, and none of it fails the load.
    ``Shirudo.Events``, ``java-attach-reply``, ``java-attach-property``,
    ``java-attach-proc``
 :Residual: :ref:`R2 <tm-r2>`, :ref:`R24 <tm-r24>`
+
+.. _tm-t16:
+
+T16 Running an unsigned job
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A job upatch makes the target run a script as a UID the signer names,
+which is code the target did not have before. Root who could add a job,
+change the archived one, or make a job run as a UID or with limits the
+signer did not choose, would run code the operator never signed under a
+name the register records as signed.
+
+A job is verified as a Java upatch is: ``job_upatch_verify()`` checks the
+signature in userspace against the keys of the sealed ``.bpf`` keyring, and
+the spec, the script and the type are signed sections, so none of them can
+change without the signature failing. ``shirudo job run`` verifies the
+archive again before each run and skips one that fails. The signed config
+decides whether jobs run at all, as which UIDs, and with what limits, and
+no job can ask for more than ``job.timeout_max_s`` or ``job.output_max``.
+Loading is measured as ``job_load``, so a verifier sees which jobs a node
+holds, and nothing is measured at run time: what a job did is reported over
+OTLP, which the node itself sends.
+
+The job is bounded, not contained. It runs in a cgroup of its own with
+``memory.max`` and ``pids.max``, and is killed with everything it started
+when it exits or its time is up, but a job that runs as root with
+``job.allow_root`` has root's authority, and a job may start a process
+that leaves the cgroup through a service it asks of systemd, which is
+what the signer chose to allow. The script runs in
+``/usr/libexec/shirudo/shirudo-job-host``, a file of the root file system
+that is not in the authenticated runtime image, so the exec ends the
+seal mark and the job runs without the runtime's authority. Whoever can
+replace that file can change what the host does with a verified script;
+it is not measured.
+
+.. rst-class:: facts
+
+:Adversary: :ref:`ADV-B <tm-adv-b>`, root on the target without the
+   signing key
+:Enforced at: ``job_upatch_verify()`` and the reader's type check in
+   userspace; the ``job.*`` checks of ``shirudo job run``
+:Refusal: ``signature_rejected`` or ``parser_rejected``; a job outside the
+   signed config's limits is reported ``refused`` and not run
+:Counters: none
+:Tests: ``unit/upatch``, ``unit/config``, ``unit/chain``, ``unit/eventlog``,
+   ``unit/measured``
+:Proofs: none
 
 Residual risks
 --------------
