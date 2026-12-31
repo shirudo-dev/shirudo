@@ -67,7 +67,7 @@ static const struct opt_spec build_opts[] = {
 	[BUILD_KEYS_DIR] = { "--keys-dir", 0, 0, "<dir>",
 		"read signing_key.pem and cert.der from <dir>, where "
 		KEYS_DIR_ENV " points otherwise" },
-	[BUILD_KEY] = { "--key", 0, 0, "<signing_key.pem>",
+	[BUILD_KEY] = { "--key", 0, 0, "<key-file-or-uri>",
 		"the signing key, over --keys-dir (default "
 		SIGNING_KEY_PATH ")" },
 	[BUILD_CERT] = { "--cert", 0, 0, "<cert.der>",
@@ -191,11 +191,13 @@ static int temp_object_path(char **out_path)
 
 int build_check_keys(const char *pkey, const char *cert)
 {
-	int fd = open_signing_key(build_cmd, pkey);
+	if (!str_has_prefix(pkey, "pkcs11:")) {
+		int fd = open_signing_key(build_cmd, pkey);
 
-	if (fd < 0)
-		return 1;
-	close(fd);
+		if (fd < 0)
+			return 1;
+		close(fd);
+	}
 	if (access(cert, R_OK) != 0) {
 		pr_err("%s: certificate %s: %s; run `shirudo genkey` or give --cert",
 		       build_cmd, cert, strerror(errno));
