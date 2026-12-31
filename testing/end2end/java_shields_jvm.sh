@@ -54,9 +54,10 @@ resident_start() {
 	UNIT
 	chown "$RESIDENT_USER:" "$unit/java-shields-resident.service"
 	# Its own user manager, which no other step restarts, as
-	# guarded-jvm.sh restarts its user's.
+	# guarded-jvm.sh restarts its user's. One an earlier resident-start
+	# left has the options of that time.
 	loginctl enable-linger "$RESIDENT_USER"
-	systemctl start "user@$(id -u "$RESIDENT_USER").service"
+	systemctl restart "user@$(id -u "$RESIDENT_USER").service"
 	resident_systemctl daemon-reload
 	resident_systemctl start java-shields-resident.service
 	wait_port "$RESIDENT_PORT"

@@ -1736,7 +1736,10 @@ unit tests offline with the pinned Rust toolchain.
        one sync, the running JVM swapping its agent and keeping the two
        shields; ``java-sql-inj`` added again with
        ``Shirudo-Shield-Affects: ..8``, which both JVMs skip while they
-       report the digest of the index that names it; with ``5 head`` and
+       report the digest of the index that names it; ``java-base64``
+       loaded one sync before ``java-agent``, which no JVM runs until
+       the sync that loads ``java-agent`` brings it to a JVM that had
+       never run the agent and to one started then; with ``5 head`` and
        ``6 set`` of the node's status at each step
    * - ``t9128-java-full``
      - Java shields at the scale the run sets, run by ``host.sh`` alone
