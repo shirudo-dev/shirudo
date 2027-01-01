@@ -122,7 +122,11 @@ BTF types and loads on the test VM's kernel, which has no kprobes.
 derived from the fix, not checked against an exploit.
 
 :doc:`/upatches/learn/kernel-fix-tutorial` takes the third detector from its fix
-to a package.
+to a package. Beside its source a probe,
+``reproducer/cve-2026-63984-rpl-probe.py``, sends one IPv6 packet with an
+RPL routing header of a chosen ``n`` over a veth pair;
+``t3128-rpl-detector`` drives it to check that ``activity`` moves for an
+ordinary header and that ``hits`` moves only with it.
 
 The directory also holds a mitigation, which the manifest does not
 list: ``cve-2026-31431-af-alg-block.bee`` builds
