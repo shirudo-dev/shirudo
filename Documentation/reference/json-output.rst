@@ -207,8 +207,8 @@ Values
   ``enrolled``, and ``upatch_tree`` holds ``state`` in place of five
   keys when there is no tree state. Treat a missing key like ``null``.
 - An integer is a JSON number with no fraction or exponent, and can use
-  64 bits: ``clock`` of ``shirudo-quote-check`` and the counters of the
-  keepalive body are unsigned 64-bit values. An integer above 2^53 does
+  64 bits: ``clock`` and ``seq`` of ``shirudo-quote-check`` and the
+  counters of the keepalive body are unsigned 64-bit values. An integer above 2^53 does
   not fit an IEEE 754 double, so read integers with a parser that keeps
   them exact. The line of a map with a decoder holds the numbers the
   decoder returns, and its 64-bit values as decimal strings

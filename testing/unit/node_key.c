@@ -137,11 +137,50 @@ static void a_signature_verifies_under_the_public_half_alone(void)
 	node_key_clear(&key);
 }
 
+static void verify_takes_the_key_and_its_signature_alone(void)
+{
+	__u8 signature[NODE_KEY_SIGNATURE_LEN];
+	__u8 seed[NODE_KEY_SEED_LEN] = {};
+	__u8 public[NODE_KEY_PUBLIC_LEN];
+	struct node_key key, other;
+
+	ASSERT_EQ(node_key_from_seed(seed, &key), 0);
+	seed[0] = 1;
+	ASSERT_EQ(node_key_from_seed(seed, &other), 0);
+	ASSERT_EQ(node_key_sign(&key, message, sizeof(message), signature), 0);
+	EXPECT_EQ(node_key_verify(key.public, message, sizeof(message),
+				  signature), 0);
+	EXPECT_EQ(node_key_verify(key.public, message, sizeof(message) - 1,
+				  signature), -EKEYREJECTED);
+	EXPECT_EQ(node_key_verify(other.public, message, sizeof(message),
+				  signature), -EKEYREJECTED);
+	signature[NODE_KEY_SIGNATURE_LEN - 1] ^= 1;
+	EXPECT_EQ(node_key_verify(key.public, message, sizeof(message),
+				  signature), -EKEYREJECTED);
+	signature[NODE_KEY_SIGNATURE_LEN - 1] ^= 1;
+
+	/* The length of the SubjectPublicKeyInfo, then its algorithm. */
+	memcpy(public, key.public, sizeof(public));
+	public[3] ^= 1;
+	EXPECT_EQ(node_key_verify(public, message, sizeof(message),
+				  signature), -EINVAL);
+	memcpy(public, key.public, sizeof(public));
+	public[16] ^= 1;
+	EXPECT_EQ(node_key_verify(public, message, sizeof(message),
+				  signature), -EINVAL);
+	memset(public, 0, sizeof(public));
+	EXPECT_EQ(node_key_verify(public, message, sizeof(message),
+				  signature), -EINVAL);
+	node_key_clear(&other);
+	node_key_clear(&key);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(a_key_file_is_64_hex_digits_and_a_newline),
 	UNIT_CASE(a_file_of_any_wrong_length_holds_no_key),
 	UNIT_CASE(a_seed_gives_one_key_named_by_its_public_half),
 	UNIT_CASE(a_signature_verifies_under_the_public_half_alone),
+	UNIT_CASE(verify_takes_the_key_and_its_signature_alone),
 	{}
 };
 

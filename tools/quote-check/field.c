@@ -9,6 +9,7 @@
 #include "crypto.h"
 #include "field.h"
 #include "hex.h"
+#include "tpm.h"
 
 bool fields_split(const char *row, size_t len, struct field *fields,
 		  size_t count)
@@ -41,6 +42,7 @@ int field_base64(const struct field *field, __u8 *out, size_t cap,
 	__u8 bytes[BASE64_LEN(FIELD_BYTES_MAX) / 4 * 3];
 	char again[BASE64_LEN(FIELD_BYTES_MAX) + 1];
 
+	BUILD_BUG_ON(TPM_ATTEST_MAX > FIELD_BYTES_MAX);
 	if (field->len > BASE64_LEN(cap) ||
 	    base64_decode(field->text, field->len, bytes, sizeof(bytes),
 			  len) ||

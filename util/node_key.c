@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <openssl/core_names.h>
+#include <openssl/err.h>
 #include <openssl/evp.h>
 #include <openssl/x509.h>
 
@@ -162,6 +163,57 @@ int node_key_sign(const struct node_key *key, const void *data, size_t len,
 		ret = -EIO;
 	}
 	EVP_MD_CTX_free(ctx);
+	return ret;
+}
+
+/*
+ * A key has one ID only while one encoding of it is taken, so the bytes
+ * must be what the key encodes to.
+ */
+static EVP_PKEY *pkey_from_public(const __u8 public[NODE_KEY_PUBLIC_LEN])
+{
+	__u8 again[NODE_KEY_PUBLIC_LEN], *end = again;
+	const __u8 *at = public;
+	EVP_PKEY *pkey;
+
+	pkey = d2i_PUBKEY(NULL, &at, NODE_KEY_PUBLIC_LEN);
+	if (!pkey)
+		return NULL;
+	if (at == public + NODE_KEY_PUBLIC_LEN &&
+	    EVP_PKEY_is_a(pkey, NODE_KEY_ALGORITHM) == 1 &&
+	    i2d_PUBKEY(pkey, NULL) == NODE_KEY_PUBLIC_LEN &&
+	    i2d_PUBKEY(pkey, &end) == NODE_KEY_PUBLIC_LEN &&
+	    !memcmp(again, public, NODE_KEY_PUBLIC_LEN))
+		return pkey;
+	EVP_PKEY_free(pkey);
+	return NULL;
+}
+
+int node_key_verify(const __u8 public[NODE_KEY_PUBLIC_LEN], const void *data,
+		    size_t len, const __u8 signature[NODE_KEY_SIGNATURE_LEN])
+{
+	EVP_PKEY *pkey = pkey_from_public(public);
+	EVP_MD_CTX *ctx;
+	int ret = 0;
+
+	if (!pkey) {
+		ERR_clear_error();
+		return -EINVAL;
+	}
+	ctx = EVP_MD_CTX_new();
+	if (!ctx) {
+		ret = -ENOMEM;
+	} else if (EVP_DigestVerifyInit_ex(ctx, NULL, NULL, NULL, NULL, pkey,
+					   NULL) != 1) {
+		openssl_complain("node key verification");
+		ret = -EIO;
+	} else if (EVP_DigestVerify(ctx, signature, NODE_KEY_SIGNATURE_LEN,
+				    data, len) != 1) {
+		ERR_clear_error();
+		ret = -EKEYREJECTED;
+	}
+	EVP_MD_CTX_free(ctx);
+	EVP_PKEY_free(pkey);
 	return ret;
 }
 

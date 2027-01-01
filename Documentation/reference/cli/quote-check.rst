@@ -10,9 +10,11 @@ shirudo-quote-check
 
 Check keepalive quotes without a TPM. A keepalive quote is a
 ``TPM2_Quote`` that selects no PCR and carries the SHA-256 of a keepalive
-body as its qualifying data. ``shirudo-quote-check`` is a separate
-program, not a ``shirudo`` command. A telemetry backend runs it as a
-filter: rows in, one verdict per row out.
+body as its qualifying data. With ``--signature`` the program checks the
+signature a node key made of a keepalive, which a target with
+``tpm.mode = none`` sends in place of a quote. ``shirudo-quote-check`` is
+a separate program, not a ``shirudo`` command. A telemetry backend runs
+it as a filter: rows in, one verdict per row out.
 
 Runs on: a backend host, installed by the operator package as
 ``$(bindir)/shirudo-quote-check``. Requires: nothing. It reads no file,
@@ -29,20 +31,30 @@ Usage
 
 .. code-block:: none
 
-   shirudo-quote-check
+   shirudo-quote-check [--signature]
 
-The program takes no option besides ``-h`` and ``--help``, which print
-the usage on standard error. It reads rows from standard input until
-the input ends and writes one line to standard output for each row, in
-the order of the rows. It flushes standard output after every line, so
-a caller that keeps the process running gets each answer before it sends
-the next row.
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Option
+     - Meaning
+   * - ``--signature``
+     - Check rows of node key signatures, as `Node key signatures`_
+       describes, in place of rows of quotes.
+
+``-h`` and ``--help`` print the usage on standard error. The program
+reads rows from standard input until the input ends and writes one line
+to standard output for each row, in the order of the rows. It flushes
+standard output after every line, so a caller that keeps the process
+running gets each answer before it sends the next row. One run checks
+rows of one kind.
 
 Input
 -----
 
-One row per line, in the TabSeparated format of ClickHouse: four fields
-with a tab between them.
+One row per line, in the TabSeparated format of ClickHouse. The row of
+a quote has four fields with a tab between them.
 
 .. list-table::
    :header-rows: 1
@@ -220,6 +232,115 @@ A row that fails:
    * - ``body_mismatch``
      - The signature is valid and the quote covers another body.
 
+Node key signatures
+-------------------
+
+With ``--signature`` a row holds the ``shirudo.signature`` of a keepalive
+(:ref:`its format <keepalive-signature>`) and the key the backend holds
+under the ID that signature names: five fields with a tab between them.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 82
+
+   * - Field
+     - Content
+   * - ``public_key``
+     - The node key as the node enrolled it: the DER
+       ``SubjectPublicKeyInfo`` of an ML-DSA-87 key, 2614 bytes, in
+       standard base64 with padding. Empty when the backend holds no
+       key under the ID.
+   * - ``boot``
+     - The ``boot`` field of the signature, a decimal number below 2^32
+       without a leading zero.
+   * - ``seq``
+     - The ``seq`` field of the signature, a decimal number below 2^64
+       without a leading zero.
+   * - ``sig``
+     - The ``sig`` field of the signature: 4627 bytes in standard base64
+       with padding.
+   * - ``body_sha256``
+     - The SHA-256 of the keepalive body the row belongs to, as 64 hex
+       digits of either case.
+
+The program runs these checks in order. The first one that fails decides
+the reason.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 6 70 24
+
+   * - Step
+     - Check
+     - Reason on failure
+   * - 1
+     - The row has five fields, ``boot`` and ``seq`` are numbers in the
+       spelling above, ``sig`` decodes to 4627 bytes and ``body_sha256``
+       is 64 hex digits.
+     - ``malformed``
+   * - 2
+     - ``public_key`` is not empty.
+     - ``unknown_key``
+   * - 3
+     - ``public_key`` decodes to 2614 bytes that are the encoding of an
+       ML-DSA-87 key: the bytes parse as one and the key encodes back to
+       the same bytes.
+     - ``malformed``
+   * - 4
+     - The signature verifies, with an empty context string, over the
+       bytes :ref:`the keepalive format <keepalive-signature>` gives:
+       the tag, the SHA-256 of the ``public_key`` bytes, ``boot``,
+       ``seq`` and ``body_sha256``.
+     - ``bad_signature``
+
+The ID in the signed bytes is computed from ``public_key``, never taken
+from the record. A row that passes proves that the holder of that key
+signed this body at this place among the key's keepalives. It proves
+nothing of the machine the key is on: root on the target reads the key
+(:ref:`R31 <tm-r31>`). Which keys a backend holds, and under which ID it
+looks one up, is the backend's to decide.
+
+A row that passes:
+
+.. code-block:: none
+
+   {"ok":1,"node_key":"<hex>","boot":<n>,"seq":<n>}
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 82
+
+   * - Key
+     - Value
+   * - ``node_key``
+     - The ID of the key: the SHA-256 of the ``public_key`` bytes, 64
+       lowercase hex digits. An attestation key's name has 68, so the
+       two never compare equal.
+   * - ``boot``
+     - The ``boot`` field as a number.
+   * - ``seq``
+     - The ``seq`` field as a number.
+
+``boot`` and ``seq`` order the keepalives of one key.
+
+A row that fails answers as a quote's does, with one of these reasons:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Reason
+     - Meaning
+   * - ``malformed``
+     - The row or a field does not parse, or the key is not the encoding
+       of an ML-DSA-87 key. A line longer than the longest row and a
+       line that holds a NUL are ``malformed`` too.
+   * - ``unknown_key``
+     - The row is well formed and gives no key.
+   * - ``bad_signature``
+     - The signature does not verify for this key, this place and this
+       body.
+
 Exit status
 -----------
 
@@ -237,8 +358,8 @@ Exit status
        ``shirudo-quote-check: <reason>`` on standard error. The row it
        stopped at has no line.
    * - 2
-     - An argument or an option other than ``-h`` or ``--help``, reported
-       on one line.
+     - An argument, an unknown option or ``--signature`` given twice,
+       reported on one line.
 
 Examples
 --------
@@ -258,6 +379,14 @@ A row with three fields:
    $ printf 'a\tb\tc\n' | shirudo-quote-check
    {"ok":0,"reason":"malformed"}
 
+A row of a node key's signature, cut here: the key and the signature
+are 3488 and 6172 characters long:
+
+.. code-block:: console
+
+   $ shirudo-quote-check --signature < signature.tsv
+   {"ok":1,"node_key":"aec8ffe33b0b73ede7acfd64d760272d3160f61f40cb80dbf023db6f06236cf3","boot":2147483649,"seq":7}
+
 Build it in a checkout:
 
 .. code-block:: console
@@ -269,5 +398,7 @@ Related
 -------
 
 - :doc:`attest-verify`
+- :doc:`/reference/formats/keepalive`
+- :doc:`/reference/formats/node-token`
 - :doc:`/concepts/background/tpm`
 - :doc:`/reference/files`

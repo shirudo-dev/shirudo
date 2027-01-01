@@ -68,3 +68,23 @@ keepalive_sign(const struct node_key *key,
 		return ret;
 	return keepalive_signature_format(key->id, order, raw, signature, cap);
 }
+
+int keepalive_signature_verify(const __u8 public[NODE_KEY_PUBLIC_LEN],
+			       const struct keepalive_order *order,
+			       const __u8 body_sha256[CRYPTO_SHA256_LEN],
+			       const __u8 signature[NODE_KEY_SIGNATURE_LEN],
+			       __u8 key_id[NODE_KEY_ID_LEN])
+{
+	__u8 message[KEEPALIVE_SIGN_MESSAGE_LEN];
+	__u8 id[NODE_KEY_ID_LEN];
+	int ret;
+
+	ret = sha256_buffer(public, NODE_KEY_PUBLIC_LEN, id);
+	if (ret)
+		return ret;
+	keepalive_sign_message(id, order, body_sha256, message);
+	ret = node_key_verify(public, message, sizeof(message), signature);
+	if (!ret)
+		memcpy(key_id, id, sizeof(id));
+	return ret;
+}

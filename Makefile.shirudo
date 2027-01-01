@@ -410,11 +410,13 @@ BUILD_SRCS := \
     util/usdt.c
 
 # shirudo-quote-check is a backend's program: it checks keepalive quotes
-# with the TPM parsers of util/ and is never linked into shirudo.
+# with the TPM parsers of util/, and the signatures node keys made of
+# keepalives, and is never linked into shirudo.
 QUOTE_CHECK_SRCS := \
     tools/quote-check/quote-check.c \
     tools/quote-check/field.c \
-    tools/quote-check/row.c
+    tools/quote-check/row.c \
+    tools/quote-check/signature.c
 
 # ----- derived names ----------------------------------------------
 
@@ -649,6 +651,7 @@ tools/shirudo-build/shirudo-build: $(BUILD_OBJS) $(SIGN_OBJ) util/config_image.o
 # whatever the profile. The sanitizer runtimes do not link statically.
 PKG_CONFIG ?= pkg-config
 QUOTE_CHECK_UTIL_SRCS := util/tpm_wire.c util/crypto_openssl.c util/hex.c \
+                         util/keepalive_sign.c util/node_key.c \
                          util/json.c util/io.c util/seal.c util/log.c \
                          util/malloc.c util/string.c util/options.c \
                          util/help.c util/similar.c
@@ -1233,6 +1236,10 @@ $(UNIT_LIB): $(UTIL_OBJS) $(VERSION_OBJ)
 build/unit/quote_check: UNIT_OBJS := tools/quote-check/row.o \
 	tools/quote-check/field.o
 build/unit/quote_check: tools/quote-check/row.o tools/quote-check/field.o
+build/unit/signature_check: UNIT_OBJS := tools/quote-check/signature.o \
+	tools/quote-check/field.o
+build/unit/signature_check: tools/quote-check/signature.o \
+	tools/quote-check/field.o
 
 # And for the builder's USDT note reader.
 build/unit/usdt: UNIT_OBJS := util/usdt.o
@@ -1515,6 +1522,13 @@ $(FUZZ_OUT)/fuzz-quote-check: testing/fuzz/fuzz-quote-check.c $(FUZZ_BASE) \
                                tools/quote-check/row.c \
                                tools/quote-check/field.c util/tpm_wire.c \
                                util/crypto_openssl.c util/io.c util/seal.c
+$(FUZZ_OUT)/fuzz-signature-check: testing/fuzz/fuzz-signature-check.c \
+                                   $(FUZZ_BASE) \
+                                   tools/quote-check/signature.c \
+                                   tools/quote-check/field.c \
+                                   util/keepalive_sign.c util/node_key.c \
+                                   util/crypto_openssl.c util/io.c \
+                                   util/seal.c
 $(FUZZ_OUT)/fuzz-jar: testing/fuzz/fuzz-jar.c $(FUZZ_BASE) \
                        util/jar.c
 $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \

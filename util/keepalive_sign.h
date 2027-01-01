@@ -67,4 +67,16 @@ int keepalive_sign(const struct node_key *key,
 		   const struct keepalive_order *order, const char *body,
 		   size_t len, char *signature, size_t cap) __must_check;
 
+/*
+ * Whether signature is the one keepalive_sign() makes for a body of that
+ * SHA-256 and that place, by the key whose DER SubjectPublicKeyInfo is
+ * public: what node_key_verify() returns, with the key's ID in key_id
+ * on 0.
+ */
+int keepalive_signature_verify(const __u8 public[NODE_KEY_PUBLIC_LEN],
+			       const struct keepalive_order *order,
+			       const __u8 body_sha256[CRYPTO_SHA256_LEN],
+			       const __u8 signature[NODE_KEY_SIGNATURE_LEN],
+			       __u8 key_id[NODE_KEY_ID_LEN]) __must_check;
+
 #endif /* SHIRUDO_KEEPALIVE_SIGN_H */

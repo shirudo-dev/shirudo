@@ -15,11 +15,11 @@
 #include <shirudo/types.h>
 
 #include "crypto.h"
-#include "tpm.h"
+#include "node_key.h"
 
 #define FIELD_SHA256_HEX_LEN	(2 * CRYPTO_SHA256_LEN)
-/* The most bytes a base64 field of any row encodes. */
-#define FIELD_BYTES_MAX		TPM_ATTEST_MAX
+/* The most bytes a base64 field of any row encodes: a signature's. */
+#define FIELD_BYTES_MAX		NODE_KEY_SIGNATURE_LEN
 
 struct field {
 	const char	*text;

@@ -152,11 +152,42 @@ static void a_signature_holds_for_its_body_and_its_place_alone(void)
 	node_key_clear(&key);
 }
 
+static void a_backend_verifies_what_the_node_signed(void)
+{
+	__u8 id[NODE_KEY_ID_LEN] = {}, none[NODE_KEY_ID_LEN] = {};
+	struct keepalive_order later = order;
+	__u8 seed[NODE_KEY_SEED_LEN] = {};
+	char out[KEEPALIVE_SIGNATURE_MAX];
+	__u8 raw[NODE_KEY_SIGNATURE_LEN];
+	__u8 digest[CRYPTO_SHA256_LEN];
+	struct node_key key;
+
+	ASSERT_EQ(node_key_from_seed(seed, &key), 0);
+	ASSERT_EQ(keepalive_sign(&key, &order, body, strlen(body), out,
+				 sizeof(out)), 0);
+	ASSERT_TRUE(signature_bytes(out, raw));
+	ASSERT_EQ(sha256_buffer(body, strlen(body), digest), 0);
+
+	later.seq++;
+	EXPECT_EQ(keepalive_signature_verify(key.public, &later, digest, raw,
+					     id), -EKEYREJECTED);
+	digest[0] ^= 1;
+	EXPECT_EQ(keepalive_signature_verify(key.public, &order, digest, raw,
+					     id), -EKEYREJECTED);
+	digest[0] ^= 1;
+	EXPECT_MEMEQ(id, none, sizeof(id));
+	EXPECT_EQ(keepalive_signature_verify(key.public, &order, digest, raw,
+					     id), 0);
+	EXPECT_MEMEQ(id, key.id, sizeof(id));
+	node_key_clear(&key);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(the_message_is_the_tag_the_key_the_order_and_the_digest),
 	UNIT_CASE(the_signature_names_the_key_and_the_order_before_it),
 	UNIT_CASE(the_largest_numbers_fill_the_room),
 	UNIT_CASE(a_signature_holds_for_its_body_and_its_place_alone),
+	UNIT_CASE(a_backend_verifies_what_the_node_signed),
 	{}
 };
 

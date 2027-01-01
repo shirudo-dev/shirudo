@@ -152,8 +152,10 @@ signature is over these bytes, with an empty context string:
    * - 32
      - The SHA-256 of the body bytes
 
+``shirudo-quote-check --signature`` checks it against the body and the
+public key the node enrolled (:doc:`/reference/cli/quote-check`), and
 OpenSSL 3.5 verifies it with the command :doc:`node-token` gives for the
-signature of an enrollment, with the public key the node enrolled.
+signature of an enrollment.
 
 A signature that checks proves that the holder of the node key signed
 the body at that place among the key's keepalives. It is the target's

@@ -43,7 +43,8 @@ Packages
      - - ``/usr/bin/shirudo``, linked against the host's shared libraries
        - the helper ``/usr/libexec/shirudo/shirudo-build``
        - ``/usr/bin/shirudo-quote-check``, a static PIE that checks
-         keepalive quotes for a telemetry backend
+         keepalive quotes and node key signatures for a telemetry
+         backend
        - the image generators ``shirudo-gen-image``,
          ``shirudo-gen-runtime`` and ``shirudo-gen-verity`` under
          ``/usr/libexec/shirudo/gen-image/``

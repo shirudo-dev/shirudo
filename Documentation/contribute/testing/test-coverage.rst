@@ -2138,6 +2138,11 @@ a label that needs JSON escapes and a full list of long escaped labels.
 ``shirudo-quote-check`` in :src:`tools/quote-check/row.c`, on quotes a
 software P-384 key signs: every reject reason, the signer's qualified
 name, the empty PCR selection and the base64 of each field.
+``signature_check`` covers the rows of ``shirudo-quote-check
+--signature`` in :src:`tools/quote-check/signature.c`, on keepalives a
+node key made from a fixed seed signs: every reject reason, another
+place, body or key, the spelling of the two numbers, a key that is not
+the encoding of an ML-DSA-87 key and the longest row.
 ``metric_path`` covers the parser of a ``metrics-bridge`` report in
 :src:`upatches/metrics-bridge/metric_path.h`, which the BPF program
 compiles too: a counter with its nonce, name and value, and the refusal
@@ -2251,6 +2256,9 @@ output.
      - The ``.rodata`` of a ``.upatch`` as ``bpm info data`` reads it
    * - ``serializer``
      - Serializer output pages
+   * - ``signature-check``
+     - A row of ``shirudo-quote-check --signature``: a node key, the
+       place and the signature of a keepalive and the digest of its body
    * - ``tpm-wire``
      - TPM structures in evidence
    * - ``tree``
@@ -2442,10 +2450,9 @@ Coverage by area
      - ``t4006``, ``t4104``, ``t6139``, ``t7109``, ``t7110``, ``t8001`` to
        ``t8007``, ``t8101`` to ``t8106``, ``t9101`` to ``t9105``,
        ``t9107``, ``t9109``, ``t9110``, ``t9111``. Fuzz: ``otel``,
-       ``quote-check``,
-       ``serializer``.
+       ``quote-check``, ``serializer``, ``signature-check``.
        Unit: ``keepalive``, ``keepalive_quote``, ``keepalive_sign``,
-       ``sysinfo``
+       ``quote_check``, ``signature_check``, ``sysinfo``
    * - Decoders
      - ``t3002``, ``t8102``, ``t9101``. Fuzz: ``decoder``
    * - Tamper counters

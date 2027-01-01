@@ -65,6 +65,16 @@ int node_key_load_or_create(struct node_key *key) __must_check;
 int node_key_sign(const struct node_key *key, const void *data, size_t len,
 		  __u8 signature[NODE_KEY_SIGNATURE_LEN]) __must_check;
 
+/*
+ * Whether signature is that of the key whose DER SubjectPublicKeyInfo is
+ * public, over the len bytes at data with an empty context string: 0,
+ * -EKEYREJECTED when it is not, and -EINVAL when public is not the one
+ * encoding of an ML-DSA-87 key.
+ */
+int node_key_verify(const __u8 public[NODE_KEY_PUBLIC_LEN], const void *data,
+		    size_t len,
+		    const __u8 signature[NODE_KEY_SIGNATURE_LEN]) __must_check;
+
 void node_key_clear(struct node_key *key);
 
 #endif /* SHIRUDO_NODE_KEY_H */
