@@ -413,6 +413,7 @@ BUILD_SRCS := \
 # with the TPM parsers of util/ and is never linked into shirudo.
 QUOTE_CHECK_SRCS := \
     tools/quote-check/quote-check.c \
+    tools/quote-check/field.c \
     tools/quote-check/row.c
 
 # ----- derived names ----------------------------------------------
@@ -1229,8 +1230,9 @@ $(UNIT_LIB): $(UTIL_OBJS) $(VERSION_OBJ)
 
 # The quote checker's rows are no util module: its suite links the
 # object the program is built from.
-build/unit/quote_check: UNIT_OBJS := tools/quote-check/row.o
-build/unit/quote_check: tools/quote-check/row.o
+build/unit/quote_check: UNIT_OBJS := tools/quote-check/row.o \
+	tools/quote-check/field.o
+build/unit/quote_check: tools/quote-check/row.o tools/quote-check/field.o
 
 # And for the builder's USDT note reader.
 build/unit/usdt: UNIT_OBJS := util/usdt.o
@@ -1510,7 +1512,8 @@ $(FUZZ_OUT)/fuzz-tree-state: testing/fuzz/fuzz-tree-state.c $(FUZZ_BASE) \
 $(FUZZ_OUT)/fuzz-kconfig: testing/fuzz/fuzz-kconfig.c $(FUZZ_BASE) \
                            $(FUZZ_TREE_STATE)
 $(FUZZ_OUT)/fuzz-quote-check: testing/fuzz/fuzz-quote-check.c $(FUZZ_BASE) \
-                               tools/quote-check/row.c util/tpm_wire.c \
+                               tools/quote-check/row.c \
+                               tools/quote-check/field.c util/tpm_wire.c \
                                util/crypto_openssl.c util/io.c util/seal.c
 $(FUZZ_OUT)/fuzz-jar: testing/fuzz/fuzz-jar.c $(FUZZ_BASE) \
                        util/jar.c

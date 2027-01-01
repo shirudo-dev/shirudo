@@ -14,6 +14,7 @@
 #include <shirudo/string.h>
 
 #include "crypto.h"
+#include "field.h"
 #include "hex.h"
 #include "json.h"
 #include "row.h"
@@ -25,66 +26,6 @@ enum {
 	FIELD_BODY_SHA256,
 	FIELD_COUNT,
 };
-
-struct field {
-	const char	*text;
-	size_t		len;
-};
-
-static bool row_split(const char *row, size_t len,
-		      struct field fields[FIELD_COUNT])
-{
-	size_t i;
-
-	for (i = 0; i < FIELD_COUNT; i++) {
-		const char *tab = memchr(row, '\t', len);
-		bool last = i == FIELD_COUNT - 1;
-
-		if (last != !tab)
-			return false;
-		fields[i].text = row;
-		fields[i].len = tab ? (size_t)(tab - row) : len;
-		if (tab) {
-			len -= fields[i].len + 1;
-			row = tab + 1;
-		}
-	}
-	return true;
-}
-
-/*
- * OpenSSL's decoder skips white space and stops at a '-', so only a
- * field that encodes back to itself is standard base64 with padding.
- */
-static int base64_field(const struct field *field,
-			__u8 *out, size_t cap, size_t *len)
-{
-	__u8 bytes[BASE64_LEN(TPM_ATTEST_MAX) / 4 * 3];
-	char again[BASE64_LEN(TPM_ATTEST_MAX) + 1];
-
-	if (field->len > BASE64_LEN(cap) ||
-	    base64_decode(field->text, field->len, bytes, sizeof(bytes),
-			  len) ||
-	    *len > cap ||
-	    base64_encode(bytes, *len, again, sizeof(again)) ||
-	    strlen(again) != field->len ||
-	    memcmp(again, field->text, field->len))
-		return -EINVAL;
-	memcpy(out, bytes, *len);
-	return 0;
-}
-
-static int body_sha256_field(const struct field *field,
-			     __u8 out[TPM_DIGEST_LEN])
-{
-	char hex[QUOTE_BODY_HEX_LEN + 1];
-
-	if (field->len != QUOTE_BODY_HEX_LEN)
-		return -EINVAL;
-	memcpy(hex, field->text, QUOTE_BODY_HEX_LEN);
-	hex[QUOTE_BODY_HEX_LEN] = '\0';
-	return hex_decode(hex, out, TPM_DIGEST_LEN);
-}
 
 static bool ak_is_p384_ecdsa(const struct tpm_public *ak)
 {
@@ -116,13 +57,13 @@ int quote_row_check(const char *row, size_t len, struct quote_result *res)
 
 	memset(res, 0, sizeof(*res));
 	res->verdict = QUOTE_MALFORMED;
-	if (!row_split(row, len, fields) ||
-	    base64_field(&fields[FIELD_ATTEST], attest, sizeof(attest),
+	if (!fields_split(row, len, fields, FIELD_COUNT) ||
+	    field_base64(&fields[FIELD_ATTEST], attest, sizeof(attest),
 			 &attest_len) ||
-	    base64_field(&fields[FIELD_SIG], sig, sizeof(sig), &sig_len) ||
-	    base64_field(&fields[FIELD_AK], res->ak_public,
+	    field_base64(&fields[FIELD_SIG], sig, sizeof(sig), &sig_len) ||
+	    field_base64(&fields[FIELD_AK], res->ak_public,
 			 sizeof(res->ak_public), &res->ak_public_len) ||
-	    body_sha256_field(&fields[FIELD_BODY_SHA256], body_sha256))
+	    field_sha256_hex(&fields[FIELD_BODY_SHA256], body_sha256))
 		return 0;
 	if (tpm_public_parse(res->ak_public, res->ak_public_len, &ak) ||
 	    !ak_is_p384_ecdsa(&ak))
