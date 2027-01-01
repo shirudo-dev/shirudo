@@ -10,12 +10,13 @@ Ingest
 
 Keepalives enter otel.otel_logs, where checked_mv verifies each record's
 TPM quote, gives it the tenant its key enrolled into and routes it to the
-audit store or reject log. Metrics enter the type-specific tables under
-otel directly.
+audit store or reject log. checked_signed_mv does the same for a record
+a node key signed, which a target with ``tpm.mode = none`` sends. Metrics
+enter the type-specific tables under otel directly.
 
-Schema: :src:`tools/backend/sql/10-ingest.sql`, and checked_mv in
-:src:`tools/backend/sql/25-checked.sql`, after the reference tables it
-reads.
+Schema: :src:`tools/backend/sql/10-ingest.sql`, and checked_mv and
+checked_signed_mv in :src:`tools/backend/sql/25-checked.sql`, after the
+reference tables they read.
 
 Views, functions and jobs
 -------------------------
@@ -26,7 +27,19 @@ Views, functions and jobs
    Splits the quote with a regex, calls tpm_quote_check(attest, sig, ak,
    sha256(body)) once per record and writes the parsed JSON answer to
    checked, with the tenant its key enrolled into in enrollments, or
-   none for a key that has not enrolled.
+   none for a key that has not enrolled. It takes every keepalive but
+   one with a shirudo.signature and no quote.
+
+``shirudo.checked_signed_mv``
+   materialized view, on insert.
+
+   Takes a keepalive with a shirudo.signature and no quote. Splits the
+   signature with a regex, looks the key ID it names up in node_keys and
+   calls node_signature_check(public_key, boot, seq, sig, sha256(body))
+   once per record, with an empty public_key for an ID node_keys does
+   not hold. Writes the answer to checked with signed_by node_key, under
+   the ID the checker computed from the key and the tenant of that key.
+   An answer for another ID than the row's is refused as unknown_key.
 
 ``shirudo.keepalive_mv``
    materialized view, on insert.
@@ -43,6 +56,12 @@ Views, functions and jobs
 
    Runs shirudo-quote-check (pool of 4). Returns one JSON line: ok, reason,
    ak_name, ak_public, reset_count, clock.
+
+``node_signature_check()``
+   executable_pool UDF, clickhouse/tpm_quote_check_function.xml.
+
+   Runs shirudo-quote-check --signature (pool of 4). Returns one JSON
+   line: ok, reason, node_key, boot, seq.
 
 otel.otel_logs
 --------------
@@ -239,8 +258,8 @@ shirudo.checked
    :kind: null
    :written-by: tests, which insert here directly
    :row-size: 0 B stored.
-   :scale: Same rate as otel_logs. Each row costs one tpm_quote_check call (pool
-      of 4 processes).
+   :scale: Same rate as otel_logs. Each row costs one tpm_quote_check or
+      node_signature_check call (a pool of 4 processes each).
    :reference: 0 B
    :bytes: 0
 
@@ -251,10 +270,18 @@ shirudo.checked
 
    - order_key = reset_count << 40 \| clock. That leaves 24 bits for
      reset_count and 40 for clock; a record outside that range is rejected
-     as clock_range.
+     as clock_range. A node key counts its boots from 2^31, so the
+     reset_count of a record with signed_by node_key goes in without
+     that bit, and one below 2^31 is rejected as clock_range too.
    - reject is computed in order: checker failure (bad_signature,
-     body_mismatch, malformed), then schema, then clock_range. Empty means
-     accepted.
+     body_mismatch, malformed, unknown_key), then schema, then
+     clock_range. Empty means accepted.
+   - A record with signed_by node_key holds what the signature gives in
+     the columns of a quote: quote is the shirudo.signature, ak_name the
+     ID of the node key, ak_public the node key, reset_count its boot
+     count and clock the number of the keepalive in its boot. The ID has
+     64 hex digits and the name of an attestation key 68, so the two
+     never name the same node.
 
    :received: When the backend received the record. Freshness (check 2) and
       retention count from it.
@@ -262,15 +289,20 @@ shirudo.checked
       ordering.
    :host_name: host.name resource attribute: what the node claims to be called. Not
       an identity.
-   :quote: The shirudo.quote attribute as sent.
+   :quote: The shirudo.quote attribute as sent, or the shirudo.signature.
    :body: The JSON body as sent.
-   :ok: 1 when tpm_quote_check accepted the quote.
+   :ok: 1 when tpm_quote_check accepted the quote, or node_signature_check
+      the signature.
    :reason: The checker's reason on failure.
-   :ak_name: Attestation key name, from the checker.
-   :ak_public: Public area of the attestation key, from the checker. Goes only to
-      nodes.
-   :reset_count: TPM reset counter from the quote.
-   :clock: TPM clock from the quote.
+   :ak_name: Attestation key name, or the ID of the node key, from the checker.
+   :ak_public: Public area of the attestation key, from the checker, or the node
+      key from node_keys. Goes only to nodes.
+   :reset_count: TPM reset counter from the quote, or the boot count from the
+      signature.
+   :clock: TPM clock from the quote, or the number of the keepalive in its
+      boot from the signature.
+   :signed_by: tpm for a record an attestation key quoted, node_key for one a
+      node key signed. A test inserting here gets tpm.
    :tenant: The tenant the record is filed under, as checked_mv decides. Empty
       for a key in no tenant; a test inserting here leaves it empty.
    :schema: Body schema. Must be shirudo.keepalive/1 or 1.x, else the record is
@@ -313,10 +345,10 @@ shirudo.checked
    :set_sha256: Hash of the upatch set the node has loaded. Check 6 recomputes it.
    :count: Number of upatches loaded. Shown as loaded in node_status.
    :not_ok: Reported by the node and stored. No check reads it.
-   :order_key: reset_count << 40 \| clock. The TPM's own ordering, never a wall
-      clock.
+   :order_key: reset_count << 40 \| clock. The TPM's own ordering, or the node
+      key's, never a wall clock.
    :reject: Empty if accepted, else malformed, bad_signature, body_mismatch,
-      schema or clock_range.
+      unknown_key, schema or clock_range.
 
 shirudo.keepalive
 -----------------
@@ -347,12 +379,17 @@ shirudo.keepalive
       an identity.
    :quote: The signed quote, ZSTD(1).
    :body: The signed body, ZSTD(1).
-   :ak_name: Name of the TPM attestation key. This is the node's identity
-      everywhere in the schema.
-   :reset_count: TPM reset counter from the quote. First half of the ordering.
+   :ak_name: Name of the TPM attestation key, or the ID of the node key that
+      signed the record. This is the node's identity everywhere in the
+      schema.
+   :reset_count: TPM reset counter from the quote, or the boot count of a node
+      key. First half of the ordering.
+   :signed_by: tpm for a record an attestation key quoted, node_key for one a
+      node key signed, which no TPM vouches for.
    :tenant: The tenant the record is filed under: the one its key enrolled into,
       empty for a key that has not enrolled.
-   :clock: TPM clock from the quote. Second half of the ordering.
+   :clock: TPM clock from the quote, or the number of the keepalive in its
+      boot. Second half of the ordering.
    :schema: Body schema. Must be shirudo.keepalive/1 or 1.x, else the record is
       rejected as schema.
    :boot_id: Identifies the boot that sent the record. Tamper baselines in
@@ -412,16 +449,18 @@ shirudo.rejected
    reason means and what to do.
 
    :received: When it arrived.
-   :reason: malformed: quote missing or unparseable. bad_signature: does not
-      verify or wrong signer. body_mismatch: quote is over a different body.
-      schema: unknown major version. clock_range: counters too large for
-      order_key.
+   :reason: malformed: quote or signature missing or unparseable.
+      bad_signature: does not verify or wrong signer. body_mismatch: quote
+      is over a different body. unknown_key: signed by a node key
+      node_keys does not hold. schema: unknown major version. clock_range:
+      counters too large for order_key.
    :host_name: Claimed host name.
-   :ak_name: Key name, for schema and clock_range. Empty for the three
-      reasons of the quote checker, which emits the key only for a quote
-      it accepts.
+   :ak_name: Key name, for schema and clock_range. Empty for the
+      reasons of the checker, which emits the key only for a quote or a
+      signature it accepts.
    :tenant: The tenant the key enrolled into, empty when it has none.
-   :reset_count: From the quote, for schema and clock_range, else 0.
-   :clock: From the quote, for schema and clock_range, else 0.
+   :reset_count: From the quote or the signature, for schema and clock_range,
+      else 0.
+   :clock: From the quote or the signature, for schema and clock_range, else 0.
    :quote: As sent, ZSTD(1).
    :body: As sent, ZSTD(1).

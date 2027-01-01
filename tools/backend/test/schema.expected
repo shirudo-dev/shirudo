@@ -9,6 +9,7 @@ shirudo	boot_first_keep_mv	MaterializedView
 shirudo	boot_first_mv	MaterializedView	
 shirudo	checked	Null	
 shirudo	checked_mv	MaterializedView	
+shirudo	checked_signed_mv	MaterializedView	
 shirudo	enrollments	ReplacingMergeTree	ak_name
 shirudo	expected_builds	ReplacingMergeTree	version_id
 shirudo	history_conflicts	View	
@@ -22,6 +23,7 @@ shirudo	kernel_vulns	ReplacingMergeTree	vuln_id, introduced
 shirudo	label_conflicts	View	
 shirudo	label_sets	ReplacingMergeTree	tenant, by, node
 shirudo	latest	View	
+shirudo	node_keys	ReplacingMergeTree	node_key
 shirudo	node_label_items	View	
 shirudo	node_labels	View	
 shirudo	node_ops	ReplacingMergeTree	tenant, ak_name, tree_id, seq

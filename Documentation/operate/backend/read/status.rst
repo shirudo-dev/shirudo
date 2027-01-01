@@ -159,11 +159,11 @@ passed. Checks 3 to 6 have a section each below.
      - Fails as
    * - 1
      - ``1 signed:``
-     - Always, here: a record whose quote fails never becomes a node's newest. The line gives the node's trust and how many records under its key were refused in the last hour.
+     - Always, here: a record whose quote fails never becomes a node's newest. The line gives the node's trust and how many records under its key were refused in the last hour. It says ``by a node key`` for a node whose node key signs its records, which no TPM vouches for.
      - Never fails
    * - 2
      - ``2 fresh:``
-     - The newest record, by the quote's ``reset_count`` and ``clock``, was first received at most ``stale_seconds`` ago.
+     - The newest record, by the quote's ``reset_count`` and ``clock`` or by a node key's boot count and number, was first received at most ``stale_seconds`` ago.
      - ``FAIL``
    * - 3
      - ``3 reported:``
@@ -264,7 +264,10 @@ Check 3 passes when all of these hold:
 
 - ``verdict`` is ``ok``;
 - each of the eight condition pairs of ``cond`` is OK, ``0x5555``; bits
-  above the eighth pair are not read;
+  above the eighth pair are not read. For a node whose node key signs
+  its records the pair of ``TpmMeasured`` has to read WARN, ``0x5655``:
+  a target with ``tpm.mode = none`` warns there and keeps the verdict
+  ``ok``, and an OK would say that a TPM measured its state;
 - bits 0 to 3 of ``flags`` are clear;
 - the total of ``tamper`` is what it was in the first record of this
   boot that could read the counters;

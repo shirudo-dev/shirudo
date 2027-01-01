@@ -56,7 +56,11 @@ materialized view checks the keepalive's TPM quote with
 ``shirudo-quote-check``, installed as the ClickHouse function
 ``tpm_quote_check``, and keeps the record or the reason it was refused.
 A node is known by the name of its attestation key, never by the host
-name it claims, and its records are ordered by the quote's clock. Each
+name it claims, and its records are ordered by the quote's clock. The
+keepalive of a target with ``tpm.mode = none`` carries the signature of
+its node key in place of a quote. A second view checks it with the
+function ``node_signature_check`` against the key ``shirudo.node_keys``
+holds, and the node is known by the ID of that key. Each
 accepted record updates the tables that hold every node's newest record
 and the first tamper total of its boot. The collector writes the
 targets' OTLP metrics to type-specific MergeTree tables in the ``otel``
@@ -106,8 +110,8 @@ Files
      - Collector configuration: OTLP over HTTPS in, logs and metrics to
        the ``otel`` database.
    * - :src:`tools/backend/clickhouse/tpm_quote_check_function.xml`
-     - Declares the ``tpm_quote_check`` function over the
-       ``shirudo-quote-check`` program.
+     - Declares the ``tpm_quote_check`` and ``node_signature_check``
+       functions over the ``shirudo-quote-check`` program.
    * - :src:`tools/backend/sql/`
      - The schema, loaded in the order of the file names, and
        ``apply-retention.sh``, which sets how long ``shirudo.keepalive``

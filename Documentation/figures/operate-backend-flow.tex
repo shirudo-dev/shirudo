@@ -50,7 +50,9 @@
 
   % On insert.
   % flow: otel.otel_logs -> checked via checked_mv on-insert
-  \draw[insert] (70,56) -- (70,80);
+  \draw[insert] (24,56) -- (24,80);
+  % flow: otel.otel_logs -> checked via checked_signed_mv on-insert
+  \draw[insert] (74,56) -- (74,80);
   % flow: checked -> nodes via nodes_mv on-insert
   \draw[insert] (130,88) -- (165,88) -- (165,43) -- (213,43);
   % flow: checked -> rejected via rejected_mv on-insert
@@ -130,7 +132,8 @@
       \node at (415,338) {every minute};
       \node at (660,102) {every minute};
       \node at (660,410) {every 5 minutes};
-      \node at (78,73) {quote check};
+      \node at (28,73) {quote};
+      \node at (78,73) {signature};
       \node at (293,252) {every hour};
       \node[anchor=base] at (190,92) {refused};
       \node[anchor=base east] at (160,138) {accepted};

@@ -44,10 +44,10 @@ Views, functions and jobs
 ``shirudo.node_tenants``
    view.
 
-   nodes joined to enrollments and keepalive_latest: every node with its
-   node_id, its tenant and the config_root of its newest record. The
-   tenant is the one its key enrolled into, empty for a key that has not
-   enrolled.
+   nodes joined to enrollments, node_keys and keepalive_latest: every
+   node with its node_id, its tenant and the config_root of its newest
+   record. The tenant is the one its key enrolled into, empty for a key
+   that has not enrolled, and for a node key the one node_keys gives it.
 
 ``shirudo.node_label_items``
    view.

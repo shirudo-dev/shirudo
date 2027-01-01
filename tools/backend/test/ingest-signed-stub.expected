@@ -1,0 +1,34 @@
+keepalive
+globex	node_key	globex	64	0	2147483649	1
+first	node_key	acme	64	1	2147483649	1
+second	node_key	acme	64	1	2147483649	2
+late	node_key	acme	64	1	2147483649	3
+next-boot	node_key	acme	64	1	2147483650	1
+quoted	tpm		68	0	7	2
+both	tpm		68	0	7	1
+latest
+next-boot	node_key	acme	2147483650	1
+globex	node_key	globex	2147483649	1
+both	tpm		7	1
+quoted	tpm		7	2
+nodes
+68	QUtB	both	untrusted
+64	K1	first	untrusted
+64	G1	globex	untrusted
+68	K1	quoted	untrusted
+node_tenants
+both	
+first	acme
+globex	globex
+quoted	
+rejected
+altered	bad_signature	0		0	0
+boot-of-a-tpm	clock_range	64	acme	7	1
+boots-beyond	clock_range	64	acme	2164260864	1
+number-beyond	clock_range	64	acme	2147483649	1099511627776
+reordered	malformed	0		0	0
+spaced	malformed	0		0	0
+unknown	unknown_key	0		0	0
+uppercase	malformed	0		0	0
+withdrawn	unknown_key	0		0	0
+wrong-row	unknown_key	0		0	0

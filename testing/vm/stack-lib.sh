@@ -128,8 +128,8 @@ stack_backend_client()
 }
 
 # Into the ClickHouse of container $1, install the quote checker $3 as
-# tpm_quote_check, as the backend's README installs it, and load the
-# schema of the backend in directory $2.
+# tpm_quote_check and node_signature_check, as the backend's README
+# installs it, and load the schema of the backend in directory $2.
 stack_backend_install()
 {
 	into=$1
@@ -150,9 +150,10 @@ stack_backend_install()
 	stack_clickhouse_client "$into" --query 'SYSTEM RELOAD FUNCTIONS' \
 		</dev/null || return 1
 	attempt=0
-	until stack_clickhouse_client "$into" --query "SELECT name
-		FROM system.functions WHERE name = 'tpm_quote_check'" \
-		</dev/null 2>/dev/null | grep -q .; do
+	until stack_clickhouse_client "$into" --query "SELECT count()
+		FROM system.functions
+		WHERE name IN ('tpm_quote_check', 'node_signature_check')" \
+		</dev/null 2>/dev/null | grep -qx 2; do
 		attempt=$((attempt + 1))
 		[ "$attempt" -lt 150 ] || return 1
 		sleep 0.2
@@ -162,8 +163,8 @@ stack_backend_install()
 
 # The keepalive backend of directory $1 beside the telemetry stack: a
 # ClickHouse of its own on $BACKEND_CLICKHOUSE with the backend's schema
-# and the quote checker $2 as tpm_quote_check, as its README installs
-# them, and a collector on $BACKEND_COLLECTOR with its configuration.
+# and the quote checker $2 as tpm_quote_check and node_signature_check,
+# as its README installs them, and a collector on $BACKEND_COLLECTOR with its configuration.
 stack_backend()
 {
 	backend=$1

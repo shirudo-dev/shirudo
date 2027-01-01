@@ -24,8 +24,9 @@
 # SHIRUDO_QUOTE_CHECK names another checker.
 #
 #   SHIRUDO_QUOTE_CHECK  the shirudo-quote-check program to install as
-#                        tpm_quote_check; it has to run inside the
-#                        container. Default: test/stub-quote-check.sh.
+#                        tpm_quote_check and node_signature_check; it
+#                        has to run inside the container. Default:
+#                        test/stub-quote-check.sh.
 #   CONTAINER_RUNTIME    docker or podman. Default: the first one found.
 #   CLICKHOUSE_IMAGE     another image than the pinned one.
 
@@ -159,6 +160,8 @@ chmod 0755 "$work/shirudo-quote-check"
 client --query 'SYSTEM RELOAD FUNCTIONS'
 wait_for "SELECT 1 FROM system.functions WHERE name = 'tpm_quote_check'" \
 	'tpm_quote_check was not loaded'
+wait_for "SELECT 1 FROM system.functions WHERE name = 'node_signature_check'" \
+	'node_signature_check was not loaded'
 
 failed=0
 for name in "$@"; do

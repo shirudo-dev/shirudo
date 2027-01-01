@@ -13,7 +13,8 @@ distribution (``otelcol-contrib``), and shirudo's operator package on the
 ClickHouse host. The package installs the backend files under
 ``/usr/share/shirudo/backend``; run the schema commands from there.
 
-1. Install the quote checker as the ``tpm_quote_check`` function. Copy
+1. Install the quote checker as the ``tpm_quote_check`` and
+   ``node_signature_check`` functions. Copy
    the declaration beside the server's ``config.xml`` and the program
    into the server's ``user_scripts`` directory, then have the server
    read it:
@@ -24,14 +25,16 @@ ClickHouse host. The package installs the backend files under
       # install -m 0755 "$(command -v shirudo-quote-check)" /var/lib/clickhouse/user_scripts/
       $ clickhouse-client --query 'SYSTEM RELOAD FUNCTIONS'
 
-   The server starts up to four checker processes and keeps them. Each
-   reads rows of ``attest``, ``sig``, ``ak`` and the body's SHA-256
-   separated by tabs, and answers every row with one line of JSON. The
-   checker keeps no state and no list of keys: a pass says that the body
-   is what this key signed, not that the key lives in a genuine TPM.
+   The server starts up to four checker processes for each function
+   and keeps them. Each reads rows of ``attest``, ``sig``, ``ak`` and
+   the body's SHA-256 separated by tabs, and answers every row with one
+   line of JSON. The checker keeps no state and no list of keys: a pass
+   says that the body is what this key signed, not that the key lives in
+   a genuine TPM. ``node_signature_check`` runs the checker with
+   ``--signature`` on the rows :doc:`/reference/cli/quote-check` gives.
 
-2. Load the schema. The function has to exist first, because
-   ``shirudo.checked_mv`` names it:
+2. Load the schema. The functions have to exist first, because
+   ``shirudo.checked_mv`` and ``shirudo.checked_signed_mv`` name them:
 
    .. code-block:: console
 

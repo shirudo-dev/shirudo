@@ -11,7 +11,7 @@ Reference
 What the checks compare a record against, and what the operator says of a
 node. nodes fills itself from accepted records; tree-ingest loads the tree
 tables; labels-put loads label_sets; tenants-put adds tenants;
-enroll-put loads enrollments and raises trust in nodes; the operator writes builds, manual fixes and
+enroll-put loads enrollments and raises trust in nodes; the operator writes node keys, builds, manual fixes and
 settings.
 
 Schema: :src:`tools/backend/sql/20-reference.sql`
@@ -64,7 +64,9 @@ shirudo.nodes
    :bytes: 5e+06
 
    One row per attestation key: its public area, a human label, when it was
-   first seen and its trust level.
+   first seen and its trust level. A node key whose keepalive was
+   accepted has a row too, under its ID, with the key as ak_public. It
+   stays untrusted, as no TPM holds it.
 
    - Read through aggregates: argMinMerge(node_id), max(ak_public),
      min(first_seen), max(trust), GROUP BY ak_name.
@@ -83,6 +85,36 @@ shirudo.nodes
    :node_id: Label: the host name the key claimed first, unless relabeled.
    :first_seen: First accepted record.
    :trust: untrusted by default, enrolled once the operator records the key.
+
+shirudo.node_keys
+-----------------
+
+.. clickhouse-table:: shirudo.node_keys
+   :kind: ref
+   :written-by: the operator, or an enrollment service that takes node keys
+   :row-size: About 3.6 KB (estimate: the key in base64 dominates and
+      does not compress).
+   :scale: Every node key the backend takes keepalives of. No TTL.
+   :reference: 1,000 rows, about 3.6 MB
+   :bytes: 3.6e+06
+
+   The node keys of targets with ``tpm.mode = none``, whose keepalives
+   a node key signs. checked_signed_mv checks a signed keepalive
+   against the key here and files it under the key's ID and tenant. A
+   record of a key without a row is refused as unknown_key.
+
+   - Read with FINAL. A later row for an ID replaces the earlier one.
+   - No TPM vouches for such a key, so it has no row in enrollments and
+     its trust in nodes stays untrusted.
+   - The backend has no service that takes node keys. Its operator
+     inserts the row, see :doc:`/operate/backend/run/maintain`.
+
+   :node_key: The ID of the key: the SHA-256 of its DER SubjectPublicKeyInfo, 64
+      lowercase hex digits.
+   :public_key: That DER encoding in standard base64 with padding, as the
+      public_key of the node's enrollment request gives it.
+   :tenant: The tenant the node belongs to.
+   :put_at: When the row was written.
 
 shirudo.expected_builds
 -----------------------

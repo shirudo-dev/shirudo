@@ -925,7 +925,8 @@ use them.
 ``make telemetry`` and ``make stack-up`` first build
 ``tools/quote-check/shirudo-quote-check``, as ``make quote-check`` does,
 and turn that ClickHouse into a keepalive backend with it: they install
-the checker as ``tpm_quote_check`` and load the schema of
+the checker as ``tpm_quote_check`` and ``node_signature_check`` and
+load the schema of
 :src:`tools/backend/`, and the collector runs
 :src:`testing/vm/otelcol-stack.yaml`, which writes every log record into
 ``otel.otel_logs`` as well, where the backend reads the keepalives. The
@@ -1293,7 +1294,8 @@ network.
 ``make -C testing end2end`` builds first; ``host.sh``, run without it,
 stops before it starts anything. ``host.sh`` starts a ClickHouse of the
 backend's own on ``http://127.0.0.1:18125``, with the backend's schema
-and ``shirudo-quote-check`` as ``tpm_quote_check``, and a collector with
+and ``shirudo-quote-check`` as ``tpm_quote_check`` and
+``node_signature_check``, and a collector with
 the backend's configuration on ``https://127.0.0.1:14320``. It publishes
 the example tree of :src:`testing/fixtures/keepalive/` signed with the
 operator key and loads it with the backend's tree ingest job, which runs
@@ -2051,8 +2053,9 @@ A node set up without a TPM
 
 ``t9134`` checks what ``tpm.mode = none`` keeps and gives up
 (:ref:`register-map`). ``host.sh`` runs it after ``t9132``, against an
-edge node it boots with ``TEST_VM_TPM=none`` and a registry that holds no
-tree, and its output is ``build/test-vm/end2end/t9134.log``. It:
+edge node it boots with ``TEST_VM_TPM=none``, a registry that holds no
+tree and the keepalive backend, and its output is
+``build/test-vm/end2end/t9134.log``. It:
 
 #. checks that ``init`` brought enforcement up in the initrd and bound a
    register with an epoch, that ``status`` reads ``ok``, and that root
@@ -2069,8 +2072,15 @@ tree, and its output is ``build/test-vm/end2end/t9134.log``. It:
    twice: the collector of ``node-mock.py`` verifies the node key's
    signature of each keepalive, the second has the next number, and the
    second sent again with a changed body does not verify;
+#. sends the backend's collector the keepalives the mock took, as the
+   node's signed settings name the mock as its collector: the backend
+   refuses them as ``unknown_key``, and once ``shirudo.node_keys`` holds
+   the key of the node's enrollment request it files the two under the
+   key's ID, refuses the changed one as ``bad_signature`` and finds the
+   node ``healthy`` at the head of its tree, its trust ``untrusted``;
 #. reboots the node: the upatch is restored, the register has another
-   epoch and the keepalive of that boot has the next boot count;
+   epoch and the keepalive of that boot has the next boot count, which
+   is the node's newest record at the backend;
 #. leaves the ``init`` record of a boot with a TPM for the initrd to
    append to the eventlog, and reboots. The upatch and enforcement are
    still there, ``status`` reads ``tampered``, ``bpm tree sync``,
@@ -2443,8 +2453,8 @@ Run the backend tests
 
 The SQL tests of the backend start a ClickHouse container with Docker
 or Podman, at the image :src:`testing/vm/stack-lib.sh` pins, install
-:src:`tools/backend/test/stub-quote-check.sh` as ``tpm_quote_check``,
-and run every ``test/<name>.sql`` against a freshly loaded schema,
+:src:`tools/backend/test/stub-quote-check.sh` as ``tpm_quote_check``
+and ``node_signature_check``, and run every ``test/<name>.sql`` against a freshly loaded schema,
 comparing what it prints with ``test/<name>.expected``:
 
 .. code-block:: console

@@ -45,7 +45,8 @@ shirudo.keepalive_latest
    :reference: About 15 MB
    :bytes: 1.5e+07
 
-   The newest record of each node by the TPM's own counters. A late
+   The newest record of each node by the TPM's own counters, or by its
+   node key's. A late
    record never replaces a newer one; the newest one received again
    replaces itself, with the time of the copy.
 
@@ -64,8 +65,11 @@ shirudo.keepalive_latest
    :host_name: host.name resource attribute: what the node claims to be called. Not
       an identity.
    :body: The newest record's signed body.
-   :reset_count: TPM reset counter of the newest record.
-   :clock: TPM clock of the newest record.
+   :reset_count: TPM reset counter of the newest record, or the boot count of
+      a node key.
+   :clock: TPM clock of the newest record, or its number in its boot.
+   :signed_by: tpm for a record an attestation key quoted, node_key for one a
+      node key signed.
    :schema: Body schema. Must be shirudo.keepalive/1 or 1.x, else the record is
       rejected as schema.
    :boot_id: Identifies the boot that sent the record. Tamper baselines in

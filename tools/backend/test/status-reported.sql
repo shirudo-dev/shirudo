@@ -8,7 +8,9 @@
 -- not fail it, a condition pair this schema does not know is not read, and
 -- counters a boot starts with are its baseline. The baseline is the
 -- boot's first readable total: a record that could not read its counters
--- fails on its flags, sets no baseline and is compared with none.
+-- fails on its flags, sets no baseline and is compared with none. A node
+-- whose node key signs its records has no TPM: its TpmMeasured pair has
+-- to read WARN, which fails a node a TPM quoted.
 
 -- The publication of testing/fixtures/keepalive/tree-1.1.0.json, as the
 -- ingest job loads it: generation 3 with its three operations.
@@ -77,10 +79,28 @@ FROM
     ]) AS record
 ) AS r, fixture AS f;
 
+-- The same warning from a node with a TPM, and two nodes without one:
+-- one that warns and one that reports a TPM's measurement.
+INSERT INTO shirudo.checked (host_name, body, ok, ak_name, ak_public, reset_count, clock, signed_by)
+SELECT node.1, replaceOne(f.body, '"cond":21845', concat('"cond":', toString(node.2))),
+       1, if(node.3 = 'tpm', concat('000b', node.1), lower(hex(SHA256(node.1)))), 'QUtB',
+       if(node.3 = 'tpm', 1, 2147483649), 1000, node.3
+FROM
+(
+    SELECT arrayJoin([
+        ('tpm-warn', 22101, 'tpm'),
+        ('node-key', 22101, 'node_key'),
+        ('node-key-measured', 21845, 'node_key')
+    ]) AS node
+) AS n, fixture AS f;
+
 SYSTEM REFRESH VIEW shirudo.node_status_mv;
 SYSTEM WAIT VIEW shirudo.node_status_mv;
 
 SELECT node_id, status, failed_check, log[3] FROM shirudo.node_status ORDER BY node_id;
+
+SELECT 'signed';
+SELECT node_id, log[1] FROM shirudo.node_status WHERE node_id IN ('busy', 'node-key') ORDER BY node_id;
 
 SELECT 'baselines';
 SELECT substring(ak_name, 5) AS node, argMinMerge(tamper_first)

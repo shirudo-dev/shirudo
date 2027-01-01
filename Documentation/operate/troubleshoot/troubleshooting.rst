@@ -1510,7 +1510,8 @@ Backend ingest
 --------------
 
 The example backend of :src:`tools/backend` checks the quote of every
-keepalive with ``shirudo-quote-check`` and files a record it refuses in
+keepalive, or the signature a node key made of it, with
+``shirudo-quote-check`` and files a record it refuses in
 ``shirudo.rejected``, with the reason, see
 :doc:`/operate/backend/tables/ingest`. A node whose records are all
 refused turns ``stale``. List the latest refusals:
@@ -1522,30 +1523,38 @@ refused turns ``stale``. List the latest refusals:
    ORDER BY received DESC
    LIMIT 20;
 
-A record the quote checker refuses, ``malformed``, ``bad_signature`` or
-``body_mismatch``, has no ``ak_name``: the checker names the key only
-when the quote verifies. Check 1 of a node therefore counts only its
-``schema`` and ``clock_range`` refusals. A record refused for one of the
-other three names its sender only by ``host_name``, which the sender
-chooses.
+A record the quote checker refuses, ``malformed``, ``bad_signature``,
+``body_mismatch`` or ``unknown_key``, has no ``ak_name``: the checker
+names the key only when the quote or the signature verifies. Check 1 of
+a node therefore counts only its ``schema`` and ``clock_range``
+refusals. A record refused for one of the other four names its sender
+only by ``host_name``, which the sender chooses.
 
 ``malformed``
 ~~~~~~~~~~~~~
 
 Meaning
    The quote is missing or does not parse, its key is not a P-384 ECDSA
-   key, or it is not a quote with an empty PCR selection. The checks are
-   those of :doc:`/reference/cli/quote-check`.
+   key, or it is not a quote with an empty PCR selection. For a record
+   a node key signed, the signature does not parse, or the key
+   ``shirudo.node_keys`` holds is not the encoding of an ML-DSA-87 key.
+   The checks are those of :doc:`/reference/cli/quote-check`.
 
 Causes
    - The collector dropped or changed the ``shirudo.quote`` attribute,
-     which carries ``attest=<base64>;sig=<base64>;ak=<base64>``.
+     which carries ``attest=<base64>;sig=<base64>;ak=<base64>``, or the
+     ``shirudo.signature`` attribute of a target with ``tpm.mode =
+     none`` (:ref:`format <keepalive-signature>`).
    - The record was not sent by ``shirudo status --otel``.
+   - The ``public_key`` inserted for a node key is not the text the
+     node's enrollment request carried.
 
 Action
-   Check that the collector passes the attribute ``shirudo.quote`` and
-   the event name ``shirudo.keepalive`` unchanged, as "Check the
-   pipeline" in :doc:`/operate/run/telemetry` shows.
+   Check that the collector passes the attributes ``shirudo.quote`` and
+   ``shirudo.signature`` and the event name ``shirudo.keepalive``
+   unchanged, as "Check the pipeline" in :doc:`/operate/run/telemetry`
+   shows. For a node key, compare ``lower(hex(SHA256(base64Decode(
+   public_key))))`` with ``node_key`` in ``shirudo.node_keys``.
 
 ``bad_signature``
 ~~~~~~~~~~~~~~~~~
@@ -1583,6 +1592,26 @@ Action
    the stored ``body`` with what ``shirudo status --keepalive`` prints on
    the target: one compact JSON object.
 
+``unknown_key``
+~~~~~~~~~~~~~~~
+
+Meaning
+   A node key signed the record, and ``shirudo.node_keys`` holds no key
+   under the ID the signature names, or holds another key under it.
+
+Causes
+   - The key of a target with ``tpm.mode = none`` was not inserted, or
+     was withdrawn with an empty ``public_key``.
+   - The target made a new node key, as it does when
+     ``/var/lib/shirudo/node.key`` is gone.
+   - The row's ``node_key`` is not the SHA-256 of its ``public_key``.
+
+Action
+   The ID is the ``key`` field of the stored ``quote``. Insert the key
+   the node enrolled with, as "Take the keepalives of a node without a
+   TPM" in :doc:`/operate/backend/run/maintain` describes, once you know
+   the key is that node's.
+
 ``schema``
 ~~~~~~~~~~
 
@@ -1609,17 +1638,72 @@ Meaning
    record of the node while its counters are that high, and the node
    turns ``stale``.
 
+   For a record a node key signed, ``reset_count`` is the boot count,
+   which starts above 2,147,483,648, and ``clock`` the number of the
+   keepalive in its boot. Such a record is refused when the boot count
+   is below 2,147,483,648, or 16,777,216 or more above it.
+
 Causes
    The counters are the TPM's count of resets and of milliseconds, as
    the quote carries them, and a key outside a TPM can sign any values.
    The example row of :doc:`/reference/cli/quote-check`, made with a
-   software key, carries a ``reset_count`` of 2309737967.
+   software key, carries a ``reset_count`` of 2309737967. A node key
+   signs the values its holder gives it.
 
 Action
    The record names the key in ``ak_name``. Before you trust records
    that key signs, check by credential activation that it lives in a
    TPM, as "Enroll a node" in :doc:`/operate/backend/run/maintain`
    describes.
+
+A node key's records arrive and its node stays ``stale``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   The backend orders the records of a node key by their boot count and
+   then by their number, and a node's row follows the highest pair the
+   backend holds. A record with a lower pair is filed in
+   ``shirudo.keepalive`` and is not the newest, so check 2 goes on
+   counting from the record with the highest pair and the node turns
+   ``stale``.
+
+Causes
+   - The target's ``/var/lib/shirudo`` went back to an earlier state, as
+     after the restore of a disk or of a VM snapshot. A target with
+     ``tpm.mode = none`` counts a boot as one more than the boot its
+     config activation record names, so its counts start again from the
+     restored one.
+   - A boot's ``init`` failed after it took the count and before it
+     wrote the record. The next boot has the same count, and its
+     keepalives start again at 1.
+   - Someone else signs with a copy of the key and gave a record a boot
+     count or a number above the target's own (:ref:`R31 <tm-r31>`).
+
+Action
+   Compare the pair of the newest record with the pairs of the records
+   that came last:
+
+   .. code-block:: sql
+
+      SELECT received, reset_count, clock
+      FROM shirudo.keepalive_latest FINAL
+      WHERE ak_name = '<node_key>';
+
+      SELECT received, reset_count, clock
+      FROM shirudo.keepalive
+      WHERE ak_name = '<node_key>'
+      ORDER BY received DESC
+      LIMIT 5;
+
+   After a failed boot the numbers pass the old ones by themselves,
+   one keepalive at a time. After a restore they do so only when the
+   target has booted as often as before, so give the target a new node
+   key: remove ``/var/lib/shirudo/node.key`` to have ``shirudo attest
+   enroll`` enroll it as a new node, insert the new key and withdraw
+   the old one, as "Take the keepalives of a node without a TPM" in
+   :doc:`/operate/backend/run/maintain` describes. Where nothing was
+   restored and no boot failed, take the key for copied: withdraw it
+   and give the target a new one the same way.
 
 Status verdicts
 ---------------

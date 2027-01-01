@@ -10,10 +10,49 @@
 #   attest  <reset_count>/<clock>/<body_sha256>
 #   sig     "good", or anything else for bad_signature
 #   ak      any text; ak_name is 000b and the SHA-256 of that text
+#
+# With --signature it stands in for shirudo-quote-check --signature:
+#
+#   public_key  any text, or none for unknown_key; node_key is the
+#               SHA-256 of that text
+#   sig         <boot>/<seq>/<body_sha256> as the key signed them, which
+#               is a bad_signature unless the row gives the same three
 
 set -u
 
 tab=$(printf '\t')
+
+signature_answer()
+{
+	public_key=${1%%"$tab"*}
+	rest=${1#*"$tab"}
+	boot=${rest%%"$tab"*}
+	rest=${rest#*"$tab"}
+	seq=${rest%%"$tab"*}
+	rest=${rest#*"$tab"}
+	sig=${rest%%"$tab"*}
+	body_sha256=${rest#*"$tab"}
+
+	case "$1" in
+	*"$tab"*"$tab"*"$tab"*"$tab"*"$tab"*) boot= ;;
+	*"$tab"*"$tab"*"$tab"*"$tab"*) ;;
+	*) boot= ;;
+	esac
+	case "$boot$seq" in
+	''|*[!0-9]*) boot= ;;
+	esac
+	if [ -z "$boot" ] || [ -z "$seq" ] || [ -z "$sig" ]; then
+		printf '{"ok":0,"reason":"malformed"}\n'
+	elif [ -z "$public_key" ]; then
+		printf '{"ok":0,"reason":"unknown_key"}\n'
+	elif [ "$sig" != "$boot/$seq/$body_sha256" ]; then
+		printf '{"ok":0,"reason":"bad_signature"}\n'
+	else
+		digest=$(printf '%s' "$public_key" | sha256sum)
+		printf '{"ok":1,"node_key":"%s","boot":%s,"seq":%s}\n' \
+			"${digest%% *}" "$boot" "$seq"
+	fi
+}
 
 answer()
 {
@@ -56,6 +95,9 @@ answer()
 	fi
 }
 
+rows=answer
+[ "${1:-}" != --signature ] || rows=signature_answer
+
 while IFS= read -r row; do
-	answer "$row"
+	"$rows" "$row"
 done

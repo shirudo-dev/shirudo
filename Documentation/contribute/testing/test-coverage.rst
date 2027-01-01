@@ -1935,9 +1935,14 @@ unit tests offline with the pinned Rust toolchain.
        no evidence; two keepalives whose signature of the node key the
        collector verifies with ``openssl``, the second with the next
        number, and the last of them sent again with a changed body,
-       which does not verify; the upatch restored at a reboot over a
-       register of another epoch, and a keepalive of that boot under
-       the next boot count; and, once the eventlog holds an ``init``
+       which does not verify; those keepalives at the backend of
+       :src:`tools/backend/`, refused as ``unknown_key`` until
+       ``shirudo.node_keys`` holds the node key, then filed under its
+       ID, the changed one refused as ``bad_signature``, and the node
+       ``healthy`` and ``untrusted`` in ``node_status``; the upatch
+       restored at a reboot over a register of another epoch, and a
+       keepalive of that boot under the next boot count, the newest
+       record at the backend; and, once the eventlog holds an ``init``
        record with an ``nv_name``, the next boot protected, ``tampered``
        and refusing ``bpm tree sync``, ``attest enroll`` and ``image
        update``, with ``status`` and ``image status`` running, the
@@ -2304,7 +2309,13 @@ against a ClickHouse container (:ref:`testing-backend`):
 
 - the quote check of every record and the reasons a record is refused
 - the tenant a record is filed under (``test/ingest-tenant-stub``)
+- a keepalive a node key signed, filed under the key's ID and tenant
+  and ordered by its boot count and its number, and refused for a key
+  ``shirudo.node_keys`` does not hold, holds under another ID or holds
+  withdrawn (``test/ingest-signed-stub``)
 - a key's trust from ``untrusted`` to ``enrolled``
+- check 3 of a node whose node key signs its records, which passes
+  with the ``TpmMeasured`` warning alone (``test/status-reported``)
 - each status check and the history it reads, peers kept within a tenant
   and roots compared only among nodes that joined at the same seq
   (``test/status-peers``), a node held only against its own tenant's

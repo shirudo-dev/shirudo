@@ -5,7 +5,8 @@
 -- itself from the accepted records; the operator and the ingest job
 -- write the others.
 
--- One row per attestation key. node_id is the host name the key first
+-- One row per attestation key, and per node key whose keepalive was
+-- accepted, under the key's ID. node_id is the host name the key first
 -- claimed; to relabel a node, insert argMinState('<name>',
 -- toDateTime64(0, 3)) for its ak_name, which is why a row that leaves
 -- ak_public and first_seen out must not change them. trust only ever
@@ -33,6 +34,26 @@ SELECT
 FROM shirudo.checked
 WHERE reject = ''
 GROUP BY ak_name;
+
+-- One row per node key: its ID, which is the SHA-256 of the public key
+-- as a DER SubjectPublicKeyInfo in lowercase hex, that encoding in
+-- standard base64 and the tenant the key enrolled into. The enrollment
+-- service that takes node keys writes a row for each key it takes;
+-- this backend has no such service, so its operator inserts the row. A
+-- keepalive a node key signed is checked against the key here and filed
+-- under its ID and its tenant, and one of a key without a row is
+-- refused. No TPM vouches for such a key, so it is in this table and
+-- not in shirudo.enrollments, and its trust in shirudo.nodes stays
+-- untrusted. Read it with FINAL.
+CREATE TABLE IF NOT EXISTS shirudo.node_keys
+(
+    node_key String,
+    public_key String,
+    tenant String,
+    put_at DateTime64(3) DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(put_at)
+ORDER BY node_key;
 
 -- The builds a node may run, by the version_id of its keepalive.
 CREATE TABLE IF NOT EXISTS shirudo.expected_builds

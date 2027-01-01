@@ -66,6 +66,38 @@ was replaced, shows up under a new ``ak_name``, which starts
 is true: a node's root can have its TPM quote a body it wrote, so only
 ``shirudo attest verify`` confirms its state.
 
+Take the keepalives of a node without a TPM
+-------------------------------------------
+
+A target with ``tpm.mode = none`` and ``enroll.provider = token`` signs
+its keepalive with its node key (:ref:`format <keepalive-signature>`). The
+backend refuses such a record as ``unknown_key`` until
+``shirudo.node_keys`` holds the key. Take the key from the service the
+node enrolled with, which got it as ``public_key`` of the enrollment
+request (:doc:`/reference/formats/node-token`), and insert it with the
+tenant the node belongs to. The ID is the SHA-256 of the decoded key:
+
+.. code-block:: sql
+
+   INSERT INTO shirudo.node_keys (node_key, public_key, tenant)
+   SELECT lower(hex(SHA256(base64Decode(key)))), key, '<tenant>'
+   FROM (SELECT '<public_key>' AS key);
+
+The node then appears under that ID where another node has the name of
+its attestation key. Its ``trust`` stays ``untrusted`` and nothing
+raises it: the records are the word of whoever holds the key, which root
+on the target reads (:ref:`R31 <tm-r31>`). A key that was never on the
+target it is inserted for makes the backend take another machine's
+records for that node's, so insert only a key whose origin you know.
+
+To stop taking a key's records, insert a row for its ID with an empty
+``public_key``:
+
+.. code-block:: sql
+
+   INSERT INTO shirudo.node_keys (node_key, public_key, tenant)
+   VALUES ('<node_key>', '', '<tenant>');
+
 Rename a node
 -------------
 

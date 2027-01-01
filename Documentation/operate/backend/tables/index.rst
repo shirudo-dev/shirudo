@@ -42,7 +42,8 @@ Metrics bypass quote checking and land directly in
 ``otel.otel_metrics_summary``.
 
 .. figure:: /images/operate-backend-flow.svg
-   :alt: otel.otel_logs feeds checked through the quote check. On
+   :alt: otel.otel_logs feeds checked through the check of a quote
+         or of a node key's signature. On
          insert, checked writes the refused records to rejected and the
          accepted ones to nodes, keepalive, boot_first and
          keepalive_latest, and node_ops writes node_sets. Refreshed

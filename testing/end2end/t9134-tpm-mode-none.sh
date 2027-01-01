@@ -8,7 +8,9 @@
 # map. The node enrolls with a node key at helper/node-mock.py on the host,
 # syncs its upatch tree with the node token and measures the load. It gives
 # no evidence, and its keepalive carries the node key's signature where the
-# one of a node with a TPM carries a quote.
+# one of a node with a TPM carries a quote. The backend of tools/backend
+# refuses those keepalives until it holds the node key, then files them
+# under the key's ID and finds the node healthy at the head of its tree.
 #
 # A reboot restores the upatch over a register of another epoch. Then the
 # eventlog gets the init record of a boot with a TPM, as a node that had one
@@ -16,7 +18,8 @@
 # status reports tampered and no other command runs.
 #
 # end2end/host.sh runs it on the host against a fresh edge node it boots
-# with TEST_VM_TPM=none and a registry that holds no tree.
+# with TEST_VM_TPM=none, a registry that holds no tree and the keepalive
+# backend.
 
 cd "$(dirname "$0")/.."
 . ./test-lib.sh
@@ -30,19 +33,27 @@ TREE=oci://$REGISTRY/shirudo/no-tpm-tree
 TREE_ID=no-tpm
 FIXTURES=${TEST_VM_HOST_BUNDLE-}/verity
 PORT=15447
+COLLECTOR=${BACKEND_COLLECTOR:-127.0.0.1:14320}
+STACK_NAME=${STACK_NAME:-shirudo-end2end}
+TREE_TENANT=no-tpm-tenant
 RUNTIME=/usr/local/bin/shirudo-runtime
 REGISTER=/run/shirudo/bpffs/register
 SYNC=shirudo-bpm-tree-sync.service
 KEEPALIVE=shirudo-keepalive.service
 ENROLL=shirudo-enroll.service
 
-[ -n "${END2END_KEYS-}" ] ||
-	test_skip_all "end2end/host.sh runs it on a node without a TPM"
+[ -n "${END2END_BACKEND-}" ] && [ -n "${END2END_KEYS-}" ] ||
+	test_skip_all "end2end/host.sh runs it on a node without a TPM, with a keepalive backend"
+BACKEND=$END2END_BACKEND
 KEYS=$END2END_KEYS
+CLICKHOUSE_CLIENT="docker exec -i $STACK_NAME-backend-clickhouse clickhouse-client"
+export CLICKHOUSE_CLIENT
+command -v docker >/dev/null 2>&1 || test_skip_all "no docker"
 command -v python3 >/dev/null 2>&1 || test_skip_all "no python3"
 [ -s "$E2E/ca.pem" ] || test_skip_all "no registry CA in $E2E"
 [ -s "$FIXTURES/enroll-server.pem" ] && [ -s "$FIXTURES/enroll-server.key" ] ||
 	test_skip_all "the bundle holds no TLS identity for the services"
+. ./vm/stack-lib.sh
 . ./end2end/node-lib.sh
 . ./end2end/pipeline-lib.sh
 node_wait edge 0 || test_skip_all "the node without a TPM is not up"
@@ -81,6 +92,28 @@ keepalives() {
 	sed "s/^keepalive: boot=\([0-9]*\) seq=\([0-9]*\) verified$/\1 \2/" \
 		"$W/$1.lines" >"$W/$1" &&
 	cat "$W/$1" >&2
+}
+
+# Send the backend's collector every keepalive the mock took, as the node
+# sent it, and print how many there are. A keepalive the node sent again
+# with a renewed token goes once.
+forward() {
+	python3 - "$LOG" "https://$COLLECTOR/v1/logs" "$E2E/ca.pem" <<-\PY
+	import pathlib, ssl, sys, urllib.request
+	log, url, ca = sys.argv[1:]
+	context = ssl.create_default_context(cafile=ca)
+	taken = sorted(pathlib.Path(log).glob("*-request"),
+	               key=lambda p: int(p.name.split("-")[0]))
+	sent = []
+	for raw in (p.read_bytes() for p in taken):
+	    if b"shirudo.signature" in raw and raw not in sent:
+	        sent.append(raw)
+	for raw in sent:
+	    urllib.request.urlopen(urllib.request.Request(
+	        url, raw, {"Content-Type": "application/json"}),
+	        context=context)
+	print(len(sent))
+	PY
 }
 
 # refused <file> <command> <status>: the edge node's shirudo exits with it.
@@ -266,6 +299,78 @@ test_expect_success 'a keepalive whose body was changed does not verify' '
 	tail -n 2 "$LOG/log" | grep -q "^keepalive: boot=[0-9]* seq=[0-9]* refused$"
 '
 
+# The three requests the mock took: two keepalives and the changed one.
+test_expect_success 'the backend refuses the keepalives of a node key it does not hold' '
+	ch "DROP DATABASE IF EXISTS shirudo SYNC" &&
+	ch "DROP DATABASE IF EXISTS otel SYNC" &&
+	stack_backend_schema "$BACKEND" &&
+	ch "INSERT INTO shirudo.settings (stale_seconds, stuck_seconds, window)
+		VALUES (600, 3600, 7)" &&
+	version=$(on edge "$RUNTIME version --version-id") &&
+	ch "INSERT INTO shirudo.expected_builds (version_id, note)
+		VALUES ('\''$version'\'', '\''t9134'\'')" &&
+	ch "INSERT INTO shirudo.tenants (tenant) VALUES ('\''$TREE_TENANT'\'')" &&
+	tree_ingest &&
+	test "$(forward)" = 3 &&
+	ch_wait "SELECT count() FROM shirudo.rejected" 3 &&
+	test "$(ch "SELECT DISTINCT reason, ak_name FROM shirudo.rejected")" = \
+		"$(printf "unknown_key\t")" &&
+	test "$(ch "SELECT count() FROM shirudo.keepalive")" = 0 &&
+	test "$(ch "SELECT count() FROM shirudo.nodes")" = 0
+'
+
+# The key is what the node's enrollment request carried.
+test_expect_success 'the backend files them under the node key once it holds it' '
+	python3 - "$LOG" >"$W/node-key" <<-\PY &&
+	import json, pathlib, sys
+	for p in pathlib.Path(sys.argv[1]).glob("*-request"):
+	    try:
+	        doc = json.loads(p.read_bytes())
+	    except ValueError:
+	        continue
+	    if doc.get("schema") == "shirudo.node.enroll/1":
+	        print(doc["public_key"])
+	        break
+	PY
+	grep -q . "$W/node-key" &&
+	ch "INSERT INTO shirudo.node_keys (node_key, public_key, tenant)
+		SELECT lower(hex(SHA256(base64Decode(key)))), key, '\''$TREE_TENANT'\''
+		FROM (SELECT '\''$(cat "$W/node-key")'\'' AS key)" &&
+	ch "SELECT node_key FROM shirudo.node_keys FINAL" >"$W/node-id" &&
+	id=$(cat "$W/node-id") &&
+	grep -q "key=$id;" "$LOG"/*-request &&
+	ch "TRUNCATE TABLE shirudo.rejected" &&
+	test "$(forward)" = 3 &&
+	ch_wait "SELECT count() FROM shirudo.keepalive FINAL" 2 &&
+	ch_wait "SELECT count() FROM shirudo.rejected" 1 &&
+	test "$(ch "SELECT reason, ak_name FROM shirudo.rejected")" = \
+		"$(printf "bad_signature\t")" &&
+	ch "SELECT reset_count, clock FROM shirudo.keepalive FINAL
+		WHERE ak_name = '\''$id'\'' AND signed_by = '\''node_key'\''
+		AND tenant = '\''$TREE_TENANT'\'' ORDER BY clock
+		FORMAT TSV" | tr "\t" " " >"$W/filed" &&
+	diff -u "$W/first" "$W/filed" >&2 &&
+	test "$(ch "SELECT ak_name, max(ak_public), max(trust) FROM shirudo.nodes
+		GROUP BY ak_name")" = \
+		"$(printf "%s\t%s\tuntrusted" "$id" "$(cat "$W/node-key")")"
+'
+
+# TpmMeasured warns on this node, which check 3 expects of a node key.
+test_expect_success 'the backend finds the node healthy at the head of its tree' '
+	id=$(cat "$W/node-id") &&
+	refresh node_ops_mv node_status_mv &&
+	ch "SELECT line FROM shirudo.node_status ARRAY JOIN log AS line
+		WHERE ak_name = '\''$id'\'' AND tenant = '\''$TREE_TENANT'\''" >"$W/log" &&
+	cat "$W/log" >&2 &&
+	grep -q "^1 signed: pass, by a node key, untrusted, " "$W/log" &&
+	grep -q "^3 reported: pass, verdict ok, cond 0x5655, flags 0, " "$W/log" &&
+	grep -q "^4 chain: pass, " "$W/log" &&
+	grep -q "^5 head: pass, seq 1 of 1, " "$W/log" &&
+	grep -qx "6 set: pass, 1 loaded" "$W/log" &&
+	test "$(ch "SELECT status FROM shirudo.node_status
+		WHERE ak_name = '\''$id'\''")" = healthy
+'
+
 test_expect_success 'a reboot restores xfs-fix over a register of another epoch' '
 	reboot_node &&
 	status_is reboot.json "s[\"status\"] == \"ok\"" \
@@ -292,6 +397,20 @@ test_expect_success 'the keepalives of the next boot count on from 1 under a hig
 	assert second[-1][0] == first[-1][0] + 1, (first, second)
 	assert second[-1][1] < 20, second
 	PY
+'
+
+# The first boot's keepalives go to the backend again with the next boot's.
+test_expect_success 'the newest record at the backend is the one of the later boot' '
+	id=$(cat "$W/node-id") &&
+	tail -n 1 "$W/second" >"$W/newest" &&
+	forward >&2 &&
+	ch_wait "SELECT reset_count, clock FROM shirudo.keepalive_latest FINAL
+		WHERE ak_name = '\''$id'\'' FORMAT TSV" \
+		"$(tr " " "\t" <"$W/newest")" &&
+	ch "SELECT reset_count, clock FROM shirudo.keepalive FINAL
+		WHERE ak_name = '\''$id'\'' ORDER BY reset_count, clock
+		LIMIT 2 FORMAT TSV" | tr "\t" " " >"$W/kept" &&
+	diff -u "$W/first" "$W/kept" >&2
 '
 
 test_expect_success 'a node whose eventlog records a TPM keeps running locked and tampered' '

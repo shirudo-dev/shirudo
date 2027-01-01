@@ -58,6 +58,8 @@ INNER JOIN
 
 -- Every node the backend knows, with its node_id and its tenant: the
 -- tenant its key enrolled into, empty for a key that has not enrolled.
+-- A node known by its node key has the tenant of that key in
+-- shirudo.node_keys.
 -- config_root is that of the newest record, empty for a node without
 -- one.
 CREATE VIEW IF NOT EXISTS shirudo.node_tenants AS
@@ -74,6 +76,9 @@ LEFT JOIN
 (
     SELECT ak_name, tenant
     FROM shirudo.enrollments FINAL
+    UNION ALL
+    SELECT node_key AS ak_name, tenant
+    FROM shirudo.node_keys FINAL
 ) AS e ON e.ak_name = n.ak_name
 LEFT JOIN
 (
@@ -782,7 +787,7 @@ WITH
     result AS
     (
         SELECT k.tenant AS tenant, k.node_id AS node_id, k.ak_name AS ak_name, k.host_name AS host_name,
-               k.trust AS trust,
+               k.trust AS trust, k.signed_by AS signed_by,
                -- A copy of the newest record has a later received and
                -- the same order_key; the boot knows the first.
                if(b.ak_name = '', k.received, least(k.received, b.newest_received)) AS received,
@@ -802,8 +807,12 @@ WITH
                k.version_id IN (SELECT version_id FROM shirudo.expected_builds) AS build_ok,
                -- The eight condition pairs this schema knows, all OK,
                -- and flags bits 0 to 3. Bit 4 comes with the verdict
-               -- degraded; bit 5 says busy, not broken.
-               k.verdict = 'ok' AND bitAnd(k.cond, 0xFFFF) = 0x5555 AND bitAnd(k.flags, 15) = 0
+               -- degraded; bit 5 says busy, not broken. A node whose
+               -- node key signs its records runs without a TPM, where
+               -- TpmMeasured warns and the verdict stays ok: its pair
+               -- has to read WARN, as an OK there says a TPM measured.
+               if(k.signed_by = 'node_key', 0x5655, 0x5555) AS cond_ok,
+               k.verdict = 'ok' AND bitAnd(k.cond, 0xFFFF) = cond_ok AND bitAnd(k.flags, 15) = 0
                    AND tamper_rise = 0 AND build_ok AS ok3,
                -- A gap row holds the base_root of the record that found
                -- the gap, which nothing verified: the same value again
@@ -866,7 +875,8 @@ SELECT
     trust,
     multiIf(stale, 2, NOT ok3, 3, NOT ok4, 4, NOT ok5, 5, NOT ok6, 6, NOT ok7, 7, 0) AS failed_check,
     [
-        concat('1 signed: pass, ', toString(trust), ', ', toString(rejected), ' rejected in the last hour'),
+        concat('1 signed: pass, ', if(signed_by = 'node_key', 'by a node key, ', ''), toString(trust), ', ',
+               toString(rejected), ' rejected in the last hour'),
         concat('2 fresh: ', if(stale, 'FAIL', 'pass'), ', last record ', toString(age_s), ' s ago'),
         concat('3 reported: ', if(ok3, 'pass', 'FAIL'), ', verdict ', verdict, ', cond 0x', hex(cond),
                ', flags ', toString(flags), ', tamper ', if(tamper_rise < 0, '', '+'), toString(tamper_rise),

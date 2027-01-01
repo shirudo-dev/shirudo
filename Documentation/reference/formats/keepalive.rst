@@ -163,8 +163,10 @@ word about itself: root on the target reads the node key, and no TPM
 vouches for what the body says (:ref:`R31 <tm-r31>`,
 :ref:`R32 <tm-r32>`). A backend keeps such a record under the ID of the
 node key, apart from every record an attestation key quoted. The
-backend of :src:`tools/backend/` checks quotes alone and files a
-keepalive without one as ``malformed``.
+backend of :src:`tools/backend/` takes one only of a key its table
+``shirudo.node_keys`` holds, files it with ``signed_by`` ``node_key``
+and never raises the node's trust
+(:doc:`/operate/backend/tables/ingest`).
 
 A target with ``tpm.mode = none`` sends no keepalive where
 ``enroll.provider`` is not ``token``, as it has no node key then, and
@@ -570,10 +572,16 @@ A backend reads these fields first, in the order of its checks
      - Checks 1 and 2. The quote must check against the body. The name
        of the ``ak`` key identifies the node, and ``resetCount`` and
        ``clock`` in ``attest`` decide which of its records is the newest.
+   * - ``shirudo.signature``
+     - Checks 1 and 2, for a keepalive without a quote. The signature
+       must check against the body and the node key the backend holds.
+       The ID of that key identifies the node, and ``boot`` and ``seq``
+       decide which of its records is the newest.
    * - ``verdict``, ``cond``, ``flags``
      - Check 3. These values pass it: ``verdict`` ``ok``, ``cond``
        ``21845``, which is ``0x5555``, every condition pair OK, and
-       ``flags`` 0.
+       ``flags`` 0. A keepalive a node key signed passes with ``cond``
+       ``22101``, ``0x5655``, where ``TpmMeasured`` warns.
    * - ``tamper``
      - Check 3. The backend compares the total, 56 here, with the total
        of the first record of this boot that read the counters, not
