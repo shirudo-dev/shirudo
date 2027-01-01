@@ -55,16 +55,6 @@ static int order_fields(const struct field *boot, const struct field *seq,
 	return number_field(seq, UINT64_MAX, &order->seq);
 }
 
-/* Whether the field holds all of the cap bytes, and nothing else. */
-static int whole_field(const struct field *field, __u8 *out, size_t cap)
-{
-	size_t len;
-
-	if (field_base64(field, out, cap, &len) || len != cap)
-		return -EINVAL;
-	return 0;
-}
-
 int signature_row_check(const char *row, size_t len,
 			struct signature_result *res)
 {
@@ -72,13 +62,15 @@ int signature_row_check(const char *row, size_t len,
 	__u8 body_sha256[CRYPTO_SHA256_LEN];
 	struct field fields[FIELD_COUNT];
 	struct keepalive_order order;
+	size_t public_len, sig_len;
 	int ret;
 
 	memset(res, 0, sizeof(*res));
 	res->verdict = SIGNATURE_MALFORMED;
 	if (!fields_split(row, len, fields, FIELD_COUNT) ||
 	    order_fields(&fields[FIELD_BOOT], &fields[FIELD_SEQ], &order) ||
-	    whole_field(&fields[FIELD_SIG], sig, sizeof(sig)) ||
+	    field_base64(&fields[FIELD_SIG], sig, &sig_len) ||
+	    sig_len != sizeof(sig) ||
 	    field_sha256_hex(&fields[FIELD_BODY_SHA256], body_sha256))
 		return 0;
 	/* The backend found no key under the ID the record names. */
@@ -86,7 +78,8 @@ int signature_row_check(const char *row, size_t len,
 		res->verdict = SIGNATURE_UNKNOWN_KEY;
 		return 0;
 	}
-	if (whole_field(&fields[FIELD_PUBLIC_KEY], public, sizeof(public)))
+	if (field_base64(&fields[FIELD_PUBLIC_KEY], public, &public_len) ||
+	    public_len != sizeof(public))
 		return 0;
 
 	ret = keepalive_signature_verify(public, &order, body_sha256, sig,

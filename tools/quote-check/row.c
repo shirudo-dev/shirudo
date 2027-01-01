@@ -58,11 +58,10 @@ int quote_row_check(const char *row, size_t len, struct quote_result *res)
 	memset(res, 0, sizeof(*res));
 	res->verdict = QUOTE_MALFORMED;
 	if (!fields_split(row, len, fields, FIELD_COUNT) ||
-	    field_base64(&fields[FIELD_ATTEST], attest, sizeof(attest),
-			 &attest_len) ||
-	    field_base64(&fields[FIELD_SIG], sig, sizeof(sig), &sig_len) ||
+	    field_base64(&fields[FIELD_ATTEST], attest, &attest_len) ||
+	    field_base64(&fields[FIELD_SIG], sig, &sig_len) ||
 	    field_base64(&fields[FIELD_AK], res->ak_public,
-			 sizeof(res->ak_public), &res->ak_public_len) ||
+			 &res->ak_public_len) ||
 	    field_sha256_hex(&fields[FIELD_BODY_SHA256], body_sha256))
 		return 0;
 	if (tpm_public_parse(res->ak_public, res->ak_public_len, &ak) ||

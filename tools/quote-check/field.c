@@ -9,7 +9,6 @@
 #include "crypto.h"
 #include "field.h"
 #include "hex.h"
-#include "tpm.h"
 
 bool fields_split(const char *row, size_t len, struct field *fields,
 		  size_t count)
@@ -36,13 +35,12 @@ bool fields_split(const char *row, size_t len, struct field *fields,
  * OpenSSL's decoder skips white space and stops at a '-', so only a
  * field that encodes back to itself is standard base64 with padding.
  */
-int field_base64(const struct field *field, __u8 *out, size_t cap,
-		 size_t *len)
+int field_base64_cap(const struct field *field, __u8 *out, size_t cap,
+		     size_t *len)
 {
 	__u8 bytes[BASE64_LEN(FIELD_BYTES_MAX) / 4 * 3];
 	char again[BASE64_LEN(FIELD_BYTES_MAX) + 1];
 
-	BUILD_BUG_ON(TPM_ATTEST_MAX > FIELD_BYTES_MAX);
 	if (field->len > BASE64_LEN(cap) ||
 	    base64_decode(field->text, field->len, bytes, sizeof(bytes),
 			  len) ||
