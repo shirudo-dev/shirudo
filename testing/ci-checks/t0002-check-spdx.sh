@@ -154,6 +154,29 @@ test_expect_success 'only a file carried from another project keeps its upstream
 	grep -q "^testing/coccinelle/other.cocci: licence expression .(GPL-2.0-only OR BSD-2-Clause). is neither" "$W/err"
 '
 
+P=$W/paths
+repo "$P"
+put "$P/bpf/main.c" '// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause' \
+	'#include "sub/../parent.h"' '#include "link.h"' '#include "outside.h"'
+put "$P/bpf/parent.h" '/* SPDX-License-Identifier: BSD-2-Clause */'
+put "$P/bpf/target.h" '/* SPDX-License-Identifier: BSD-2-Clause */'
+put "$W/outside.h" '/* SPDX-License-Identifier: BSD-2-Clause */'
+mkdir -p "$P/bpf/sub"
+ln -s target.h "$P/bpf/link.h"
+ln -s "$W/outside.h" "$P/bpf/outside.h"
+TEST_REALPATH=$(command -v realpath)
+export TEST_REALPATH
+put "$W/bin/realpath" '#!/bin/sh' \
+	'case "$1" in -*) exit 2 ;; esac' 'exec "$TEST_REALPATH" "$@"'
+chmod +x "$W/bin/realpath"
+
+test_expect_success 'BPF includes resolve parent paths and symlinks' '
+	! PATH="$W/bin:$PATH" check "$P" &&
+	grep -q "^bpf/parent.h: compiled into a BPF object" "$W/err" &&
+	grep -q "^bpf/target.h: compiled into a BPF object" "$W/err" &&
+	! grep -q "outside.h: compiled into a BPF object" "$W/err"
+'
+
 test_expect_success 'the tree passes' '
 	(cd "$ROOT" && sh "$S") >"$W/out" 2>"$W/err" &&
 	grep -q "^SPDX: [0-9]* files checked" "$W/out"
