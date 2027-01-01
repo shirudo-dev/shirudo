@@ -2058,20 +2058,24 @@ tree, and its output is ``build/test-vm/end2end/t9134.log``. It:
    register with an epoch, that ``status`` reads ``ok``, and that root
    gets no descriptor of the register's map;
 #. activates a config with a tree service and no ``enroll.provider``:
-   ``bpm tree sync`` fails and names the setting;
-#. activates a config and starts the keepalive unit before the node has a
-   key, which succeeds and sends nothing;
+   ``bpm tree sync`` fails and names the setting, and ``status --otel``
+   succeeds and sends no keepalive;
+#. activates a config with ``enroll.provider = token`` and starts the
+   keepalive unit before the node has a key, which fails;
 #. enrolls the node's key at :src:`testing/helper/node-mock.py`, syncs a
    tree with the node token and checks that the register moved with the
    load and equals the eventlog's replay;
-#. asks for evidence, which is refused, and starts the keepalive unit,
-   which succeeds and sends nothing;
-#. reboots the node: the upatch is restored and the register has another
-   epoch;
+#. asks for evidence, which is refused, and starts the keepalive unit
+   twice: the collector of ``node-mock.py`` verifies the node key's
+   signature of each keepalive, the second has the next number, and the
+   second sent again with a changed body does not verify;
+#. reboots the node: the upatch is restored, the register has another
+   epoch and the keepalive of that boot has the next boot count;
 #. leaves the ``init`` record of a boot with a TPM for the initrd to
    append to the eventlog, and reboots. The upatch and enforcement are
-   still there, ``status`` reads ``tampered``, and ``bpm tree sync``,
-   ``attest enroll`` and ``image update`` refuse.
+   still there, ``status`` reads ``tampered``, ``bpm tree sync``,
+   ``attest enroll`` and ``image update`` refuse, and ``status --otel``
+   sends no keepalive.
 
 .. _testing-tpm-left:
 

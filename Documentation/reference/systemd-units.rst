@@ -247,7 +247,9 @@ shirudo-keepalive.service
 The keepalive is sent only when ``map_export.otel_endpoint``,
 ``OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`` or ``OTEL_EXPORTER_OTLP_ENDPOINT``
 names an endpoint, and only with its TPM quote: a run whose TPM does not
-answer or does not quote fails and sends no keepalive. See
+answer or does not quote fails and sends no keepalive. A target with
+``tpm.mode = none`` sends it with the signature of its node key, and a
+run before ``attest enroll`` made that key fails. See
 :doc:`/reference/formats/keepalive`.
 
 A keepalive and a ``bpm tree sync`` do not run at once. Every target

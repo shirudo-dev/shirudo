@@ -48,6 +48,7 @@
 #include "util/identity.h"
 #include "util/keepalive.h"
 #include "util/keepalive_quote.h"
+#include "util/keepalive_sign.h"
 #include "util/image_bootstrap.h"
 #include "util/image_runtime.h"
 #include "util/keyring.h"
@@ -506,7 +507,7 @@ static const struct opt_spec status_opts[] = {
 	[STATUS_JSON] = { "--json", 0, 0, NULL,
 		"print the report as one JSON document" },
 	[STATUS_OTEL] = { "--otel", 0, 0, NULL,
-		"quote the keepalive body with the TPM and send it as an OTLP log" },
+		"quote the keepalive body, or sign it without a TPM, and send it as an OTLP log" },
 	[STATUS_KEEPALIVE] = { "--keepalive", 0, 0, NULL,
 		"print the keepalive body, unquoted and unsent" },
 	[STATUS_CHECK] = { "--check", 0, 0, NULL,
@@ -930,43 +931,133 @@ keepalive_body(const struct conditions_input *cin,
 }
 
 /*
- * One OTLP log: the body as a string and its quote as the one attribute.
- * Without a quote nothing is sent: the backend has no use for a
- * keepalive it cannot check.
+ * One OTLP log: the body as a string, and the quote or the signature that
+ * vouches for it as the one attribute.
  */
-static int send_keepalive(const struct otel_opts *opts, const char *verdict,
-			  const char *body, size_t len)
+static int post_keepalive(const struct otel_opts *opts, const char *verdict,
+			  const char *body, size_t len, const char *attribute,
+			  const char *proof)
 {
-	char quote[KEEPALIVE_QUOTE_MAX];
 	const char *severity_text;
 	int severity, ret;
 
-	if (register_in_map()) {
-		pr_info("status: no keepalive without a TPM to quote it (tpm.mode = none)");
-		return 0;
-	}
+	severity = status_otel_severity(verdict, &severity_text);
+	ret = otel_send_log_string(opts, "shirudo.keepalive",
+				   "shirudo.keepalive", severity,
+				   severity_text, body, len, attribute, proof);
+	if (ret)
+		pr_err("status: send the keepalive: %s", strerror(-ret));
+	return ret;
+}
+
+/*
+ * Without a quote nothing is sent: the backend has no use for a
+ * keepalive it cannot check.
+ */
+static noinline_for_stack int
+send_quoted_keepalive(const struct otel_opts *opts, const char *verdict,
+		      const char *body, size_t len)
+{
+	char quote[KEEPALIVE_QUOTE_MAX];
+	int ret;
+
 	ret = keepalive_quote(body, len, quote, sizeof(quote));
 	if (ret) {
 		pr_err("status: quote the keepalive: %s; nothing is sent",
 		       strerror(-ret));
 		return ret;
 	}
-	severity = status_otel_severity(verdict, &severity_text);
-	ret = otel_send_log_string(opts, "shirudo.keepalive",
-				   "shirudo.keepalive", severity,
-				   severity_text, body, len, "shirudo.quote",
-				   quote);
+	return post_keepalive(opts, verdict, body, len, "shirudo.quote",
+			      quote);
+}
+
+/* A number is taken for each signature, so that no two records share one. */
+static int keepalive_node_signature(const char *body, size_t len,
+				    char *signature, size_t cap)
+{
+	struct keepalive_order order;
+	struct node_key key;
+	int ret;
+
+	ret = node_key_load(&key);
 	if (ret)
-		pr_err("status: send the keepalive: %s", strerror(-ret));
+		return ret;
+	ret = register_map_keepalive_next(&order.boot_count, &order.seq);
+	if (!ret)
+		ret = keepalive_sign(&key, &order, body, len, signature, cap);
+	node_key_clear(&key);
 	return ret;
 }
 
-/* Prints the body, or with opts quotes it and sends it there. */
+static noinline_for_stack int
+send_signed_keepalive(const struct otel_opts *opts, const char *verdict,
+		      const char *body, size_t len)
+{
+	char signature[KEEPALIVE_SIGNATURE_MAX];
+	int ret;
+
+	ret = keepalive_node_signature(body, len, signature,
+				       sizeof(signature));
+	if (ret) {
+		pr_err("status: sign the keepalive with the node key: %s; nothing is sent",
+		       strerror(-ret));
+		return ret;
+	}
+	return post_keepalive(opts, verdict, body, len, "shirudo.signature",
+			      signature);
+}
+
+enum keepalive_proof {
+	KEEPALIVE_QUOTE,
+	KEEPALIVE_SIGNATURE,
+	KEEPALIVE_UNSIGNED,
+	KEEPALIVE_LOCKED,
+};
+
+/*
+ * The TPM quotes the body, and where the target has none its node key
+ * signs it, which it has with the token provider alone. A target that
+ * left its TPM is locked: it asks no service for a token, and its word
+ * under a node key is not a keepalive of the target its backend knows.
+ */
+static enum keepalive_proof keepalive_proof(const struct config *cfg)
+{
+	struct identity id;
+
+	if (identity_read(&id) || id.tpm_mode != TPM_MODE_NONE)
+		return KEEPALIVE_QUOTE;
+	if (id.tpm_rollback)
+		return KEEPALIVE_LOCKED;
+	return node_token_configured(cfg) ? KEEPALIVE_SIGNATURE :
+					    KEEPALIVE_UNSIGNED;
+}
+
+static int send_keepalive(const struct otel_opts *opts,
+			  const struct config *cfg, const char *verdict,
+			  const char *body, size_t len)
+{
+	switch (keepalive_proof(cfg)) {
+	case KEEPALIVE_SIGNATURE:
+		return send_signed_keepalive(opts, verdict, body, len);
+	case KEEPALIVE_UNSIGNED:
+		pr_info("status: no keepalive without a TPM to quote it or a node key to sign it (tpm.mode = none, enroll.provider is not token)");
+		return 0;
+	case KEEPALIVE_LOCKED:
+		pr_info("status: no keepalive from a target that booted with a TPM before and runs without one");
+		return 0;
+	case KEEPALIVE_QUOTE:
+	default:
+		return send_quoted_keepalive(opts, verdict, body, len);
+	}
+}
+
+/* Prints the body, or with opts has it quoted or signed and sends it there. */
 static noinline_for_stack int
 status_keepalive(const struct conditions_input *cin,
 		 const struct chain_status *cst,
 		 const struct guard_counts *counts,
-		 const char *config_root_hex, const struct otel_opts *opts)
+		 const char *config_root_hex, const struct otel_opts *opts,
+		 const struct config *cfg)
 {
 	char body[KEEPALIVE_BODY_MAX];
 	size_t len;
@@ -977,7 +1068,8 @@ status_keepalive(const struct conditions_input *cin,
 		printf("%s\n", body);
 		return 0;
 	}
-	return send_keepalive(opts, status_verdict(cin), body, len) ? 1 : 0;
+	return send_keepalive(opts, cfg, status_verdict(cin), body, len) ? 1 :
+	       0;
 }
 
 #define STATUS_SUBJECT_MAX	256
@@ -1508,6 +1600,7 @@ static int status_otel_load(struct config **out, struct otel_opts *opts,
 {
 	struct config *cfg = xmalloc(sizeof(*cfg));
 	int err = cfg ? config_load(cfg) : -ENOMEM;
+	enum keepalive_proof proof;
 
 	*out = cfg;
 	if (err) {
@@ -1523,8 +1616,11 @@ static int status_otel_load(struct config **out, struct otel_opts *opts,
 	opts->allow_insecure = cfg->map_export_otel_insecure;
 	opts->retries = cfg->map_export_otel_retries;
 	opts->otlp_max_bytes = cfg->map_export_otlp_max_bytes;
-	/* send_keepalive() sends nothing without a TPM, so it needs no token. */
-	if (!status_otel_endpoint_configured(cfg) || register_in_map())
+	if (!status_otel_endpoint_configured(cfg))
+		return 0;
+	/* send_keepalive() sends nothing then, so it needs no token. */
+	proof = keepalive_proof(cfg);
+	if (proof == KEEPALIVE_UNSIGNED || proof == KEEPALIVE_LOCKED)
 		return 0;
 	return otel_bearer_load(bearer, cfg, "status", opts) ? 1 : 0;
 }
@@ -2766,7 +2862,7 @@ int cmd_status(int argc, const char **argv)
 		ret = status_keepalive(&v->cin, &v->tpm.cst, &v->counts,
 				       v->config_state ? NULL :
 				       v->config_root_hex,
-				       a.otel ? &otel_opts : NULL);
+				       a.otel ? &otel_opts : NULL, otel_cfg);
 	if (a.otel && !otel_endpoint_configured && v->config_state &&
 	    v->config_state != -ENODEV)
 		pr_warn("status: no keepalive is sent: with the config activation %s, no export endpoint is known, since a config image is used only when its activation record vouches for it; OTEL_EXPORTER_OTLP_ENDPOINT in the config image's map-export.env still names one",

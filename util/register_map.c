@@ -145,6 +145,31 @@ int register_map_boot_count(__u32 *out)
 	return ret;
 }
 
+/*
+ * An extend writes the whole entry under the eventlog's lock, and would
+ * write an earlier count back over one taken without it.
+ */
+int register_map_keepalive_next(__u32 *boot_count, __u64 *seq)
+{
+	struct register_state state;
+	int lock, ret;
+
+	lock = eventlog_lock();
+	if (lock < 0)
+		return lock;
+	ret = state_read(&state);
+	if (!ret) {
+		state.keepalive_seq++;
+		ret = state_write(&state);
+	}
+	eventlog_unlock(lock);
+	if (ret)
+		return ret;
+	*boot_count = state.boot_count;
+	*seq = state.keepalive_seq;
+	return 0;
+}
+
 int register_map_config_read(__u8 out[32])
 {
 	struct register_state state;

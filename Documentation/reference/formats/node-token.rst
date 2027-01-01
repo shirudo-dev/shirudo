@@ -68,7 +68,9 @@ Node key
 The node key is an ML-DSA-87 key that ``shirudo attest enroll`` makes on
 its first run and keeps in ``/var/lib/shirudo/node.key``
 (:doc:`/reference/files`). Its ID is the SHA-256 of the public key as a
-DER ``SubjectPublicKeyInfo``, 64 lowercase hex digits.
+DER ``SubjectPublicKeyInfo``, 64 lowercase hex digits. On a target with
+``tpm.mode = none`` it signs the keepalive as well, over the bytes
+:doc:`keepalive` gives.
 
 A signature is over these bytes, with an empty context string:
 

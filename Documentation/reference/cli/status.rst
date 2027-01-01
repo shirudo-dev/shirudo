@@ -104,8 +104,15 @@ uses, created for the quote and flushed after it. When no TPM answers or
 the quote fails, ``status`` sends no keepalive, says why on standard
 error and exits 1, because the backend cannot verify a keepalive without
 a quote. On a target with ``tpm.mode = none`` there is no quote to
-make: ``status --otel`` reads and renews no token, sends no keepalive,
-says so and exits 0. Without an endpoint it neither quotes nor sends,
+make. With ``enroll.provider = token`` the node key signs the body and
+the number ``status`` takes for it from the register's map, and the
+record carries that signature as ``shirudo.signature`` in place of the
+quote; when the node key does not read or sign, ``status`` sends no
+keepalive, says why and exits 1. Without that provider the target has
+no node key, and while it is locked because it booted with a TPM before
+it sends none: ``status --otel`` then reads and renews no token, sends
+no keepalive, says so and exits 0. Without an endpoint it neither
+quotes nor sends,
 and prints nothing but a warning while a config activation is pending or
 unverifiable. ``--otel`` alone leaves standard output empty. Add
 ``--json`` to print the JSON report too; it is the full document, not
@@ -155,7 +162,8 @@ Options
    * - ``--otel``
      - none
      - off
-     - Quote the keepalive body with the TPM and send it as an OTLP log
+     - Quote the keepalive body with the TPM, or sign it with the node
+       key on a target without a TPM, and send it as an OTLP log
        record.
    * - ``--keepalive``
      - none
@@ -204,8 +212,10 @@ reads ``.status`` and the conditions from the JSON document.
        the configuration cannot be loaded, its ``map_export`` section or
        the tenant settings are invalid, an endpoint is set and the tenant token cannot be read
        or would go out without TLS that verifies the collector, the body
-       cannot be built, no TPM answered, the quote failed or the OTLP
-       request failed.
+       cannot be built, no TPM answered, the quote failed, on a target
+       without a TPM the node key did not read or sign or the
+       keepalive's number could not be taken, or the OTLP request
+       failed.
        With ``--json``: the document does not fit the output buffer.
        With ``--keepalive``: the body cannot be built. Also an allocation
        failure.
@@ -227,7 +237,8 @@ Files and environment
   ``/var/lib/shirudo/bpm/upatch-tree``, ``/etc/os-release`` (else
   ``/usr/lib/os-release``), ``/proc/cmdline`` and
   ``/proc/sys/kernel/random/boot_id``
-- With ``--otel``: the TPM, ``map_export.*`` and the
+- With ``--otel``: the TPM, or ``node.key`` and the register's map on
+  a target without one, ``map_export.*`` and the
   ``OTEL_EXPORTER_OTLP_*`` variables (see :doc:`/reference/environment`).
   ``shirudo-keepalive.service`` reads them from
   ``/run/shirudo/config/etc/shirudo/map-export.env``, in the config

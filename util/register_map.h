@@ -27,9 +27,10 @@ struct register_state {
 	__u8	config_value[32];	/* the config PCR's stand-in */
 	__u32	boot_count;		/* the TPM reset count's stand-in */
 	__u32	bound;			/* the init event is in value */
+	__u64	keepalive_seq;		/* the TPM clock's stand-in */
 };
 
-BUILD_BUG_ON(sizeof(struct register_state) != 136);
+BUILD_BUG_ON(sizeof(struct register_state) != 144);
 
 /* Whether init froze tpm.mode = none; false before init and off a target. */
 bool register_in_map(void);
@@ -44,6 +45,13 @@ int register_map_seed(int fd, __u32 boot_count) __must_check;
 bool register_settle(struct register_state *state, const __u8 replay[32]);
 
 int register_map_boot_count(__u32 *out) __must_check;
+
+/*
+ * The place of the next keepalive among those of this node: the boot
+ * count, and a number that rises with each call and starts at 1 in each
+ * boot.
+ */
+int register_map_keepalive_next(__u32 *boot_count, __u64 *seq) __must_check;
 int register_map_config_read(__u8 out[32]) __must_check;
 int register_map_config_extend(const __u8 event[32]) __must_check;
 

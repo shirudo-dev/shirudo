@@ -2111,8 +2111,9 @@ that it happened. The entries below explain them.
        applied, and its keepalive names ``join_seq``.
    * - R31
      - :ref:`A node key proves an install, not a machine <tm-r31>`
-     - The enrollment service's records, and two hosts that renew with
-       one key.
+     - The enrollment service's records, two hosts that renew with one
+       key, and keepalives of one key whose numbers collide or fall
+       back.
    * - R32
      - :ref:`A target without a TPM vouches only for itself <tm-r32>`
      - A target that had a TPM and lost it: ``status`` reports
@@ -2439,6 +2440,12 @@ R17 Telemetry has no proof of origin
    credentials come from files root reads. ``map_export.otel_insecure``
    turns certificate verification off. Root can withhold, drain or forge
    telemetry. Only ``attest verify`` is evidence.
+
+   A target with ``tpm.mode = none`` has its node key sign the body in
+   place of the quote, with a boot count and a number that order the
+   keepalives of that key (:doc:`/reference/formats/keepalive`). The
+   signature ties a record to the node key and proves no more than the
+   key does (:ref:`R31 <tm-r31>`, :ref:`R32 <tm-r32>`).
 
    The example backend files a keepalive under the tenant its key
    enrolled into, and under none for a key that has not enrolled. Only
@@ -2905,11 +2912,20 @@ R31 A node key proves an install, not a machine
    node tokens from another machine until an operator blocks the key. A
    copied node token works wherever it is sent, for at most a day.
 
+   On a target with ``tpm.mode = none`` the node key signs the keepalive
+   as well. Whoever holds a copy signs a body of any content under the
+   key's ID, from any machine, and can give it a boot count or a number
+   so high that the target's own keepalives are never the newest of that
+   key. A backend keeps a signed keepalive under the ID of the node key,
+   never under the name of an attestation key, and takes it as the
+   holder's word.
+
    None of this loads code. The tree a stolen token learns is signed, a
    target verifies it as any tree, and the keepalive's quote still names
    the attestation key of the TPM that made it (:ref:`G5 <tm-g5>`).
    Detection: the enrollment service's records, compared with the
-   machines the operator has, and two hosts that renew with one key.
+   machines the operator has, two hosts that renew with one key, and
+   keepalives of one key whose numbers collide or fall back.
 
 .. _tm-r32:
 
@@ -2923,8 +2939,12 @@ R32 A target without a TPM vouches only for itself
    eventlog (:ref:`register-map`). The target's own eventlog then no
    longer matches the register.
 
-   What is missing is a signature. ``attest`` refuses, no keepalive is
-   sent, and what ``status`` prints is the target's word. An attacker
+   What is missing is a signature by a key root cannot read. ``attest``
+   refuses. The keepalive carries the signature of the node key, which
+   root reads (:ref:`R31 <tm-r31>`), so it is the target's word, as what
+   ``status`` prints is. The number that orders a keepalive lies in the
+   same map as the register: root raises it only by running ``status
+   --otel``, and signs any number with a copy of the key. An attacker
    with the kernel, or who boots the machine without shirudo, can claim
    any state, and nothing shows the operator that the initrd that ran was
    the operator's.
@@ -2955,10 +2975,12 @@ R32 A target without a TPM vouches only for itself
    firmware or from a boot without shirudo. A TPM that answers and
    cannot say what it holds only draws a warning.
 
-   A locked target sends no keepalive, and neither does one that was
-   moved off its TPM unseen, so the record that counts is the operator's:
-   a target whose keepalives stop is one to look at, whatever reports
-   under its name. The enrollment of a node key names no machine, so an
+   A locked target sends no keepalive. One that was moved off its TPM
+   unseen sends none its TPM quoted: what it sends under a node key is
+   the record of another node to a backend that keeps the two apart. So
+   the record that counts is the operator's: a target whose quoted
+   keepalives stop is one to look at, whatever reports under its name.
+   The enrollment of a node key names no machine, so an
    enrollment service cannot refuse one machine a node key. It can take
    node keys only into tenants whose targets have no TPM.
 

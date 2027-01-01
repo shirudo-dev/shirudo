@@ -222,8 +222,8 @@ one usually still compiles and passes tests.
 - **The operator never touches the kernel keyring or the TPM; the
   target never touches the operator's private key.** The one key a
   target makes is its node key (`util/node_key.c`, `enroll.provider =
-  token`), which signs an enrollment service's nonces and nothing a
-  target loads or trusts.
+  token`), which signs an enrollment service's nonces and, on a target
+  without a TPM, its keepalive, and nothing a target loads or trusts.
 - **The bpf keyring is the trust anchor.** Every target requires the kernel
   `.bpf` keyring. Boot with `bpf.keyring_unsealed=1`; init verifies the runtime
   and signed config, enrolls the initial certificate and vouched boot signer

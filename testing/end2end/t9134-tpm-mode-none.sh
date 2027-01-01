@@ -7,7 +7,8 @@
 # brings enforcement up in the initrd with this boot's register in a BPF
 # map. The node enrolls with a node key at helper/node-mock.py on the host,
 # syncs its upatch tree with the node token and measures the load. It gives
-# no evidence and sends no keepalive, which only a TPM can sign.
+# no evidence, and its keepalive carries the node key's signature where the
+# one of a node with a TPM carries a quote.
 #
 # A reboot restores the upatch over a register of another epoch. Then the
 # eventlog gets the init record of a boot with a TPM, as a node that had one
@@ -70,6 +71,16 @@ services_start() {
 		}
 		sleep 0.1
 	done
+}
+
+# keepalives <file>: the boot count and the number of each keepalive the
+# collector took since the log was emptied, every one of them verified.
+keepalives() {
+	grep "^keepalive:" "$LOG/log" >"$W/$1.lines" &&
+	! grep -v " verified$" "$W/$1.lines" >&2 &&
+	sed "s/^keepalive: boot=\([0-9]*\) seq=\([0-9]*\) verified$/\1 \2/" \
+		"$W/$1.lines" >"$W/$1" &&
+	cat "$W/$1" >&2
 }
 
 # refused <file> <command> <status>: the edge node's shirudo exits with it.
@@ -147,14 +158,22 @@ test_expect_success 'a sync without a node token names the setting and asks no T
 	! grep -q "^tpm:" "$W/provider"
 '
 
-test_expect_success 'the keepalive unit succeeds before the node has a key' '
+test_expect_success 'without the token provider no keepalive is sent and status succeeds' '
+	on edge "OTEL_EXPORTER_OTLP_ENDPOINT=https://10.0.2.2:$PORT \
+		$RUNTIME status --otel" >"$W/unvouched" 2>&1 &&
+	grep -Fq "status: no keepalive without a TPM to quote it or a node key to sign it" \
+		"$W/unvouched"
+'
+
+test_expect_success 'the keepalive unit fails before the node has a key' '
 	mkdir "$LOG" &&
 	on edge "$RUNTIME image update /var/lib/shirudo/images/config-assign-token" &&
 	on edge cat /run/shirudo/config/etc/shirudo/tenant-token >"$W/tenant-token" &&
 	on edge "test ! -e /var/lib/shirudo/node.key" &&
-	unit_ok edge "$KEEPALIVE" &&
+	! on edge "systemctl start $KEEPALIVE" &&
 	on edge "journalctl -b -u $KEEPALIVE --no-pager" >"$W/journal" &&
-	grep -q "status: no keepalive without a TPM" "$W/journal"
+	grep -q "status: this node has no node key yet" "$W/journal" &&
+	on edge "systemctl reset-failed $KEEPALIVE"
 '
 
 test_expect_success 'the node enrolls with its node key' '
@@ -202,13 +221,49 @@ test_expect_success 'init without a record of this boot leaves the register alon
 	PY
 '
 
-test_expect_success 'the node gives no evidence and its keepalive unit sends nothing' '
+test_expect_success 'the node gives no evidence' '
 	refused attest "attest --nonce=00112233445566778899aabbccddeeff" 1 &&
 	grep -Fqx "attest: this target has no TPM to sign evidence with (tpm.mode = none)" \
-		"$W/attest" &&
+		"$W/attest"
+'
+
+test_expect_success 'each keepalive carries a signature of the node key and the next number' '
 	: >"$LOG/log" &&
 	unit_ok edge "$KEEPALIVE" &&
-	! grep -q logs "$LOG/log"
+	unit_ok edge "$KEEPALIVE" &&
+	keepalives first &&
+	python3 - "$W/first" <<-\PY
+	import sys
+	(boot, one), (again, two) = [line.split() for line in open(sys.argv[1])]
+	assert boot == again and int(boot) > 2 ** 31, (boot, again)
+	assert int(two) == int(one) + 1, (one, two)
+	PY
+'
+
+# The collector gets the last keepalive again, with another verdict in the
+# body the signature was made for.
+test_expect_success 'a keepalive whose body was changed does not verify' '
+	python3 - "$LOG" "$(cat "$W/mock.port")" <<-\PY &&
+	import json, pathlib, ssl, sys, urllib.request
+	log = pathlib.Path(sys.argv[1])
+	sent = max((p for p in log.glob("*-request")
+	            if b"shirudo.signature" in p.read_bytes()),
+	           key=lambda p: int(p.name.split("-")[0]))
+	doc = json.loads(sent.read_bytes())
+	record = doc["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]
+	body = record["body"]["stringValue"]
+	assert "\"verdict\":\"ok\"" in body, body
+	record["body"]["stringValue"] = body.replace(
+	    "\"verdict\":\"ok\"", "\"verdict\":\"degraded\"")
+	bearer = sent.with_name(sent.name.replace("request", "bearer")).read_text()
+	context = ssl.create_default_context()
+	context.check_hostname = False
+	context.verify_mode = ssl.CERT_NONE
+	urllib.request.urlopen(urllib.request.Request(
+	    f"https://127.0.0.1:{sys.argv[2]}/v1/logs", json.dumps(doc).encode(),
+	    {"Authorization": f"Bearer {bearer}"}), context=context)
+	PY
+	tail -n 2 "$LOG/log" | grep -q "^keepalive: boot=[0-9]* seq=[0-9]* refused$"
 '
 
 test_expect_success 'a reboot restores xfs-fix over a register of another epoch' '
@@ -221,6 +276,21 @@ test_expect_success 'a reboot restores xfs-fix over a register of another epoch'
 	import json, sys
 	a, b = (json.load(open(f))["tpm"] for f in sys.argv[1:])
 	assert a["register_epoch"] != b["register_epoch"]
+	PY
+'
+
+# The timer of the new boot may have sent some before the unit is started.
+test_expect_success 'the keepalives of the next boot count on from 1 under a higher boot count' '
+	on edge "systemctl stop shirudo-keepalive.timer" &&
+	: >"$LOG/log" &&
+	unit_ok edge "$KEEPALIVE" &&
+	keepalives second &&
+	python3 - "$W/first" "$W/second" <<-\PY
+	import sys
+	first, second = ([tuple(map(int, line.split())) for line in open(f)]
+	                 for f in sys.argv[1:])
+	assert second[-1][0] == first[-1][0] + 1, (first, second)
+	assert second[-1][1] < 20, second
 	PY
 '
 
@@ -245,6 +315,15 @@ test_expect_success 'a node whose eventlog records a TPM keeps running locked an
 	enroll_unit_gives_up &&
 	refused enroll "attest enroll" 3 &&
 	refused update "image update /var/lib/shirudo/images/config-edge" 1
+'
+
+test_expect_success 'the locked node sends no keepalive under its node key' '
+	on edge "systemctl stop shirudo-keepalive.timer" &&
+	: >"$LOG/log" &&
+	refused locked "status --otel" 0 &&
+	grep -Fq "status: no keepalive from a target that booted with a TPM before and runs without one" \
+		"$W/locked" &&
+	! grep -q . "$LOG/log"
 '
 
 test_done

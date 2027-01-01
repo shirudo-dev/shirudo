@@ -337,6 +337,7 @@ UTIL_SRCS := \
     util/conditions.c \
     util/keepalive.c \
     util/keepalive_quote.c \
+    util/keepalive_sign.c \
     util/format.c \
     util/seal.c \
     util/serializer.c \

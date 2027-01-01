@@ -1310,6 +1310,59 @@ Action
    Run ``shirudo status`` and read ``TpmMeasured``. A different TPM is an
    incident, see :doc:`/operate/troubleshoot/incident-tampered`.
 
+``status: sign the keepalive with the node key: <reason>; nothing is sent``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   A target with ``tpm.mode = none`` did not sign the keepalive body
+   with its node key, and ``status`` exits 1 without sending it.
+
+Causes
+   - ``/var/lib/shirudo/node.key`` does not read as a node key.
+   - The register's map did not give the keepalive its number: the
+     eventlog's lock was not taken, or the map's entry did not read or
+     write.
+
+Action
+   Run ``shirudo status`` and read ``TpmMeasured`` and the enrollment
+   line. A node key that no longer reads is not replaced: remove the
+   file to have ``shirudo attest enroll`` enroll the target as a new
+   node.
+
+``status: no keepalive without a TPM to quote it or a node key to sign it (tpm.mode = none, enroll.provider is not token)``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   A target with ``tpm.mode = none`` has no TPM to quote the keepalive
+   body, and it has a node key to sign it only with ``enroll.provider =
+   token``. ``status --otel`` sends no keepalive and exits 0, so a
+   backend gets none from this target.
+
+Action
+   Nothing, where no backend follows the target. To have it send a
+   keepalive, set ``enroll.provider = token``
+   (:doc:`/reference/configuration`): the target then enrolls a node key
+   and signs each keepalive with it
+   (:doc:`/reference/formats/node-token`).
+
+``status: no keepalive from a target that booted with a TPM before and runs without one``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Meaning
+   The target is locked: the images it booted say ``tpm.mode = none``,
+   and its eventlog records a boot with a TPM or its TPM holds the
+   register's index. ``status --otel`` reads and renews no node token,
+   sends no keepalive and exits 0. At a backend the record the target
+   sent last stays its newest.
+
+Action
+   Run ``shirudo status`` and read ``TpmMeasured``
+   (:doc:`/operate/run/read-status`). Boot the target with ``tpm.mode =
+   required`` again, or provision it as a new target, with the index
+   removed from its TPM (:ref:`register-map`). A target nobody moved off
+   its TPM is an incident, see
+   :doc:`/operate/troubleshoot/incident-tampered`.
+
 ``status: send the keepalive: <reason>``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

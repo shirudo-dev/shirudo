@@ -1927,17 +1927,21 @@ unit tests offline with the pinned Rust toolchain.
        ``host.sh`` after ``t9132`` on an edge node it boots with
        ``TEST_VM_TPM=none``: enforcement up from the initrd over a
        register in a BPF map, of which root gets no descriptor; a sync
-       that names ``enroll.provider`` where it is not ``token``; a
-       keepalive unit that succeeds before the node has a key;
-       enrollment with a node key, a tree sync and its load measured; a
-       run of ``init`` with another boot ID bound over ``/proc``, which
-       refuses to bind the register in the map again; no
-       evidence and no keepalive; the upatch restored at a reboot over a
-       register of another epoch; and, once the eventlog holds an
-       ``init`` record with an ``nv_name``, the next boot protected,
-       ``tampered`` and refusing ``bpm tree sync``, ``attest enroll`` and
-       ``image update``, with ``status`` and ``image status`` running
-       and the enrollment unit failed after one run
+       that names ``enroll.provider`` where it is not ``token``, and
+       no keepalive there; a keepalive unit that fails before the node
+       has a key; enrollment with a node key, a tree sync and its load
+       measured; a run of ``init`` with another boot ID bound over
+       ``/proc``, which refuses to bind the register in the map again;
+       no evidence; two keepalives whose signature of the node key the
+       collector verifies with ``openssl``, the second with the next
+       number, and the last of them sent again with a changed body,
+       which does not verify; the upatch restored at a reboot over a
+       register of another epoch, and a keepalive of that boot under
+       the next boot count; and, once the eventlog holds an ``init``
+       record with an ``nv_name``, the next boot protected, ``tampered``
+       and refusing ``bpm tree sync``, ``attest enroll`` and ``image
+       update``, with ``status`` and ``image status`` running, the
+       enrollment unit failed after one run and no keepalive sent
    * - ``t9135-tpm-left``
      - A node moved off its TPM, run by ``host.sh`` after ``t9134`` on an
        edge node it boots with ``TEST_VM_TPM=leave``: a boot with
@@ -2028,7 +2032,8 @@ The unit suites in :src:`testing/unit/` cover 52 of the modules in
 ``java_attach_reply``,
 ``java_attach_wire``, ``json``, ``kconfig``,
 ``kernel_abi``,
-``keepalive``, ``keepalive_quote``, ``kernel_build_id``,
+``keepalive``, ``keepalive_quote``, ``keepalive_sign``,
+``kernel_build_id``,
 ``kernel_prereq``, ``kernel_release``, ``keys``, ``log``, ``measured``,
 ``node_key``, ``node_token``, ``options``, ``otel_bearer``,
 ``paths``, ``report``, ``seal``, ``string``, ``sysinfo``, ``tenant``,
@@ -2439,7 +2444,8 @@ Coverage by area
        ``t9107``, ``t9109``, ``t9110``, ``t9111``. Fuzz: ``otel``,
        ``quote-check``,
        ``serializer``.
-       Unit: ``keepalive``, ``keepalive_quote``, ``sysinfo``
+       Unit: ``keepalive``, ``keepalive_quote``, ``keepalive_sign``,
+       ``sysinfo``
    * - Decoders
      - ``t3002``, ``t8102``, ``t9101``. Fuzz: ``decoder``
    * - Tamper counters

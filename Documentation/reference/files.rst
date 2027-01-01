@@ -258,10 +258,11 @@ the label as foreign. In the initrd, ``init`` binds
      - ``attest enroll``
      - ``0600``
      - The node key of ``enroll.provider = token``: the 32-byte seed of
-       an ML-DSA-87 key, in hex. A file that does not read as one is
-       reported and never replaced, because the backend would take a new
-       key for another node. Removing it makes the target enroll as a
-       new node.
+       an ML-DSA-87 key, in hex. It signs the nonces of the enrollment
+       service and, with ``tpm.mode = none``, the keepalive. A file that
+       does not read as one is reported and never replaced, because the
+       backend would take a new key for another node. Removing it makes
+       the target enroll as a new node.
 
 The paths in the table are relative to ``/var/lib/shirudo/``.
 

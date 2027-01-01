@@ -832,6 +832,8 @@ it to tasks with runtime authority only. The one entry holds:
 - the config register, which stands in for the config PCR and starts at
   the epoch, and a boot count above any a TPM reports, so that an
   activation record of another boot never matches
+- the number of the last keepalive ``status --otel`` signed in this
+  boot, which it raises under the eventlog's lock before each signature
 
 A TPM's extend cannot be undone, so a command killed between the extend
 and the append leaves a register the eventlog does not reach until the
@@ -849,10 +851,14 @@ eventlog, one without the record, as root could arrange in a mount
 namespace (:ref:`R22 <tm-r22>`). The target's own eventlog keeps the
 record, so ``status`` outside that namespace then reads ``tampered``.
 
-Nothing signs the map. ``attest`` refuses, ``status --otel`` sends no
-keepalive, and the target enrolls with a node key
-(:doc:`/reference/formats/node-token`). :ref:`R32 <tm-r32>` gives the
-consequences.
+Nothing signs the map. ``attest`` refuses, and the target enrolls with a
+node key (:doc:`/reference/formats/node-token`). That key signs the
+keepalive of ``status --otel`` where a TPM quotes it, with the boot
+count and the keepalive's number from the map, which order the records
+of one node key as a quote's reset count and clock do
+(:doc:`/reference/formats/keepalive`). The signature is the target's
+word, since root reads the node key. :ref:`R31 <tm-r31>` and
+:ref:`R32 <tm-r32>` give the consequences.
 
 Every ``init`` that binds a TPM's register leaves two traces: it writes
 ``nv_name`` to the eventlog, and the index ``0x01818E00`` stays defined

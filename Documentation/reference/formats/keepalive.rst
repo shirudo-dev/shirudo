@@ -10,7 +10,8 @@ Keepalive
 
 The keepalive is the status record a target's TPM quotes and sends to
 its collector: one OTLP log record that ``shirudo status --otel`` sends
-when ``shirudo-keepalive.timer`` runs it. The transport, the endpoint
+when ``shirudo-keepalive.timer`` runs it. A target without a TPM has its
+node key sign the record. The transport, the endpoint
 and the resource it shares with the map documents are in :doc:`otlp`.
 
 .. _keepalive-format:
@@ -42,10 +43,16 @@ One log record in ``resourceLogs[0].scopeLogs[0].logRecords``:
        may re-encode a structure, and the quote covers these exact
        bytes.
    * - Attribute ``shirudo.quote``
-     - The one attribute, a string: the TPM quote of the body, below.
+     - The one attribute of a target with a TPM, a string: the TPM quote
+       of the body, below.
+   * - Attribute ``shirudo.signature``
+     - The one attribute of a target with ``tpm.mode = none``, a string
+       in place of the quote: the node key's signature of the body,
+       :ref:`below <keepalive-signature>`.
 
 ``timeUnixNano`` and the resource attributes are for display only. Only
-the quote identifies the node and orders its keepalives.
+the quote or the signature identifies the node and orders its
+keepalives.
 
 ``shirudo.quote`` has three fields in this order, separated by ``;``
 with no blanks, each in standard base64 with padding:
@@ -83,9 +90,84 @@ a keepalive quote. A quote that checks proves that the body is
 unchanged since the key signed it, not that the key lives in a TPM.
 
 When no TPM answers or the quote fails, ``status --otel`` sends no
-keepalive, and neither does a target with ``tpm.mode = none``. A body that JSON cannot carry unchanged, one with a NUL byte
+keepalive. A body that JSON cannot carry unchanged, one with a NUL byte
 or malformed UTF-8, is not sent either; the body ``status`` builds is
 never one.
+
+.. _keepalive-signature:
+
+A target with ``tpm.mode = none`` has no TPM to quote the body. Where
+``enroll.provider`` is ``token`` its node key signs it
+(:doc:`node-token`), and ``shirudo.signature`` has four fields in this
+order, separated by ``;`` with no blanks:
+
+.. code-block:: none
+
+   key=<id>;boot=<boot>;seq=<seq>;sig=<signature>
+
+.. list-table::
+   :header-rows: 1
+   :widths: 14 86
+
+   * - Field
+     - Value
+   * - ``key``
+     - The ID of the node key, 64 lowercase hex digits, which identifies
+       the node.
+   * - ``boot``
+     - The boot count of the target's register, a decimal number above
+       2,147,483,648, which no TPM's reset count reaches: one more than
+       the boot the target's config activation record names. A later
+       boot has a higher one as long as that record moved on, which it
+       does not when ``init`` failed before it wrote it, and as long as
+       ``/var/lib/shirudo`` did not go back to an earlier state.
+   * - ``seq``
+     - The number of the keepalive in its boot, a decimal number: 1 for
+       the first and a higher one for each later keepalive. The target
+       keeps it with the register, in a BPF map root gets no descriptor
+       of, and takes a number before it signs, so a keepalive that is
+       not sent leaves a gap.
+   * - ``sig``
+     - The signature of the node key, 4627 bytes in standard base64 with
+       padding.
+
+``boot`` and then ``seq`` order the keepalives of one node key, as
+``resetCount`` and ``clock`` order those of an attestation key. The
+signature is over these bytes, with an empty context string:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 16 84
+
+   * - Bytes
+     - Value
+   * - 25
+     - ``shirudo-node-keepalive/1`` and a zero byte
+   * - 32
+     - The ID of the node key
+   * - 4
+     - ``boot``, big-endian
+   * - 8
+     - ``seq``, big-endian
+   * - 32
+     - The SHA-256 of the body bytes
+
+OpenSSL 3.5 verifies it with the command :doc:`node-token` gives for the
+signature of an enrollment, with the public key the node enrolled.
+
+A signature that checks proves that the holder of the node key signed
+the body at that place among the key's keepalives. It is the target's
+word about itself: root on the target reads the node key, and no TPM
+vouches for what the body says (:ref:`R31 <tm-r31>`,
+:ref:`R32 <tm-r32>`). A backend keeps such a record under the ID of the
+node key, apart from every record an attestation key quoted. The
+backend of :src:`tools/backend/` checks quotes alone and files a
+keepalive without one as ``malformed``.
+
+A target with ``tpm.mode = none`` sends no keepalive where
+``enroll.provider`` is not ``token``, as it has no node key then, and
+none while it is locked because it booted with a TPM before
+(:ref:`register-map`).
 
 The keepalive uses ``map_export.otel_endpoint``,
 ``map_export.otel_insecure``,

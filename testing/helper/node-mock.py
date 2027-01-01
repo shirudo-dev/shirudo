@@ -16,7 +16,8 @@ that has not expired, and 401 without. It writes <port-file> once bound
 and serves until killed.
 
 A signature is verified with the openssl command, not with shirudo, over
-the message Documentation/reference/formats/node-token.rst gives.
+the message Documentation/reference/formats/node-token.rst gives, and the
+one of a keepalive over the message of keepalive.rst.
 
 The test changes what it does through files in <log-dir>/control, read
 for each request:
@@ -32,7 +33,11 @@ for each request:
                file says, as a proxy does
 
 In <log-dir> it keeps the nth request as <n>-request, the bearer token
-it came with as <n>-bearer, and a line per request in log.
+it came with as <n>-bearer, and a line per request in log. A keepalive a
+node key signed gets a line before that one, with its place and whether
+the signature is the one of an enrolled key:
+
+  keepalive: boot=<boot> seq=<seq> verified|refused
 """
 
 import base64
@@ -52,6 +57,7 @@ import time
 
 NONCE_TAGS = {"enroll": b"shirudo-node-enroll/1\0",
               "renew": b"shirudo-node-renew/1\0"}
+KEEPALIVE_TAG = b"shirudo-node-keepalive/1\0"
 # A keepalive is the largest request.
 BODY_MAX = 64 * 1024
 LIFE = 600
@@ -127,7 +133,11 @@ def renew(doc):
 
 
 def verifies(purpose, public, nonce, signature):
-    message = NONCE_TAGS[purpose] + hashlib.sha256(public).digest() + nonce
+    return signed(public, NONCE_TAGS[purpose] +
+                  hashlib.sha256(public).digest() + nonce, signature)
+
+
+def signed(public, message, signature):
     with tempfile.TemporaryDirectory() as directory:
         work = pathlib.Path(directory)
         (work / "key").write_bytes(public)
@@ -194,8 +204,30 @@ def unauthorized():
         return b"unauthorized"
 
 
+def keepalive(raw):
+    """Note a keepalive that carries a node key's signature."""
+    try:
+        record = json.loads(raw)["resourceLogs"][0]["scopeLogs"][0][
+            "logRecords"][0]
+        proof = {a["key"]: a["value"]["stringValue"]
+                 for a in record["attributes"]}["shirudo.signature"]
+        field = dict(part.split("=", 1) for part in proof.split(";"))
+        boot, seq = int(field["boot"]), int(field["seq"])
+        message = (KEEPALIVE_TAG + bytes.fromhex(field["key"]) +
+                   boot.to_bytes(4, "big") + seq.to_bytes(8, "big") +
+                   hashlib.sha256(
+                       record["body"]["stringValue"].encode()).digest())
+        signature = base64.b64decode(field["sig"], validate=True)
+    except (KeyError, IndexError, TypeError, ValueError, OverflowError):
+        return
+    public = keys.get(field["key"])
+    ok = public is not None and signed(public, message, signature)
+    note(f"keepalive: boot={boot} seq={seq} {'verified' if ok else 'refused'}")
+
+
 def service(path, raw):
     if path == "/v1/logs":
+        keepalive(raw)
         return 200, {}
     if json.loads(raw) != {"schema": "shirudo.tree.query/1"}:
         return 400, b"malformed query"

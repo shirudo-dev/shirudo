@@ -42,6 +42,7 @@ void harness(void)
 	__CPROVER_assert(same(state.epoch, was.epoch) &&
 			 same(state.config_value, was.config_value) &&
 			 state.boot_count == was.boot_count &&
+			 state.keepalive_seq == was.keepalive_seq &&
 			 state.bound == was.bound,
 			 "nothing else changes");
 	__CPROVER_assert(!register_settle(&state, replay),

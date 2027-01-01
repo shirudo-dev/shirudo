@@ -19,9 +19,10 @@ struct register_state {
 	__u8	config_value[32];
 	__u32	boot_count;
 	__u32	bound;
+	__u64	keepalive_seq;
 };
 
-BUILD_BUG_ON(sizeof(struct register_state) != 136);
+BUILD_BUG_ON(sizeof(struct register_state) != 144);
 
 /*
  * This boot's register where tpm.mode is none, frozen and empty otherwise.

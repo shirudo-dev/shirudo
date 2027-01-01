@@ -2781,6 +2781,13 @@ a proof covers.
      - OpenSSL derives the node key and signs with it. The file of the
        seed is held to 64 hex digits and a newline; the ``node_key`` unit
        cases and the ``node-token`` fuzz target read it
+   * - :src:`util/keepalive_sign.c`
+     - The signature a keepalive carries on a target without a TPM. It
+       builds a message of fixed length, has OpenSSL sign it and formats
+       four fields into a buffer sized for the largest; the
+       ``keepalive_sign`` unit cases check the message's bytes, the
+       buffer's bound and that the signature verifies for its body and
+       its place alone. No harness is written for it yet
    * - :src:`util/node_token.c`
      - The messages about a node token and the file that keeps it. The
        ``node-token`` fuzz target holds the parsers to the form of what

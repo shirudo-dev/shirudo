@@ -79,7 +79,10 @@ the tree the target follows and the upatches it has loaded
 (:doc:`/reference/cli/status`). Its one attribute, ``shirudo.quote``, is
 the TPM quote of the SHA-256 of the body by the attestation key of
 ``shirudo attest``. A target whose TPM does not answer sends no
-keepalive. Its severity follows the verdict:
+keepalive. A target with ``tpm.mode = none`` and ``enroll.provider =
+token`` sends the signature of its node key as ``shirudo.signature`` in
+place of the quote (:doc:`/reference/formats/keepalive`). Its severity
+follows the verdict:
 
 .. list-table::
    :header-rows: 1
@@ -357,7 +360,8 @@ Check the pipeline
 
 #. Check that the collector printed a record with the event name
    ``shirudo.keepalive``, a ``stringValue`` body and the one attribute
-   ``shirudo.quote``.
+   ``shirudo.quote``, or ``shirudo.signature`` from a target without a
+   TPM.
 
 #. List the maps the loaded upatches pin:
 
