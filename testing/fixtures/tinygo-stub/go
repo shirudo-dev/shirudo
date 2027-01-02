@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+#
+# testing/fixtures/tinygo-stub/go -- stand in for Go in t3024. The TinyGo
+# beside it runs no Go, so a run of this one is a failure.
+
+printf 'go: t3024 runs no Go\n' >&2
+exit 1

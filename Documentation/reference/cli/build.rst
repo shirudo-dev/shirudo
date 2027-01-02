@@ -14,19 +14,21 @@ Write a ``.upatch`` containing a SignedBPF loader, a signed Java agent
 Runs on: operator host, without the image gate. Requires: the
 ``shirudo-build`` helper, a key and certificate for signing, and clang
 23 and a ``vmlinux.h`` for a ``.bpf.c`` input. Rust input requires rustc,
-a matching BPF sysroot and LLVM 23. Changes measured state: no.
+a matching BPF sysroot and LLVM 23. Go input requires TinyGo 0.45.0, Go,
+``bpf-go-build``, clang and LLVM 23 and a ``vmlinux.h``. Changes
+measured state: no.
 
 Usage
 -----
 
 .. code-block:: none
 
-   shirudo build <input.bpf.c|.bpf.rs|.bpf.o|.jar> [-o <path>] [--name <upatch-name>]
+   shirudo build <input.bpf.c|.bpf.rs|.bpf.go|.bpf.o|.jar> [-o <path>] [--name <upatch-name>]
                  [--keys-dir <dir>] [--key <signing_key.pem>] [--cert <cert.der>]
                  [--vmlinux <vmlinux.h>] [--extra-cflags '<flags>']
                  [--sysroot <dir>] [--uprobe-file <path>=<file>]...
                  [--rust-sysroot <dir>] [--experimental-rust-core]
-                 [--emit-artifacts] [--bpf]
+                 [--experimental-go] [--emit-artifacts] [--bpf]
                  [--config-base <upatch-name> --config-map <map>
                   --config-key <n>]
    shirudo build --unload <upatch-name> [-o <path>]
@@ -58,10 +60,11 @@ Building a upatch
    ``/var/lib/shirudo/keys``. The key must be a regular file with mode
    0600 and the certificate readable.
 #. It selects the output: ``-o``, else the input path with a trailing
-   ``.c``, ``.rs``, ``.o`` or ``.jar`` replaced by ``.upatch``, beside the input.
-   For example, ``foo.bpf.c`` and ``foo.bpf.rs`` each produce
-   ``foo.bpf.upatch``, and ``agent.jar`` produces ``agent.upatch``.
-   A plain ``foo.rs`` input is refused.
+   ``.c``, ``.rs``, ``.go``, ``.o`` or ``.jar`` replaced by ``.upatch``,
+   beside the input. For example, ``foo.bpf.c``, ``foo.bpf.rs`` and
+   ``foo.bpf.go`` each produce ``foo.bpf.upatch``, and ``agent.jar``
+   produces ``agent.upatch``. A plain ``foo.rs`` or ``foo.go`` input is
+   refused.
 #. For a ``.bpf.c`` input, it finds ``vmlinux.h``: ``--vmlinux``, else
    ``./vmlinux.h``, else ``./vendor/linux/vmlinux.h``, else the installed
    ``vmlinux.h`` (``/usr/share/shirudo/vmlinux.h`` in the operator
@@ -124,11 +127,44 @@ Building a upatch
    Use a ``#![no_std]`` crate with a BPF hook section and a license
    section. For Cargo dependencies, build scripts or a linked C accessor,
    build the object separately and pass it to this command.
+#. A Go program ending in ``.bpf.go`` builds only with
+   ``--experimental-go``; without it the helper refuses the input with
+   exit status 2. The helper finds ``vmlinux.h`` and the libbpf and
+   shirudo headers as for a ``.bpf.c`` input. It takes the Go library
+   (``go.mod``, the ``*.go`` files and ``shim/shim.c``) from ``bpf/go/``
+   of the checkout it takes the headers from, and fails when that
+   checkout has no ``bpf/go/go.mod``. Outside a checkout it takes the
+   installed ``/usr/share/shirudo/bpf/go``. It runs
+   ``/usr/bin/tinygo version`` with an empty environment, in which
+   TinyGo starts no ``go``, and refuses a TinyGo other than 0.45.0, the
+   version :src:`Makefile.version` pins, and a TinyGo whose LLVM major
+   version is newer than ``llc``'s. It then runs ``bpf-go-build`` from
+   the helper's libexec directory with an empty work directory
+   ``/tmp/shirudo-go-*`` and absolute paths. The driver runs TinyGo
+   with the riscv64 target whose data layout equals BPF's and Go at
+   ``/usr/bin/go`` on ``PATH``, rewrites the IR for ``bpfel`` and BPF
+   v4, links the library's C shim, and runs ``opt`` and ``llc``. It
+   refuses an object with an undefined symbol, unless the symbol is a
+   kernel function that the shim declares with ``__ksym``. The paths of
+   TinyGo, Go and the driver are fixed when the helper is built
+   (``SHIRUDO_TINYGO_PATH``, ``SHIRUDO_GO_PATH``,
+   ``SHIRUDO_BPF_GO_BUILD_PATH``), and ``PATH`` is not searched.
+
+   The driver removes what it writes in the work directory, and the
+   helper removes the directory. When a signal kills the driver, TinyGo
+   and the processes it started keep running and write in the work
+   directory. The helper waits until they have exited and then removes
+   the directory with the files they left. A helper that starts with a
+   child process does not wait for them, and the directory can then stay
+   after a killed driver. bash gives the command such a child for a
+   process substitution in its redirection, as in
+   ``shirudo build ... 2> >(tee build.log)``. A helper that a signal
+   kills leaves the work directory, as it leaves its temporary object.
 #. A ``.bpf.o`` or ``.o`` input is packaged as it is. A ``.jar`` input is
    a Java agent, see `Building a Java upatch`_. Any other input is
    refused.
 #. It names the upatch: ``--name``, else the input file name without
-   ``.bpf.c``, ``.bpf.rs``, ``.bpf.o``, ``.o`` or ``.jar``.
+   ``.bpf.c``, ``.bpf.rs``, ``.bpf.go``, ``.bpf.o``, ``.o`` or ``.jar``.
 #. For SignedBPF, it generates the loader for the object, signs it with
    the key and writes the artifact. The detached CMS signature covers the loader
    instructions and the loader's data, which hold the payload and the
@@ -320,22 +356,30 @@ Options
      - flag
      - off
      - Use the experimental Rust CO-RE driver. Requires a ``.bpf.rs`` input.
+   * - ``--experimental-go``
+     - flag
+     - off
+     - Compile a ``.bpf.go`` input with TinyGo and ``bpf-go-build``.
+       Required for a ``.bpf.go`` input, and refused with any other.
    * - ``--extra-cflags``
      - ``<flags>``, one argument
      - none
      - Further clang flags. They come after the built-in ones, so a
-       ``-mcpu`` among them replaces ``-mcpu=v4``. Refused for Rust input.
+       ``-mcpu`` among them replaces ``-mcpu=v4``. Refused for Rust and
+       Go input.
    * - ``--sysroot``
      - ``<dir>``
      - the host's root
      - A copy of the target's root, where the helper reads the binary of
-       each uprobe section. Only with a ``.bpf.c`` or ``.bpf.o`` input.
+       each uprobe section. Refused with ``--unload``, ``--bpf`` or a
+       ``.jar`` input.
    * - ``--uprobe-file``
      - ``<path>=<file>``, repeatable, once per ``<path>``
      - none
      - The file to read for the uprobe binary ``<path>``, over
        ``--sysroot``. ``<path>`` is absolute and ends at the first ``=``.
-       At most 64. Only with a ``.bpf.c`` or ``.bpf.o`` input.
+       At most 64. Refused with ``--unload``, ``--bpf`` or a ``.jar``
+       input.
    * - ``--emit-artifacts``
      - none
      - off
@@ -354,7 +398,7 @@ Options
      - none
      - Build a config upatch for the base upatch ``<upatch-name>``. Takes
        ``--config-map`` and ``--config-key`` with it, and a BPF input
-       without ``--bpf``.
+       without ``--bpf``. Refused for Go input.
    * - ``--config-map``
      - ``<map>``, at most 15 characters
      - none
@@ -401,11 +445,14 @@ Exit status
        relocatable BPF ELF object, a config upatch's object has a
        program, no ``.rodata`` or a base or map it cannot name, or
        packaging or signing failed. Rust input also fails if rustc or llc
-       is missing or fails.
+       is missing or fails. Go input also fails if TinyGo, Go,
+       ``bpf-go-build``, clang, ``llvm-link``, ``opt`` or ``llc`` is
+       missing or fails, if TinyGo is not the pinned version or uses a
+       newer LLVM than ``llc``, or if the Go library has no ``go.mod``.
    * - 2
      - A usage error: an unknown option or one given twice, a value
        missing or empty, a second input, an input that is not
-       ``.bpf.c``, ``.bpf.rs``, ``.bpf.o``, ``.o`` or ``.jar``, no input, an input
+       ``.bpf.c``, ``.bpf.rs``, ``.bpf.go``, ``.bpf.o``, ``.o`` or ``.jar``, no input, an input
        together with ``--unload``, ``--java`` without ``--unload`` and
        ``--payload-sha256``, a ``--payload-sha256`` that is not 64
        hexadecimal characters, a ``--uprobe-file`` that is not
@@ -419,7 +466,11 @@ Exit status
        ``--bpf``, ``--unload`` or a ``.jar`` input, and ``--config-key``
        past 4294967295. Also a usage error of ``image sign-root``.
        ``--rust-sysroot`` requires a ``.bpf.rs`` input, and ``--vmlinux``
-       and ``--extra-cflags`` cannot be used with Rust input.
+       and ``--extra-cflags`` cannot be used with Rust input. A
+       ``.bpf.go`` input requires ``--experimental-go``,
+       ``--experimental-go`` requires a ``.bpf.go`` input, and
+       ``--extra-cflags``, ``--config-base``, ``--config-map`` and
+       ``--config-key`` cannot be used with Go input.
    * - 127
      - ``shirudo`` cannot execute the helper.
 
@@ -434,6 +485,10 @@ Files and environment
 - For Rust input, rustc writes bitcode to ``/tmp/shirudo-build-*.bc``.
   The helper removes it after compilation succeeds or fails, including
   when ``--emit-artifacts`` keeps the object.
+- For Go input, ``bpf-go-build`` works in ``/tmp/shirudo-go-*``, which
+  the helper removes once the driver and every process it started have
+  exited. A helper that a signal kills leaves that directory and its
+  ``/tmp/shirudo-build-*.bpf.o``.
 - ``SHIRUDO_KEYS_DIR``: the default keys directory
 - ``SHIRUDO_BUILD``: the helper ``shirudo`` executes
 

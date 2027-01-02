@@ -6,3 +6,4 @@
 
 SHIRUDO_GIT_DESCRIBE ?= git describe --tags --always --dirty --exclude 'test-kernel-*' --exclude 'rust-bpf-sysroot-*'
 SHIRUDO_RUST_VERSION ?= 1.100.1
+SHIRUDO_TINYGO_VERSION ?= 0.45.0

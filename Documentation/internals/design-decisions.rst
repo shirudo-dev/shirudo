@@ -223,7 +223,8 @@ A program the target started would be code outside the runtime image,
 and an exec of a file outside the image clears the caller's runtime
 authority. It would also bring its own environment, search path and
 libraries into the trust decision. The operator's helper may run
-``clang`` and ``veritysetup``; the operator holds no target authority.
+``clang``, TinyGo through ``bpf-go-build`` and ``veritysetup``; the
+operator holds no target authority.
 
 No legacy kernel fallbacks
 --------------------------

@@ -83,6 +83,13 @@ Install ``shirudo-rust-bpf-<version>`` for the experimental BPF sysroot.
 For the pinned Rust compiler and other sysroot sources, follow
 :doc:`/reference/cli/build`.
 
+A program can also be written in Go, as one ``<name>.bpf.go`` file that
+``shirudo build --experimental-go`` compiles. TinyGo turns it into LLVM
+IR, which ``bpf-go-build`` fits to BPF and links with the C half of
+shirudo's Go library before llc compiles it. The loader generator then
+runs over the object as for C and Rust. :doc:`/upatches/write/go-upatches`
+describes the Go such a program is written in.
+
 On the target, ``shirudo upatch load`` puts the data into a frozen array
 map that only this loader can use, and passes the loader to
 ``BPF_PROG_LOAD`` with the signature and the ``.bpf`` keyring. The kernel
@@ -222,7 +229,8 @@ file, the eventlog record and the target of its unload directive.
        builder refuses anything else,
        and the target refuses it again at load.
    * - name from ``shirudo build``
-     - The input's base name without ``.bpf.c``, ``.bpf.rs``, ``.bpf.o`` or ``.o``.
+     - The input's base name without ``.bpf.c``, ``.bpf.rs``,
+       ``.bpf.go``, ``.bpf.o`` or ``.o``.
        ``--name`` sets another.
    * - name in a package
      - The base name of the ``source`` in the Beefile, the same rule

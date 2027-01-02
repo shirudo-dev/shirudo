@@ -634,6 +634,23 @@ the operator package and install the matching rustc with rustup. The package
 name includes the Rust version, so a new pinned version installs alongside
 the old one; remove the old package once nothing builds with it.
 
+TinyGo and Go
+-------------
+
+An experimental Go upatch build (``shirudo build --experimental-go``)
+needs TinyGo at the version :src:`Makefile.version` pins in
+``SHIRUDO_TINYGO_VERSION``, 0.45.0, and a Go toolchain that TinyGo
+supports. The helper runs the ``tinygo`` and ``go`` it was built for,
+``/usr/bin/tinygo`` and ``/usr/bin/go`` unless ``SHIRUDO_TINYGO_PATH``
+and ``SHIRUDO_GO_PATH`` named others when it was built, and refuses
+another TinyGo version. A TinyGo release binary works, although its own
+LLVM has no BPF backend: the helper's driver, ``bpf-go-build``, retargets
+TinyGo's output and compiles it with LLVM 23's ``llc``. Take the archive
+from https://github.com/tinygo-org/tinygo/releases and compare its
+SHA-256 digest with the one the release page gives for it. The operator
+package installs ``bpf-go-build`` and the Go library, and depends on
+neither TinyGo nor Go.
+
 Build host for the target binary
 --------------------------------
 

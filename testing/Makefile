@@ -163,8 +163,9 @@ TEST_VM_BUNDLE_INPUTS := $(sort \
 COVERAGE ?= 0
 TEST_VM_BUNDLE_COVERAGE := $(if $(wildcard $(TEST_VM_BUNDLE_DIR)/coverage),1,0)
 TEST_VM_BUNDLE_REBUILD := $(if $(filter $(COVERAGE),$(TEST_VM_BUNDLE_COVERAGE)),,test-vm-bundle-rebuild)
-# The bundle builder checks the prepared Rust objects and decoder by digest.
-ifneq ($(strip $(TEST_VM_RUST_OBJECTS)$(wildcard $(TEST_VM_BUNDLE_DIR)/fixtures/rust)),)
+# The bundle builder checks the prepared Rust and Go objects and their
+# decoders by digest.
+ifneq ($(strip $(TEST_VM_RUST_OBJECTS)$(TEST_VM_GO_OBJECTS)$(wildcard $(TEST_VM_BUNDLE_DIR)/fixtures/rust $(TEST_VM_BUNDLE_DIR)/fixtures/go)),)
 TEST_VM_BUNDLE_REBUILD := test-vm-bundle-rebuild
 endif
 .PHONY: test-vm-bundle-rebuild
@@ -190,6 +191,7 @@ $(TEST_VM_BUNDLE_STAMP): $(TEST_VM_BUNDLE_INPUTS) $(TEST_VM_BUNDLE_REBUILD)
 		TEST_VM_ROOTFS_SHA256="$(TEST_VM_ROOTFS_SHA256)" \
 		TEST_VM_PACKAGE_CERT="$(TEST_VM_PACKAGE_CERT)" \
 		TEST_VM_RUST_OBJECTS="$(TEST_VM_RUST_OBJECTS)" \
+		TEST_VM_GO_OBJECTS="$(TEST_VM_GO_OBJECTS)" \
 		TEST_VM_BUNDLE_STAMP="$(abspath $(TEST_VM_BUNDLE_STAMP))" \
 		TEST_VM_BUNDLE_INPUTS="$(abspath $(TEST_VM_BUNDLE_INPUTS))" \
 		BPF_VMLINUX_BTF="$(abspath $(VM_KERNEL_ARTIFACT_DIR)/vmlinux.btf)" \

@@ -65,6 +65,12 @@ int build_compile_rust_core(const char *source, const char *output,
 	return -ENOSYS;
 }
 
+int build_compile_go(const char *source, const char *output,
+		     const char *vmlinux_h)
+{
+	return -ENOSYS;
+}
+
 const char *build_locate_vmlinux(const char *override)
 {
 	return NULL;

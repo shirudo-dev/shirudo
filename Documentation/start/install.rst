@@ -125,7 +125,7 @@ Install the operator package
    .. code-block:: console
 
       operator$ shirudo build --help
-      usage: shirudo build <input.bpf.c|.bpf.rs|.bpf.o|.jar> [-o <path>] [options]
+      usage: shirudo build <input.bpf.c|.bpf.rs|.bpf.go|.bpf.o|.jar> [-o <path>] [options]
       ...
       options:
         -o, --output <path>          where to write the upatch instead of beside the input, or

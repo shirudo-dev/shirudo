@@ -4,6 +4,7 @@ description: Writes or reviews BPF code in a shirudo upatch whose runs share sta
 paths:
   - "upatches/**/*.bpf.c"
   - "upatches/**/*.bpf.rs"
+  - "upatches/**/*.bpf.go"
   - "upatches/**/*.h"
 ---
 
@@ -17,9 +18,9 @@ not see. `memory-consistency/blitmus.rst` shows how to test ordering
 between CPUs. Read the sections for the hazards the code meets; this
 skill is the order to work in.
 
-The same rules apply to Rust hooks and their C shims. Coccinelle
-checks the C sources, including shims. Review the Rust accesses to
-shared state for the same hazards.
+The same rules apply to Rust and Go hooks and their C shims. Coccinelle
+checks the C sources, including shims. Review the Rust and Go accesses
+to shared state for the same hazards.
 
 ## 1. Map the shared state
 

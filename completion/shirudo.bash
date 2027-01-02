@@ -61,6 +61,7 @@ _shirudo_args()
 		COMPREPLY=( $(compgen -f -X '!*.bpf.[co]' -- "$cur")
 			    $(compgen -f -X '!*.jar' -- "$cur")
 			    $(compgen -f -X '!*.bpf.rs' -- "$cur")
+			    $(compgen -f -X '!*.bpf.go' -- "$cur")
 			    $(compgen -d -- "$cur") ) ;;
 	'bpm info')
 		[[ -n $first ]] || COMPREPLY=( $(compgen -W "upatches data" -- "$cur") )

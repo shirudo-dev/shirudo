@@ -46,6 +46,7 @@ enum build_opt {
 	BUILD_EXTRA_CFLAGS,
 	BUILD_RUST_SYSROOT,
 	BUILD_RUST_CORE,
+	BUILD_GO,
 	BUILD_UNLOAD,
 	BUILD_PAYLOAD_SHA256,
 	BUILD_JAVA,
@@ -81,6 +82,8 @@ static const struct opt_spec build_opts[] = {
 		"Rust sysroot containing core for bpfel-unknown-none" },
 	[BUILD_RUST_CORE] = { "--experimental-rust-core", 0, 0, NULL,
 		"generate Rust CO-RE accessors (experimental)" },
+	[BUILD_GO] = { "--experimental-go", 0, 0, NULL,
+		"compile a .bpf.go input with TinyGo (experimental)" },
 	[BUILD_UNLOAD] = { "--unload", 0, 0, "<upatch-name>",
 		"sign the UNLOAD directive of the named upatch" },
 	[BUILD_PAYLOAD_SHA256] = { "--payload-sha256", 0, 0, "<hex>",
@@ -115,13 +118,13 @@ static const struct help_section build_sections[] = {
 };
 
 static const struct help build_help = {
-	.usage	    = "shirudo build <input.bpf.c|.bpf.rs|.bpf.o|.jar> "
+	.usage	    = "shirudo build <input.bpf.c|.bpf.rs|.bpf.go|.bpf.o|.jar> "
 		      "[-o <path>] [options]\n"
 		      "       shirudo build --unload <upatch-name> "
 		      "[-o <path>] [options]",
-	.summary    = "Compile a .bpf.c or .bpf.rs, or take a .bpf.o or a Java agent "
-		      ".jar, and sign it into a\n.upatch, or sign the UNLOAD "
-		      "directive of a loaded upatch.\nprobe.bpf.c becomes "
+	.summary    = "Compile a .bpf.c, .bpf.rs or .bpf.go, or take a .bpf.o or a "
+		      "Java agent .jar,\nand sign it into a .upatch, or sign the "
+		      "UNLOAD directive of a loaded upatch.\nprobe.bpf.c becomes "
 		      "probe.bpf.upatch, agent.jar agent.upatch. Runs on the\n"
 		      "operator host, with the signing key.",
 	.sections   = build_sections,
@@ -133,6 +136,8 @@ static const struct help build_help = {
 		      "  shirudo build policy.bpf.c --keys-dir <keys-dir> "
 		      "--config-base <base-upatch> \\\n"
 		      "      --config-map <outer-map> --config-key 0\n"
+		      "  shirudo build probe.bpf.go --experimental-go "
+		      "--keys-dir <keys-dir>\n"
 		      "  shirudo build uprobe.bpf.c --keys-dir <keys-dir> "
 		      "--sysroot <target-root>\n"
 		      "  shirudo build --unload basic --payload-sha256 "
@@ -148,7 +153,8 @@ static int derive_output(const char *input, char *buf, size_t buf_sz)
 	if (name_has_suffix(input, stem, ".c") ||
 	    name_has_suffix(input, stem, ".o"))
 		stem -= 2;
-	else if (name_has_suffix(input, stem, ".bpf.rs"))
+	else if (name_has_suffix(input, stem, ".bpf.rs") ||
+		 name_has_suffix(input, stem, ".bpf.go"))
 		stem -= 3;
 	else if (name_has_suffix(input, stem, ".jar"))
 		stem -= 4;
@@ -234,6 +240,7 @@ static int build_upatch_main(int argc, const char **args,
 	const char *extra_cflags = NULL;
 	const char *rust_sysroot = NULL;
 	bool rust_source, rust_core = false;
+	bool go_source, go = false;
 	__u8 payload_sha256[32] = {};
 	const char *unload_name = NULL;
 	const char *output = NULL;
@@ -288,6 +295,9 @@ static int build_upatch_main(int argc, const char **args,
 			break;
 		case BUILD_RUST_CORE:
 			rust_core = true;
+			break;
+		case BUILD_GO:
+			go = true;
 			break;
 		case BUILD_UNLOAD:
 			unload_name = p.value;
@@ -361,7 +371,7 @@ static int build_upatch_main(int argc, const char **args,
 		return EXIT_USAGE;
 	}
 	if (!unload_name && !input) {
-		opt_usage(&p, "takes <input.bpf.c|.bpf.rs|.bpf.o|.jar> or --unload <upatch-name>");
+		opt_usage(&p, "takes <input.bpf.c|.bpf.rs|.bpf.go|.bpf.o|.jar> or --unload <upatch-name>");
 		return EXIT_USAGE;
 	}
 	is_config = opt_given(&p, BUILD_CONFIG_BASE);
@@ -386,7 +396,7 @@ static int build_upatch_main(int argc, const char **args,
 	}
 	if ((usrc->nr_files || usrc->sysroot) &&
 	    (unload_name || name_has_suffix(input, strlen(input), ".jar"))) {
-		opt_usage(&p, "--sysroot and --uprobe-file go with a .bpf.c or .bpf.o input");
+		opt_usage(&p, "--sysroot and --uprobe-file go with a BPF source or object input");
 		return EXIT_USAGE;
 	}
 
@@ -400,7 +410,20 @@ static int build_upatch_main(int argc, const char **args,
 		opt_usage(&p, "--experimental-rust-core requires a .bpf.rs input");
 		return EXIT_USAGE;
 	}
-	if (rust_source && extra_cflags) {
+	go_source = input && name_has_suffix(input, strlen(input), ".bpf.go");
+	if (go_source && !go) {
+		opt_usage(&p, "a .bpf.go input requires --experimental-go");
+		return EXIT_USAGE;
+	}
+	if (go && !go_source) {
+		opt_usage(&p, "--experimental-go requires a .bpf.go input");
+		return EXIT_USAGE;
+	}
+	if (go_source && is_config) {
+		opt_usage(&p, "--config-base does not go with a .bpf.go input");
+		return EXIT_USAGE;
+	}
+	if ((rust_source || go_source) && extra_cflags) {
 		opt_usage(&p, "--extra-cflags applies to C source");
 		return EXIT_USAGE;
 	}
@@ -529,7 +552,8 @@ static int build_upatch_main(int argc, const char **args,
 		return ret ? 1 : 0;
 	}
 
-	if (rust_source || name_has_suffix(input, strlen(input), ".bpf.c")) {
+	if (rust_source || go_source ||
+	    name_has_suffix(input, strlen(input), ".bpf.c")) {
 		const char *vmlinux_h = NULL;
 
 		if (!rust_source || rust_core) {
@@ -562,6 +586,8 @@ static int build_upatch_main(int argc, const char **args,
 		}
 		if (rust_source)
 			ret = compile_rust_source(input, bpf_o, rust_sysroot, rust_core, vmlinux_h);
+		else if (go_source)
+			ret = build_compile_go(input, bpf_o, vmlinux_h);
 		else
 			ret = build_compile(input, bpf_o, vmlinux_h, extra_cflags);
 		if (ret) {
@@ -574,7 +600,7 @@ static int build_upatch_main(int argc, const char **args,
 	} else if (name_has_suffix(input, strlen(input), ".o")) {
 		bpf_o = input;		/* decoder paths resolve from the cwd */
 	} else {
-		pr_err("%s: input must be .bpf.c, .bpf.rs, .bpf.o or .jar", build_cmd);
+		pr_err("%s: input must be .bpf.c, .bpf.rs, .bpf.go, .bpf.o or .jar", build_cmd);
 		return 2;
 	}
 

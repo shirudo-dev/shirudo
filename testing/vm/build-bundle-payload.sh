@@ -210,12 +210,14 @@ build_plain_bpf_fixture()
 	)
 }
 
-build_rust_fixture()
+# build_object_fixture rust|go NAME: sign the object that build-bundle.sh
+# copied from TEST_VM_RUST_OBJECTS or TEST_VM_GO_OBJECTS, and its unload.
+build_object_fixture()
 {
-	local name=$1 dest="$TMP_DIR/fixtures/rust" digest
+	local name=$2 dest="$TMP_DIR/fixtures/$1" digest
 	local helper="$REPO_ROOT/tools/shirudo-build/shirudo-build"
 
-	cd "$FIXTURE_WORK/rust-objects"
+	cd "$FIXTURE_WORK/$1-objects"
 	"$helper" "$name.bpf.o" --name "$name" --keys-dir "$FIXTURE_WORK/trusted" \
 		-o "$dest/$name.upatch"
 	digest=$("$REPO_ROOT/shirudo" upatch info --json "$dest/$name.upatch" |
@@ -1774,12 +1776,13 @@ mkdir -p "$TMP_DIR/fixtures/decoders" "$FIXTURE_WORK/trusted" \
 	"$REPO_ROOT/testing/fixtures/usdt-target.c"
 
 pids=()
-if [[ -d "$FIXTURE_WORK/rust-objects" ]]; then
-	for object in "$FIXTURE_WORK"/rust-objects/*.bpf.o; do
+for language in rust go; do
+	[[ -d "$FIXTURE_WORK/$language-objects" ]] || continue
+	for object in "$FIXTURE_WORK/$language-objects"/*.bpf.o; do
 		name=${object##*/}
-		queue_fixture build_rust_fixture "${name%.bpf.o}"
+		queue_fixture build_object_fixture "$language" "${name%.bpf.o}"
 	done
-fi
+done
 queue_fixture build_fixture basic.bpf.c shirudo-test-basic "$FIXTURE_WORK/trusted"
 queue_fixture build_fixture basic.bpf.c shirudo-test-lifecycle "$FIXTURE_WORK/trusted"
 queue_fixture build_fixture basic.bpf.c shirudo-test-tree-match "$FIXTURE_WORK/trusted"

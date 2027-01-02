@@ -173,6 +173,13 @@ int build_download_package(const char *cmd, const char *reference,
 /* The file name of source less the source or object suffix. 0 or -E2BIG. */
 int build_upatch_name(const char *source, char *out, size_t cap);
 
+/*
+ * Removes path and, when it is a directory, everything under it, without
+ * following a symbolic link. 0, also when path does not exist, or the
+ * negative errno of the first entry it cannot remove, where it stops.
+ */
+int build_remove_tree(const char *path);
+
 int build_keys_vouch(int argc, const char **argv);
 int build_keys_check(int argc, const char **argv);
 

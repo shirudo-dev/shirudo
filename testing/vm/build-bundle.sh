@@ -375,6 +375,20 @@ if [[ -n ${TEST_VM_RUST_OBJECTS:-} && -f "$TEST_VM_RUST_OBJECTS/rust-core-e2e.bp
 	rust_inputs+=(rust-core-e2e.bpf.o)
 fi
 
+# The Go objects t3132-go-upatches loads, and their decoders.
+go_upatches=(cve-2026-31431-af-alg-block cve-2026-31431-alg-splice-block
+	     cve-2026-31431-copyfail-detector java-watch userns-unshare-counter)
+go_inputs=("${go_upatches[@]/%/.bpf.o}" decoders/jvms.lua decoders/userns_unshare.lua)
+
+go_fixtures_signed()
+{
+	local name
+
+	for name in "${go_upatches[@]}"; do
+		[[ -s "$1/$name.upatch" && -s "$1/$name.unload.upatch" ]] || return 1
+	done
+}
+
 bundle_is_current()
 {
 	local input name built=0
@@ -406,6 +420,13 @@ bundle_is_current()
 		(cd "$TEST_VM_RUST_OBJECTS" &&
 			sha256sum --status -c "$BUNDLE_DIR/fixtures/rust/inputs.sha256") || return 1
 	elif [[ -d "$BUNDLE_DIR/fixtures/rust" ]]; then
+		return 1
+	fi
+	if [[ -n ${TEST_VM_GO_OBJECTS:-} ]]; then
+		go_fixtures_signed "$BUNDLE_DIR/fixtures/go" || return 1
+		(cd "$TEST_VM_GO_OBJECTS" &&
+			sha256sum --status -c "$BUNDLE_DIR/fixtures/go/inputs.sha256") || return 1
+	elif [[ -d "$BUNDLE_DIR/fixtures/go" ]]; then
 		return 1
 	fi
 	for input in $STAMP_INPUTS; do
@@ -486,6 +507,12 @@ if [[ -n ${TEST_VM_RUST_OBJECTS:-} ]]; then
 	(cd "$FIXTURE_WORK/rust-objects" && sha256sum "${rust_inputs[@]}") \
 		>"$TMP_DIR/fixtures/rust/inputs.sha256"
 fi
+if [[ -n ${TEST_VM_GO_OBJECTS:-} ]]; then
+	mkdir -p "$FIXTURE_WORK/go-objects" "$TMP_DIR/fixtures/go"
+	(cd "$TEST_VM_GO_OBJECTS" && cp --parents "${go_inputs[@]}" "$FIXTURE_WORK/go-objects/")
+	(cd "$FIXTURE_WORK/go-objects" && sha256sum "${go_inputs[@]}") \
+		>"$TMP_DIR/fixtures/go/inputs.sha256"
+fi
 if [[ "$BUILD_CONTAINER" == 0 ]]; then
 	"$REPO_ROOT/testing/vm/build-bundle-payload.sh" "$TMP_DIR" "$FIXTURE_WORK"
 else
@@ -497,6 +524,9 @@ if [[ -n ${TEST_VM_RUST_OBJECTS:-} ]]; then
 		   -s "$TMP_DIR/fixtures/rust/$name.unload.upatch" ]] ||
 			die "missing signed Rust fixture: $name"
 	done
+fi
+if [[ -n ${TEST_VM_GO_OBJECTS:-} ]]; then
+	go_fixtures_signed "$TMP_DIR/fixtures/go" || die "missing a signed Go fixture"
 fi
 printf '%s\n' "$TEST_VM_MODE" >"$TMP_DIR/test-mode"
 

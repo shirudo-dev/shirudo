@@ -30,4 +30,7 @@ int build_compile_rust_core(const char *source, const char *output,
 			    const char *rustc, const char *sysroot,
 			    const char *vmlinux_h);
 
+int build_compile_go(const char *source, const char *output,
+		     const char *vmlinux_h);
+
 #endif /* SHIRUDO_BUILD_COMPILE_H */

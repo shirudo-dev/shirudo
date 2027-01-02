@@ -23,6 +23,7 @@ Usage
    shirudo bpm build [<context>] --version <version> [--file <file.bee>]
                      [--keys-dir <dir>] [--vmlinux <vmlinux.h>]
                      [--rust-sysroot <dir>] [--experimental-rust-core]
+                     [--experimental-go]
                      [--rodata-input <name>=<path>]...
                      [--sysroot <dir>] [--uprobe-file <path>=<file>]...
    shirudo bpm push <file.bee> oci://<registry>/<repository>
@@ -44,16 +45,21 @@ build
   ``$SHIRUDO_KEYS_DIR``, else ``/var/lib/shirudo/keys``.
 - ``vmlinux.h`` is ``--vmlinux``, else ``./vmlinux.h`` or
   ``./vendor/linux/vmlinux.h`` in the current directory, else the search
-  of :doc:`build` in the Beefile's directory. C sources use this header
-  now. For a Rust-only Beefile, ``bpm build`` checks that the path
-  resolves and prints a note that Rust members have yet to use the
+  of :doc:`build` in the Beefile's directory. C and Go sources use this
+  header now. For a Rust-only Beefile, ``bpm build`` checks that the
+  path resolves and prints a note that Rust members have yet to use the
   header. A missing path fails the build. Rust sources will use the
-  header when the build supports Rust CO-RE. For a Beefile with neither
-  C nor Rust source, ``bpm build`` also checks the path and notes that no
+  header when the build supports Rust CO-RE. For a Beefile with no C, Go
+  or Rust source, ``bpm build`` also checks the path and notes that no
   member uses the header.
 - Rust sources use the compiler and sysroot lookup of :doc:`build`.
   ``--rust-sysroot <dir>`` overrides the sysroot and requires a
   ``.bpf.rs`` source.
+- ``--experimental-go`` compiles ``.bpf.go`` sources as :doc:`build` does
+  with the same option. A Beefile with a ``.bpf.go`` source requires it,
+  and a Beefile without one is refused with it. A config upatch is
+  written in C, so a ``.bpf.go`` source takes no ``[upatches.config]``
+  table.
 - ``--rodata-input <name>=<path>`` replaces a ``.rodata`` input file of
   the Beefile. ``<name>`` is the file's base name up to the first dot
   (``watch`` for ``watch.list``). It is repeatable, once per name.
@@ -109,7 +115,9 @@ Exit status
      - A usage error, printed as ``bpm <subcommand>: <what is wrong>``:
        an unknown subcommand, action or option, an option given twice, a
        value missing, empty or out of range, or an argument missing or
-       one too many. ``--rust-sysroot`` requires a Rust source.
+       one too many. ``--rust-sysroot`` requires a Rust source,
+       ``--experimental-go`` a ``.bpf.go`` source, and a ``.bpf.go``
+       source ``--experimental-go``.
    * - 127
      - A helper subcommand cannot execute ``shirudo-build``.
 

@@ -309,7 +309,8 @@ without the protection.
 
        A12
      - The operator host is trusted: the signing key, clang/LLVM,
-       libbpf, ``veritysetup`` and ``mkfs.ext4``.
+       libbpf, TinyGo, Go, ``bpf-go-build``, ``veritysetup`` and
+       ``mkfs.ext4``.
      - They produce every signature and every image.
      - No.
    * - .. _tm-a13:
@@ -523,7 +524,8 @@ image (:ref:`T3 <tm-t3>`). Direct exec of the image's ELF loader grants
 none.
 
 The operator TCB is the operator host, the signing key, clang/LLVM,
-libbpf, ``veritysetup`` and ``mkfs.ext4`` (:ref:`A12 <tm-a12>`). The
+libbpf, TinyGo, Go, ``bpf-go-build``, ``veritysetup`` and ``mkfs.ext4``
+(:ref:`A12 <tm-a12>`). The
 verifier is a separate party: it trusts the TPM's signatures and the
 values it pinned, and no value the target reports about itself.
 

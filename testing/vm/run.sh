@@ -1918,6 +1918,9 @@ printf '      export TEST_VM_BOOTS=%q\n' "$VM_BOOTS" >>"$USER_DATA"
 if [[ "$VM_SUITE" == upatch && -n "${TEST_VM_RUST_OBJECTS:-}" ]]; then
 	printf '      export SHIRUDO_TEST_RUST_UPATCHES=1\n' >>"$USER_DATA"
 fi
+if [[ "$VM_SUITE" == upatch && -n "${TEST_VM_GO_OBJECTS:-}" ]]; then
+	printf '      export SHIRUDO_TEST_GO_UPATCHES=1\n' >>"$USER_DATA"
+fi
 printf '      export TEST_FILTER=%q\n' "${TEST_FILTER:-}" >>"$USER_DATA"
 printf '      export TEST_JAVA_SHIELDS=%q\n' "${TEST_JAVA_SHIELDS:-}" >>"$USER_DATA"
 printf '      export TEST_VM_NODE_ROLE=%q\n' "$NODE_ROLE" >>"$USER_DATA"

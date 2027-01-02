@@ -229,6 +229,7 @@ Next steps
 
 For a socket policy, compare the
 :src:`C AF_ALG hook <upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c>`
-with the :src:`Rust hook <upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.rs>`.
-Both deny new AF_ALG sockets. :doc:`/upatches/test/testing` shows how to
+with the :src:`Rust hook <upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.rs>`
+and the :src:`Go hook <upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.go>`.
+All three deny new AF_ALG sockets. :doc:`/upatches/test/testing` shows how to
 compile the Rust crate with its BPF sysroot and test the signed upatch.

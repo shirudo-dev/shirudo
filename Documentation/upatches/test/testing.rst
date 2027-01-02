@@ -342,6 +342,24 @@ before load and after unload, and omit ``--unloaded`` while attached. The
 metric. The ``rust-fentry-fexit`` test checks the paired file allocation
 hooks, including a successful call and an error return.
 
+Test the Go examples
+--------------------
+
+Build the objects with the pinned TinyGo, then run the tests of the C
+upatches against signed Go versions in the upatch VM:
+
+.. code-block:: sh
+
+   make -f Makefile.shirudo bpf-rs-driver
+   mkdir -p build/go-objects
+   TINYGO=<tinygo> OBJECTS_DIR="$PWD/build/go-objects" \
+   testing/fixtures/go/run.sh
+   make -C testing vm-test-upatch TEST_FILTER='^t3132-' \
+   TEST_VM_GO_OBJECTS="$PWD/build/go-objects"
+
+``TEST_VM_GO_OBJECTS`` is an absolute path. Without it ``t3132`` does
+not run.
+
 Test the experimental Rust CO-RE path
 -------------------------------------
 

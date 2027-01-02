@@ -15,6 +15,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bpf-go"
+version = "0.1.0"
+dependencies = [
+ "bpf-btf",
+]
+
+[[package]]
 name = "bpf-progs"
 version = "0.1.0"
 

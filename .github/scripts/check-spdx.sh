@@ -92,7 +92,7 @@ check_vendor() {
 # needs a tag only when it starts with a shebang.
 kind_of() {
 	case "$1" in
-	*.c|*.cocci) echo c ;;
+	*.c|*.cocci|*.go) echo c ;;
 	*.h) echo h ;;
 	*.lua|*.lean) echo lua ;;
 	*.rst) echo rst ;;
@@ -222,11 +222,12 @@ while IFS= read -r f; do
 	check_vendor "$f"
 done <"$work/vendor"
 
-# Everything clang -target bpf compiles, the LSM and its loaders under
-# bpf/ and every *.bpf.c, plus the headers they include by relative
-# path, found as the build finds them: beside the includer, then in
-# bpf/lib. Each line is the file and the file that pulled it in.
-grep -E '^bpf/[^/]+\.c$|\.bpf\.c$' "$work/files" |
+# Everything compiled into a BPF object, the LSM and its loaders under
+# bpf/, every *.bpf.c, the Go library under bpf/go/ and every *.bpf.go,
+# plus the headers they include by relative path, found as the build
+# finds them: beside the includer, then in bpf/lib. Each line is the
+# file and the file that pulled it in.
+grep -E '^bpf/[^/]+\.c$|\.bpf\.c$|^bpf/go/.+\.(c|go)$|\.bpf\.go$' "$work/files" |
 	sed 's/$/\t/' >"$work/bpf.pending"
 : >"$work/bpf.seen"
 while [ -s "$work/bpf.pending" ]; do

@@ -88,6 +88,13 @@ SHIRUDO_BPF_BUILD_PATH ?= $(SHIRUDO_LIBEXEC_DIR)/bpf-build
 SHIRUDO_BPF_SOURCE_PATH ?= $(sharedir)/shirudo/bpf/rust/src/lib.rs
 SHIRUDO_RUSTC_PATH ?=
 SHIRUDO_RUST_SYSROOT := $(sharedir)/shirudo/rust-bpf/$(SHIRUDO_RUST_VERSION)-v4
+# The TinyGo and Go that shirudo-build runs for a .bpf.go input, and the
+# driver and Go library it hands them; a checkout's bpf/go takes the place
+# of the installed library.
+SHIRUDO_TINYGO_PATH ?= /usr/bin/tinygo
+SHIRUDO_GO_PATH ?= /usr/bin/go
+SHIRUDO_BPF_GO_BUILD_PATH ?= $(SHIRUDO_LIBEXEC_DIR)/bpf-go-build
+SHIRUDO_BPF_GO_SOURCE_PATH ?= $(sharedir)/shirudo/bpf/go
 
 # A warning fails the build, ours and that of the vendored libbpf and
 # the BPF objects alike; WERROR=0 lets a compiler newer than the tree
@@ -170,7 +177,12 @@ CFLAGS_BASE := -O2 $(DEBUG_CFLAGS) -std=gnu11 $(WARNINGS) $(CC_WARNINGS) \
                -DBPF_SOURCE_PATH='"$(SHIRUDO_BPF_SOURCE_PATH)"' \
                -DRUSTC_PATH='"$(SHIRUDO_RUSTC_PATH)"' \
                -DRUST_VERSION='"$(SHIRUDO_RUST_VERSION)"' \
-               -DRUST_SYSROOT='"$(SHIRUDO_RUST_SYSROOT)"'
+               -DRUST_SYSROOT='"$(SHIRUDO_RUST_SYSROOT)"' \
+               -DTINYGO_PATH='"$(SHIRUDO_TINYGO_PATH)"' \
+               -DTINYGO_VERSION='"$(SHIRUDO_TINYGO_VERSION)"' \
+               -DGO_PATH='"$(SHIRUDO_GO_PATH)"' \
+               -DBPF_GO_BUILD_PATH='"$(SHIRUDO_BPF_GO_BUILD_PATH)"' \
+               -DBPF_GO_SOURCE_PATH='"$(SHIRUDO_BPF_GO_SOURCE_PATH)"'
 
 # GCC coverage is collected from a build on a clean checkout: the host's
 # counters from the checkout, the target's from the test VMs.
@@ -804,8 +816,11 @@ install-operator: install shirudo-build bpf-rs-driver quote-check $(VMLINUX_H) $
 	$(Q)install -m 0755 tools/shirudo-build/shirudo-build \
 	    $(DESTDIR)$(libexecdir)/shirudo/shirudo-build
 	$(Q)install -m 0755 vendor/bpf-rs/target/release/bpf-build $(DESTDIR)$(libexecdir)/shirudo/bpf-build
+	$(Q)install -m 0755 vendor/bpf-rs/target/release/bpf-go-build $(DESTDIR)$(libexecdir)/shirudo/bpf-go-build
 	$(Q)install -d $(DESTDIR)$(sharedir)/shirudo/bpf/rust/src
 	$(Q)cp -R vendor/bpf-rs/bpf-progs/src/. $(DESTDIR)$(sharedir)/shirudo/bpf/rust/src/
+	$(Q)install -d $(DESTDIR)$(sharedir)/shirudo/bpf/go
+	$(Q)cp -R bpf/go/. $(DESTDIR)$(sharedir)/shirudo/bpf/go/
 	@printf '  INSTALL $(DESTDIR)$(bindir)/shirudo-quote-check\n'
 	$(Q)install -m 0755 tools/quote-check/shirudo-quote-check \
 	    $(DESTDIR)$(bindir)/shirudo-quote-check
@@ -1668,3 +1683,4 @@ distclean:
 .PHONY: bpf-rs-driver
 bpf-rs-driver:
 	$(Q)cd vendor/bpf-rs && cargo +$(SHIRUDO_RUST_VERSION) build --offline --locked --release --manifest-path bpf-build/Cargo.toml
+	$(Q)cd vendor/bpf-rs && cargo +$(SHIRUDO_RUST_VERSION) build --offline --locked --release -p bpf-go

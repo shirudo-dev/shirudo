@@ -12,7 +12,7 @@ import subprocess
 import tempfile
 
 
-USERNS = "rust-userns-unshare-counter"
+USERNS = ("rust-userns-unshare-counter", "userns-unshare-counter")
 FALLOCATE = "rust-fentry-fexit"
 TEST_LEN = 1_234_567
 TEST_OFFSET = 2 ** 63 - TEST_LEN
@@ -39,8 +39,8 @@ def unshare_userns():
     subprocess.run(["unshare", "--user", "true"], check=True)
 
 
-def userns_count(shirudo):
-    counter = read_map(shirudo, USERNS, ["fentry/ksys_unshare"], "userns_unshare")
+def userns_count(shirudo, name):
+    counter = read_map(shirudo, name, ["fentry/ksys_unshare"], "userns_unshare")
     assert counter["max_entries"] == 1, counter
     entry, = counter["entries"]
     assert int(str(entry["key"]), 0) == 0, entry
@@ -48,22 +48,22 @@ def userns_count(shirudo):
     count = int(entry["sum"], 0)
     assert count == sum(int(value, 0) for value in entry["values_per_cpu"]), entry
 
-    metric, = upatch_json(shirudo, "map", USERNS, "userns_unshare")
+    metric, = upatch_json(shirudo, "map", name, "userns_unshare")
     assert metric["name"] == "kernel_obs.userns_unshare_calls", metric
     point, = metric["sum"]["dataPoints"]
     assert int(point["asInt"]) == count, metric
     return count
 
 
-def check_userns(shirudo, loaded):
+def check_userns(shirudo, loaded, name):
     if loaded:
-        before = userns_count(shirudo)
+        before = userns_count(shirudo, name)
     unshare_control()
     if loaded:
-        assert userns_count(shirudo) == before
+        assert userns_count(shirudo, name) == before
     unshare_userns()
     if loaded:
-        after = userns_count(shirudo)
+        after = userns_count(shirudo, name)
         assert after == before + 1, (before, after)
         print(f"userns_unshare map and metric count {before} -> {after}")
 
@@ -98,7 +98,7 @@ def check_fallocate(shirudo, loaded, name):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("upatch", choices=(USERNS, FALLOCATE, "shirudo-test-fentry-fexit"))
+    parser.add_argument("upatch", choices=(*USERNS, FALLOCATE, "shirudo-test-fentry-fexit"))
     parser.add_argument("--unloaded", action="store_true")
     parser.add_argument("--shirudo", default="shirudo")
     args = parser.parse_args()
@@ -106,8 +106,8 @@ if __name__ == "__main__":
     present = any(row["name"] == args.upatch
                   for row in upatch_json(args.shirudo, "list")["upatches"])
     assert present != args.unloaded, (args.upatch, present)
-    if args.upatch == USERNS:
-        check_userns(args.shirudo, present)
+    if args.upatch in USERNS:
+        check_userns(args.shirudo, present, args.upatch)
     else:
         check_fallocate(args.shirudo, present, args.upatch)
     print(f"{args.upatch} {'loaded' if present else 'unloaded'} checks passed")

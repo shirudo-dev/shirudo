@@ -462,7 +462,8 @@ static int build_default_targets(struct bpm_build_upatch *u)
 	} else if (strlen(base) > 6 &&
 		   !strcmp(base + strlen(base) - 6, ".bpf.o")) {
 		base[strlen(base) - 6] = '\0';
-	} else if (name_has_suffix(base, strlen(base), ".bpf.rs")) {
+	} else if (name_has_suffix(base, strlen(base), ".bpf.rs") ||
+		   name_has_suffix(base, strlen(base), ".bpf.go")) {
 		base[strlen(base) - 7] = '\0';
 	} else {
 		slash = strrchr(base, '.');
@@ -1312,7 +1313,8 @@ int build_upatch_name(const char *source, char *out, size_t cap)
 	if (name_has_suffix(out, n, ".bpf.c") ||
 	    name_has_suffix(out, n, ".bpf.o"))
 		out[n - 6] = '\0';
-	else if (name_has_suffix(out, n, ".bpf.rs"))
+	else if (name_has_suffix(out, n, ".bpf.rs") ||
+		 name_has_suffix(out, n, ".bpf.go"))
 		out[n - 7] = '\0';
 	else if (name_has_suffix(out, n, ".o"))
 		out[n - 2] = '\0';
@@ -1364,7 +1366,7 @@ static const char *build_vmlinux_from_cwd(char *out, size_t cap)
 	return NULL;
 }
 
-static int build_remove_tree(const char *path)
+int build_remove_tree(const char *path)
 {
 	struct dirent *entry;
 	struct stat st;
@@ -1498,6 +1500,7 @@ struct build_compilers {
 	const char *vmlinux;
 	struct build_rust_toolchain rust;
 	bool rust_core;
+	bool go;
 };
 
 static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
@@ -1515,7 +1518,7 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 		struct bpm_build_upatch *u = &spec->upatches[i];
 		const char *bpf_o = source, *src_path = NULL;
 		__u32 nr_labels = 0;
-		bool rust_source;
+		bool rust_source, go_source;
 		int ret;
 
 		if (build_resolve_source(spec, u->source, source, sizeof(source),
@@ -1537,7 +1540,9 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 			continue;
 		}
 		rust_source = name_has_suffix(source, strlen(source), ".bpf.rs");
-		if (rust_source || name_has_suffix(source, strlen(source), ".bpf.c")) {
+		go_source = name_has_suffix(source, strlen(source), ".bpf.go");
+		if (rust_source || go_source ||
+		    name_has_suffix(source, strlen(source), ".bpf.c")) {
 			if (strsprintf(object, sizeof(object), "%s.bpf.o", load) < 0)
 				return -ENAMETOOLONG;
 			if (rust_source) {
@@ -1559,7 +1564,10 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 					       VMLINUX_PATH);
 					return -ENOENT;
 				}
-				ret = build_compile(source, object, vmlinux_h, NULL);
+				if (go_source)
+					ret = build_compile_go(source, object, vmlinux_h);
+				else
+					ret = build_compile(source, object, vmlinux_h, NULL);
 			}
 			if (ret) {
 				pr_err("bpm build: %s does not compile", u->source);
@@ -1569,7 +1577,8 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 			bpf_o = object;
 			src_path = source;
 		} else if (!name_has_suffix(source, strlen(source), ".o")) {
-			pr_err("bpm build: %s must end in .bpf.c, .bpf.rs or .o", u->source);
+			pr_err("bpm build: %s must end in .bpf.c, .bpf.rs, .bpf.go or .o",
+			       u->source);
 			return -EINVAL;
 		}
 		if (build_upatch_name(source, name, sizeof(name)))
@@ -1891,6 +1900,7 @@ enum bpm_build_opt {
 	BPM_BUILD_VMLINUX,
 	BPM_BUILD_RUST_SYSROOT,
 	BPM_BUILD_RUST_CORE,
+	BPM_BUILD_GO,
 	BPM_BUILD_RODATA_INPUT,
 	BPM_BUILD_SYSROOT,
 	BPM_BUILD_UPROBE_FILE,
@@ -1904,11 +1914,13 @@ static const struct opt_spec bpm_build_opts[] = {
 	[BPM_BUILD_KEYS_DIR] = { "--keys-dir", 0, 0, "<dir>",
 		"read signing_key.pem and cert.der from <dir>" },
 	[BPM_BUILD_VMLINUX] = { "--vmlinux", 0, 0, "<vmlinux.h>",
-		"kernel header for C and Rust CO-RE sources" },
+		"kernel header for C, Go and Rust CO-RE sources" },
 	[BPM_BUILD_RUST_SYSROOT] = { "--rust-sysroot", 0, 0, "<dir>",
 		"Rust sysroot containing core for bpfel-unknown-none" },
 	[BPM_BUILD_RUST_CORE] = { "--experimental-rust-core", 0, 0, NULL,
 		"generate Rust CO-RE accessors (experimental)" },
+	[BPM_BUILD_GO] = { "--experimental-go", 0, 0, NULL,
+		"compile .bpf.go sources with TinyGo (experimental)" },
 	[BPM_BUILD_RODATA_INPUT] = { "--rodata-input", 0, OPT_REPEAT,
 		"<name>=<path>", "a file for a .rodata input (repeatable)" },
 	[BPM_BUILD_SYSROOT] = { "--sysroot", 0, 0, "<dir>",
@@ -1929,6 +1941,7 @@ static const struct help bpm_build_help = {
 		      "                         [--keys-dir <dir>] "
 		      "[--vmlinux <vmlinux.h>]\n"
 		      "                         [--rust-sysroot <dir>] [--experimental-rust-core]\n"
+		      "                         [--experimental-go]\n"
 		      "                         [--rodata-input <name>=<path>]...\n"
 		      "                         [--sysroot <dir>] "
 		      "[--uprobe-file <path>=<file>]...",
@@ -2001,7 +2014,8 @@ static int build_select_compilers(struct bpm_build_spec *spec,
 				  const char *vmlinux, char vmlinux_abs[PATH_MAX],
 				  const char *rust_sysroot)
 {
-	bool has_c = false, has_rust = false;
+	bool has_c = false, has_rust = false, has_go = false;
+	bool uses_vmlinux;
 	int ret;
 
 	for (size_t i = 0; i < spec->n_upatches; i++) {
@@ -2016,6 +2030,22 @@ static int build_select_compilers(struct bpm_build_spec *spec,
 			return ret;
 		has_c |= name_has_suffix(source, strlen(source), ".bpf.c");
 		has_rust |= name_has_suffix(source, strlen(source), ".bpf.rs");
+		if (!name_has_suffix(source, strlen(source), ".bpf.go"))
+			continue;
+		if (u->config_present) {
+			pr_err("bpm build: %s: a config upatch is written in C",
+			       u->source);
+			return -EINVAL;
+		}
+		has_go = true;
+	}
+	if (has_go && !compilers->go) {
+		opt_usage(opts, "a .bpf.go input requires --experimental-go");
+		return EXIT_USAGE;
+	}
+	if (compilers->go && !has_go) {
+		opt_usage(opts, "--experimental-go requires a .bpf.go input");
+		return EXIT_USAGE;
 	}
 	if (rust_sysroot && !has_rust) {
 		opt_usage(opts, "--rust-sysroot requires a .bpf.rs input");
@@ -2027,11 +2057,12 @@ static int build_select_compilers(struct bpm_build_spec *spec,
 		       strerror(-ret));
 		return ret;
 	}
-	if (vmlinux && !has_c && !compilers->rust_core)
+	uses_vmlinux = has_c || has_go || compilers->rust_core;
+	if (vmlinux && !uses_vmlinux)
 		pr_info("bpm build: note: no member uses --vmlinux");
-	if ((has_c || compilers->rust_core) && vmlinux)
+	if (uses_vmlinux && vmlinux)
 		compilers->vmlinux = vmlinux_abs;
-	else if (has_c || compilers->rust_core)
+	else if (uses_vmlinux)
 		compilers->vmlinux = build_vmlinux_from_cwd(vmlinux_abs, PATH_MAX);
 	if (compilers->rust_core && !has_rust) {
 		opt_usage(opts, "--experimental-rust-core requires a .bpf.rs input");
@@ -2090,6 +2121,9 @@ static int __build_bpm_build(int argc, const char **argv,
 			break;
 		case BPM_BUILD_RUST_CORE:
 			compilers.rust_core = true;
+			break;
+		case BPM_BUILD_GO:
+			compilers.go = true;
 			break;
 		case BPM_BUILD_RODATA_INPUT:
 			ret = parse_rodata_input(p.value, overrides,

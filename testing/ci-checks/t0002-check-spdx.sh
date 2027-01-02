@@ -4,7 +4,7 @@
 #
 # t0002 -- .github/scripts/check-spdx.sh: the tag every source needs, its form
 # by file type, the two expressions, the dual licence of everything a
-# BPF object compiles and a Beefile ships, the licences vendored C may
+# BPF object compiles, Go included, and a Beefile ships, the licences vendored C may
 # carry, the upstream tag of a file carried from another project, on a
 # throwaway repository, and the tree itself.
 
@@ -65,6 +65,9 @@ put "$R/pkg/Beefile" '[package]' 'license = "GPL-2.0 OR BSD-2-Clause"' \
 put "$R/pkg/p.bpf.c" '// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause' \
 	'#include "vmlinux.h"' '#include "common.h"'
 put "$R/pkg/decoders/x.lua" '-- SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause'
+put "$R/bpf/go/lib.go" '// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause' 'package bpf'
+put "$R/bpf/go/shim/shim.c" '// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause'
+put "$R/fx/p.bpf.go" '// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause' 'package main'
 put "$R/pkg/gen.py" '#!/usr/bin/env python3' '# SPDX-License-Identifier: BSD-2-Clause'
 put "$R/testing/coccinelle/bpf_map_use_after_delete.cocci" \
 	'// SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)' \
@@ -72,13 +75,14 @@ put "$R/testing/coccinelle/bpf_map_use_after_delete.cocci" \
 
 test_expect_success 'a tree of well-tagged files passes' '
 	check "$R" &&
-	grep -q "SPDX: 21 files checked" "$W/out"
+	grep -q "SPDX: 24 files checked" "$W/out"
 '
 
 B=$W/bad
 repo "$B"
 put "$B/style.c" '/* SPDX-License-Identifier: BSD-2-Clause */'
 put "$B/style.h" '// SPDX-License-Identifier: BSD-2-Clause'
+put "$B/style.go" '/* SPDX-License-Identifier: BSD-2-Clause */'
 put "$B/late.sh" '#!/bin/sh' '#' '# SPDX-License-Identifier: BSD-2-Clause'
 put "$B/none.py" 'import os'
 put "$B/tool" '#!/bin/bash' 'echo'
@@ -86,6 +90,9 @@ put "$B/other.c" '// SPDX-License-Identifier: MIT'
 put "$B/dual.c" '// SPDX-License-Identifier: BSD-2-Clause OR GPL-2.0'
 put "$B/indent.rst" '..' 'SPDX-License-Identifier: BSD-2-Clause'
 put "$B/prog.bpf.c" '// SPDX-License-Identifier: BSD-2-Clause'
+put "$B/prog.bpf.go" '// SPDX-License-Identifier: BSD-2-Clause'
+put "$B/bpf/go/lib.go" '// SPDX-License-Identifier: BSD-2-Clause' 'package bpf'
+put "$B/bpf/go/shim/shim.c" '// SPDX-License-Identifier: BSD-2-Clause'
 put "$B/bpf/lsm.c" '// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause' \
 	'#include "lib.h"' '  #  include "sub/inner.h"'
 put "$B/bpf/lib.h" '/* SPDX-License-Identifier: BSD-2-Clause */'
@@ -109,12 +116,13 @@ put "$B/notag.toml" 'name = "x"'
 
 test_expect_success 'a tree of badly tagged files fails' '
 	! check "$B" &&
-	grep -q "^19 SPDX problems" "$W/err"
+	grep -q "^23 SPDX problems" "$W/err"
 '
 
 test_expect_success 'the form of the tag follows the file type' '
 	grep -q "^style.c: the tag of a c file reads .// SPDX-License-Identifier: BSD-2-Clause., found: /\* SPDX" "$W/err" &&
 	grep -q "^style.h: the tag of a h file reads ./\* SPDX-License-Identifier: BSD-2-Clause \*/., found: // SPDX" "$W/err" &&
+	grep -q "^style.go: the tag of a c file reads .// SPDX-License-Identifier: BSD-2-Clause., found: /\* SPDX" "$W/err" &&
 	grep -q "^indent.rst: the tag of a rst file reads .   SPDX-License-Identifier: BSD-2-Clause., found: SPDX" "$W/err" &&
 	grep -q "^Style.lean: the tag of a lua file reads .-- SPDX-License-Identifier: BSD-2-Clause., found: # SPDX" "$W/err"
 '
@@ -133,6 +141,9 @@ test_expect_success 'only the two expressions of the tree are accepted' '
 
 test_expect_success 'BPF objects and the headers they include carry the dual licence' '
 	grep -q "^prog.bpf.c: compiled into a BPF object but licensed .BSD-2-Clause." "$W/err" &&
+	grep -q "^prog.bpf.go: compiled into a BPF object but licensed .BSD-2-Clause." "$W/err" &&
+	grep -q "^bpf/go/lib.go: compiled into a BPF object but licensed .BSD-2-Clause." "$W/err" &&
+	grep -q "^bpf/go/shim/shim.c: compiled into a BPF object but licensed .BSD-2-Clause." "$W/err" &&
 	grep -q "^bpf/lib.h: compiled into a BPF object (included from bpf/lsm.c) but licensed" "$W/err" &&
 	grep -q "^bpf/deep.h: compiled into a BPF object (included from bpf/sub/inner.h) but licensed" "$W/err" &&
 	grep -q "^bpf/lib/common.h: compiled into a BPF object (included from fx/a.bpf.c) but licensed" "$W/err" &&

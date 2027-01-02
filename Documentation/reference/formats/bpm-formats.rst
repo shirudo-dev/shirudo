@@ -114,7 +114,8 @@ Names
        a version is older than every SemVer one, and they order by
        their bytes.
    * - upatch name
-     - The source file's basename without ``.bpf.c``, ``.bpf.o`` or ``.o``
+     - The source file's basename without ``.bpf.c``, ``.bpf.rs``,
+       ``.bpf.go``, ``.bpf.o``, ``.o`` or ``.jar``
      - The Beefile cannot override it. It has 1 to 255 characters of
        ``[A-Za-z0-9._-]``, each ``.`` counting as two, not starting with
        ``.``.

@@ -1,0 +1,98 @@
+#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+#
+# testing/fixtures/tinygo-stub/tinygo -- stand in for TinyGo in t3024.
+# The helper starts `version` with an empty environment and bpf-go-build
+# starts `build` with PATH set to the directory of Go, so the stub reads
+# no variable and runs builtins alone, and mkdir by its path.
+#
+# `version` prints the TinyGo version that Makefile.version pins and
+# LLVM 22. A readable ./tinygo-stub.conf is sourced first and may set
+# `version` and `llvm` to other values: t3024 runs the helper in a
+# directory that holds one.
+#
+# `build` writes program.ll, beside this script, to the file after -o,
+# which bpf-go-build puts in the work directory, and appends that
+# directory to the file work-dirs beside the source, where t3024 reads
+# which directories its builds worked in. The source's name comes from
+# the //line directive that bpf-go-build writes as the first line of
+# program.go, its copy of the source. A build of fail.bpf.go fails. A
+# build of killed.bpf.go kills its parent, bpf-go-build, with SIGKILL and
+# then does what a TinyGo that outlives the driver does: it runs on for a
+# moment, writes mod/program.go in the work directory again and, last,
+# creates killed.done beside the source.
+#
+#   tinygo version
+#   tinygo build [<option>]... -o <file> <package>
+
+set -eu
+
+case "${1:-}" in
+version)
+	version=
+	llvm=22
+	if [ -r ./tinygo-stub.conf ]; then
+		# shellcheck source=/dev/null
+		. ./tinygo-stub.conf
+	fi
+	while [ -z "$version" ] && IFS= read -r line; do
+		case $line in
+		'SHIRUDO_TINYGO_VERSION ?= '*)
+			version=${line#'SHIRUDO_TINYGO_VERSION ?= '} ;;
+		esac
+	done <"${0%/*}/../../../Makefile.version"
+	printf 'tinygo version %s linux/amd64 (using go version <unknown> and LLVM version %s.1.4)\n' \
+		"${version:?no SHIRUDO_TINYGO_VERSION in Makefile.version}" \
+		"$llvm"
+	exit 0 ;;
+build)
+	;;
+*)
+	printf 'usage: tinygo version | build -o <file> <package>\n' >&2
+	exit 2 ;;
+esac
+
+out=
+while [ "$#" -gt 1 ]; do
+	[ "$1" != -o ] || out=$2
+	shift
+done
+if [ -z "$out" ]; then
+	printf 'usage: tinygo build [<option>]... -o <file> <package>\n' >&2
+	exit 2
+fi
+first=
+IFS= read -r first <program.go || :
+case $first in
+'//line /'*:1)
+	;;
+*)
+	printf 'tinygo: program.go does not start with a //line directive\n' >&2
+	exit 1 ;;
+esac
+src=${first#'//line '}
+src=${src%:1}
+work=${out%/*}
+printf '%s\n' "$work" >>"${src%/*}/work-dirs"
+
+case $src in
+*/fail.bpf.go)
+	printf 'tinygo: fail.bpf.go does not compile\n' >&2
+	exit 1 ;;
+*/killed.bpf.go)
+	kill -KILL "$PPID"
+	# Long enough for a helper that does not wait for this process to
+	# remove the work directory first.
+	n=0
+	while [ "$n" -lt 500000 ]; do
+		n=$((n + 1))
+	done
+	/bin/mkdir -p "$work/mod"
+	printf '%s\n' "$first" >"$work/mod/program.go"
+	true >"${src%/*}/killed.done"
+	exit 1 ;;
+esac
+while IFS= read -r line; do
+	printf '%s\n' "$line"
+done <"${0%/*}/program.ll" >"$out"

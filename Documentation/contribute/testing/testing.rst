@@ -24,6 +24,33 @@ Before you begin
   ``cryptsetup-bin`` and ``mkfs.ext4`` from ``e2fsprogs`` for the image
   tests, ``libtpms-dev`` for the TPM simulator helper and ``rpmbuild``
   for the rpm packaging test.
+- For the cases of ``t3024`` that run TinyGo: ``bpf-go-build``, which
+  ``cargo build --offline --locked --release -p bpf-go --manifest-path
+  vendor/bpf-rs/Cargo.toml`` builds, and a helper built with the stubs
+  of :src:`testing/fixtures/tinygo-stub/`. Export the three variables,
+  so that make builds the helper with them, and remove
+  ``tools/shirudo-build/compile.o``, which make does not rebuild when
+  only a variable changes:
+
+  .. code-block:: sh
+
+     export SHIRUDO_TINYGO_PATH=$PWD/testing/fixtures/tinygo-stub/tinygo \
+         SHIRUDO_GO_PATH=$PWD/testing/fixtures/tinygo-stub/go \
+         SHIRUDO_BPF_GO_BUILD_PATH=$PWD/vendor/bpf-rs/target/release/bpf-go-build
+     rm -f tools/shirudo-build/compile.o
+     make -C testing functional/upatch VM=0 TEST_FILTER='^t3024-go-build'
+
+  The test reads the three paths in the helper binary and skips those
+  cases when the helper holds other paths. The helper this leaves in
+  the tree runs the stub for every ``.bpf.go`` input and signs the
+  stub's program in place of the one in the source. Build it for TinyGo
+  again before you build a Go upatch with it:
+
+  .. code-block:: sh
+
+     unset SHIRUDO_TINYGO_PATH SHIRUDO_GO_PATH SHIRUDO_BPF_GO_BUILD_PATH
+     rm -f tools/shirudo-build/compile.o
+     make shirudo-build
 - For the ``ci-checks`` tests: ``git``, ``jq``, ``pkg-config``,
   ``readelf``, ``spatch`` from Coccinelle with ``libpython3-dev``,
   which its Python rules load, and the kernel's
@@ -74,6 +101,13 @@ The end-to-end tests run in two shards. The trees shard runs ``t9122`` to
 The main shard runs the other end-to-end tests with the operator VM and
 the keepalive backend. The required ``CI end-to-end tests`` check waits
 for both shards.
+
+The ``Go upatches`` job runs :src:`.github/scripts/go-upatches.sh`. It
+installs the pinned TinyGo, builds the Go fixtures and the Go examples of
+:src:`upatches/` and loads them in a guest of the test kernel. It then
+runs ``t3024`` with a helper built for the TinyGo stub, and ``t3132``, in
+a target VM, with five of the Go examples signed. In the other jobs
+``t3024`` skips the cases that need the stub, and ``t3132`` does not run.
 
 The merge queue tests a pull request again on top of the changes that
 land before it, and runs only what such a change most often breaks: the

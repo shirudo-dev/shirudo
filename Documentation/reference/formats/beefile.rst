@@ -246,6 +246,11 @@ The Rust compiler and sysroot are found as in :doc:`/reference/cli/build`.
 Use ``--rust-sysroot`` to override the sysroot. For Cargo dependencies or linked C accessors, name the
 prebuilt object as the source.
 
+A Go upatch is named as ``source = "file-open-deny.bpf.go"``, with the
+default members ``upatches/file-open-deny.upatch`` and
+``upatches/file-open-deny.unload.upatch``. ``bpm build`` compiles it only
+with ``--experimental-go``.
+
 Keep both targets directly under ``upatches/``. On a target, ``bpm
 install`` loads every file in the package's ``upatches/`` directory whose
 name contains ``.upatch`` but not ``.unload.upatch``, in name order with

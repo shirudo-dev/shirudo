@@ -74,10 +74,26 @@ Operator host
        keepalives, for a telemetry backend. A static PIE.
        It reads standard input alone and writes no file. See
        :doc:`/reference/cli/quote-check`.
+   * - ``$(libexecdir)/shirudo/bpf-go-build``
+     - operator package, ``make install-operator``
+     - ``0755``
+     - The driver ``shirudo-build`` executes for ``.bpf.go`` input. See
+       :doc:`/internals/go-bpf-contract`.
+   * - ``<sharedir>/shirudo/bpf/go/``
+     - operator package, ``make install-operator``
+     - ``0755``
+     - The Go library that a ``.bpf.go`` input imports, with its C
+       shim. ``shirudo-build`` reads it for an input outside a shirudo
+       checkout.
    * - ``/tmp/shirudo-build-XXXXXX.bpf.o``
      - ``build``
      - none
      - Temporary object, removed after packaging.
+   * - ``/tmp/shirudo-go-XXXXXX/``
+     - ``build``
+     - ``0700``
+     - Work directory of ``bpf-go-build`` for ``.bpf.go`` input, removed
+       once the driver and every process it started have exited.
    * - ``$TMPDIR/shirudo-bpm-build.XXXXXX/``
      - ``bpm build``
      - ``0700``
