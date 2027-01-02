@@ -6,6 +6,8 @@ package com.security.rasp;
 import static net.bytebuddy.matcher.ElementMatchers.isInterface;
 import static net.bytebuddy.matcher.ElementMatchers.isSubTypeOf;
 import static net.bytebuddy.matcher.ElementMatchers.nameStartsWith;
+import static net.bytebuddy.matcher.ElementMatchers.named;
+import static net.bytebuddy.matcher.ElementMatchers.namedOneOf;
 import static net.bytebuddy.matcher.ElementMatchers.not;
 import static net.bytebuddy.matcher.ElementMatchers.takesArgument;
 
@@ -15,6 +17,7 @@ import java.lang.instrument.Instrumentation;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.sql.Connection;
 import java.sql.Statement;
 import java.util.List;
 import net.bytebuddy.agent.builder.AgentBuilder;
@@ -23,14 +26,15 @@ import net.bytebuddy.asm.Advice;
 import net.bytebuddy.utility.JavaModule;
 
 /*
- * Instruments every class that implements JDBC Statement, the JVM's
- * driver classes loaded already included: execute(), executeQuery() and
- * executeUpdate() of a String start with a call of the shield's
- * ShirudoHooks slot, which SqlInjectionAdvisor.check() is bound to while
- * the shield is installed. Byte Buddy registers its own transformer, for
- * classes the shield cannot name, and the uninstall resets it. It also
- * catches what goes wrong with a class and leaves the class as it was:
- * Failures has the install fail when that was a class loaded already.
+ * Instruments every class that implements JDBC Statement or Connection,
+ * the JVM's driver classes loaded already included: execute*() and
+ * addBatch() of a String, and prepareStatement() and prepareCall(), start
+ * with a call of the shield's ShirudoHooks slot, which
+ * SqlInjectionAdvisor.check() is bound to while the shield is installed.
+ * Byte Buddy registers its own transformer, for classes the shield cannot
+ * name, and the uninstall resets it. It also catches what goes wrong with
+ * a class and leaves the class as it was: Failures has the install fail
+ * when that was a class loaded already.
  */
 public final class SqlInjectionShield implements Shield {
     private static final MethodType CHECK = MethodType.methodType(void.class, String.class);
@@ -93,12 +97,17 @@ public final class SqlInjectionShield implements Shield {
             .with(failures)
             .type(isSubTypeOf(Statement.class).and(not(isInterface())))
             .transform((builder, type, loader, module, domain) -> builder.visit(
-                advice.on(nameStartsWith("execute").and(takesArgument(0, String.class)))))
+                advice.on(nameStartsWith("execute").or(named("addBatch"))
+                    .and(takesArgument(0, String.class)))))
+            .type(isSubTypeOf(Connection.class).and(not(isInterface())))
+            .transform((builder, type, loader, module, domain) -> builder.visit(
+                advice.on(namedOneOf("prepareStatement", "prepareCall")
+                    .and(takesArgument(0, String.class)))))
             .installOn(inst);
         /* The agent calls uninstall(), which resets the transformer. */
         if (failures.first() != null)
-            throw new IllegalStateException("a loaded JDBC Statement is not guarded", failures.first());
-        System.out.println("[RASP Agent] SQL injection shield installed on JDBC Statement");
+            throw new IllegalStateException("a loaded JDBC class is not guarded", failures.first());
+        System.out.println("[RASP Agent] SQL injection shield installed on JDBC Statement and Connection");
     }
 
     @Override
@@ -107,6 +116,6 @@ public final class SqlInjectionShield implements Shield {
             return;
         transformer.reset(inst, AgentBuilder.RedefinitionStrategy.RETRANSFORMATION);
         transformer = null;
-        System.out.println("[RASP Agent] SQL injection shield removed from JDBC Statement");
+        System.out.println("[RASP Agent] SQL injection shield removed from JDBC Statement and Connection");
     }
 }

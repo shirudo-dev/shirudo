@@ -1,11 +1,32 @@
 # java-sql-inj
 
 The `java-sql-inj` package installs the `java-sql-inj` Java upatch: a
-Byte Buddy shield that instruments every JDBC `Statement` and blocks an
-`execute`, `executeQuery` or `executeUpdate` whose SQL carries a
-structural SQL injection, a quote that ends a literal before a comment
-or a tautology such as `OR 1=1`. A blocked statement throws a
-`SecurityException` in the application before it reaches the database.
+Byte Buddy shield that instruments every JDBC `Statement` and
+`Connection`. It blocks the SQL text of `execute*`, `addBatch`,
+`prepareStatement` and `prepareCall` when it carries a structural SQL
+injection. A blocked statement throws a `SecurityException` in the
+application before it reaches the database.
+
+The check, in `SqlGuard`, is a small SQL lexer that knows string
+literals, quoted identifiers (`"..."`, `` `...` ``, `[...]`) and comments,
+and looks only outside literals. It blocks:
+
+- a comment: `--`, `#`, or a `/* ... */` anywhere but first or last in the
+  statement, which is where tracing agents and ORMs put theirs;
+- a second statement after a `;`;
+- an `OR` whose operands are literals that compare true, such as
+  `OR 1=1`, `OR 'a'='a'`, `OR 2>1`, `OR(1=1)` or `OR TRUE`;
+- a comparison of two string literals that is true, wherever it stands,
+  since no application compares two string constants.
+
+An `AND` tautology passes, since query builders emit `AND 1=1`, and so
+does a pattern inside a literal, such as `'A OR 1=1 sale'`. A statement
+with bind parameters carries none of this. It is an example, not a
+parser of any dialect, and it does not see an injection that uses
+neither, such as a `UNION SELECT` appended to a numeric condition with
+no tautology. A query that holds a comment on purpose inside the
+statement, such as an optimizer hint `/*+ hint */` after `SELECT`, is
+blocked.
 
 The package also ships `vulnerable-app.jar`, a small application that
 concatenates its argument into a query against an in-memory H2
@@ -24,9 +45,10 @@ application, not a boundary against root; see
 Byte Buddy copies a call of the shield's `ShirudoHooks` slot into the
 start of each of those methods; the slot holds the check while the
 shield is installed and a no-op after. The shield retransforms the
-`Statement` classes a running JVM has loaded already, so an attach
-covers the driver of a JVM that ran queries before it. An unload resets
-Byte Buddy's transformer, which retransforms those classes back.
+`Statement` and `Connection` classes a running JVM has loaded already,
+so an attach covers the driver of a JVM that ran queries before it. An
+unload resets Byte Buddy's transformer, which retransforms those classes
+back.
 
 The shield is built for Java 11, and its manifest says so with
 `Shirudo-Shield-Affects: 11..`: on a Java 8 JVM the agent skips it and
@@ -63,12 +85,25 @@ upatches/java-sql-inj/test/run-tests.sh
 ```
 
 It checks that a driver loaded before the attach blocks an injected
-query. It also checks what happens with a `Statement` class the shield
-cannot rewrite, such as one with a method at the JVM's size limit. When
-the class is loaded already, the shield is not installed, the driver
-goes back to its own code and the load counts the JVM as not reached.
-When the class loads later, the shield names it on stderr, stays in the
-other classes and still counts as installed.
+query, a batch and a prepared statement, and runs one that has the
+pattern inside a literal. It also checks what happens with a `Statement`
+class the shield cannot rewrite, such as one with a method at the JVM's
+size limit. When the class is loaded already, the shield is not
+installed, the driver goes back to its own code and the load counts the
+JVM as not reached. When the class loads later, the shield names it on
+stderr, stays in the other classes and still counts as installed.
+
+`SqlGuard` needs only a JDK. The test is a table of statements and
+whether each is blocked; it needs no database and no Maven:
+
+```sh
+cd upatches/java-sql-inj
+javac -d /tmp/sqlguard agent/src/main/java/com/security/rasp/SqlGuard.java \
+    agent/src/test/java/com/security/rasp/SqlGuardTest.java
+java -cp /tmp/sqlguard com.security.rasp.SqlGuardTest
+```
+
+It prints how many rows pass and exits 1 when one differs.
 
 ## Try it on a target
 
@@ -86,7 +121,7 @@ sql_inj_vuln admin
 The blocked run prints:
 
 ```text
-[RASP ALERT] SQL Injection Attempt Detected: SELECT * FROM users WHERE username = 'admin' OR 1=1'
+[RASP ALERT] SQL Injection Attempt Detected (OR with a condition that is always true): SELECT * FROM users WHERE username = 'admin' OR 1=1'
 [App] RASP safely aborted execution: Request blocked by RASP: Malicious SQL patterns detected.
 ```
 

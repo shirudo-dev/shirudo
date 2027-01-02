@@ -113,6 +113,9 @@ start whole
 check "a driver without the shield runs the query" "$(ask query)" ran
 check "an attach installs the shield" "$(attach)" applied
 check "the driver loaded before it blocks the query" "$(ask query)" blocked
+check "it blocks a batch" "$(ask batch)" blocked
+check "it blocks a statement a connection prepares" "$(ask prepare)" blocked
+check "it runs a query with the pattern inside a literal" "$(ask benign)" ran
 check "the JVM has the index" "$(ask 'prop shirudo.agent')" "$digest"
 check "a class it cannot rewrite loads after it" "$(ask 'load Broken')" Broken
 check "the shield names that class" \
@@ -126,7 +129,7 @@ check "the attach fails" "$(attach)" failed
 check "the JVM does not have the index" "$(ask 'prop shirudo.agent')" null
 check "the JVM does not have the shield" "$(ask 'prop shirudo.agent.java-sql-inj')" null
 check "the agent says why" \
-	"$(grep -c 'not installed: java-sql-inj: .*a loaded JDBC Statement is not guarded' "$work/broken.err")" 1
+	"$(grep -c 'not installed: java-sql-inj: .*a loaded JDBC class is not guarded' "$work/broken.err")" 1
 check "the driver is back as it was" "$(ask query)" ran
 
 [ "$nfail" -eq 0 ] || { cat "$work"/*.err >&2; exit 1; }
