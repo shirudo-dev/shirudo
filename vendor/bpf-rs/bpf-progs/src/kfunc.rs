@@ -23,9 +23,22 @@
 //! The prototype must match the kernel's: libbpf refuses to load a program
 //! whose declaration does not. The interim record format supports `i32`,
 //! `u32`, `i64` and `u64` and `*const u8` (C `const char *`) as argument
-//! and return types, and no `void` return. Calling a kfunc is `unsafe`;
+//! and return types, and `()` for a `void` return. A `Kptr<T>` argument is passed as a
+//! kernel struct pointer. An argument may also be a raw
+//! pointer to a type named like a kernel struct, `*const file` of
+//! [`kernel_types!`](crate::kernel_types) or `*mut bpf_progs::kfunc::bpf_dynptr`:
+//! the shim declares it as a pointer to that struct. Calling a kfunc is `unsafe`;
 //! the verifier checks the arguments, and the program must have a
 //! GPL-compatible license.
+
+/// The kernel's `struct bpf_dynptr`, opaque: 16 bytes the verifier tracks
+/// on the stack. Create one with `MaybeUninit` and let a helper such as
+/// `bpf_dynptr_from_mem` initialize it.
+#[allow(non_camel_case_types)]
+#[repr(C, align(8))]
+pub struct bpf_dynptr {
+    _opaque: [u64; 2],
+}
 
 /// Declares kfuncs.
 ///

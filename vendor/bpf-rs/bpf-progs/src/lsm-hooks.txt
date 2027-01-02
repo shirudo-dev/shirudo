@@ -1,0 +1,259 @@
+backing_file_alloc result backing_file user_file
+backing_file_free void backing_file
+bdev_alloc_security result bdev
+bdev_free_security void bdev
+bdev_setintegrity result bdev type value size
+binder_set_context_mgr result mgr
+binder_transaction result from to
+binder_transfer_binder result from to
+binder_transfer_file result from to file
+bpf result cmd attr size kernel
+bpf_map result map fmode
+bpf_map_create result map attr token kernel
+bpf_map_free void map
+bpf_prog result prog
+bpf_prog_free void prog
+bpf_prog_load result prog attr token kernel
+bpf_token_capable result token cap
+bpf_token_cmd result token cmd
+bpf_token_create result token attr path
+bpf_token_free void token
+bprm_check_security result bprm
+bprm_committed_creds void bprm
+bprm_committing_creds void bprm
+bprm_creds_for_exec result bprm
+bprm_creds_from_file result bprm file
+capable result cred ns cap opts
+capget result target effective inheritable permitted
+capset result new old effective inheritable permitted
+cred_alloc_blank result cred gfp
+cred_free void cred
+cred_getlsmprop void c prop
+cred_getsecid void c secid
+cred_prepare result new old gfp
+cred_transfer void new old
+current_getlsmprop_subj void prop
+d_instantiate void dentry inode
+dentry_create_files_as result dentry mode name old new
+dentry_init_security result dentry mode name xattr_name cp
+file_alloc_security result file
+file_fcntl result file cmd arg
+file_free_security void file
+file_ioctl result file cmd arg
+file_ioctl_compat result file cmd arg
+file_lock result file cmd
+file_mprotect result vma reqprot prot
+file_open result file
+file_permission result file mask
+file_post_open result file mask
+file_receive result file
+file_release void file
+file_send_sigiotask result tsk fown sig
+file_set_fowner void file
+file_truncate result file
+find_cgroup_shim void prog bpf_func
+fs_context_dup result fc src_sc
+fs_context_parse_param result fc param
+fs_context_submount result fc reference
+func_proto result func_id prog
+get_retval_range result prog retval_range
+getprocattr result p name value
+getselfattr result attr ctx size flags
+has_d_inode_locked result prog
+hook_returns_errno result btf_id
+inet_conn_established void sk skb
+inet_conn_request result sk skb req
+inet_csk_clone void newsk req
+init result
+initramfs_populated void
+inode_alloc_security result inode
+inode_copy_up result src new
+inode_copy_up_xattr result src name
+inode_create result idmap dir dentry mode
+inode_file_getattr result dentry fa
+inode_file_setattr result dentry fa
+inode_follow_link result dentry inode rcu
+inode_free_security void inode
+inode_free_security_rcu void inode_security
+inode_get_acl result idmap dentry acl_name
+inode_getattr result path
+inode_getlsmprop void inode prop
+inode_getsecctx result inode cp
+inode_getsecurity result idmap inode name buffer alloc
+inode_getxattr result dentry name
+inode_init_security result inode dir qstr xattrs xattr_count
+inode_init_security_anon result inode name context_inode
+inode_invalidate_secctx void inode
+inode_killpriv result idmap dentry
+inode_link result idmap old_dentry dir new_dentry
+inode_listsecurity result inode buffer remaining_size
+inode_listxattr result dentry
+inode_mkdir result idmap dir dentry mode
+inode_mknod result idmap dir dentry mode dev
+inode_need_killpriv result dentry
+inode_notifysecctx result inode ctx ctxlen
+inode_permission result idmap inode mask
+inode_post_create_tmpfile void idmap inode
+inode_post_remove_acl void idmap dentry acl_name
+inode_post_removexattr void dentry name
+inode_post_set_acl void dentry acl_name kacl
+inode_post_setattr void idmap dentry ia_valid
+inode_post_setxattr void dentry name value size flags
+inode_readlink result dentry
+inode_remove_acl result idmap dentry acl_name
+inode_removexattr result idmap dentry name
+inode_rename result old_dir old_dentry new_dir new_dentry
+inode_rmdir result dir dentry
+inode_set_acl result idmap dentry acl_name kacl
+inode_setattr result idmap dentry attr
+inode_setintegrity result inode type value size
+inode_setsecctx result dentry ctx ctxlen
+inode_setsecurity result inode name value size flags
+inode_setxattr result idmap dentry name value size flags
+inode_symlink result idmap dir dentry old_name
+inode_unlink result dir dentry
+inode_xattr_skipcap result name
+ipc_getlsmprop void ipcp prop
+ipc_permission result ipcp flag
+is_sleepable_hook result btf_id
+is_trusted result prog
+ismaclabel result name
+kernel_act_as result new secid
+kernel_create_files_as result new inode
+kernel_load_data result id contents
+kernel_module_request result kmod_name
+kernel_post_load_data result buf size id description
+kernel_post_read_file result file buf size id
+kernel_read_file result file id contents
+kernfs_init_security result kn_dir kn
+key_alloc result key cred flags
+key_getsecurity result key buffer
+key_permission result key_ref cred need_perm
+key_post_create_or_update void keyring key payload payload_len flags create
+locked_down result what
+lsmprop_to_secctx result prop cp
+mm_read_access result task mode
+mmap_addr result addr
+mmap_backing_file result vma backing_file user_file
+mmap_file result file reqprot prot flags
+move_mount result from_path to_path
+mptcp_add_subflow result sk ssk
+msg_msg_alloc_security result msg
+msg_msg_free_security void msg
+msg_queue_alloc_security result perm
+msg_queue_associate result perm msqflg
+msg_queue_free_security void perm
+msg_queue_msgctl result perm cmd
+msg_queue_msgrcv result perm msg target type mode
+msg_queue_msgsnd result perm msg msqflg
+namespace_free void ns
+namespace_init result ns
+namespace_install result nsset ns
+netlink_send result sk skb
+path_notify result path mask obj_type
+perf_event_alloc result event
+perf_event_open result type
+perf_event_read result event
+perf_event_write result event
+ptrace_access_check result child mode
+ptrace_traceme result parent
+quota_on result dentry
+quotactl result cmds type id sb
+release_secctx void cp
+req_classify_flow void req flic
+sb_alloc_security result sb
+sb_clone_mnt_opts result oldsb newsb kern_flags set_kern_flags
+sb_delete void sb
+sb_eat_lsm_opts result orig mnt_opts
+sb_free_mnt_opts void mnt_opts
+sb_free_security void sb
+sb_kern_mount result sb
+sb_mnt_opts_compat result sb mnt_opts
+sb_mount result dev_name path type flags data
+sb_pivotroot result old_path new_path
+sb_remount result sb mnt_opts
+sb_set_mnt_opts result sb mnt_opts kern_flags set_kern_flags
+sb_show_options result m sb
+sb_statfs result dentry
+sb_umount result mnt flags
+sctp_assoc_established result asoc skb
+sctp_assoc_request result asoc skb
+sctp_bind_connect result sk optname address addrlen
+sctp_sk_clone void asoc sk newsk
+secctx_to_secid result secdata seclen secid
+secid_to_secctx result secid cp
+secmark_refcount_dec void
+secmark_refcount_inc void
+secmark_relabel_packet result secid
+sem_alloc_security result perm
+sem_associate result perm semflg
+sem_free_security void perm
+sem_semctl result perm cmd
+sem_semop result perm sops nsops alter
+setprocattr result name value size
+setselfattr result attr ctx size flags
+settime result ts tz
+shm_alloc_security result perm
+shm_associate result perm shmflg
+shm_free_security void perm
+shm_shmat result perm shmaddr shmflg
+shm_shmctl result perm cmd
+sk_alloc_security result sk family priority
+sk_clone_security void sk newsk
+sk_free_security void sk
+sk_getsecid void sk secid
+sock_graft void sk parent
+socket_accept result sock newsock
+socket_bind result sock address addrlen
+socket_connect result sock address addrlen
+socket_create result family type protocol kern
+socket_getpeername result sock
+socket_getpeersec_dgram result sock skb secid
+socket_getpeersec_stream result sock optval optlen len
+socket_getsockname result sock
+socket_getsockopt result sock level optname
+socket_listen result sock backlog
+socket_post_create result sock family type protocol kern
+socket_recvmsg result sock msg size flags
+socket_sendmsg result sock msg size
+socket_setsockopt result sock level optname
+socket_shutdown result sock how
+socket_sock_rcv_skb result sk skb
+socket_socketpair result socka sockb
+syslog result type
+task_alloc result task clone_flags
+task_cgroup_attach result task dst_cgrp
+task_fix_setgid result new old flags
+task_fix_setgroups result new old
+task_fix_setuid result new old flags
+task_free void task
+task_getioprio result p
+task_getlsmprop_obj void p prop
+task_getpgid result p
+task_getscheduler result p
+task_getsid result p
+task_kill result p info sig cred
+task_movememory result p
+task_prctl result option arg2 arg3 arg4 arg5
+task_prlimit result cred tcred flags
+task_setioprio result p ioprio
+task_setnice result p nice
+task_setpgid result p pgid
+task_setrlimit result p resource new_rlim
+task_setscheduler result p
+task_to_inode void p inode
+tpm_command result file command command_len
+tun_dev_alloc_security result security
+tun_dev_attach result sk security
+tun_dev_attach_queue result security
+tun_dev_create result
+tun_dev_open result security
+unix_may_send result sock other
+unix_stream_connect result sock other newsk
+uring_allowed result
+uring_cmd result ioucmd
+uring_override_creds result new
+uring_sqpoll result
+userns_create result cred
+verify_prog result vlog prog
+vm_enough_memory result mm pages

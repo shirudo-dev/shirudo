@@ -21,6 +21,7 @@ bpf_progs::fentry!(vfs_fallocate, fn see_entry(file: Option<bpf_progs::Kptr<file
     }
 });
 
-bpf_progs::lsm!(file_open, fn check_file(_file: Option<bpf_progs::Kptr<file>>) -> bpf_progs::Result<()> {
+bpf_progs::lsm!(file_open, fn check_file(prev: bpf_progs::Result) -> bpf_progs::Result {
+    prev?;
     Ok(())
 });

@@ -3,8 +3,8 @@
 
 //! The names most programs use: `use bpf_progs::prelude::*;`.
 
-pub use crate::errno::{Errno, Result};
+pub use crate::errno::*;
 pub use crate::helpers;
 pub use crate::kernel::Kptr;
-pub use crate::maps::{Array, PerCpuArray, Pod};
-pub use crate::{fentry, fexit, kernel_types, kfunc, license, lsm, maps, printk, tp_btf};
+pub use crate::maps::{Array, AtomicTaskStorage, PerCpuArray, Pod, SkStorage, TaskStorage};
+pub use crate::{fentry, fexit, kernel_types, kfunc, license, lsm, lsm_sleepable, lsm_void, maps, printk, tp_btf};

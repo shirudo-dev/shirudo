@@ -35,13 +35,37 @@ fn run(cmd: &mut Command) -> Result<(), String> {
     }
 }
 
+struct TemporaryFile(PathBuf);
+
+impl Drop for TemporaryFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 impl Build<'_> {
+    fn lsm_hooks(&self) -> Option<PathBuf> {
+        let sibling = self.header.with_file_name("vmlinux-lsm-hooks.txt");
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+        if self.header.ends_with("vendor/linux/vmlinux.h") {
+            let root = self.header.parent()?.parent()?.parent()?;
+            let generated = root.join("build/vmlinux-lsm-hooks.txt");
+            if generated.is_file() {
+                return Some(generated);
+            }
+        }
+        None
+    }
+
     fn rust(
         &self,
         source: &Path,
         output: &Path,
         probe: bool,
         support: Option<&Path>,
+        derive: &Path,
     ) -> Result<(), String> {
         let mut cmd = Command::new(self.rustc);
         cmd.args([
@@ -84,6 +108,13 @@ impl Build<'_> {
         } else {
             cmd.args(["-Cembed-bitcode=yes", "--cfg", "feature=\"panic-handler\""]);
         }
+        if let Some(hooks) = self.lsm_hooks() {
+            cmd.env("BPF_LSM_HOOKS", hooks);
+        } else {
+            cmd.env_remove("BPF_LSM_HOOKS");
+        }
+        cmd.arg("--extern").arg(format!("bpf_progs_derive={}", derive.display()));
+        cmd.arg("-L").arg(format!("dependency={}", self.work_dir.display()));
         cmd.arg("-o").arg(output).arg(source);
         run(&mut cmd)
     }
@@ -119,7 +150,13 @@ impl Build<'_> {
             }
         }
         fs::create_dir_all(self.work_dir).map_err(|e| e.to_string())?;
-        let path = |name| -> PathBuf { self.work_dir.join(name) };
+        let path = |name: &str| -> PathBuf { self.work_dir.join(name) };
+        let derive_source = self.bpf_source.parent()
+            .ok_or("bpf-progs source has no parent directory")?.join("derive.rs");
+        let derive = TemporaryFile(path(&format!("{}bpf_progs_derive{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX)));
+        run(Command::new(self.rustc)
+            .args(["--edition=2024", "--crate-type=proc-macro", "--crate-name", "bpf_progs_derive"])
+            .arg("-o").arg(&derive.0).arg(derive_source))?;
         let support = path("libbpf_progs.rlib");
         let probe = path("probe.bc");
         let probe_archive = path("probe.a");
@@ -131,9 +168,9 @@ impl Build<'_> {
         let linked = path("linked.bc");
         let optimized = path("optimized.bc");
         let result = path("result.o");
-        self.rust(self.bpf_source, &support, false, None)?;
+        self.rust(self.bpf_source, &support, false, None, &derive.0)?;
         if !self.core {
-            self.rust(self.source, &clean_archive, false, Some(&support))?;
+            self.rust(self.source, &clean_archive, false, Some(&support), &derive.0)?;
             self.bitcode(&clean_archive, &clean)?;
             run(Command::new(self.llc)
                 .args(["-march=bpfel", "-mcpu=v4", "-O=2", "-filetype=obj", "-o"])
@@ -146,7 +183,7 @@ impl Build<'_> {
             fs::copy(&result, self.output).map_err(|e| e.to_string())?;
             return Ok(());
         }
-        self.rust(self.source, &probe_archive, true, Some(&support))?;
+        self.rust(self.source, &probe_archive, true, Some(&support), &derive.0)?;
         self.bitcode(&probe_archive, &probe)?;
         run(Command::new(self.llc)
             .args(["-march=bpfel", "-mcpu=v4", "-O=2", "-filetype=obj", "-o"])
@@ -156,7 +193,7 @@ impl Build<'_> {
         let records = bpf_btf::elf_sections(&object, ".bpf.core")?;
         fs::write(&c, bpf_shim::generate(&records)?).map_err(|e| e.to_string())?;
         bpf_shim::compile(self.clang, &c, &cbc, self.header, &[self.include])?;
-        self.rust(self.source, &clean_archive, false, Some(&support))?;
+        self.rust(self.source, &clean_archive, false, Some(&support), &derive.0)?;
         self.bitcode(&clean_archive, &clean)?;
         run(Command::new(self.llvm_link)
             .arg(&cbc)
@@ -168,7 +205,8 @@ impl Build<'_> {
         // the program itself defines, as the probe object shows, so that
         // globaldce drops the accessors and llc emits no code or BTF for
         // them.
-        let public = bpf_btf::defined_globals(&object)?;
+        let mut public = bpf_btf::defined_globals(&object)?;
+        public.extend(bpf_shim::map_names(&records)?);
         if public.is_empty() {
             return Err("the probe object defines no global symbol".into());
         }

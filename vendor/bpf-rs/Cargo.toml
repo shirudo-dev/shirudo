@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: BSD-2-Clause
 [workspace]
 resolver = "3"
-members = ["bpf-progs", "bpf-build", "bpf-btf", "bpf-shim"]
+members = ["bpf-progs", "bpf-progs-derive", "bpf-build", "bpf-btf", "bpf-shim"]
 
 [workspace.package]
 edition = "2024"

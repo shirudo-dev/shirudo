@@ -11,17 +11,15 @@
 //! For these program types the context is an array of 64-bit slots, one
 //! per argument of the kernel function, in order. Each parameter is
 //! decoded from its slot through [`FromCtx`], implemented for integers,
-//! `bool`, raw pointers and `Option<Kptr<T>>`. Arguments wider than 64 bits (structs
-//! passed by value) are not supported.
+//! `bool`, raw pointers and `Option<Kptr<T>>`. Arguments wider than 64 bits
+//! (structs passed by value) are not supported.
 //!
-//! The parameters must follow the attach target's prototype, in order and
-//! with the same types: the macros cannot check them, and a parameter in
-//! the wrong place decodes another argument's slot. The verifier only
-//! checks that the slots read exist and that pointers are used as the BTF
-//! types allow. A program may declare fewer parameters than the target
-//! has with `fentry!`, `lsm!` and `tp_btf!`, and the trailing arguments
-//! are then ignored. `fexit!` must declare every argument, because the
-//! return value comes in the slot after the last one.
+//! Tracing parameters must follow the attach target's prototype in order
+//! and with the same types. `fentry!` and `tp_btf!` may omit trailing
+//! arguments. `fexit!` must declare every argument because the return value
+//! comes in the slot after the last one. LSM macros select named arguments
+//! from a generated hook table. The verifier checks the slots and pointer
+//! types; callers must use the argument types of the hook prototype.
 //!
 //! | Macro | Body returns | Program returns |
 //! |---|---|---|
@@ -29,12 +27,36 @@
 //! | [`fexit!`](crate::fexit) | `()` | 0 |
 //! | [`tp_btf!`](crate::tp_btf) | `()` | 0 |
 //! | [`lsm!`](crate::lsm) | [`Result`](crate::Result) | 0, or `-errno` |
+//! | [`lsm_sleepable!`](crate::lsm_sleepable) | [`Result`](crate::Result) | 0, or `-errno` |
+//! | [`lsm_void!`](crate::lsm_void) | `()` | 0 |
 //!
 //! The verifier accepts only 0 from `fentry` and `fexit` programs, and the
 //! kernel ignores what a `tp_btf` program returns, so their bodies return
 //! nothing. The verifier checks all 64 bits of the returned register
 //! against the range the program type allows, so an LSM program returns
 //! `-errno` sign-extended to 64 bits.
+
+//! A named argument must occur in the selected kernel's hook table.
+//! A missing previous result or an unknown argument is a compile error.
+//!
+//! ```compile_fail
+//! use bpf_progs::Result;
+//! bpf_progs::lsm!(file_open, fn missing_prev() -> Result { Ok(()) });
+//! ```
+//!
+//! ```compile_fail
+//! use bpf_progs::Result;
+//! bpf_progs::lsm!(file_open, fn bad_name(missing: u64, prev: Result) -> Result { prev });
+//! ```
+//!
+//! ```compile_fail
+//! use bpf_progs::Result;
+//! bpf_progs::lsm!(unknown_hook, fn bad_hook(prev: Result) -> Result { prev });
+//! ```
+//!
+//! ```compile_fail
+//! bpf_progs::lsm_void!(file_open, fn wrong_kind() {});
+//! ```
 
 use crate::kernel::Kptr;
 
@@ -213,36 +235,56 @@ macro_rules! tp_btf {
     };
 }
 
-/// Defines a BPF LSM program, run at an LSM hook.
-///
-/// The parameters are the hook's arguments. The body returns
-/// [`Result`](crate::Result): `Ok(())` lets the operation continue and
-/// `Err(e)` denies it with `-e`.
-///
-/// The body runs only while every earlier BPF LSM program on the hook has
-/// returned 0: the kernel's trampoline skips the remaining programs once
-/// one returns non-zero, so the body need not check an earlier result.
-///
-/// The hook must return `int` with 0 or `-errno`. Hooks returning `void`
-/// are not supported, nor are the hooks whose result is 0 or 1
-/// (`inode_xattr_skipcap`, `xfrm_state_pol_flow_match`,
-/// `audit_rule_known`), which `Result` cannot express: the verifier refuses
-/// a negative return from them.
-///
-/// ```ignore
-/// bpf_progs::lsm!(socket_create, fn deny_packet(family: i32, ty: i32, protocol: i32,
-///                                         kern: i32) -> bpf_progs::Result {
-///     if family == 17 { Err(EPERM) } else { Ok(()) }
-/// });
-/// ```
-#[macro_export]
-macro_rules! lsm {
-    ($target:ident, $(#[$meta:meta])* fn $name:ident ($($arg:ident : $ty:ty),* $(,)?)
-     -> $ret:ty $body:block) => {
-        $crate::__hook!(
-            ::core::concat!("lsm/", ::core::stringify!($target)),
-            $(#[$meta])* $name ($($arg: $ty),*) -> $ret $body
-            => |call| $crate::__private::ret_lsm(call())
-        );
-    };
+#[cfg(test)]
+mod tests {
+    use crate::errno::EPERM;
+
+    crate::lsm_sleepable!(file_open, fn check_file(prev: crate::Result) -> bpf_progs::Result {
+        prev?;
+        Ok(())
+    });
+
+    crate::lsm!(socket_create, fn indexed_lsm(family: i32, prev: crate::Result) -> bpf_progs::Result {
+        prev?;
+        if family == 7 { Err(EPERM) } else { Ok(()) }
+    });
+
+    crate::lsm_void!(bprm_committed_creds, fn void_lsm() {});
+
+    #[test]
+    fn named_lsm_reads_selected_slots_and_preserves_return() {
+        let mut ctx = [7u64, 10, 20, 30, 0];
+        // SAFETY: the array supplies all slots the declarations read.
+        unsafe {
+            assert_eq!(indexed_lsm(ctx.as_ptr()), -1);
+            ctx[0] = 8;
+            assert_eq!(indexed_lsm(ctx.as_ptr()), 0);
+            ctx[4] = (-13i64) as u64;
+            assert_eq!(indexed_lsm(ctx.as_ptr()), -13);
+            ctx[4] = 1;
+            assert_eq!(indexed_lsm(ctx.as_ptr()), -22);
+            ctx[4] = (-4096i64) as u64;
+            assert_eq!(indexed_lsm(ctx.as_ptr()), -22);
+            ctx[1] = (-7i64) as u64;
+            assert_eq!(check_file(ctx.as_ptr()), -7);
+            assert_eq!(void_lsm(ctx.as_ptr()), 0);
+        }
+    }
+
+    #[test]
+    fn nullable_kernel_context_pointer() {
+        use super::FromCtx;
+        let value = 42u32;
+        // SAFETY: zero is a null kernel pointer; the non-null slot has the
+        // type and lifetime expected by the conversion.
+        unsafe {
+            assert!(Option::<crate::Kptr<'_, u32>>::from_ctx(0).is_none());
+            let ptr = Option::<crate::Kptr<'_, u32>>::from_ctx(
+                (&raw const value) as usize as u64,
+            ).unwrap();
+            assert_eq!(ptr.as_ptr(), &raw const value);
+        }
+    }
+
+
 }

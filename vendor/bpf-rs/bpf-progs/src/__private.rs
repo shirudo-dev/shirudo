@@ -170,7 +170,7 @@ macro_rules! __core_field_record {
     ($ty:ident, $field:ident, $fty:expr) => {
         const _: () = ::core::assert!(
             $crate::__private::is_field_type($fty),
-            "kernel_types! field types are u8, u16, u32, u64, i8, i16, i32, i64 and Kptr<T>"
+            "kernel_types! field types are u8, u16, u32, u64, i8, i16, i32, i64, Kptr<T>, Embed<T> and Addr"
         );
         $crate::__core_record!(
             "BPF_CORE_FIELD_V1",
@@ -266,39 +266,159 @@ pub const fn is_field_type(ty: &str) -> bool {
         }
         i += 1;
     }
-    b.len() > 4 && b[0] == b'p' && b[1] == b't' && b[2] == b'r' && b[3] == b'_'
+    if bytes_eq(b, b"addr") {
+        return true;
+    }
+    (b.len() > 4 && b[0] == b'p' && b[1] == b't' && b[2] == b'r' && b[3] == b'_')
+        || (b.len() > 6
+            && b[0] == b'e'
+            && b[1] == b'm'
+            && b[2] == b'b'
+            && b[3] == b'e'
+            && b[4] == b'd'
+            && b[5] == b'_')
 }
 
 /// The kfunc record spelling of a Rust type as `stringify!` gave it, which
 /// keeps the spaces of the source. Fails the build for a type the record
-/// format does not have.
-pub const fn kfunc_type(ty: &str) -> &'static str {
-    const TYPES: [&str; 5] = ["i32", "u32", "i64", "u64", "*const u8"];
+/// format does not have. A raw pointer to a named type (`*const file`,
+/// `*mut bpf_progs::bpf_dynptr`) passes through unchanged: the shim declares it
+/// as a pointer to the kernel struct of the last path segment's name.
+pub const fn kfunc_type(ty: &'static str) -> &'static str {
+    const TYPES: [&str; 6] = ["i32", "u32", "i64", "u64", "*const u8", "()"];
     let b = ty.as_bytes();
     let mut t = 0;
     while t < TYPES.len() {
-        // Compare ignoring spaces: `* const u8` is `*const u8`.
-        let want = TYPES[t].as_bytes();
-        let (mut i, mut j) = (0, 0);
-        loop {
-            while i < b.len() && b[i] == b' ' {
-                i += 1;
-            }
-            while j < want.len() && want[j] == b' ' {
-                j += 1;
-            }
-            if i == b.len() || j == want.len() || b[i] != want[j] {
-                break;
-            }
-            i += 1;
-            j += 1;
-        }
-        if i == b.len() && j == want.len() {
+        if spaced_eq(b, TYPES[t].as_bytes()) {
             return TYPES[t];
         }
         t += 1;
     }
-    panic!("kfunc! types are i32, u32, i64, u64 and *const u8")
+    if is_struct_ptr(b) || is_kptr(b) {
+        return ty;
+    }
+    panic!("kfunc! types are i32, u32, i64, u64, *const u8 and pointers to kernel structs")
+}
+
+// The shim validates the enclosed kernel type name in the probe record.
+const fn is_kptr(b: &[u8]) -> bool {
+    let prefix = b"Kptr<";
+    let mut i = 0;
+    let mut p = 0;
+    while i < b.len() && p < prefix.len() {
+        if b[i] != b' ' {
+            if b[i] != prefix[p] { return false; }
+            p += 1;
+        }
+        i += 1;
+    }
+    if p != prefix.len() { return false; }
+    let mut nonspace = 0;
+    while i < b.len() && b[i] != b'>' {
+        if b[i] != b' ' { nonspace += 1; }
+        i += 1;
+    }
+    if nonspace == 0 || i == b.len() { return false; }
+    i += 1;
+    while i < b.len() {
+        if b[i] != b' ' { return false; }
+        i += 1;
+    }
+    true
+}
+
+/// Whether `a` and `b` are equal ignoring spaces.
+const fn spaced_eq(a: &[u8], b: &[u8]) -> bool {
+    let (mut i, mut j) = (0, 0);
+    loop {
+        while i < a.len() && a[i] == b' ' {
+            i += 1;
+        }
+        while j < b.len() && b[j] == b' ' {
+            j += 1;
+        }
+        if i == a.len() || j == b.len() {
+            return i == a.len() && j == b.len();
+        }
+        if a[i] != b[j] {
+            return false;
+        }
+        i += 1;
+        j += 1;
+    }
+}
+
+/// Whether `ty` is `*const` or `*mut` followed by a path of identifiers,
+/// spaces aside.
+const fn is_struct_ptr(ty: &[u8]) -> bool {
+    let mut i = 0;
+    while i < ty.len() && ty[i] == b' ' {
+        i += 1;
+    }
+    if i == ty.len() || ty[i] != b'*' {
+        return false;
+    }
+    i += 1;
+    while i < ty.len() && ty[i] == b' ' {
+        i += 1;
+    }
+    let rest = ty.len() - i;
+    if rest > 5 && ty[i] == b'c' && ty[i + 1] == b'o' && ty[i + 2] == b'n' && ty[i + 3] == b's'
+        && ty[i + 4] == b't'
+    {
+        i += 5;
+    } else if rest > 3 && ty[i] == b'm' && ty[i + 1] == b'u' && ty[i + 2] == b't' {
+        i += 3;
+    } else {
+        return false;
+    }
+    let mut ident = false;
+    let mut any = false;
+    let mut last = i;
+    while i < ty.len() {
+        let c = ty[i];
+        if c.is_ascii_alphanumeric() || c == b'_' {
+            if !ident && c.is_ascii_digit() {
+                return false;
+            }
+            ident = true;
+            any = true;
+        } else if c == b' ' {
+        } else if c == b':' {
+            ident = false;
+            last = i + 1;
+        } else {
+            return false;
+        }
+        i += 1;
+    }
+    any && !is_primitive(ty, last)
+}
+
+/// Whether the identifier from `at` on, spaces aside, names a Rust
+/// primitive or C scalar rather than a kernel struct.
+const fn is_primitive(ty: &[u8], mut at: usize) -> bool {
+    const NAMES: [&[u8]; 14] = [
+        b"u8", b"u16", b"u32", b"u64", b"i8", b"i16", b"i32", b"i64", b"usize", b"isize",
+        b"c_void", b"c_char", b"c_int", b"c_long",
+    ];
+    while at < ty.len() && ty[at] == b' ' {
+        at += 1;
+    }
+    let mut end = ty.len();
+    while end > at && ty[end - 1] == b' ' {
+        end -= 1;
+    }
+    let (_, tail) = ty.split_at(at);
+    let (name, _) = tail.split_at(end - at);
+    let mut n = 0;
+    while n < NAMES.len() {
+        if bytes_eq(name, NAMES[n]) {
+            return true;
+        }
+        n += 1;
+    }
+    false
 }
 
 /// The shim's atomic fetch-and-add on a `u64`.
@@ -387,8 +507,16 @@ mod tests {
     #[test]
     fn kfunc_types_take_the_record_spelling() {
         assert_eq!(kfunc_type("i32"), "i32");
+        assert_eq!(kfunc_type("()"), "()");
+        assert_eq!(kfunc_type("Kptr < file >"), "Kptr < file >");
         assert_eq!(kfunc_type("* const u8"), "*const u8");
         assert_eq!(kfunc_type("*const  u8"), "*const u8");
+    }
+
+    #[test]
+    fn kfunc_types_take_struct_pointers() {
+        assert_eq!(kfunc_type("* const file"), "* const file");
+        assert_eq!(kfunc_type("* mut bpf :: bpf_dynptr"), "* mut bpf :: bpf_dynptr");
     }
 
     #[test]
@@ -402,6 +530,9 @@ mod tests {
         assert!(is_field_type("u32"));
         assert!(is_field_type("i8"));
         assert!(is_field_type("ptr_inode"));
+        assert!(is_field_type("embed_qstr"));
+        assert!(is_field_type("addr"));
+        assert!(!is_field_type("embed_"));
         assert!(!is_field_type("ptr_"));
         assert!(!is_field_type("usize"));
         assert!(!is_field_type("bool"));

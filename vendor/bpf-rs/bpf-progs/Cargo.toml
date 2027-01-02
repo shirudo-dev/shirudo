@@ -9,6 +9,9 @@ edition.workspace = true
 license = "GPL-2.0 OR BSD-2-Clause"
 version.workspace = true
 
+[dependencies]
+bpf-progs-derive = { path = "../bpf-progs-derive" }
+
 [features]
 default = ["panic-handler"]
 # Provide the #[panic_handler] for BPF targets. Turn it off to supply your

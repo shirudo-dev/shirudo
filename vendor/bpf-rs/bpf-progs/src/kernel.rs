@@ -42,8 +42,12 @@
 //! - A field declared `Kptr<T>` returns `Option<Kptr<T>>`, `None` for a null
 //!   pointer. With `try_get`, `None` means missing or null.
 //!
-//! Field types are `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64` and
-//! `Kptr<T>` for a pointer to another declared type. Type and field names are
+//! Field types are `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32`, `i64`,
+//! `Kptr<T>` for a pointer to another declared type, `Embed<T>` for a
+//! struct member of declared type `T` held inside the object, which reads
+//! as a `Kptr<T>` to the member, and `Addr` for a kernel address of another type
+//! (`void *`, `const unsigned char *`), which reads as a `KernelAddr`.
+//! `UserAddr` names an address in the current task. Type and field names are
 //! the kernel's, as BTF has them. A field that has the same name as a method
 //! of `Kptr` (`as_ptr`, `try_get`) can only be read with
 //! `try_get`.
@@ -62,6 +66,22 @@
 
 use core::marker::PhantomData;
 use core::ptr::NonNull;
+
+/// A kernel type that names `struct task_struct`.
+///
+/// # Safety
+/// This type must represent the kernel's `struct task_struct`.
+pub unsafe trait TaskType {}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __task_type {
+    (task_struct) => {
+        // SAFETY: kernel_types! names this type after struct task_struct.
+        unsafe impl $crate::kernel::TaskType for task_struct {}
+    };
+    ($other:ident) => {};
+}
 
 /// A pointer to a kernel object of type `T`, valid for the hook invocation
 /// that received it (`'a`).
@@ -219,12 +239,33 @@ macro_rules! kernel_types {
     };
 }
 
+/// Mark kernel type names declared by C typedefs instead of struct tags.
+///
+/// Declare the same names with [`kernel_types!`]. This tells the shim to
+/// use the typedef spelling for field and embedded-member accessors.
+#[macro_export]
+macro_rules! kernel_typedefs {
+    ($($name:ident),+ $(,)?) => {
+        $crate::__core_backend!("kernel_typedefs!");
+        $($crate::__core_record!("BPF_CORE_TYPEDEF_V1", ::core::stringify!($name));)+
+    };
+}
+
 #[doc(hidden)]
 #[macro_export]
 macro_rules! __kernel_type {
     // Normalize the fields to (name kind type), kind `val` or `ptr`.
     (@parse $head:tt [$($done:tt)*]) => {
         $crate::__kernel_type!(@emit $head $($done)*);
+    };
+    (@parse $head:tt [$($done:tt)*] $field:ident : Embed<$target:ident> $(, $($rest:tt)*)?) => {
+        $crate::__kernel_type!(@parse $head [$($done)* ($field embed $target)] $($($rest)*)?);
+    };
+    (@parse $head:tt [$($done:tt)*] $field:ident : Addr $(, $($rest:tt)*)?) => {
+        $crate::__kernel_type!(@parse $head [$($done)* ($field addr KernelAddr)] $($($rest)*)?);
+    };
+    (@parse $head:tt [$($done:tt)*] $field:ident : UserAddr $(, $($rest:tt)*)?) => {
+        $crate::__kernel_type!(@parse $head [$($done)* ($field useraddr UserAddr)] $($($rest)*)?);
     };
     (@parse $head:tt [$($done:tt)*] $field:ident : Kptr<$target:ident> $(, $($rest:tt)*)?) => {
         $crate::__kernel_type!(@parse $head [$($done)* ($field ptr $target)] $($($rest)*)?);
@@ -234,6 +275,15 @@ macro_rules! __kernel_type {
     };
     (@trait_parse $head:tt [$($done:tt)*]) => {
         $crate::__kernel_type!(@trait $head $($done)*);
+    };
+    (@trait_parse $head:tt [$($done:tt)*] $field:ident : Embed<$target:ident> $(, $($rest:tt)*)?) => {
+        $crate::__kernel_type!(@trait_parse $head [$($done)* ($field embed $target)] $($($rest)*)?);
+    };
+    (@trait_parse $head:tt [$($done:tt)*] $field:ident : Addr $(, $($rest:tt)*)?) => {
+        $crate::__kernel_type!(@trait_parse $head [$($done)* ($field addr KernelAddr)] $($($rest)*)?);
+    };
+    (@trait_parse $head:tt [$($done:tt)*] $field:ident : UserAddr $(, $($rest:tt)*)?) => {
+        $crate::__kernel_type!(@trait_parse $head [$($done)* ($field useraddr UserAddr)] $($($rest)*)?);
     };
     (@trait_parse $head:tt [$($done:tt)*] $field:ident : Kptr<$target:ident> $(, $($rest:tt)*)?) => {
         $crate::__kernel_type!(@trait_parse $head [$($done)* ($field ptr $target)] $($($rest)*)?);
@@ -247,6 +297,7 @@ macro_rules! __kernel_type {
         $(#[$meta])*
         #[allow(non_camel_case_types)]
         $vis enum $ty {}
+        $crate::__task_type!($ty);
 
         #[allow(non_upper_case_globals, dead_code)]
         impl $ty {
@@ -281,6 +332,81 @@ macro_rules! __kernel_type {
                     } else {
                         ::core::option::Option::None
                     }
+                }
+            }
+        }
+    };
+    (@field $ty:ident $field:ident addr $fty:ident) => {
+        $crate::__core_field_record!($ty, $field, "addr");
+        impl $crate::kernel::FieldOf<$ty>
+            for $crate::kernel::Field<$ty, { $crate::kernel::field_id(::core::stringify!($field)) }>
+        {
+            type Value<'a> = $crate::address::KernelAddr;
+
+            #[inline(always)]
+            fn try_read<'a>(ptr: $crate::Kptr<'a, $ty>) -> ::core::option::Option<$crate::address::KernelAddr> {
+                let exists = $crate::__core_exists!($ty, $field);
+                let read = $crate::__core_read!($ty, $field, u64);
+                // SAFETY: as for a value field.
+                unsafe {
+                    if exists(ptr.as_ptr().cast()) != 0 {
+                        ::core::option::Option::Some($crate::address::KernelAddr::new(read(ptr.as_ptr().cast())))
+                    } else {
+                        ::core::option::Option::None
+                    }
+                }
+            }
+        }
+    };
+    (@field $ty:ident $field:ident useraddr $fty:ident) => {
+        $crate::__kernel_type!(@address_field $ty $field $crate::uprobe::UserAddr);
+    };
+    (@address_field $ty:ident $field:ident $address:ty) => {
+        $crate::__core_field_record!($ty, $field, "addr");
+        impl $crate::kernel::FieldOf<$ty>
+            for $crate::kernel::Field<$ty, { $crate::kernel::field_id(::core::stringify!($field)) }>
+        {
+            type Value<'a> = $address;
+            #[inline(always)]
+            fn try_read<'a>(ptr: $crate::Kptr<'a, $ty>) -> ::core::option::Option<$address> {
+                let exists = $crate::__core_exists!($ty, $field);
+                let read = $crate::__core_read!($ty, $field, u64);
+                unsafe {
+                    if exists(ptr.as_ptr().cast()) != 0 {
+                        ::core::option::Option::Some(<$address>::new(read(ptr.as_ptr().cast())))
+                    } else {
+                        ::core::option::Option::None
+                    }
+                }
+            }
+        }
+    };
+    (@field $ty:ident $field:ident embed $target:ident) => {
+        $crate::__core_field_record!(
+            $ty,
+            $field,
+            ::core::concat!("embed_", ::core::stringify!($target))
+        );
+        impl $crate::kernel::FieldOf<$ty>
+            for $crate::kernel::Field<$ty, { $crate::kernel::field_id(::core::stringify!($field)) }>
+        {
+            type Value<'a> = $crate::Kptr<'a, $target>;
+
+            #[inline(always)]
+            fn try_read<'a>(
+                ptr: $crate::Kptr<'a, $ty>,
+            ) -> ::core::option::Option<$crate::Kptr<'a, $target>> {
+                let exists = $crate::__core_exists!($ty, $field);
+                let read = $crate::__core_read!($ty, $field, *const ::core::ffi::c_void);
+                // SAFETY: the accessor returns the address of a member
+                // inside the object `ptr` points to, valid as long as it.
+                unsafe {
+                    if exists(ptr.as_ptr().cast()) == 0 {
+                        return ::core::option::Option::None;
+                    }
+                    ::core::option::Option::Some($crate::Kptr::from_raw(
+                        read(ptr.as_ptr().cast()).cast::<$target>(),
+                    ))
                 }
             }
         }
@@ -334,6 +460,17 @@ macro_rules! __kernel_type {
         #[doc = ::core::concat!("Reads `", ::core::stringify!($field), "`.")]
         fn $field(self) -> $fty;
     };
+    (@sig $field:ident addr $fty:ident) => {
+        #[doc = ::core::concat!("Reads address `", ::core::stringify!($field), "` as a kernel address.")]
+        fn $field(self) -> $crate::address::KernelAddr;
+    };
+    (@sig $field:ident useraddr $fty:ident) => {
+        fn $field(self) -> $crate::uprobe::UserAddr;
+    };
+    (@sig $field:ident embed $target:ident) => {
+        #[doc = ::core::concat!("The address of embedded member `", ::core::stringify!($field), "`.")]
+        fn $field(self) -> $crate::Kptr<'a, super::$target>;
+    };
     (@sig $field:ident ptr $target:ident) => {
         #[doc = ::core::concat!("Reads pointer `", ::core::stringify!($field), "`; `None` when null.")]
         fn $field(self) -> ::core::option::Option<$crate::Kptr<'a, super::$target>>;
@@ -346,6 +483,30 @@ macro_rules! __kernel_type {
             // points to, which is valid for the hook invocation; the
             // verifier checks the access.
             unsafe { read(self.as_ptr().cast()) }
+        }
+    };
+    (@method $ty:ident $field:ident addr $fty:ident) => {
+        #[inline(always)]
+        fn $field(self) -> $crate::address::KernelAddr {
+            let read = $crate::__core_read!($ty, $field, u64);
+            // SAFETY: as for a value field.
+            $crate::address::KernelAddr::new(unsafe { read(self.as_ptr().cast()) })
+        }
+    };
+    (@method $ty:ident $field:ident useraddr $fty:ident) => {
+        #[inline(always)]
+        fn $field(self) -> $crate::uprobe::UserAddr {
+            let read = $crate::__core_read!($ty, $field, u64);
+            $crate::uprobe::UserAddr::new(unsafe { read(self.as_ptr().cast()) })
+        }
+    };
+    (@method $ty:ident $field:ident embed $target:ident) => {
+        #[inline(always)]
+        fn $field(self) -> $crate::Kptr<'a, super::$target> {
+            let read = $crate::__core_read!($ty, $field, *const ::core::ffi::c_void);
+            // SAFETY: the address of a member of the object `self` points
+            // to, valid as long as it; the verifier checks reads through it.
+            unsafe { $crate::Kptr::from_raw(read(self.as_ptr().cast()).cast::<super::$target>()) }
         }
     };
     (@method $ty:ident $field:ident ptr $target:ident) => {
@@ -363,4 +524,25 @@ macro_rules! __kernel_type {
             }
         }
     };
+}
+
+#[cfg(all(test, bpf_core_shim))]
+mod address_field_tests {
+    crate::kernel_types! {
+        struct address_fields {
+            kernel: Addr,
+            user: UserAddr,
+        }
+    }
+
+    #[test]
+    fn generated_fields_have_address_space_types() {
+        fn check<'a>(p: crate::Kptr<'a, address_fields>) {
+            let _: crate::address::KernelAddr = p.kernel();
+            let _: crate::uprobe::UserAddr = p.user();
+            let _: Option<crate::address::KernelAddr> = p.try_get(address_fields::kernel);
+            let _: Option<crate::uprobe::UserAddr> = p.try_get(address_fields::user);
+        }
+        let _ = check;
+    }
 }
