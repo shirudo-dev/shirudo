@@ -29,4 +29,4 @@ key = 0
 
 [upatches.tree]
 id = "app-sandbox-policy"
-fixes = ["CVE-2026-109618", "CVE-2026-109619"]
+fixes = ["CVE-2026-109618", "CVE-2026-109619", "CVE-2026-115560", "CVE-2026-123007", "CVE-2026-123633"]

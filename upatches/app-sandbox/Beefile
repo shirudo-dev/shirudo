@@ -21,6 +21,11 @@ id = "php-fpm"
 bit = 0x2
 paths = ["/usr/sbin/php-fpm*", "/usr/local/sbin/php-fpm"]
 
+[[upatches.policy]]
+id = "nginx"
+bit = 0x4
+paths = ["/usr/sbin/nginx", "/usr/local/nginx/sbin/nginx", "/usr/local/openresty/nginx/sbin/nginx"]
+
 # The advisories go with the rules, which a node loads only after these
 # programs.
 [upatches.tree]

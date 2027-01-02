@@ -92,9 +92,8 @@ port and virtual host it serves. The name of a task plays no part. A
 program named `nginx` that runs from another file keeps its behavior,
 and so does every other program that loads the same library.
 
-A bit means the same to every upatch on a target. `apache` has the ID
-and the bit it has in the `app-sandbox` package, and `nginx` a bit that
-package leaves free.
+A bit means the same to every upatch on a target. `apache` and `nginx`
+have the IDs and the bits they have in the `app-sandbox` package.
 
 A second program, at the entry of `ossl_statem_fatal()`, where OpenSSL
 ends a handshake, counts the handshakes that ended on a refusal.

@@ -7,6 +7,7 @@
 [policies]
 apache = 0x1
 php-fpm = 0x2
+nginx = 0x4
 
 [networks]
 localnet = [
@@ -37,3 +38,15 @@ network = ["@localnet"]
 create = ["*.php", "*.phar", "*.phtml", "*.pht", "*.php?"]
 rename = ["*.php", "*.phar", "*.phtml", "*.pht", "*.php?"]
 write = ["*.php", "*.phar", "*.phtml", "*.pht", "*.php?"]
+
+# nginx executes only its own binary. There is no network rule: a reverse
+# proxy reaches upstreams anywhere. Name them, as in
+# network = ["@localnet", "192.0.2.0/24"], to keep a compromised worker
+# from connecting out.
+[sandbox.nginx]
+exec = []
+
+[sandbox.nginx.deny]
+create = ["*.so", "*.php", "*.sh"]
+rename = ["*.so", "*.php", "*.sh"]
+write = ["*.so", "*.php", "*.sh"]

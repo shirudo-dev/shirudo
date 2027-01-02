@@ -27,17 +27,28 @@ nothing.
 The packages ship sandboxes for Apache httpd and PHP-FPM that keep a
 web application from writing the PHP files it serves, from starting
 other programs and from reaching beyond private networks: what an
-attacker who found a hole in the application does first. Replace them
+attacker who found a hole in the application does first. A third, for
+nginx, keeps it from starting other programs and from writing shared
+objects, PHP files and shell scripts. It has no network rule, because
+the upstreams of a reverse proxy differ from site to site. Replace them
 with sandboxes for your own applications.
 
 The tree entry of `app-sandbox-policy` names the PHP2Shell advisories,
-CVE-2026-109618 and CVE-2026-109619, as `fixes`, so that a backend that
-reads the tree counts a node that loaded the rules as shielded against
-them: a node loads them only after the programs, and keeps the programs
-while the rules are loaded. The sandboxes do not close the hole in PHP:
-a request can still run the attacker's code in the application. They
-keep that code from leaving a PHP file behind, from running another
-program and from connecting out. Upgrade PHP as well.
+CVE-2026-109618, CVE-2026-109619 and CVE-2026-115560, as `fixes`, so
+that a backend that reads the tree counts a node that loaded the rules
+as shielded against them: a node loads them only after the programs, and
+keeps the programs while the rules are loaded. The sandboxes do not
+close the holes in PHP: a request can still run the attacker's code in
+the application. They keep that code from leaving a PHP file behind,
+from running another program and from connecting out. Upgrade PHP as
+well.
+
+The entry names the NGINX2Shell advisories, CVE-2026-123007 and
+CVE-2026-123633, the same way. The `nginx` sandbox does not close those
+holes either: a request can still run the attacker's code in a worker,
+which can connect anywhere. It keeps that code from running another
+program and from leaving a shared object, a PHP file or a shell script
+behind. Upgrade nginx as well, in the order "Limits" gives.
 
 A sandbox restricts and never grants: a task in it keeps every limit it
 had. It is not a boundary against root outside the sandbox, and a file
@@ -198,6 +209,11 @@ walks through it.
   without the label, whether a path or a pattern named it. Load
   `app-sandbox` again after the application is installed or upgraded:
   unload the rules, then the programs, and load them in the other order.
+- An upgrade of nginx without a restart, `SIGUSR2` to its master process,
+  executes the new binary from the sandbox. While that file has no label
+  the sandbox refuses it with `EACCES`, and the old nginx keeps serving.
+  Load `app-sandbox` again before the signal, or restart nginx after the
+  load.
 - While the rules are replaced, between the unload of the old ones and
   the load of the new ones, a task in a sandbox is restricted in
   nothing.

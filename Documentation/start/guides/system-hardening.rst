@@ -24,9 +24,9 @@ write, which you can change without touching the programs. The
 application is not changed, restarted with other options or wrapped: the
 rules apply to every task that executes its file.
 
-The rules package ships example rules for Apache httpd and PHP-FPM that
-are used in this example workflow. The policy can be further scoped or
-relaxed as needed in individual environments.
+The rules package ships example rules for Apache httpd, PHP-FPM and
+nginx. This workflow uses those for Apache httpd. The policy can be
+further scoped or relaxed as needed in individual environments.
 
 Before you begin
 ----------------
@@ -137,12 +137,12 @@ Publish and deliver the sandbox
       operator$ POLICY_DIGEST=$(jq -r '.shields[1].manifest_digest' build/tutorial/sandbox.json)
       operator$ tools/backend/jobs/shields-put build/tutorial/sandbox.json
       shields-put: oci://127.0.0.1:15444/hardening/app-sandbox:1.0.0 app-sandbox (no advisory)
-      shields-put: oci://127.0.0.1:15444/hardening/app-sandbox-policy:1.0.0 app-sandbox-policy (CVE-2026-109618, CVE-2026-109619)
+      shields-put: oci://127.0.0.1:15444/hardening/app-sandbox-policy:1.0.0 app-sandbox-policy (CVE-2026-109618, CVE-2026-109619, CVE-2026-115560, CVE-2026-123007, CVE-2026-123633)
       shields-put: loaded shields: 2
 
    The catalog ``put-shields`` wrote holds the ``sha256:`` values its
    commands printed after ``--package-digest``. The backend lists the
-   rules package with the two advisories its ``Beefile`` names as the
+   rules package with the advisories its ``Beefile`` names as the
    ones it mitigates, because the programs alone restrict nothing.
 
 3. Append the programs to the tree:
@@ -283,7 +283,7 @@ are.
 
       operator$ sed '/^\[sandbox.apache\]$/,/^network/s|"@localnet"\]|"@localnet", "1.1.1.1/32"]|' upatches/app-sandbox/policy/sandbox.toml >build/tutorial/sandbox.toml
       operator$ diff upatches/app-sandbox/policy/sandbox.toml build/tutorial/sandbox.toml
-      25c25
+      26c26
       < network = ["@localnet"]
       ---
       > network = ["@localnet", "1.1.1.1/32"]

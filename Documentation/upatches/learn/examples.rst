@@ -159,9 +159,9 @@ app-sandbox
        upatch for slot 0 built from ``app-sandbox-policy.bpf.c``
    * - Policy labels
      - one ``[[upatches.policy]]`` table per sandbox in the Beefile of
-       ``app-sandbox``, ``apache`` and ``php-fpm``, each a bit and the
-       executables that put a task in the sandbox, those of PHP-FPM by
-       the pattern ``/usr/sbin/php-fpm*``
+       ``app-sandbox``, ``apache``, ``php-fpm`` and ``nginx``, each a
+       bit and the executables that put a task in the sandbox, those of
+       PHP-FPM by the pattern ``/usr/sbin/php-fpm*``
    * - Generated data
      - ``sandbox_policy`` of ``app-sandbox-policy``, which
        ``gen_policy.py`` writes from ``sandbox.toml``; ``sandbox.h``
@@ -169,8 +169,9 @@ app-sandbox
    * - Tree entries
      - ``app-sandbox`` and ``app-sandbox-policy``, without a selector;
        the second has ``fixes`` naming the PHP2Shell advisories,
-       CVE-2026-109618 and CVE-2026-109619, which its two sandboxes
-       contain rather than close
+       CVE-2026-109618, CVE-2026-109619 and CVE-2026-115560, and the
+       NGINX2Shell ones, CVE-2026-123007 and CVE-2026-123633, which its
+       sandboxes contain rather than close
 
 A task that executed a file of a sandbox carries its policy bit in
 ``shirudo_task_policy``, and so do its children. The programs read that

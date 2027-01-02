@@ -20,7 +20,7 @@ name:
 ```toml
 [policies]
 apache = 0x1
-apache-helpers = 0x4
+apache-helpers = 0x8
 
 [networks]
 localnet = ["127.0.0.0/8", "10.0.0.0/8", "::1/128"]

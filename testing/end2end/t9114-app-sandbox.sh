@@ -188,7 +188,7 @@ test_expect_success 'the packages of upatches/app-sandbox build with the rules t
 	build shipped "$VERSION" &&
 	"$S" bpm info data "$W/$RULES-$VERSION.bee" "upatches/$RULES.upatch" \
 		>"$W/shipped.data" &&
-	grep -qF ".sandboxes = (__u64)3," "$W/shipped.data" &&
+	grep -qF ".sandboxes = (__u64)7," "$W/shipped.data" &&
 	grep -qF ".net_enforced = (__u64)3," "$W/shipped.data"
 '
 
@@ -202,10 +202,10 @@ test_expect_success 'a sandbox the rules give no policy bit fails the build' '
 
 test_expect_success 'a policy bit the programs do not label fails the build' '
 	stage other-bit &&
-	sed -i "s/^apache = 0x1\$/apache = 0x4/" \
+	sed -i "s/^apache = 0x1\$/apache = 0x8/" \
 		"$W/other-bit/policy/sandbox.toml" &&
 	! build other-bit "$VERSION" 2>"$W/other-bit.err" &&
-	grep -qF "has no policy apache with bit 0x4" "$W/other-bit.err"
+	grep -qF "has no policy apache with bit 0x8" "$W/other-bit.err"
 '
 
 test_expect_success 'the operator publishes both packages, and the backend lists them as available' '

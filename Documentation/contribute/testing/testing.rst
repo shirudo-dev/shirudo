@@ -2289,7 +2289,7 @@ and prints which of them the kernel denied. The test:
    and ``helper-b``, and one it may not, ``other``, to the node, with a
    symbolic link ``helper-link`` to the last, and runs the probe:
    nothing is denied;
-#. builds both packages as they ship and reads the rules of their two
+#. builds both packages as they ship and reads the rules of their three
    sandboxes back with ``bpm info data``, and checks that ``bpm build``
    of the rules fails for a sandbox without a bit in ``[policies]`` and
    for a bit the Beefile of the programs gives no policy of that name;
