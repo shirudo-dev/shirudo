@@ -53,6 +53,7 @@ make -C testing unit/<suite>                # one unit suite
 make -C testing functional/<family>         # one family, its VM tests too
 make tests VM=0                             # without the target tests
 make tests BACKEND=0                        # without the backend's SQL tests
+make -C testing unit JOBS=8                 # 8 host tests at once, each printed whole when it ends
 make tests VM=0 BACKEND=0 SANITIZE=address,undefined  # CI: gcc on a PR, clang too on main
 make tests VM=0 BACKEND=0 SANITIZE=thread CC=clang    # CI on main: TSan, for threads and handlers
 sh .github/scripts/msan-deps.sh             # MSan: instrumented libraries once,

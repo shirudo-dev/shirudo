@@ -406,6 +406,23 @@ such as ``upatch``. A family runs its operator tests in number order,
 then boots its VM and runs its target tests there. ``make -j`` boots the
 VMs of several families side by side.
 
+Set ``JOBS`` to run up to that many unit suites or test scripts of the
+build host at once:
+
+.. code-block:: console
+
+   $ make tests VM=0 JOBS=8
+   $ make -C testing unit JOBS=8
+
+The default is 1. With a higher number, :src:`testing/run-tests.sh`
+prints the output of each test when the test ends, after a line ``#
+<test>`` that names it, so the order differs between runs. Standard
+error goes to standard output with the rest. ``JOBS`` does not change
+how many files make compiles or how many VMs it boots at once, which
+``make -j`` sets, and the target tests in a VM still run one at a time.
+Each goal applies the limit on its own: ``make -j4`` with ``JOBS=8`` can
+run 32 host tests at once.
+
 Leave out every test that boots a VM, for a host without KVM:
 
 .. code-block:: console

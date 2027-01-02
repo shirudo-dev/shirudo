@@ -184,7 +184,10 @@ unit tests offline with the pinned Rust toolchain.
        compiles to branches, not a table in ``.rodata``
    * - ``t1010-test-filter``
      - Script regex matching through ``-t`` and ``TEST_FILTER``, command-line
-       precedence, empty and invalid patterns, ordering and failure status
+       precedence, empty and invalid patterns, ordering and failure status;
+       with ``JOBS``, scripts that run at once, the output of each printed
+       whole under its name, failed scripts and scripts that did not start
+       counted, and invalid numbers refused
 
    * - ``t1010-local-stack``
      - VM-first service configuration and stable public trust across starts
