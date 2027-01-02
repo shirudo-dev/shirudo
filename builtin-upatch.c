@@ -747,7 +747,7 @@ static void list_pinned(const char *name, struct list_row *row)
 	upatch_payload_sha256(name, row->payload, sizeof(row->payload));
 }
 
-static void list_rows_print(const struct list_row *rows, size_t n_rows)
+static void list_rows_print(struct list_row *rows, size_t n_rows)
 {
 	size_t width = NAME_COLUMN_MIN;
 	char payload[19];
@@ -758,8 +758,10 @@ static void list_rows_print(const struct list_row *rows, size_t n_rows)
 		printf("  none\n");
 		return;
 	}
-	for (i = 0; i < n_rows; i++)
+	for (i = 0; i < n_rows; i++) {
+		printable(rows[i].name);
 		width = max(width, strlen(rows[i].name));
+	}
 	printf("  %-*s  %-6s  %-8s  %-6s  %-4s  %s\n", (int)width, "NAME",
 	       "LOADED", "ARCHIVED", "TYPE", "KIND", "PAYLOAD");
 	for (i = 0; i < n_rows; i++) {
@@ -797,7 +799,7 @@ static int list_rows_json(const struct list_row *rows, size_t n_rows)
 		const struct list_row *r = &rows[i];
 
 		json_obj_open(&e);
-		json_kv_string(&e, "name", r->name);
+		json_kv_string_lossy(&e, "name", r->name);
 		if (r->loaded < 0)
 			json_kv_null(&e, "loaded");
 		else
