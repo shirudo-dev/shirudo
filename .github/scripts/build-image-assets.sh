@@ -8,6 +8,12 @@ set -euo pipefail
 : "${SHIRUDO_PACKAGE_DIR:?SHIRUDO_PACKAGE_DIR must name the downloaded shirudo package artifact}"
 : "${OUTPUT_DIR:?OUTPUT_DIR must name the artifact output directory}"
 
+# A workflow names them relative to its workspace, and the generators
+# and apt-get below take a path as it is given.
+SHIRUDO_DIR="$(realpath "$SHIRUDO_DIR")"
+SHIRUDO_PACKAGE_DIR="$(realpath "$SHIRUDO_PACKAGE_DIR")"
+OUTPUT_DIR="$(realpath -m "$OUTPUT_DIR")"
+
 config_root="${SHIRUDO_DIR}/infra/image-inputs/config-root"
 runtime_conf="${SHIRUDO_DIR}/infra/image-inputs/runtime-root/etc/shirudo/shirudo.conf"
 bpf_cert="${SHIRUDO_DIR}/infra/certs/shirudo.der"

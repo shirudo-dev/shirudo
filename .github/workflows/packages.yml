@@ -279,11 +279,12 @@ jobs:
       - name: Build image assets with a temporary signer
         env:
           SHIRUDO_ADDITIONAL_CONFIG_CERT_B64: ${{ github.event.inputs.additional_config_cert }}
-        run: |
-          SHIRUDO_DIR="$GITHUB_WORKSPACE" \
-            SHIRUDO_PACKAGE_DIR="$GITHUB_WORKSPACE/shirudo-packages" \
-            OUTPUT_DIR="$GITHUB_WORKSPACE/shirudo-image-assets" \
-            .github/scripts/build-image-assets.sh
+          # Relative to the workspace the step runs in: github.workspace
+          # names the runner's path, which the job's container does not have.
+          SHIRUDO_DIR: .
+          SHIRUDO_PACKAGE_DIR: shirudo-packages
+          OUTPUT_DIR: shirudo-image-assets
+        run: .github/scripts/build-image-assets.sh
 
       - name: Upload image assets
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
