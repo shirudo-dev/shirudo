@@ -1,0 +1,106 @@
+% SPDX-License-Identifier: BSD-2-Clause
+% Copyright (c) 2026 Authors of shirudo
+%
+% The TPM objects shirudo uses and what each does for which command: the
+% writer key authorizes every change to the register, the EK lets the
+% operator's challenge reach the AK only in that TPM, the AK certifies
+% the register and quotes the PCRs, and the operator verifies the
+% evidence (concepts/background/tpm.rst).
+\documentclass[tikz,dvisvgm]{standalone}
+\usepackage{shirudo-figure}
+
+\begin{document}
+\begin{tikzpicture}
+  \useasboundingbox (0,0) rectangle (900,627);
+
+  \draw[frame] (20,70) rectangle (214,615);
+  \draw[frame] (300,70) rectangle (880,615);
+
+  \foreach \x/\y/\w/\h in {315/14/200/40,
+      32/228/170/78, 32/380/170/78,
+      315/132/200/58, 315/228/200/78, 315/380/200/78, 315/510/200/78,
+      655/132/210/78, 655/380/210/78, 655/510/210/96}
+    \draw[box] (\x,\y) rectangle ++(\w,\h);
+
+  % Inside the TPM.
+  \draw[flow] (415,190) -- (415,226);
+  \draw[flow] (415,306) -- (415,378);
+  \draw[flow] (760,210) -- (760,378);
+  \draw[flow] (760,458) -- (760,508);
+  \draw[flow] (515,419) -- (653,419);
+  \draw[flow] (515,440) -- (575,440) -- (575,549) -- (653,549);
+
+  % In and out of it.
+  \draw[flow] (485,54) -- (485,130);
+  \draw[flow] (315,34) -- (165,34) -- (165,226);
+  \draw[flow] (760,52) -- (760,130);
+  \draw[flow] (202,267) -- (313,267);
+  \draw[flow] (315,419) -- (204,419);
+
+  \begin{scope}[note, every node/.append style={anchor=base west}]
+    \node[title] at (32,96) {Operator host};
+    \node[title] at (312,96) {TPM};
+    \node[small] at (315,120) {Endorsement hierarchy};
+    \node[small] at (655,120) {Owner hierarchy};
+
+    \node[title] at (327,40) {Manufacturer's CA};
+
+    \node[code] at (44,252) {attest challenge};
+    \node at (44,274) {a secret for the EK,};
+    \node at (44,292) {bound to the AK's Name};
+    \node[small] at (32,330) {or an enrollment service};
+    \node[code] at (44,404) {attest verify};
+    \node at (44,426) {checks the signatures};
+    \node at (44,444) {and the pinned Names};
+
+    \node[title] at (327,156) {EK certificate};
+    \node at (327,178) {in the TPM's NV memory};
+    \node[title] at (327,252) {Endorsement key (EK)};
+    \node at (327,274) {P-384 or RSA 2048};
+    \node at (327,292) {decrypts, never signs};
+    \node[title] at (327,404) {Attestation key (AK)};
+    \node at (327,426) {P-384, restricted signing};
+    \node at (327,444) {Name pinned at enrollment};
+    \node[title] at (327,534) {Session key};
+    \node at (327,556) {P-384, EK template};
+    \node at (327,574) {salts every session};
+
+    \node[title] at (667,156) {NV writer key};
+    \node at (667,178) {RSA-3072, new every boot};
+    \node at (667,196) {signs each extension};
+    \node[title] at (667,404) {Measurement register};
+    \node at (667,426) {NV extend index};
+    \node at (667,444) {0x01818E00};
+    \node[title] at (667,534) {PCRs};
+    \node at (667,556) {SHA-256 bank, no hierarchy};
+    \node at (667,574) {9: the register's anchor};
+    \node at (667,592) {config PCR: image update};
+
+    \node[small] at (655,22) {upatch load and unload,};
+    \node[small] at (655,38) {tree operations, revocations};
+
+    \begin{scope}[small]
+      \node at (495,98) {signs};
+      \node at (425,212) {describes};
+      \node at (425,336) {ActivateCredential:};
+      \node at (425,352) {the secret, for this AK only};
+      \node at (770,290) {PolicySigned,};
+      \node at (770,306) {NV\_Extend};
+      \node at (770,488) {anchor};
+    \end{scope}
+  \end{scope}
+
+  \begin{scope}[note, small, every node/.append style={anchor=base}]
+    \node at (240,26) {\ttfamily --ek-ca};
+    \node at (257,259) {challenge};
+    \node at (257,411) {evidence};
+    \node at (584,411) {NV\_Certify};
+    \node at (614,541) {Quote};
+  \end{scope}
+
+  \foreach \x/\y/\n in {784/96/1, 257/290/2, 545/470/3, 257/442/4} {
+    \draw[fig-line, line width=0.9bp] (\x,\y) circle[radius=9];
+    \node[anchor=base, note, small] at (\x,\y+4) {\n};
+  }
+\end{tikzpicture}
+\end{document}

@@ -25,6 +25,7 @@
 
 #include "bpm_oci.h"
 #include "crypto.h"
+#include "http.h"
 #include "curl.h"
 #include "hex.h"
 #include "io.h"
@@ -123,34 +124,12 @@ static size_t bpm_write_memory(void *ptr, size_t size, size_t nmemb, void *ud)
 	return n;
 }
 
-/* A download bounded by the size its manifest declares. */
-struct bpm_file_sink {
-	int		fd;
-	int		err;
-	__u64		room;
-	bool		overflow;
-};
-
-static size_t bpm_write_file(void *ptr, size_t size, size_t nmemb, void *ud)
-{
-	struct bpm_file_sink *s = ud;
-	size_t n = size * nmemb;
-
-	if (n > s->room) {
-		s->overflow = true;
-		return 0;
-	}
-	s->room -= n;
-	s->err = write_complete(s->fd, ptr, n);
-	return s->err ? 0 : n;
-}
-
 /* The descriptor is the caller's: a body is restarted in place. */
-static int sink_restart(struct bpm_file_sink *s, int fd, __u64 room)
+static int sink_restart(struct curl_sink_fd *s, int fd, __u64 limit)
 {
 	if (ftruncate(fd, 0) || lseek(fd, 0, SEEK_SET) < 0)
 		return -errno;
-	*s = (struct bpm_file_sink){ .fd = fd, .room = room };
+	*s = (struct curl_sink_fd){ .fd = fd, .limit = limit };
 	return 0;
 }
 
@@ -161,6 +140,12 @@ static size_t bpm_header(void *ptr, size_t size, size_t nmemb, void *ud)
 	size_t n = size * nmemb;
 	char *v;
 
+	/* A redirect, proxy response or 1xx starts a separate header block. */
+	if (span_has_prefix_nocase(ptr, n, "HTTP/")) {
+		r->www_auth[0] = '\0';
+		r->location[0] = '\0';
+		return n;
+	}
 	if (span_to_str(line, sizeof(line), ptr, n))
 		return n;
 	v = line;
@@ -410,24 +395,64 @@ int bpm_oci_parse_endpoint(const char *endpoint, struct bpm_oci_client *c)
  * carry takes at a floor rate: room bytes, in a minute and at 128 KiB a
  * second.
  */
-static void bpm_curl_deadlines(CURL *curl, __u64 room)
+static int bpm_curl_deadlines(CURL *curl, __u64 room)
 {
 	__u64 seconds = BPM_TRANSFER_BASE_S + room / BPM_TRANSFER_RATE_MIN;
 
-	curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
-	curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
-	curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 60L);
-	curl_easy_setopt(curl, CURLOPT_TIMEOUT, (long)seconds);
+	if (curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L) != CURLE_OK ||
+	    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L) != CURLE_OK ||
+	    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 60L) != CURLE_OK ||
+	    curl_easy_setopt(curl, CURLOPT_TIMEOUT, (long)seconds) != CURLE_OK)
+		return -EINVAL;
+	return 0;
+}
+
+static bool origin_part_matches(CURLU *registry, CURLU *peer, CURLUPart part)
+{
+	char *a = NULL, *b = NULL;
+	CURLUcode ra, rb;
+	bool match;
+
+	ra = curl_url_get(registry, part, &a, CURLU_DEFAULT_PORT);
+	rb = curl_url_get(peer, part, &b, CURLU_DEFAULT_PORT);
+	if (ra || rb)
+		match = part == CURLUPART_ZONEID &&
+			ra == CURLUE_NO_ZONEID && rb == CURLUE_NO_ZONEID;
+	else if (part == CURLUPART_ZONEID)
+		match = !strcmp(a, b);
+	else
+		match = str_equals_nocase(a, b);
+	curl_free(a);
+	curl_free(b);
+	return match;
+}
+
+static bool registry_origin(const char *base, const char *url)
+{
+	CURLU *registry = curl_url(), *peer = curl_url();
+	bool match;
+
+	match = registry && peer && url &&
+		!curl_url_set(registry, CURLUPART_URL, base, CURLU_DISALLOW_USER) &&
+		!curl_url_set(peer, CURLUPART_URL, url, CURLU_DISALLOW_USER) &&
+		origin_part_matches(registry, peer, CURLUPART_SCHEME) &&
+		origin_part_matches(registry, peer, CURLUPART_HOST) &&
+		origin_part_matches(registry, peer, CURLUPART_PORT) &&
+		origin_part_matches(registry, peer, CURLUPART_ZONEID);
+	curl_url_cleanup(peer);
+	curl_url_cleanup(registry);
+	return match;
 }
 
 static int curl_once_ex(struct bpm_oci_client *c, const char *method,
 			const char *url, const char *accept,
 			const char *content_type, const void *body, size_t body_len,
 			const char *auth, struct bpm_http_response *r,
-			struct bpm_file_sink *file, bool follow)
+			struct curl_sink_fd *file, bool follow)
 {
 	struct curl_slist *headers = NULL, *next;
 	char errbuf[CURL_ERROR_SIZE] = {};
+	char *effective = NULL;
 	long status = 0;
 	CURLcode cc;
 	CURL *curl;
@@ -471,72 +496,99 @@ static int curl_once_ex(struct bpm_oci_client *c, const char *method,
 		curl_slist_free_sensitive(headers);
 		return -ENOMEM;
 	}
-	curl_easy_setopt(curl, CURLOPT_URL, url);
-	curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method);
-	if (str_equals_nocase(method, "HEAD"))
-		curl_easy_setopt(curl, CURLOPT_NOBODY, 1L);
-	curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-	curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, errbuf);
-	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-	bpm_curl_deadlines(curl, (file ? file->room : BPM_MAX_HTTP_BODY) +
-				 body_len);
+	if (curl_easy_setopt(curl, CURLOPT_URL, url) != CURLE_OK ||
+	    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method) != CURLE_OK ||
+	    (str_equals_nocase(method, "HEAD") &&
+	     curl_easy_setopt(curl, CURLOPT_NOBODY, 1L) != CURLE_OK) ||
+	    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers) != CURLE_OK ||
+	    curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, errbuf) != CURLE_OK ||
+	    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L) != CURLE_OK ||
+	    bpm_curl_deadlines(curl, (file ? file->limit : BPM_MAX_HTTP_BODY) +
+				     body_len))
+		goto setup_failed;
 	/*
 	 * OCI registries commonly redirect blob GETs to a signed CDN URL.
 	 * Follow only for blobs, never for manifest or upload calls.
 	 */
-	curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, follow ? 1L : 0L);
+	if (curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION,
+			     follow ? 1L : 0L) != CURLE_OK)
+		goto setup_failed;
 	if (follow) {
 		const char *redirect_protocols =
 			str_has_prefix(c->base_url, "https://") ? "https" : "http,https";
 
-		curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
+		if (curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L) != CURLE_OK)
+			goto setup_failed;
 #if LIBCURL_VERSION_NUM >= 0x075500
-		curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, redirect_protocols);
+		if (curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR,
+				     redirect_protocols) != CURLE_OK)
+			goto setup_failed;
 #else
-		curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS,
-				 !strcmp(redirect_protocols, "https") ? CURLPROTO_HTTPS :
-				 CURLPROTO_HTTP | CURLPROTO_HTTPS);
+		if (curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS,
+				     !strcmp(redirect_protocols, "https") ? CURLPROTO_HTTPS :
+				     CURLPROTO_HTTP | CURLPROTO_HTTPS) != CURLE_OK)
+			goto setup_failed;
 #endif
 		/* Keep Authorization restricted to the original registry host. */
-		curl_easy_setopt(curl, CURLOPT_UNRESTRICTED_AUTH, 0L);
+		if (curl_easy_setopt(curl, CURLOPT_UNRESTRICTED_AUTH,
+				     0L) != CURLE_OK)
+			goto setup_failed;
 	}
-	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
-	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+	if (curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L) != CURLE_OK ||
+	    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L) != CURLE_OK)
+		goto setup_failed;
 	if (tls_curl_policy(curl, &c->tls_ca)) {
 		pr_err("bpm OCI request %s: cannot apply TLS policy", url);
 		curl_easy_cleanup(curl);
 		curl_slist_free_sensitive(headers);
-		return -EHOSTUNREACH;
+		return -EINVAL;
 	}
-	if (body) {
-		curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body);
-		curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, (curl_off_t)body_len);
-	}
+	if (body &&
+	    (curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body) != CURLE_OK ||
+	     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE,
+			      (curl_off_t)body_len) != CURLE_OK))
+		goto setup_failed;
 	if (file) {
-		curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE,
-				 (curl_off_t)file->room);
-		curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, bpm_write_file);
-		curl_easy_setopt(curl, CURLOPT_WRITEDATA, file);
+		if (curl_easy_setopt(curl, CURLOPT_MAXFILESIZE_LARGE,
+				     (curl_off_t)file->limit) != CURLE_OK ||
+		    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,
+				     curl_sink_fd_write) != CURLE_OK ||
+		    curl_easy_setopt(curl, CURLOPT_WRITEDATA, file) != CURLE_OK)
+			goto setup_failed;
 	} else {
-		curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, bpm_write_memory);
-		curl_easy_setopt(curl, CURLOPT_WRITEDATA, r);
+		if (curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,
+				     bpm_write_memory) != CURLE_OK ||
+		    curl_easy_setopt(curl, CURLOPT_WRITEDATA, r) != CURLE_OK)
+			goto setup_failed;
 	}
-	curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, bpm_header);
-	curl_easy_setopt(curl, CURLOPT_HEADERDATA, r);
+	if (curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION,
+			     bpm_header) != CURLE_OK ||
+	    curl_easy_setopt(curl, CURLOPT_HEADERDATA, r) != CURLE_OK)
+		goto setup_failed;
 	cc = curl_easy_perform(curl);
 	curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
 	r->status = status;
-	if (cc != CURLE_OK) {
+	/* A retry starts at url. Only the registry may ask for one. */
+	if (r->www_auth[0] &&
+	    (status != 401 || !registry_origin(c->base_url, url) ||
+	     curl_easy_getinfo(curl, CURLINFO_EFFECTIVE_URL, &effective) ||
+	     !registry_origin(c->base_url, effective)))
+		r->www_auth[0] = '\0';
+	if (cc != CURLE_OK)
 		pr_err("bpm OCI request %s: %s", url, errbuf[0] ? errbuf : curl_easy_strerror(cc));
-		status = -1;
-	}
 	if (file && cc == CURLE_FILESIZE_EXCEEDED)
-		file->overflow = true;
+		file->err = -EFBIG;
 	curl_easy_cleanup(curl);
 	curl_slist_free_sensitive(headers);
 	tls_ca_cleanup(&c->tls_ca);
-	return status < 0 ? -EHOSTUNREACH : 0;
+	return http_curl_errno(cc);
 
+setup_failed:
+	pr_err("bpm OCI request %s: cannot set up the transfer", url);
+	curl_easy_cleanup(curl);
+	curl_slist_free_sensitive(headers);
+	tls_ca_cleanup(&c->tls_ca);
+	return -EINVAL;
 too_long:
 	curl_slist_free_sensitive(headers);
 	return -E2BIG;
@@ -547,7 +599,7 @@ no_memory:
 
 static int curl_once(struct bpm_oci_client *c, const char *method,
 		     const char *url, const char *accept, const char *auth,
-		     struct bpm_http_response *r, struct bpm_file_sink *file,
+		     struct bpm_http_response *r, struct curl_sink_fd *file,
 		     bool follow)
 {
 	return curl_once_ex(c, method, url, accept, NULL, NULL, 0, auth, r, file,
@@ -728,30 +780,31 @@ static int get_bearer_token(struct bpm_oci_client *c, const char *challenge)
 			goto out;
 		}
 	}
-	curl_easy_setopt(curl, CURLOPT_URL, url);
 	/*
 	 * The realm is the registry's to name and the credentials go there:
 	 * over no weaker a transport than the registry's own.
 	 */
-	curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR,
-			 str_has_prefix(c->base_url, "https://") ? "https" :
-								    "http,https");
-	curl_easy_setopt(curl, CURLOPT_HTTPGET, 1L);
-	curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
-	curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-	bpm_curl_deadlines(curl, BPM_MAX_HTTP_BODY);
-	curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, bpm_write_memory);
-	curl_easy_setopt(curl, CURLOPT_WRITEDATA, &r);
-	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
-	curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
-	if (tls_curl_policy(curl, &c->tls_ca)) {
+	if (curl_easy_setopt(curl, CURLOPT_URL, url) != CURLE_OK ||
+	    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR,
+			     str_has_prefix(c->base_url, "https://") ?
+			     "https" : "http,https") != CURLE_OK ||
+	    curl_easy_setopt(curl, CURLOPT_HTTPGET, 1L) != CURLE_OK ||
+	    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers) != CURLE_OK ||
+	    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L) != CURLE_OK ||
+	    bpm_curl_deadlines(curl, BPM_MAX_HTTP_BODY) ||
+	    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,
+			     bpm_write_memory) != CURLE_OK ||
+	    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &r) != CURLE_OK ||
+	    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L) != CURLE_OK ||
+	    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L) != CURLE_OK ||
+	    tls_curl_policy(curl, &c->tls_ca)) {
 		ret = -EINVAL;
 		goto out;
 	}
 	cc = curl_easy_perform(curl);
 	curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &r.status);
 	if (cc != CURLE_OK) {
-		ret = -EHOSTUNREACH;
+		ret = http_curl_errno(cc);
 		goto out;
 	}
 	if (r.status >= 300) {
@@ -836,7 +889,7 @@ int bpm_oci_get_file(struct bpm_oci_client *c, const char *url,
 		     const char *accept, int fd, __s64 size)
 {
 	struct bpm_http_response r = {};
-	struct bpm_file_sink sink = {};
+	struct curl_sink_fd sink = {};
 	char auth[BPM_OCI_AUTH_VALUE_SIZE];
 	int ret;
 
@@ -881,9 +934,7 @@ int bpm_oci_get_file(struct bpm_oci_client *c, const char *url,
 	}
 	memzero_explicit(auth, sizeof(auth));
 	/* A failed write ends the transfer too; it, not the transfer, is the cause. */
-	if (sink.overflow)
-		ret = -EFBIG;
-	else if (sink.err)
+	if (sink.err)
 		ret = sink.err;
 	if (!ret && (r.status < 200 || r.status >= 300))
 		ret = r.status == 404 ? -ENOENT : -EACCES;
@@ -1344,14 +1395,14 @@ void bpm_oci_emit_descriptor(struct json_emit *e, const char *key,
 		json_obj_open_key(e, key);
 	else
 		json_obj_open(e);
-	json_kv_string(e, "mediaType", d->media);
-	json_kv_string(e, "digest", d->digest);
-	json_kv_int(e, "size", d->size);
 	if (title) {
 		json_obj_open_key(e, "annotations");
 		json_kv_string(e, "org.opencontainers.image.title", title);
 		json_obj_close(e);
 	}
+	json_kv_string(e, "digest", d->digest);
+	json_kv_string(e, "mediaType", d->media);
+	json_kv_int(e, "size", d->size);
 	json_obj_close(e);
 }
 

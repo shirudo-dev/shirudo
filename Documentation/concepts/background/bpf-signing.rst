@@ -55,7 +55,7 @@ Two map properties keep the metadata map trustworthy between the check
 and the run:
 
 Exclusive maps
-    A map created with ``excl_prog_hash`` may only be used by a program
+    A map created with ``excl_prog_hash`` may be used only by a program
     whose SHA-256 digest matches that hash. The metadata map is bound to
     exactly one loader.
 
@@ -132,9 +132,9 @@ BPF keyring
 
 A key in a system keyring is trusted for more than BPF, for kernel
 modules for example. A keyring the caller supplies is filled by the same
-process that loads the program, so it carries no trust of its own. The
-``.bpf`` keyring fills the gap: a keyring scoped to BPF program loading,
-provisioned at boot.
+process that loads the program, so it is trusted no more than that
+process. The ``.bpf`` keyring fills the gap: a keyring scoped to BPF
+program loading, provisioned at boot.
 
 The kernel creates ``.bpf`` sealed and empty: it carries a restriction
 that rejects every key, and a load that names it fails with ``-ENOKEY``.

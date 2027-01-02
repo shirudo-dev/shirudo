@@ -255,6 +255,8 @@ void harness(void)
 void harness(void)
 {
 	struct tree_selector_kv labels[LIST_MAX];
+	char rows[3][LIST_MAX][TREE_STRING_MAX];
+	char label_values[LIST_MAX][LIST_MAX][TREE_STRING_MAX];
 	int any_error[2], any_count[3], config_rc, ret;
 	struct tree_selector *s;
 	struct tree_operation op;
@@ -276,6 +278,11 @@ void harness(void)
 	s = &op.selector;
 	s->kconfig = NULL;
 	s->labels = labels;
+	s->kernel_release_prefix = rows[0];
+	s->kernel_build_id = rows[1];
+	s->architecture = rows[2];
+	for (int i = 0; i < LIST_MAX; i++)
+		labels[i].values = label_values[i];
 	s->n_kernel_release_prefix = 0;
 	s->n_kernel_build_id = 0;
 	s->n_architecture = 0;

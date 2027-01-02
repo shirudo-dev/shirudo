@@ -116,8 +116,8 @@ Preserve the evidence
 
    When the config cannot be verified or its activation is pending,
    every command but ``status`` and ``image status`` refuses,
-   ``attest`` included, with ``shirudo: image state:`` and the reason. The TPM cannot certify this
-   boot's state then. Keep what steps 2 to 4 saved and go to
+   ``attest`` included, with ``<command>: image state:`` and the reason.
+   The TPM cannot certify this boot's state then. Keep what steps 2 to 4 saved and go to
    `After the investigation`_.
 
 7. Copy ``status.json`` and the ``evidence`` directory to the operator
@@ -138,8 +138,8 @@ Verify with the TPM
 
    ``<cert>`` is each certificate the target enrolled, ``<upatch>`` each
    upatch it restored at boot, and each ``--event=`` one change after
-   boot that you know of. Use ``register_after_events``, or
-   ``register_at_boot`` when there are no events.
+   boot that you know of. Use ``Register after events:``, or
+   ``Register at boot:`` when there are no events.
 
 2. Verify the evidence with every value pinned:
 
@@ -163,7 +163,7 @@ Read the result
    * - Result
      - Meaning
      - Next
-   * - ``verdict: ok``
+   * - ``Verdict: OK``
      - The TPM certifies a register that your records explain. For a
        ``chain_drift`` refusal, the value the command expected was out of
        date.
@@ -188,7 +188,7 @@ Read the result
      - The evidence is not this TPM's answer to your request.
      - Treat the target and the path you collected it on as
        compromised.
-   * - ``attest`` refused with ``shirudo: image state:``
+   * - ``attest`` refused with ``<command>: image state:``
      - The config PCR, the activation records and the mounted config
        disagree, or an activation is pending.
      - Keep ``status.json``, the config activation records and the

@@ -8,6 +8,7 @@
 
 #include "builtin.h"
 #include "util/help.h"
+#include "util/image_cache.h"
 #include "util/image_config.h"
 #include "util/image_runtime.h"
 #include "util/log.h"
@@ -37,30 +38,92 @@ enum image_status_opt {
 
 static const struct opt_spec image_status_opts[] = {
 	[IMAGE_STATUS_JSON] = { "--json", 0, 0, NULL,
-		"print the state as JSON" },
+		"print the state as one JSON document" },
 };
 
 static const struct help_section image_help_sections[] = {
 	HELP_ITEMS("subcommands:", image_subcmds),
-	HELP_OPTIONS("stage options:", image_stage_opts),
-	HELP_OPTIONS("status options:", image_status_opts),
 };
 
 static const struct help image_help = {
-	.usage	    = "shirudo image build [image builder options]\n"
-		      "       shirudo image verify <prefix> --cert <certificate>\n"
-		      "       shirudo image update <prefix-or-https-prefix>\n"
-		      "       shirudo image stage <prefix-or-https-prefix>\n"
+	.usage	    = "shirudo image build <filesystem.img> -o <prefix> "
+		      "[<options>]\n"
+		      "       shirudo image verify <prefix> --cert <cert.der>\n"
+		      "       shirudo image update <prefix>\n"
+		      "       shirudo image stage <prefix>\n"
 		      "       shirudo image stage --cancel\n"
 		      "       shirudo image status [--json]",
+	.summary    = "Build and verify signed dm-verity images on the "
+		      "operator host, and activate\nconfig images on a "
+		      "target. A <prefix> names the four files of an image,\n"
+		      "<prefix>.img, .verity, .roothash and .p7s, by a path or "
+		      "an https:// URL.",
 	.sections   = image_help_sections,
 	.n_sections = ARRAY_SIZE(image_help_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo image build config.ext4 -o config "
+		      "--keys-dir ~/shirudo-keys\n"
+		      "  shirudo image update "
+		      "https://config.example/shirudo/config\n"
+		      "  shirudo image status",
+};
+
+static const struct help image_update_help = {
+	.usage	    = "shirudo image update <prefix>",
+	.summary    = "Fetch a config image from a path or https:// URL "
+		      "prefix, verify it against\nthe config certificates of "
+		      "the runtime image, extend the config PCR and\nswitch "
+		      "to it now. Runs on a target.",
+	.footer	    = "Examples:\n"
+		      "  shirudo image update "
+		      "https://config.example/shirudo/config\n"
+		      "  shirudo image update /var/tmp/config",
+};
+
+static const struct help_section image_stage_sections[] = {
+	HELP_OPTIONS("options:", image_stage_opts),
+};
+
+static const struct help image_stage_help = {
+	.usage	    = "shirudo image stage <prefix>\n"
+		      "       shirudo image stage --cancel",
+	.summary    = "Fetch and verify a config image as update does, and "
+		      "select it for the next\nboot. The active config and the "
+		      "measurements stay as they are. Runs on a\ntarget.",
+	.sections   = image_stage_sections,
+	.n_sections = ARRAY_SIZE(image_stage_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo image stage "
+		      "https://config.example/shirudo/config\n"
+		      "  shirudo image stage --cancel",
+};
+
+static const struct help_section image_status_sections[] = {
+	HELP_OPTIONS("options:", image_status_opts),
+};
+
+static const struct help image_status_help = {
+	.usage	    = "shirudo image status [--json]",
+	.summary    = "Print the config activation record: the active and "
+		      "next-boot root hashes,\nthe config PCR, the counters, "
+		      "and whether the activation is pending and\nconsistent. "
+		      "Runs on a target; prints Present: no on any other host.",
+	.sections   = image_status_sections,
+	.n_sections = ARRAY_SIZE(image_status_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo image status\n"
+		      "  shirudo image status --json",
 };
 
 static int image_done(const char *sub, int ret)
 {
+	if (ret == IMAGE_FETCH_INTERRUPTED)
+		return EXIT_INTERRUPTED;
 	if (ret == -EINPROGRESS)
 		pr_err("image: activation is pending; further changes are blocked");
+	else if (ret == -ENODEV)
+		pr_err("image %s: no config activation state on this host; it runs on a target after init",
+		       sub);
 	else if (ret)
 		pr_err("image %s: %s", sub, strerror(-ret));
 	return ret ? 1 : 0;
@@ -109,7 +172,8 @@ static int image_update_cmd(int argc, const char **argv)
 	bool cancel;
 	int ret;
 
-	opt_init(&p, "image update", NULL, 0, &image_help, argc, argv, 1);
+	opt_init(&p, "image update", NULL, 0, &image_update_help, argc, argv,
+		 1);
 	ret = image_target(&p, &cancel, &prefix, "<prefix>");
 	if (ret != OPT_END)
 		return ret == OPT_DONE ? 0 : EXIT_USAGE;
@@ -123,8 +187,8 @@ static int image_stage_cmd(int argc, const char **argv)
 	bool cancel;
 	int ret;
 
-	OPT_INIT(&p, "image stage", image_stage_opts, &image_help, argc, argv,
-		 1);
+	OPT_INIT(&p, "image stage", image_stage_opts, &image_stage_help, argc,
+		 argv, 1);
 	ret = image_target(&p, &cancel, &prefix, "<prefix> or --cancel");
 	if (ret != OPT_END)
 		return ret == OPT_DONE ? 0 : EXIT_USAGE;
@@ -136,10 +200,10 @@ static int image_status_cmd(int argc, const char **argv)
 {
 	struct opt_parser p;
 	bool json = false;
-	int opt, ret;
+	int opt;
 
-	OPT_INIT(&p, "image status", image_status_opts, &image_help, argc,
-		 argv, 1);
+	OPT_INIT(&p, "image status", image_status_opts, &image_status_help,
+		 argc, argv, 1);
 	for (opt = opt_next(&p); opt != OPT_END; opt = opt_next(&p)) {
 		switch (opt) {
 		case IMAGE_STATUS_JSON:
@@ -154,41 +218,36 @@ static int image_status_cmd(int argc, const char **argv)
 			return EXIT_USAGE;
 		}
 	}
-	ret = image_status(json);
-	if (ret == -ENODEV) {
-		pr_err("image status: no config activation state on this host");
-		return 1;
-	}
-	return image_done("status", ret);
+	return image_done("status", image_status(json));
 }
 
 int cmd_image(int argc, const char **argv)
 {
-	const char *names[ARRAY_SIZE(image_subcmds)];
-	size_t i;
+	const char *sub;
 
 	if (argc >= 2 && is_list_cmds(argv[1])) {
 		print_subcmd_list(image_subcmds, ARRAY_SIZE(image_subcmds));
 		return 0;
 	}
+	if (argc >= 2 && is_list_opts(argv[1]))
+		return 0;
 	if (argc < 2 || is_help(argv[1])) {
 		print_help(&image_help);
 		return argc < 2 ? EXIT_USAGE : 0;
 	}
-	if (!strcmp(argv[1], "build") || !strcmp(argv[1], "verify"))
-		return build_forward(!strcmp(argv[1], "build") ?
+	sub = resolve_subcommand("image", argv[1], image_subcmds,
+				 ARRAY_SIZE(image_subcmds));
+	if (!sub)
+		return EXIT_USAGE;
+	argv[1] = sub;
+	if (!strcmp(sub, "build") || !strcmp(sub, "verify"))
+		return build_forward(!strcmp(sub, "build") ?
 				     "image build" : "image verify",
 				     (const char *const[]){ "image", NULL },
 				     argc - 1, argv + 1);
-	if (!strcmp(argv[1], "update"))
+	if (!strcmp(sub, "update"))
 		return image_update_cmd(argc - 1, argv + 1);
-	if (!strcmp(argv[1], "stage"))
+	if (!strcmp(sub, "stage"))
 		return image_stage_cmd(argc - 1, argv + 1);
-	if (!strcmp(argv[1], "status"))
-		return image_status_cmd(argc - 1, argv + 1);
-	pr_err("image: '%s' is not a subcommand", argv[1]);
-	for (i = 0; i < ARRAY_SIZE(image_subcmds); i++)
-		names[i] = image_subcmds[i].name;
-	help_suggest(argv[1], names, ARRAY_SIZE(names));
-	return EXIT_USAGE;
+	return image_status_cmd(argc - 1, argv + 1);
 }

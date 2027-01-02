@@ -30,7 +30,7 @@ STAMP_FILE="${TEST_VM_BUNDLE_STAMP:-${BUNDLE_DIR}/.stamp}"
 STAMP_INPUTS="${TEST_VM_BUNDLE_INPUTS:-}"
 PACKAGE_CERT="${TEST_VM_PACKAGE_CERT:-}"
 OPERATOR_KEYS_DIR="${HOST_PRIVATE_DIR}/operator-keys"
-RUNTIME_PREP_VERSION=4
+RUNTIME_PREP_VERSION=7
 TEST_VM_MODE=${TEST_VM_MODE:-verity}
 RUNTIME_DISK_SIZE="${TEST_VM_RUNTIME_DISK_SIZE:-8G}"
 BUILD_CONTAINER="${BUILD_CONTAINER:-1}"
@@ -259,11 +259,44 @@ for dependency in \
 done
 # The Debian libguestfs appliance brings up its network with dhclient,
 # which Ubuntu 24.04 no longer installs; without it apt in the appliance
-# reaches nothing.
-[[ "$TEST_VM_HOST_PKG" != apt ]] || require_command dhclient isc-dhcp-client
+# reaches nothing. Arch's does with dhcpcd, which its libguestfs package
+# only suggests.
+case "$TEST_VM_HOST_PKG" in
+apt) require_command dhclient isc-dhcp-client ;;
+pacman) require_command dhcpcd dhcpcd ;;
+esac
 if [[ "$TEST_VM_ARCH" == aarch64 ]]; then
 	require_command objcopy binutils binutils
 	require_command zstd zstd zstd
+fi
+if [[ "${1:-}" == --check-kvm-appliance ]]; then
+	require_command timeout coreutils coreutils
+	log "Waiting up to 150s for the KVM appliance, including kernel selection. Console follows."
+	status=0
+	timeout --kill-after=5s 150s "$BASH" "$0" --boot-kvm-appliance || status=$?
+	case "$status" in
+	0) log "KVM appliance ready. Check target readiness separately with 'make -C testing vm'." ;;
+	124) log "KVM appliance readiness check timed out. Inspect the console for boot progress."
+	     log "If the appliance started booting and then stalled in Lima, try the GICv3 traps."
+	     log "Run sudo sh infra/lima/enable-gicv3-traps.sh from the checkout inside the Lima VM."
+	     log "Then restart the VM from your Mac. See https://docs.shirudo.dev/start/quickstart-macos.html#troubleshooting" ;;
+	*) log "KVM appliance check failed with status $status. See output above."
+	   log "For troubleshooting, see https://docs.shirudo.dev/start/quickstart-macos.html#troubleshooting" ;;
+	esac
+	exit "$status"
+fi
+if [[ "${1:-}" == --boot-kvm-appliance ]]; then
+	require_command guestfish libguestfs-tools guestfs-tools
+	check_libguestfs_host
+	# shellcheck source=testing/vm/guestfs.sh
+	. "$REPO_ROOT/testing/vm/guestfs.sh"
+	export LIBGUESTFS_BACKEND=direct LIBGUESTFS_BACKEND_SETTINGS=force_kvm
+	export LIBGUESTFS_HV
+	LIBGUESTFS_HV="$(command -v "${TEST_VM_QEMU:-$TEST_VM_ARCH_QEMU}")" ||
+		die "could not find the test VM's QEMU"
+	guestfs_setup
+	guestfs_run guestfish -v -a /dev/null run
+	exit
 fi
 check_libguestfs_host
 
@@ -336,9 +369,15 @@ prepare_runtime_image()
 	fi
 }
 
+rust_inputs=(af-alg.bpf.o rust-noatime.bpf.o rust-userns-unshare-counter.bpf.o
+	     rust-fentry-fexit.bpf.o decoders/userns_unshare.lua)
+if [[ -n ${TEST_VM_RUST_OBJECTS:-} && -f "$TEST_VM_RUST_OBJECTS/rust-core-e2e.bpf.o" ]]; then
+	rust_inputs+=(rust-core-e2e.bpf.o)
+fi
+
 bundle_is_current()
 {
-	local input
+	local input name built=0
 
 	[[ -s "$BUNDLE_DIR/test-mode" &&
 	   "$(cat "$BUNDLE_DIR/test-mode")" == "$TEST_VM_MODE" ]] || return 1
@@ -351,6 +390,24 @@ bundle_is_current()
 		"$BUNDLE_DIR/fixtures/cert.der" || return 1
 	[[ "$(<"$BUNDLE_DIR/runtime-image-key")" == "$RUNTIME_KEY" ]] || return 1
 	[[ -s "$RUNTIME_IMAGE" ]] || return 1
+	[[ -d "$BUNDLE_DIR/coverage" ]] && built=1
+	[[ "$built" == "${COVERAGE:-0}" ]] || return 1
+	if [[ -n ${TEST_VM_RUST_OBJECTS:-} ]]; then
+		[[ -s "$BUNDLE_DIR/fixtures/rust/inputs.sha256" ]] || return 1
+		if [[ -f "$TEST_VM_RUST_OBJECTS/rust-core-e2e.bpf.o" ]]; then
+			[[ -s "$BUNDLE_DIR/fixtures/rust/rust-core-e2e.upatch" ]] || return 1
+		elif [[ -e "$BUNDLE_DIR/fixtures/rust/rust-core-e2e.upatch" ]]; then
+			return 1
+		fi
+		for name in af-alg rust-noatime rust-userns-unshare-counter rust-fentry-fexit; do
+			[[ -s "$BUNDLE_DIR/fixtures/rust/$name.upatch" &&
+			   -s "$BUNDLE_DIR/fixtures/rust/$name.unload.upatch" ]] || return 1
+		done
+		(cd "$TEST_VM_RUST_OBJECTS" &&
+			sha256sum --status -c "$BUNDLE_DIR/fixtures/rust/inputs.sha256") || return 1
+	elif [[ -d "$BUNDLE_DIR/fixtures/rust" ]]; then
+		return 1
+	fi
 	for input in $STAMP_INPUTS; do
 		[[ -e "$input" ]] || return 1
 		[[ "$input" -nt "$STAMP_FILE" ]] && return 1
@@ -365,7 +422,7 @@ bundle_is_current()
 build_payload_in_container()
 {
 	local container="$REPO_ROOT/testing/container/run.sh" deps name
-	local -a pass=(-e TARGET_DEPS_DIR -e TEST_VM_ARCH)
+	local -a pass=(-e TARGET_DEPS_DIR -e TEST_VM_ARCH -e TEST_VM_COVERAGE)
 
 	deps="$WORK_DIR/cache/target-deps/$({
 		"$container" --image
@@ -382,7 +439,7 @@ build_payload_in_container()
 		pass+=(-e "$name")
 	done
 	log "building the payload in $("$container" --image)"
-	TARGET_DEPS_DIR="$deps" "$container" -v "$TMP_DIR" -v "$FIXTURE_WORK" \
+	TARGET_DEPS_DIR="$deps" TEST_VM_COVERAGE="${COVERAGE:-0}" "$container" -v "$TMP_DIR" -v "$FIXTURE_WORK" \
 		-v "$deps" "${pass[@]}" -- \
 		"$REPO_ROOT/testing/vm/build-bundle-payload.sh" --from-copy \
 		"$FIXTURE_WORK/inputs/source-files" "$TMP_DIR" "$FIXTURE_WORK"
@@ -423,10 +480,23 @@ cleanup()
 	rm -rf -- "$TMP_DIR" "$FIXTURE_WORK"
 }
 trap cleanup EXIT
+if [[ -n ${TEST_VM_RUST_OBJECTS:-} ]]; then
+	mkdir -p "$FIXTURE_WORK/rust-objects" "$TMP_DIR/fixtures/rust"
+	(cd "$TEST_VM_RUST_OBJECTS" && cp --parents "${rust_inputs[@]}" "$FIXTURE_WORK/rust-objects/")
+	(cd "$FIXTURE_WORK/rust-objects" && sha256sum "${rust_inputs[@]}") \
+		>"$TMP_DIR/fixtures/rust/inputs.sha256"
+fi
 if [[ "$BUILD_CONTAINER" == 0 ]]; then
 	"$REPO_ROOT/testing/vm/build-bundle-payload.sh" "$TMP_DIR" "$FIXTURE_WORK"
 else
 	build_payload_in_container
+fi
+if [[ -n ${TEST_VM_RUST_OBJECTS:-} ]]; then
+	for name in af-alg rust-noatime rust-userns-unshare-counter rust-fentry-fexit; do
+		[[ -s "$TMP_DIR/fixtures/rust/$name.upatch" &&
+		   -s "$TMP_DIR/fixtures/rust/$name.unload.upatch" ]] ||
+			die "missing signed Rust fixture: $name"
+	done
 fi
 printf '%s\n' "$TEST_VM_MODE" >"$TMP_DIR/test-mode"
 
@@ -444,6 +514,9 @@ chmod 0600 "$OPERATOR_KEYS_DIR/keys/signing_key.pem"
 
 rm -rf -- "$BUNDLE_DIR"
 mv -- "$TMP_DIR" "$BUNDLE_DIR"
+# Counters are read beside the notes of the build that wrote them, and
+# those of the bundle before went with it.
+rm -rf -- "$WORK_DIR/coverage"
 touch -d "@$STAMP_TIME" "$STAMP_FILE"
 trap - EXIT
 log "ready: $BUNDLE_DIR"

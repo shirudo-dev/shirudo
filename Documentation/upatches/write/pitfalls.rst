@@ -58,15 +58,23 @@ for, and a count it keeps is a lower bound. ``lsm``, ``xdp``,
 ``shirudo status`` shows, in its ``MISSED`` column and ``missed_runs``,
 the sum of what the kernel counts for each upatch: every program's
 ``recursion_misses`` and every kprobe link's own counter, and ``shirudo
-upatch get`` shows it per program. For a uprobe kind it shows ``-`` and
-``null``, as the kernel counts none of the runs it skips, and the sum
-leaves out what the kernel does not count for the others either.
+upatch get`` shows it per program. For a uprobe kind, ``usdt`` among
+them, it shows ``none`` and ``null``, because the kernel counts none of the
+runs it skips, and the sum leaves out what the kernel does not count for
+the others either.
+
+A ``usdt`` program sees only the probes of the binary its section names:
+a process that runs another copy of it, a statically linked build or a
+library the binary loads is not probed. A probe with a semaphore runs the
+code that prepares its arguments only while the semaphore is above zero,
+which the kernel keeps while the upatch is loaded, so an application that
+reads its own semaphore behaves differently while it is.
 
 Enforce in lsm programs
 -----------------------
 
 ``fmod_ret`` refuses a call when its program returns non-zero. A run the
-kernel skips returns nothing, and the call goes through as if the
+kernel skips returns no value, and the call goes through as if the
 program had returned 0. Another task can make that happen on purpose: it
 calls the function on a CPU where a run of the program waits, which an
 ``fmod_ret.s`` run that sleeps leaves on any kernel and a preempted
@@ -79,11 +87,13 @@ LSM hook order and outcome
 --------------------------
 
 ``security_<hook>()`` calls the LSMs in the order ``lsm=`` or
-``CONFIG_LSM`` gives and stops at the first one that refuses. An ``lsm``
+``CONFIG_LSM`` gives and stops at the first one that refuses, as
+:ref:`Figure 1 of BPF LSM <bpf-lsm-order-figure>` shows. An ``lsm``
 program never sees an operation that an LSM before the BPF LSM refused,
-such as SELinux, AppArmor or Landlock, and a refusal by the program
-keeps the LSMs after it from seeing it. Hooks that return nothing run
-every LSM.
+such as SELinux, AppArmor or Landlock. It runs before shirudo's programs
+on the same hook, which attached earlier, so its refusal keeps them and
+the LSMs after the BPF LSM from seeing the operation. On a hook that
+returns no value, the kernel runs every LSM.
 
 A hook runs before the operation it guards, which can still fail after
 it: an LSM later in the order refuses it, memory runs out, the network
@@ -91,6 +101,30 @@ does not answer. A record taken in ``socket_connect`` or ``file_open``
 is of an attempt. Where the outcome matters, take it from a hook the
 kernel calls afterwards, such as ``socket_post_create`` or
 ``bprm_committed_creds``.
+
+.. _hook-arguments-null:
+
+Hook arguments that are NULL
+----------------------------
+
+The verifier takes a pointer argument of an ``lsm`` hook for a valid
+object. It removes a comparison of the argument with ``NULL`` as dead
+code, and the branch that depends on it. For a few arguments the kernel
+tells it otherwise, such as the ``file`` of ``mmap_file``. For the
+others it does not know of a caller that passes ``NULL``. The ``cred``
+of ``task_kill`` is one: it is ``NULL`` when the current task sends the
+signal, and a program that tests ``if (cred)`` takes that branch every
+time. The program loads, and nothing reports the check it lost.
+
+Read the kernel's callers of a hook before deciding on a pointer
+argument. Compare one that can be ``NULL`` through ``bpf_rdonly_cast()``,
+whose result the verifier takes for possibly ``NULL``:
+
+.. code-block:: c
+
+   cred = bpf_rdonly_cast(cred, bpf_core_type_id_kernel(struct cred));
+   if (cred)
+           return 0;
 
 The current task in a softirq
 -----------------------------
@@ -182,3 +216,4 @@ Related
 - :doc:`attach-kinds` for each attach kind and what the kernel needs for it
 - :doc:`memory-consistency/hazards` for runs that interleave
 - :doc:`maps-arenas-serializers` for the maps a upatch keeps state in
+- :doc:`/upatches/test/debugging` to find why a loaded upatch never runs

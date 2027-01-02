@@ -8,11 +8,11 @@
 #include "measured.h"
 #include "unit.h"
 
-#define BPF	UPATCH_TYPE_BPF
+#define BPF	UPATCH_TYPE_SIGNED_BPF
 #define JAVA	UPATCH_TYPE_JAVA
 #define PAYLOAD "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
 
-/* An init event lists each upatch once, by a name an upatch can have. */
+/* An init event lists each upatch once, by a name a upatch can have. */
 static void set_takes_each_upatch_once(void)
 {
 	struct measured_upatch set[2];

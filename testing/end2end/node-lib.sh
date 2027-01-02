@@ -32,11 +32,13 @@ node_wait() {
 
 # Run the command line ${2...} in node $1's root shell, with this standard
 # input and output. The words are joined and parsed again there, as by ssh.
+# A connection a reboot of the node cuts off ends after 30 seconds.
 node_sh() {
 	node_dir=$NODES_DIR/node-$1
 	shift
 	ssh -F /dev/null -i "$node_dir/key" -o IdentitiesOnly=yes \
 		-o BatchMode=yes -o ConnectTimeout=10 -o LogLevel=ERROR \
+		-o ServerAliveInterval=5 -o ServerAliveCountMax=6 \
 		-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null \
 		-p "$(cat "$node_dir/port")" "root@$NODES_HOST" "$@"
 }

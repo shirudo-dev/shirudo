@@ -148,15 +148,9 @@ Boot the target
 
       operator$ make -C testing vm-ssh VM_NAME=dev
 
-4. Make ``shirudo`` name the trusted binary in this shell:
-
-   .. code-block:: console
-
-      target# alias shirudo=shirudo-runtime
-
-   ``shirudo-runtime`` runs the binary on the runtime image, the only
-   one the target lets read and change shirudo's state, see
-   :ref:`runtime-invocation`.
+   In this shell ``shirudo`` is an alias of ``shirudo-runtime``, which
+   runs the binary on the runtime image, the only one the target lets
+   read and change shirudo's state, see :ref:`runtime-invocation`.
 
 Connect the target to the registry and the collector
 ----------------------------------------------------
@@ -216,18 +210,20 @@ from the config the target runs, and activate it.
 
       target# shirudo image update /workspace/shirudo/build/dev/config-1
       target# shirudo image status
-      Config root hash:      bcca2bcd9661e77b094bd4197b335482a3a168ef693e2fc6706a37b62d0bcce9
+      Root hash:             bcca2bcd9661e77b094bd4197b335482a3a168ef693e2fc6706a37b62d0bcce9
+      Next boot root hash:   none
       PCR:                   14
       Sequence:              2
-      TPM reset count:       1
+      Reset count:           1
       Restart count:         0
-      Pending:               no
+      Activation pending:    no
       Consistent:            yes
       target# shirudo bpm config register list
-      Registered sources:
-        dev
+      Registered sources (1):
+        NAME                      REGISTRY                  INDEX
+        dev                       oci://10.0.2.2:5000       dev/bpm-index
 
-   ``Config root hash`` is the hash the host printed, ``Pending`` is
+   ``Root hash`` is the hash the host printed, ``Activation pending`` is
    ``no`` and ``Consistent`` is ``yes``.
 
 7. Let the target's package commands and services reach the registry
@@ -259,12 +255,13 @@ way a real upatch's data reaches a collector.
 
       operator$ mkdir -p "$DEV/exec-count/decoders"
       operator$ ln -s "$PWD/vendor" "$DEV/exec-count/vendor"
-      operator$ ln -s "$PWD/bpf" "$DEV/exec-count/bpf"
 
    ``shirudo-build`` compiles in the package directory. It takes the
-   libbpf headers and ``vmlinux.h`` from :src:`vendor/` and
-   ``decoder.h`` from :src:`bpf/lib/`. An installed operator
-   package brings its own copies and needs no links.
+   libbpf headers from :src:`vendor/` and ``decoder.h`` from
+   :src:`bpf/lib/` of the checkout the package directory lies in, and
+   ``vmlinux.h`` from the package directory, which the link provides.
+   An installed operator package brings its own copies and needs no
+   link.
 
 2. Write ``build/dev/exec-count/exec-count.bpf.c``:
 
@@ -318,14 +315,11 @@ Build and publish it
    .. code-block:: console
 
       operator$ (cd "$DEV" && shirudo bpm build exec-count --version 1.0.0 --keys-dir "$KEYS")
-      wrote /tmp/shirudo-bpm-build.<random>/0.upatch (insns=1664 sig=4853 data=5104 sections=3 maps=2 progs=1 decoders=1 name=exec-count)
-      wrote /tmp/shirudo-bpm-build.<random>/0.unload.upatch (insns=1320 sig=4853 data=2808 sections=2 maps=1 progs=1 decoders=0 name=exec-count UNLOAD)
       <checkout>/build/dev/exec-count-1.0.0.bee
 
-   ``<random>`` is the suffix of a temporary directory and
-   ``<checkout>`` your checkout. The builder compiles and signs the
-   upatch with its decoder (``decoders=1``), signs an unload directive for
-   it and writes ``build/dev/exec-count-1.0.0.bee``.
+   ``<checkout>`` is your checkout. The builder compiles and signs the
+   upatch with its decoder, signs an unload directive for it and writes
+   ``build/dev/exec-count-1.0.0.bee``.
 
 2. Push it to the registry and add it to the registry's signed index:
 
@@ -352,20 +346,20 @@ Install it
 
       target# shirudo bpm repo update dev
 
-   The command prints nothing when it succeeds.
+   The command prints no output when it succeeds.
 
 2. Install the package from the repository:
 
    .. code-block:: console
 
       target# shirudo bpm install dev/exec-count
-      upatch load: --no-precheck, pre-flight state check skipped
       upatch load: signed loader accepted, keyring 335804852, 208 instructions
-      upatch load: loader ran, 2 maps and 1 programs
+      upatch load: loader ran, 2 maps and 1 program
       upatch load: program 0 (raw_tracepoint) pinned at /run/shirudo/bpffs/upatches/exec-count/link
       upatch load: map 0 (execs) pinned at /run/shirudo/bpffs/upatches/exec-count/maps/execs
-      upatch load: exec-count loaded, 1 programs, keyring 335804852
+      upatch load: exec-count loaded, 1 program, keyring 335804852
       upatch load: exec-count measured, register 23d80b8e3a30de1d5a556616d9d3eb388bbdb4bbc97f4e9fa81311909a3437ca
+      bpm install: exec-count 1.0.0 installed from dev
 
    The target checks the package against the signed index, requires its
    certificate to match the target's, and loads the upatch. The kernel
@@ -376,13 +370,13 @@ Install it
    .. code-block:: console
 
       target# shirudo bpm list
-      Installed packages:
+      Installed packages (1):
         NAME                      VERSION       SOURCE
         exec-count                1.0.0         dev
       target# shirudo upatch list
-      Archived upatches (/var/lib/shirudo/upatches):
-        NAME                      LOADED  TYPE    KIND  PAYLOAD
-        exec-count                yes     load    bpf   00357162c0dfd6dc..
+      upatches (1):
+        NAME                      LOADED  ARCHIVED  TYPE    KIND  PAYLOAD
+        exec-count                yes     yes       load    bpf   00357162c0dfd6dc..
 
 Watch the data
 --------------
@@ -393,7 +387,7 @@ Watch the data
 
       target# date; uname -a; id
 
-2. Check the collector's terminal. Every five seconds, the target's
+2. Check the collector's terminal. Every 60 seconds, the target's
    map-export timer reads the map, runs the decoder and sends a record:
 
    .. code-block:: text
@@ -425,12 +419,13 @@ Watch the data
 
    .. code-block:: console
 
-      target# shirudo upatch map exec-count execs --json --peek
+      target# shirudo upatch map exec-count execs --json
       {"execs":[{"command":"modprobe","count":16},{"command":"shirudo","count":11},{"command":"shirudo-runtime","count":11},{"command":"date","count":8},...]}
 
    The command prints the decoder's result as one JSON document,
-   shortened here, or the decoder's error. ``--peek`` leaves a serializer-backed map undrained;
-   a hash map is never drained.
+   shortened here, or the decoder's error. Printing to standard output
+   does not drain a serializer-backed map, and a hash map is never
+   drained.
 
 Update it
 ---------
@@ -456,20 +451,19 @@ Update it
 
       target# shirudo bpm repo update dev
       target# shirudo bpm upgrade
-      upatch unload: --no-precheck, pre-flight state check skipped
       upatch unload: signed loader accepted, keyring 335804852, 165 instructions
       upatch unload: exec-count carries the directive's payload
       upatch unload: exec-count measured, register 422dadf3d3e5b1abbc6a9257ccaabecc5259998ad2ace271b52c62a85e728602
       upatch unload: exec-count detached and unpinned
-      upatch load: --no-precheck, pre-flight state check skipped
       upatch load: signed loader accepted, keyring 335804852, 208 instructions
-      upatch load: loader ran, 2 maps and 1 programs
+      upatch load: loader ran, 2 maps and 1 program
       upatch load: program 0 (raw_tracepoint) pinned at /run/shirudo/bpffs/upatches/exec-count/link
       upatch load: map 0 (execs) pinned at /run/shirudo/bpffs/upatches/exec-count/maps/execs
-      upatch load: exec-count loaded, 1 programs, keyring 335804852
+      upatch load: exec-count loaded, 1 program, keyring 335804852
       upatch load: exec-count measured, register 5d01da4114c32805d9863fb76cf7d760c1d86a1839ef4d5f79b41685b833d46b
+      bpm upgrade: exec-count upgraded from 1.0.0 to 1.1.0
       target# shirudo bpm list
-      Installed packages:
+      Installed packages (1):
         NAME                      VERSION       SOURCE
         exec-count                1.1.0         dev
 
@@ -492,11 +486,11 @@ Remove it
    .. code-block:: console
 
       target# shirudo bpm uninstall exec-count
-      upatch unload: --no-precheck, pre-flight state check skipped
       upatch unload: signed loader accepted, keyring 335804852, 165 instructions
       upatch unload: exec-count carries the directive's payload
       upatch unload: exec-count measured, register 2bf2d8fda256c469544e6d33638bb23fc0801e650bba4068411a779c698ab131
       upatch unload: exec-count detached and unpinned
+      bpm uninstall: exec-count 1.1.0 removed
 
    The target runs the package's signed unload directive, measures the
    unload and deletes the package. ``shirudo bpm list`` and ``shirudo
@@ -535,7 +529,7 @@ target runs takes a new bundle and a new VM.
      operator$ make -C testing vm VM_NAME=dev LOCAL_STACK=0
 
   ``make -C testing vm`` rebuilds the bundle from your checkout and boots
-  a new VM, which takes about two minutes once the kernel and the disk
+  a new VM, which takes about 2 minutes once the kernel and the disk
   image exist. It refuses a name that still has state, hence
   ``vm-clean``. ``shirudo status`` on the target then prints a new
   ``Version ID``. The target accepts only the binary on its

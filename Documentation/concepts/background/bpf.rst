@@ -74,7 +74,7 @@ Loading a program does not run it. A program runs once it is attached to
 a hook: the entry or exit of a kernel function, an LSM hook, a
 tracepoint, a kprobe, the packet path of a cgroup or a netfilter hook.
 
-The attachment is a kernel object of its own, a BPF link. Userspace
+The attachment is another kernel object, a BPF link. Userspace
 creates it with ``BPF_LINK_CREATE`` or, for some tracing and LSM
 programs, with ``BPF_RAW_TRACEPOINT_OPEN``. While the link exists, the
 program runs at the hook. When the last reference to the link goes away,
@@ -85,8 +85,8 @@ Pinning in bpffs
 
 Programs, maps and links are reference counted. A file descriptor holds
 a reference, and so does a program's use of a map. When a process
-exits, its descriptors close, and an object that nothing else holds is
-freed. An attached program detaches with its link.
+exits, its descriptors close, and an object whose last reference was
+among them is freed. An attached program detaches with its link.
 
 To make an object outlive the process that created it, userspace pins
 it. ``BPF_OBJ_PIN`` creates a file for the object in a BPF file system,

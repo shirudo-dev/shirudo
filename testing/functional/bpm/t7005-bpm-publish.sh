@@ -5,10 +5,13 @@
 # t7005 -- operator-side publishing without the former Go tool: build a
 # .bee package whose Beefile carries [upatches.tree] metadata, push it to
 # a local OCI registry while updating the signed repository index, then
-# append load and delete operations to a signed upatch tree. The index
-# and tree signatures are checked with openssl against the operator cert,
-# the documents against the schema the target consumes, and the operation
-# digest against an independent recomputation of its canonical form.
+# append load and delete operations to a signed upatch tree: each append
+# writes the segment that holds them without a signature and signs the
+# head at the tag that names that segment. The index and tree signatures
+# are checked with openssl
+# against the operator cert, the documents against the schema the target
+# consumes, and the operation digest against an independent
+# recomputation of its canonical form.
 # Needs clang, shirudo-build, python3 and an OpenSSL >= 3.5 (ML-DSA).
 
 cd "$(dirname "$0")/../.."
@@ -271,8 +274,9 @@ cms_verify() {
 		-out /dev/null 2>/dev/null
 }
 
-# Split the two layers of an index or tree manifest into payload and
+# Split the layers of an index or tree manifest into payload and
 # signature files: $1 manifest path, $2 repository dir, $3 output prefix.
+# A manifest without a signature layer leaves no signature file.
 split_layers() {
 	python3 - "$1" "$2" "$3" <<'PY'
 import json, pathlib, sys
@@ -287,6 +291,11 @@ for layer in manifest["layers"]:
     pathlib.Path(f"{out}.{kind}").write_bytes(blob)
 pathlib.Path(f"{out}.artifact_type").write_text(manifest["artifactType"])
 PY
+}
+
+# The manifest of the segment the head at ns/$1:stable names.
+segment_manifest() {
+	python3 ./helper/tree_head.py "$REG/ns/$1"
 }
 
 # A registry that answers 404 for the index cannot be told from a namespace
@@ -385,14 +394,18 @@ test_expect_success 'push refuses half of the index signing pair' '
 		--index-cert "$WORK/keys/cert.der" >/dev/null 2>&1
 '
 
-test_expect_success 'bpm tree append creates a signed first-generation publication' '
+test_expect_success 'bpm tree append signs the head and not the segment it names' '
 	"$S" bpm tree append "$WORK/t7005-1.0.0.bee" "oci://$REGISTRY/ns/tree" \
 		--keys-dir "$WORK/keys" >"$WORK/append1.out" 2>"$WORK/append1.err" &&
-	grep -q "^oci://$REGISTRY/ns/tree:stable sha256:" "$WORK/append1.out" &&
-	cp "$REG/ns/tree/manifests/stable" "$WORK/tree1.manifest" &&
+	grep -qx "oci://$REGISTRY/ns/tree:stable sha256:$(sha256sum \
+		<"$REG/ns/tree/manifests/stable" | cut -d" " -f1)" "$WORK/append1.out" &&
+	cp "$REG/ns/tree/manifests/stable" "$WORK/head1.manifest" &&
+	split_layers "$WORK/head1.manifest" "$REG/ns/tree" "$WORK/head1" &&
+	cms_verify "$WORK/head1.sig" "$WORK/head1.payload" &&
+	cp "$(segment_manifest tree)" "$WORK/tree1.manifest" &&
 	split_layers "$WORK/tree1.manifest" "$REG/ns/tree" "$WORK/tree1" &&
 	grep -qx "application/vnd.shirudo.upatch.tree.v1" "$WORK/tree1.artifact_type" &&
-	cms_verify "$WORK/tree1.sig" "$WORK/tree1.payload"
+	test -s "$WORK/tree1.payload" && test ! -e "$WORK/tree1.sig"
 '
 
 # The operations must describe the artifacts inside the published 1.0.0
@@ -430,29 +443,50 @@ blob = (repo / "blobs" / layer["digest"]).read_bytes()
 assert hashlib.sha256(blob).hexdigest() == layer["digest"][7:], layer
 canonical = json.dumps({"seq": op["seq"], "op": op["op"], "id": op["id"],
                         "selector": op["selector"], "artifact": art},
-                       separators=(",", ":")).encode()
+                       sort_keys=True, separators=(",", ":"),
+                       ensure_ascii=False).encode()
 assert op["operation_digest"] == "sha256:" + hashlib.sha256(canonical).hexdigest(), op
+PY
+'
+
+test_expect_success 'an add publishes its unload directive under a tag its payload gives' '
+	python3 - "$WORK/tree1.payload" "$REG/ns/tree" \
+		"$WORK/art/t7005-1.0.0/upatches/t7005.unload.upatch" <<'"'"'PY'"'"'
+import hashlib, json, pathlib, sys
+pub = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
+repo = pathlib.Path(sys.argv[2])
+directive = pathlib.Path(sys.argv[3]).read_bytes()
+op = pub["operations"][0]
+short = op["artifact"]["payload_sha256"][len("sha256:"):][:16]
+manifest = json.loads((repo / "manifests" / f"unload-t7005-{short}").read_bytes())
+assert manifest["artifactType"] == "application/vnd.shirudo.upatch.v1", manifest
+layer = manifest["layers"][0]
+assert layer["digest"] == "sha256:" + hashlib.sha256(directive).hexdigest(), layer
+assert (repo / "blobs" / layer["digest"]).read_bytes() == directive
 PY
 '
 
 test_expect_success 'a delete append chains on the previous publication' '
 	"$S" bpm tree append "$WORK/t7005-1.0.0.bee" "oci://$REGISTRY/ns/tree" \
 		--tree-id t7005 --keys-dir "$WORK/keys" --op delete >/dev/null 2>&1 &&
-	split_layers "$REG/ns/tree/manifests/stable" "$REG/ns/tree" "$WORK/tree2" &&
-	cms_verify "$WORK/tree2.sig" "$WORK/tree2.payload" &&
-	python3 - "$WORK/tree2.payload" "$WORK/tree1.manifest" "$WORK/tree1.payload" "$WORK/unload.json" <<'"'"'PY'"'"'
+	split_layers "$(segment_manifest tree)" "$REG/ns/tree" "$WORK/tree2" &&
+	test ! -e "$WORK/tree2.sig" &&
+	python3 - "$WORK/tree2.payload" "$WORK/head1.manifest" "$WORK/tree1.payload" "$WORK/unload.json" "$REG/ns/tree" <<'"'"'PY'"'"'
 import hashlib, json, pathlib, sys
 pub = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
 parent = pathlib.Path(sys.argv[2]).read_bytes()
 first = json.loads(pathlib.Path(sys.argv[3]).read_bytes())
 unload = json.load(open(sys.argv[4]))
-assert pub["generation"] == 2 and pub["head"] == {"seq": 2}, pub
+assert pub["generation"] == 3 and pub["head"] == {"seq": 2}, pub
 assert pub["parent_manifest_digest"] == "sha256:" + hashlib.sha256(parent).hexdigest(), pub
 assert pub["operations"][0] == first["operations"][0], pub
 op = pub["operations"][1]
 assert op["seq"] == 2 and op["op"] == "delete" and op["id"] == "t7005", op
 assert unload["type"] == "unload", unload
 assert op["artifact"]["payload_sha256"] == "sha256:" + unload["payload_sha256"], op
+short = first["operations"][0]["artifact"]["payload_sha256"][len("sha256:"):][:16]
+found = pathlib.Path(sys.argv[5]) / "manifests" / f"unload-t7005-{short}"
+assert op["artifact"]["manifest_digest"] == "sha256:" + hashlib.sha256(found.read_bytes()).hexdigest(), op
 PY
 '
 
@@ -484,8 +518,34 @@ PY
 	grep -q "no \[upatches.tree\] entries" "$WORK/plain.err"
 '
 
+# A registry that serves the manifest of a tree and not its layers is not
+# one without the tree: a first generation signed there would replace the
+# tree's history under its own tag.
+test_expect_success 'tree append starts no tree where a manifest is served without its layers' '
+	"$S" bpm tree append "$WORK/t7005-1.0.0.bee" "oci://$REGISTRY/ns/torn" \
+		--tree-id torn --keys-dir "$WORK/keys" >/dev/null 2>&1 &&
+	cp "$REG/ns/torn/manifests/stable" "$WORK/torn.manifest" &&
+	for n in 0 1; do
+		layer=$(python3 -c "
+import json, sys
+print(json.load(open(sys.argv[1]))[\"layers\"][int(sys.argv[2])][\"digest\"])" \
+			"$WORK/torn.manifest" "$n") &&
+		mv "$REG/ns/torn/blobs/$layer" "$WORK/torn.layer" &&
+		! "$S" bpm tree append "$WORK/t7005-1.0.0.bee" \
+			"oci://$REGISTRY/ns/torn" --tree-id torn \
+			--keys-dir "$WORK/keys" --op delete \
+			>"$WORK/torn.out" 2>"$WORK/torn.err" &&
+		grep -q "cannot read the publication at oci://$REGISTRY/ns/torn:stable" \
+			"$WORK/torn.err" &&
+		cmp -s "$REG/ns/torn/manifests/stable" "$WORK/torn.manifest" &&
+		mv "$WORK/torn.layer" "$REG/ns/torn/blobs/$layer" || exit 1
+	done &&
+	"$S" bpm tree append "$WORK/t7005-1.0.0.bee" "oci://$REGISTRY/ns/torn" \
+		--tree-id torn --keys-dir "$WORK/keys" --op delete >/dev/null 2>&1
+'
+
 # A package of one XDP upatch named $1 for the device classes $2, with $3
-# as the rest of its tree entry. A second name $4 adds an upatch for the
+# as the rest of its tree entry. A second name $4 adds a upatch for the
 # same classes.
 xdp_package() {
 	mkdir -p "$WORK/$1" &&
@@ -552,7 +612,7 @@ test_expect_success 'tree append takes a Java upatch beside the XDP upatches' '
 	python3 -I -c "
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1], \"w\") as z:
-    z.writestr(\"META-INF/MANIFEST.MF\", \"Manifest-Version: 1.0\\nPremain-Class: A\\n\")
+    z.writestr(\"META-INF/MANIFEST.MF\", \"Manifest-Version: 1.0\\nShirudo-Shield-Class: A\\nShirudo-Agent-Version: 2\\n\")
 " "$WORK/t7005ja/t7005ja.jar" &&
 	printf "[package]\nname = \"t7005ja\"\n\n[[upatches]]\nsource = \"t7005ja.jar\"\ntype = \"java\"\n\n[upatches.tree]\nid = \"t7005ja\"\n" \
 		>"$WORK/t7005ja/Beefile" &&
@@ -587,7 +647,7 @@ test_expect_success 'tree append uploads nothing for an entry no target would ta
 '
 
 test_expect_success 'the operator commands are reachable directly in shirudo-build' '
-	"$B" bpm --help 2>&1 | grep -q "tree append <package-file> <repository>" &&
+	"$B" bpm --help 2>&1 | grep -q "tree append <package> <repository>" &&
 	"$B" bpm tree append --help 2>&1 | grep -q "\-\-op add|delete" &&
 	"$B" bpm push --help 2>&1 | grep -q "<namespace>/bpm-index:stable" &&
 	! "$B" bpm not-a-command >/dev/null 2>&1
@@ -611,24 +671,28 @@ test_expect_success 'a new signing key does not silently replace the previous tr
 test_expect_success 'previous-cert verifies A while B signs the next publication' '
 	"$S" bpm tree append "$WORK/t7005-1.0.0.bee" "oci://$REGISTRY/ns/tree" \
 		--tree-id t7005 --keys-dir "$WORK/next-key" --previous-cert "$WORK/keys/cert.der" >/dev/null &&
-	split_layers "$REG/ns/tree/manifests/stable" "$REG/ns/tree" "$WORK/rotated" &&
-	cms_verify "$WORK/rotated.sig" "$WORK/rotated.payload" "$WORK/next-key.pem" &&
-	! cms_verify "$WORK/rotated.sig" "$WORK/rotated.payload" &&
+	split_layers "$REG/ns/tree/manifests/stable" "$REG/ns/tree" "$WORK/rotated-head" &&
+	cms_verify "$WORK/rotated-head.sig" "$WORK/rotated-head.payload" "$WORK/next-key.pem" &&
+	! cms_verify "$WORK/rotated-head.sig" "$WORK/rotated-head.payload" &&
+	split_layers "$(segment_manifest tree)" "$REG/ns/tree" "$WORK/rotated" &&
+	test ! -e "$WORK/rotated.sig" &&
 	python3 - "$WORK/rotated.payload" "$WORK/before-rotation.manifest" <<"PYTEST"
 import hashlib, json, pathlib, sys
 publication = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
 parent = pathlib.Path(sys.argv[2]).read_bytes()
 assert publication["parent_manifest_digest"] == "sha256:" + hashlib.sha256(parent).hexdigest()
-assert publication["generation"] == 3 and publication["head"] == {"seq": 3}
+assert publication["generation"] == 5 and publication["head"] == {"seq": 3}
 PYTEST
 '
 
 test_expect_success 'later B publications use B to verify the predecessor by default' '
 	"$S" bpm tree append "$WORK/t7005-1.0.0.bee" "oci://$REGISTRY/ns/tree" \
 		--tree-id t7005 --keys-dir "$WORK/next-key" >/dev/null &&
-	split_layers "$REG/ns/tree/manifests/stable" "$REG/ns/tree" "$WORK/after-rotation" &&
-	cms_verify "$WORK/after-rotation.sig" "$WORK/after-rotation.payload" "$WORK/next-key.pem" &&
-	python3 -c "import json, sys; p=json.load(open(sys.argv[1])); assert p[\"generation\"] == 4" \
+	split_layers "$REG/ns/tree/manifests/stable" "$REG/ns/tree" "$WORK/after-head" &&
+	cms_verify "$WORK/after-head.sig" "$WORK/after-head.payload" "$WORK/next-key.pem" &&
+	split_layers "$(segment_manifest tree)" "$REG/ns/tree" "$WORK/after-rotation" &&
+	test ! -e "$WORK/after-rotation.sig" &&
+	python3 -c "import json, sys; p=json.load(open(sys.argv[1])); assert p[\"generation\"] == 7" \
 		"$WORK/after-rotation.payload"
 '
 
@@ -648,8 +712,10 @@ test_expect_success 'bpm tree append takes a pushed package by its tag and manif
 		--package-digest "$(digest_of 1.0.0)" --keys-dir "$WORK/keys" \
 		>"$WORK/append-oci.out" 2>&1 &&
 	grep -q "^oci://$REGISTRY/ns/tree-oci:stable sha256:" "$WORK/append-oci.out" &&
-	split_layers "$REG/ns/tree-oci/manifests/stable" "$REG/ns/tree-oci" "$WORK/tree-oci" &&
-	cms_verify "$WORK/tree-oci.sig" "$WORK/tree-oci.payload" &&
+	split_layers "$REG/ns/tree-oci/manifests/stable" "$REG/ns/tree-oci" "$WORK/tree-oci-head" &&
+	cms_verify "$WORK/tree-oci-head.sig" "$WORK/tree-oci-head.payload" &&
+	split_layers "$(segment_manifest tree-oci)" "$REG/ns/tree-oci" "$WORK/tree-oci" &&
+	test ! -e "$WORK/tree-oci.sig" &&
 	python3 - "$WORK/tree-oci.payload" "$WORK/load.json" <<"PYTEST"
 import json, pathlib, sys
 pub = json.loads(pathlib.Path(sys.argv[1]).read_bytes())
@@ -684,6 +750,149 @@ test_expect_success 'bpm tree append takes --package-digest with an oci:// packa
 	usage_status "oci://$REGISTRY/ns/t7005:1.0.0" "oci://$REGISTRY/ns/tree-oci" \
 		--package-digest sha256:ABC &&
 	grep -q "is not sha256:<64 lowercase hex>" "$WORK/usage.err"
+'
+
+# The trees the publication at ns/tree-accept:stable accepts nodes from,
+# or - without the key.
+accepts_now() {
+	split_layers "$REG/ns/tree-accept/manifests/stable" \
+		"$REG/ns/tree-accept" "$WORK/accept" &&
+		python3 -c '
+import json, sys
+print(" ".join(json.load(open(sys.argv[1])).get("accepts", ["-"])))' \
+			"$WORK/accept.payload"
+}
+
+accept_append() {
+	"$S" bpm tree append "$WORK/t7005-1.0.0.bee" \
+		"oci://$REGISTRY/ns/tree-accept" --keys-dir "$WORK/keys" "$@" \
+		>/dev/null 2>"$WORK/accept.err"
+}
+
+accept_usage() {
+	accept_append "$@"
+	test $? -eq 2
+}
+
+test_expect_success 'tree append signs the trees a publication accepts nodes from' '
+	accept_append --tree-id moved --accept-from fleet-base \
+		--accept-from fleet-canary &&
+	[ "$(accepts_now)" = "fleet-base fleet-canary" ] &&
+	cms_verify "$WORK/accept.sig" "$WORK/accept.payload"
+'
+
+test_expect_success 'the next generation carries them and takes each tree once' '
+	accept_append --tree-id moved --op delete --accept-from fleet-base \
+		--accept-from fleet-edge &&
+	[ "$(accepts_now)" = "fleet-base fleet-canary fleet-edge" ]
+'
+
+test_expect_success '--accept-none drops them before --accept-from adds' '
+	accept_append --tree-id moved --accept-none --accept-from fleet-edge &&
+	[ "$(accepts_now)" = fleet-edge ] &&
+	accept_append --tree-id moved --op delete --accept-none &&
+	[ "$(accepts_now)" = - ]
+'
+
+test_expect_success 'a tree accepts neither itself nor what is no tree ID nor a seventeenth tree' '
+	cp "$REG/ns/tree-accept/manifests/stable" "$WORK/accept.manifest" &&
+	! accept_append --tree-id moved --accept-from moved &&
+	grep -q "tree moved cannot accept nodes from itself" "$WORK/accept.err" &&
+	accept_usage --tree-id moved --accept-from no/tree &&
+	accept_usage --tree-id moved $(for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17; do
+		printf " --accept-from tree-%d" "$i"; done) &&
+	cmp -s "$REG/ns/tree-accept/manifests/stable" "$WORK/accept.manifest"
+'
+
+# Run append on the tree ns/pinned with $@; its output lands in
+# $WORK/pinned.out, its errors in $WORK/pinned.err.
+pinned_append() {
+	"$S" bpm tree append "$WORK/t7005-1.0.0.bee" "oci://$REGISTRY/ns/pinned" \
+		--tree-id pinned --keys-dir "$WORK/keys" "$@" \
+		>"$WORK/pinned.out" 2>"$WORK/pinned.err"
+}
+
+# A registry can serve an older generation the key signed, and the append
+# would sign a second branch of the tree on it.
+test_expect_success 'tree append extends the publication --parent-digest names and no other' '
+	pinned_append &&
+	first=$(cut -d" " -f2 "$WORK/pinned.out") &&
+	pinned_append --op delete --parent-digest "$first" &&
+	second=$(cut -d" " -f2 "$WORK/pinned.out") &&
+	[ "$first" != "$second" ] &&
+	cp "$REG/ns/pinned/manifests/stable" "$WORK/pinned.manifest" &&
+	! pinned_append --parent-digest "$first" &&
+	grep -q "ns/pinned:stable holds publication $second, not $first; refusing to extend another generation" \
+		"$WORK/pinned.err" &&
+	cmp -s "$REG/ns/pinned/manifests/stable" "$WORK/pinned.manifest" &&
+	pinned_append --parent-digest "$second"
+'
+
+test_expect_success '--parent-digest refuses a reference without a publication and what is no digest' '
+	! "$S" bpm tree append "$WORK/t7005-1.0.0.bee" "oci://$REGISTRY/ns/unpinned" \
+		--tree-id unpinned --keys-dir "$WORK/keys" \
+		--parent-digest "$(cut -d" " -f2 "$WORK/pinned.out")" \
+		>/dev/null 2>"$WORK/unpinned.err" &&
+	grep -q "ns/unpinned:stable holds no publication, not sha256:" "$WORK/unpinned.err" &&
+	! test -e "$REG/ns/unpinned/manifests/stable" &&
+	rc=0 &&
+	{ pinned_append --parent-digest sha256:abc || rc=$?; } &&
+	[ "$rc" -eq 2 ] &&
+	grep -q -- "--parent-digest sha256:abc is not sha256:<64 lowercase hex>" \
+		"$WORK/pinned.err"
+'
+
+# A package of two upatches, each with a tree entry.
+mkdir -p "$WORK/pair" &&
+ln -s "$REPO/vendor" "$WORK/pair/vendor" &&
+ln -s "$REPO/bpf" "$WORK/pair/bpf" &&
+printf '[package]\nname = "pair"\n' >"$WORK/pair/Beefile" &&
+for name in pair-a pair-b; do
+	printf '// SPDX-License-Identifier: GPL-2.0 OR BSD-2-Clause\n#include "vmlinux.h"\n#include <bpf/bpf_helpers.h>\n#include <bpf/bpf_tracing.h>\n\nchar _license[] SEC("license") = "Dual BSD/GPL";\n\nSEC("fentry/do_nanosleep")\nint BPF_PROG(pair_fn)\n{\n\treturn 0;\n}\n' \
+		>"$WORK/pair/$name.bpf.c" &&
+	printf '\n[[upatches]]\nsource = "%s.bpf.c"\n\n[upatches.tree]\nid = "%s"\n' \
+		"$name" "$name" >>"$WORK/pair/Beefile" || break
+done
+
+# Run append of the pair package on the tree ns/pair with $@.
+pair_append() {
+	"$S" bpm tree append "$WORK/pair-1.0.0.bee" "oci://$REGISTRY/ns/pair" \
+		--tree-id pair --keys-dir "$WORK/keys" "$@" \
+		>"$WORK/pair.out" 2>"$WORK/pair.err"
+}
+
+# The operations of the tree ns/pair, as "seq op id", on one line, from
+# every publication bpm tree show --walk prints.
+pair_ops() {
+	"$S" bpm tree show "oci://$REGISTRY/ns/pair" --cert "$WORK/keys/cert.der" \
+		--walk | python3 -c '
+import json, sys
+print(" ".join("%d %s %s" % (o["seq"], o["op"], o["id"])
+               for line in sys.stdin
+               for o in json.loads(line)["document"]["operations"]))'
+}
+
+test_expect_success 'tree append takes one entry of a package with --entry' '
+	( cd "$WORK" && "$S" bpm build pair --version 1.0.0 \
+		--keys-dir "$WORK/keys" ) >&2 &&
+	pair_append --entry pair-b &&
+	[ "$(pair_ops)" = "1 add pair-b" ] &&
+	pair_append --entry pair-a &&
+	pair_append --op delete --entry pair-b &&
+	[ "$(pair_ops)" = "1 add pair-b 2 add pair-a 3 delete pair-b" ] &&
+	pair_append --op delete &&
+	[ "$(pair_ops)" = "1 add pair-b 2 add pair-a 3 delete pair-b 4 delete pair-a 5 delete pair-b" ]
+'
+
+test_expect_success '--entry refuses an id the package has no tree entry for' '
+	cp "$REG/ns/pair/manifests/stable" "$WORK/pair.manifest" &&
+	! pair_append --entry pair-c &&
+	grep -q "pair-1.0.0.bee has no \[upatches.tree\] entry pair-c" "$WORK/pair.err" &&
+	rc=0 &&
+	{ pair_append --entry "not/a/name" || rc=$?; } &&
+	[ "$rc" -eq 2 ] &&
+	grep -q -- "--entry not/a/name is not a upatch name" "$WORK/pair.err" &&
+	cmp -s "$REG/ns/pair/manifests/stable" "$WORK/pair.manifest"
 '
 
 test_done

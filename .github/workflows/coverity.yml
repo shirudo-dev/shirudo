@@ -1,15 +1,16 @@
 name: Coverity
 
-# On the latest main only: a scan replaces the project's results on
-# Coverity Scan, which a pull request's code should not, and the token is
-# not given to a pull request from a fork.
+# On main only, every night and by hand: a scan replaces the project's
+# results on Coverity Scan, which a pull request's code should not, and
+# the token is not given to a pull request from a fork. Each defect it
+# reports names its file and line, so a night of merges needs no
+# bisecting.
 on:
-  push:
-    branches:
-      - main
+  schedule:
+    - cron: '41 3 * * *'
   workflow_dispatch:
 
-# Only the newest push is worth a scan, as each replaces the last.
+# Only the newest run is worth finishing, as each scan replaces the last.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: true
@@ -45,14 +46,14 @@ jobs:
       # the host mount because the guest disk is small.
       - name: Build under cov-build in LVH VM and upload the result
         if: env.COVERITY_SCAN_TOKEN != ''
-        uses: cilium/little-vm-helper@c8b0bfbae3bdda7bc69fb9cd370e4b74ce84986d # v0.0.33
+        uses: ./.github/actions/lvh
         with:
           test-name: shirudo-coverity
           image: kind
           image-version: bpf-next-20260603.072225
           kernel-version: bpf-next-main
           host-mount: ${{ github.workspace }}
-          images-folder-parent: ${{ github.workspace }}/../lvh
+          images-folder-parent: ${{ runner.temp }}/lvh
           install-dependencies: true
           cmd: |
             grep -aq 'signature_size' /sys/kernel/btf/vmlinux || {
@@ -69,6 +70,7 @@ jobs:
               ca-certificates \
               curl \
               file \
+              gnupg \
               git \
               pkg-config \
               python3 \
@@ -82,10 +84,13 @@ jobs:
 
             git config --global --add safe.directory /host
 
-            curl -fsSL https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz \
-              -o /tmp/openssl-3.5.9.tar.gz
-            tar -C /tmp -xf /tmp/openssl-3.5.9.tar.gz
-            cd /tmp/openssl-3.5.9
+            curl -fsSL https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz \
+              -o /tmp/openssl-3.5.10.tar.gz
+            printf '%s  %s\n' \
+              809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03 \
+              /tmp/openssl-3.5.10.tar.gz | sha256sum -c --quiet
+            tar -C /tmp -xf /tmp/openssl-3.5.10.tar.gz
+            cd /tmp/openssl-3.5.10
             ./Configure --prefix=/tmp/shirudo-openssl --openssldir=/etc/ssl \
               --libdir=lib no-docs no-tests
             make -j4
@@ -113,7 +118,7 @@ jobs:
               --form token="\$token" \
               --form email="${{ github.actor }}@users.noreply.github.com" \
               --form file=@build/cov-int.tgz \
-              --form version="\$(git describe --tags --always --exclude 'test-kernel-*')" \
+              --form version="\$(git describe --tags --always --exclude 'test-kernel-*' --exclude 'rust-bpf-sysroot-*')" \
               --form description="GitHub Actions ${{ github.sha }}" \
               https://scan.coverity.com/builds?project=shirudo-dev%2Fshirudo
             rm -f build/coverity-token

@@ -167,9 +167,33 @@
 	}
 
 	/*
-	 * An explicit choice overrides the system preference and is kept per
-	 * browser; storage can be unavailable, in which case it lasts the page.
+	 * An explicit choice overrides the system preference. A cookie for
+	 * shirudo.dev and its subdomains carries it between the site and the
+	 * documentation. The storage of the page's origin keeps it as well,
+	 * for a page opened from a file, which some browsers give no cookies.
+	 * Where neither can be written, the choice lasts the page.
 	 */
+	function remember(theme) {
+		var cookie = "shirudo-theme=" + theme +
+			     "; path=/; max-age=31536000; samesite=lax";
+		var host = location.hostname;
+
+		if (host === "shirudo.dev" || /\.shirudo\.dev$/.test(host))
+			cookie += "; domain=shirudo.dev";
+		if (location.protocol === "https:")
+			cookie += "; secure";
+		try {
+			document.cookie = cookie;
+		} catch (e) {
+			/* a sandboxed frame has no cookies */
+		}
+		try {
+			localStorage.setItem("shirudo-theme", theme);
+		} catch (e) {
+			/* storage can be turned off */
+		}
+	}
+
 	function theme() {
 		var button = document.querySelector(".theme-toggle");
 		var root = document.documentElement;
@@ -192,11 +216,7 @@
 			var next = current() === "dark" ? "light" : "dark";
 
 			root.setAttribute("data-theme", next);
-			try {
-				localStorage.setItem("shirudo-theme", next);
-			} catch (e) {
-				/* the choice then lasts until the page is left */
-			}
+			remember(next);
 			label();
 		});
 		media.addEventListener("change", label);

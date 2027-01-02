@@ -42,10 +42,11 @@ Collect on the target
 
       target# shirudo version > bug/version.txt
 
-   It prints two lines, for example::
+   It prints three lines, for example::
 
-      shirudo (58d3fa7-dirty-rc0, "Social BPF Coding")
-      version-id: 58b05ab35a2bcefaa649faf15f8c6be0211e24cea710450c1a29298c3b5c7de0
+      Version:               58d3fa7-dirty-rc0
+      Release name:          Social BPF Coding
+      Version ID:            58b05ab35a2bcefaa649faf15f8c6be0211e24cea710450c1a29298c3b5c7de0
 
 2. Save the status with the system block and the eventlog:
 
@@ -101,16 +102,16 @@ Collect on the target
 
       target# cat /proc/cmdline /sys/kernel/security/lsm > bug/cmdline.txt
 
-8. If ``kernel_config`` in ``status.json`` is empty, because there is no
-   ``/boot/config-<release>``, save the configuration the kernel carries
-   instead:
+8. Save the kernel configuration, from ``/boot`` or, without it, the one
+   the kernel carries:
 
    .. code-block:: console
 
-      target# zcat /proc/config.gz > bug/config.txt
+      target# cp /boot/config-$(uname -r) bug/config.txt ||
+              zcat /proc/config.gz > bug/config.txt
 
-   This needs ``CONFIG_IKCONFIG_PROC``. Otherwise take the configuration
-   from the kernel build.
+   ``/proc/config.gz`` needs ``CONFIG_IKCONFIG_PROC``. Otherwise take the
+   configuration from the kernel build.
 
 9. Add the kernel tree, the commit and the patches applied to it. A
    release number does not identify a bpf-next kernel, see
@@ -172,7 +173,7 @@ identify your hosts and your infrastructure:
      - Where
      - Identifies
    * - Host name
-     - ``system.hostname``, the journal
+     - ``host`` in ``status.json``, the journal
      - The host
    * - ``machine_id``, ``boot_id``
      - ``status.json``. ``boot_id`` also in the evidence document
@@ -187,7 +188,7 @@ identify your hosts and your infrastructure:
    * - Certificate SHA-256 values and fingerprints
      - ``status.json`` and the eventlog in it
      - Your signing keys
-   * - Registry hosts and repositories, OTLP endpoint, S3 URI, tenant ID
+   * - Registry hosts and repositories, OTLP endpoint, S3 URI
      - The journal of the bpm and export units, ``shirudo config``
      - Your infrastructure
    * - Addresses, user names, paths
@@ -201,8 +202,9 @@ Never attach these files:
 
 - ``/etc/shirudo/shirudo.conf`` from the initrd or from the runtime
   image. Both carry ``tpm.owner_auth``.
-- ``/etc/shirudo/bpm/environment`` and ``/etc/shirudo/map-export.env``.
-  They carry registry and collector credentials.
+- ``/etc/shirudo/bpm/environment`` and
+  ``/run/shirudo/config/etc/shirudo/map-export.env``. They carry
+  registry and collector credentials.
 - Registry authentication files.
 - The operator's key directory, ``/var/lib/shirudo/keys`` by default or
   the one ``--keys-dir`` names. It holds the private signing key.

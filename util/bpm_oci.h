@@ -26,7 +26,7 @@ struct json_emit;
 #define BPM_MAX_MEDIA 192
 #define BPM_MAX_ENTRIES 512
 #define BPM_MAX_STATE 256
-/* The largest response read into memory, an upatch artifact. */
+/* The largest response read into memory, a upatch artifact. */
 #ifndef BPM_MAX_HTTP_BODY
 #define BPM_MAX_HTTP_BODY (16u * 1024u * 1024u)
 #endif
@@ -131,7 +131,7 @@ int bpm_oci_parse_pull_ref(const char *raw, struct bpm_oci_client *c,
 			   char *tag, size_t tag_sz);
 int bpm_oci_parse_push_repo(const char *raw, struct bpm_oci_client *c,
 			    char *repository, size_t repository_sz);
-/* An upatch tree's oci://host/repository, which names no tag. */
+/* A upatch tree's oci://host/repository, which names no tag. */
 int bpm_oci_parse_tree_repo(const char *raw, struct bpm_oci_client *c,
 			    char *repository, size_t repository_sz);
 int bpm_oci_url(const struct bpm_oci_client *c, const char *repo,
@@ -171,6 +171,7 @@ int bpm_oci_get_signed(struct bpm_oci_client *c, const char *repository,
 		       const struct bpm_descriptor *layers, int n_layers,
 		       const char *payload_media, const char *sig_media,
 		       struct bpm_buffer *payload, struct bpm_buffer *sig);
+/* A descriptor with its keys in the order of RFC 8785. */
 void bpm_oci_emit_descriptor(struct json_emit *e, const char *key,
 			     const struct bpm_descriptor *d, const char *title);
 

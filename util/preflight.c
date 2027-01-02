@@ -24,15 +24,16 @@
 
 #include "config.h"
 #include "initrd.h"
-#include "crypto.h"
 #include "io.h"
 #include "kernel_abi.h"
 #include "kernel_prereq.h"
 #include "keys.h"
 #include "loader.h"
+#include "image_runtime.h"
 #include "malloc.h"
 #include "paths.h"
 #include "preflight.h"
+#include "tpm.h"
 
 #ifndef KEY_SPEC_USER_KEYRING
 #define KEY_SPEC_USER_KEYRING	(-4)
@@ -46,6 +47,22 @@
 
 #define PREFLIGHT_CERT_MAX	(1u * 1024u * 1024u)
 
+static const char *const check_text[PRE__MAX] = {
+	[PRE_SETTINGS]		= "the authenticated image settings load",
+	[PRE_ROOT]		= "init runs as root",
+	[PRE_BPF_LSM]		= "the BPF LSM is active",
+	[PRE_BPFFS]		= "the kernel supports bpffs",
+	[PRE_SIGNED_LOADER_ABI]	= "the kernel has the signed-loader interface",
+	[PRE_LSM_HOOKS]		= "the kernel has every LSM hook shirudo attaches to",
+	[PRE_MODULE_SIG]	= "the kernel checks module signatures or loads none",
+	[PRE_CERT_ON_DISK]	= "the primary certificate exists",
+	[PRE_CERT_ALGORITHM]	= "every trusted certificate holds an ML-DSA-87 key",
+	[PRE_CERT_KERNEL_ALGO]	= "the kernel can parse every trusted certificate",
+	[PRE_KEYRING]		= "the kernel has keyrings and a .bpf keyring",
+	[PRE_EMBEDDED_LOADER]	= "the embedded enforcement objects are present",
+	[PRE_TPM]		= "a TPM 2.0 answers",
+};
+
 static struct preflight_check *
 next_slot(struct preflight_result *r, enum preflight_id id,
 	  const char *name)
@@ -54,6 +71,8 @@ next_slot(struct preflight_result *r, enum preflight_id id,
 
 	c->id = id;
 	c->name = name;
+	c->text = check_text[id];
+	c->skipped = false;
 	c->detail[0] = '\0';
 	return c;
 }
@@ -61,6 +80,15 @@ next_slot(struct preflight_result *r, enum preflight_id id,
 static void pass(struct preflight_check *c)
 {
 	c->ok = true;
+}
+
+/* Passed for the count, as a check that cannot run blocks nothing. */
+static void skip(struct preflight_check *c, const char *why)
+{
+	c->ok = true;
+	c->skipped = true;
+	if (strscpy(c->detail, why, sizeof(c->detail)) < 0)
+		strscpy_literal(c->detail, "?");
 }
 
 __printf(3, 4)
@@ -75,6 +103,18 @@ static void fail(struct preflight_result *r,
 		strscpy_literal(c->detail, "?");
 	va_end(ap);
 	r->n_failed++;
+}
+
+static void check_settings(struct preflight_result *r, int err)
+{
+	struct preflight_check *c =
+		next_slot(r, PRE_SETTINGS, "image_settings");
+
+	if (!err)
+		pass(c);
+	else
+		fail(r, c, "%s",
+		     strerror(-err));
 }
 
 static void check_root(struct preflight_result *r)
@@ -204,9 +244,7 @@ static void check_lsm_hooks(struct preflight_result *r)
 
 	for (i = 0; i < ARRAY_SIZE(objs); i++) {
 		if (!objs[i]->size) {
-			pass(c);
-			strscpy_literal(c->detail,
-					"skipped (embedded objects missing)");
+			skip(c, "not checked, the embedded objects are missing");
 			return;
 		}
 		ret = kernel_abi_lsm_hooks(objs[i], &hooks);
@@ -272,57 +310,24 @@ static void check_cert(struct preflight_result *r)
 }
 
 /*
- * shirudo's trust anchor is ML-DSA-87 only: a classical certificate on
- * disk is refused before any kernel state is touched, so a fleet cannot
- * drift back to RSA by provisioning the wrong cert.der.
+ * The loader names a certificate whose key is not ML-DSA-87 and refuses
+ * its set with -EKEYREJECTED, which it returns for nothing else.
  */
-/*
- * The certificates init would enrol: cert.der and the trusted set
- * beside it. A set that cannot be read is reported by cert_on_disk;
- * the checks below skip rather than fail twice.
- */
-static int preflight_keys(struct trusted_set *set)
-{
-	return keys_load(get_keys_dir(), KEYS_REVOKED_DIR,
-			 true, set);
-}
-
-static void check_cert_algorithm(struct preflight_result *r)
+static void check_cert_algorithm(struct preflight_result *r, int loaded)
 {
 	struct preflight_check *c =
 		next_slot(r, PRE_CERT_ALGORITHM, "cert_algorithm");
-	struct trusted_set set;
-	size_t i;
 
-	if (preflight_keys(&set)) {
-		pass(c);
-		strscpy_literal(c->detail, "skipped (cert unreadable)");
+	if (loaded == -EKEYREJECTED) {
+		fail(r, c,
+		     "a certificate under %s is not ML-DSA-87 (re-key with `shirudo genkey`)",
+		     get_keys_dir());
 		return;
 	}
-	for (i = 0; i < set.n; i++) {
-		struct cert cert = {};
-		char name[64];
-		int ret;
-
-		if (keys_cert_read(&set.certs[i], &cert)) {
-			fail(r, c, "%s: cannot parse", set.certs[i].path);
-			return;
-		}
-		ret = cert_key_algorithm(&cert, name, sizeof(name));
-		cert_free(&cert);
-		if (ret) {
-			fail(r, c, "%s: cannot determine public-key algorithm",
-			     set.certs[i].path);
-			return;
-		}
-		if (strcmp(name, "ML-DSA-87") != 0) {
-			fail(r, c, "%s is %s; shirudo accepts only ML-DSA-87 "
-			     "certificates (re-key with shirudo genkey)",
-			     set.certs[i].path, name);
-			return;
-		}
-	}
-	pass(c);
+	if (loaded)
+		skip(c, "not checked, the certificates cannot be read");
+	else
+		pass(c);
 }
 
 /*
@@ -335,27 +340,26 @@ static void check_cert_algorithm(struct preflight_result *r)
  * private to this thread and discarded with it, so no durable kernel
  * state is touched; it is cleared right away regardless.
  */
-static void check_cert_kernel_algo(struct preflight_result *r)
+static void check_cert_kernel_algo(struct preflight_result *r,
+				   const struct trusted_set *set)
 {
 	struct preflight_check *c =
 		next_slot(r, PRE_CERT_KERNEL_ALGO, "cert_kernel_support");
-	struct trusted_set set;
 	size_t i;
 
-	if (preflight_keys(&set)) {
-		pass(c);
-		strscpy_literal(c->detail, "skipped (cert unreadable)");
+	if (!set) {
+		skip(c, "not checked, the certificates cannot be read");
 		return;
 	}
-	for (i = 0; i < set.n; i++) {
+	for (i = 0; i < set->n; i++) {
 		const __u8 *der = NULL;
 		size_t der_sz = 0;
 		int ret, err;
 		long key;
 
-		ret = keys_cert_der(&set.certs[i], &der, &der_sz);
+		ret = keys_cert_der(&set->certs[i], &der, &der_sz);
 		if (ret) {
-			fail(r, c, "%s: %s", set.certs[i].path, strerror(-ret));
+			fail(r, c, "%s: %s", set->certs[i].path, strerror(-ret));
 			return;
 		}
 		key = syscall(__NR_add_key, "asymmetric", "", der, der_sz,
@@ -368,14 +372,33 @@ static void check_cert_kernel_algo(struct preflight_result *r)
 		if (err == ENOENT || err == ENOPKG)
 			fail(r, c,
 			     "kernel cannot verify the public-key algorithm of %s (ML-DSA certs need CONFIG_CRYPTO_MLDSA=y and CONFIG_CRYPTO_SHA512=y)",
-			     set.certs[i].path);
+			     set->certs[i].path);
 		else
 			fail(r, c, "kernel rejected %s: %s "
-			     "(add_key asymmetric)", set.certs[i].path,
+			     "(add_key asymmetric)", set->certs[i].path,
 			     strerror(err));
 		return;
 	}
 	pass(c);
+}
+
+/*
+ * The certificates beside the binary, cert.der and the trusted set: in
+ * the initrd the copy shirudo-gen-initrd installed, which init does not
+ * enroll. Its set is the runtime image's, which no pre-flight can read:
+ * the image is mounted only once init changes kernel state.
+ */
+static void check_trusted_set(struct preflight_result *r)
+{
+	const struct trusted_set *have = NULL;
+	struct trusted_set set;
+	int ret;
+
+	ret = keys_load(get_keys_dir(), KEYS_REVOKED_DIR, true, &set);
+	if (!ret)
+		have = &set;
+	check_cert_algorithm(r, ret);
+	check_cert_kernel_algo(r, have);
 }
 
 static void check_keyring(struct preflight_result *r)
@@ -415,45 +438,53 @@ static void check_embedded_loader(struct preflight_result *r)
 		fail(r, c, "embedded BPF objects missing");
 }
 
+/* libtss2 has one code for every device it cannot open. */
+static int tcti_device_error(const char *tcti, int err)
+{
+	const char *path = tcti;
+
+	if (str_skip_prefix(&path, "device:") && access(path, R_OK | W_OK))
+		return -errno;
+	return err;
+}
+
 static void check_tpm(struct preflight_result *r)
 {
 	struct preflight_check *c =
 		next_slot(r, PRE_TPM, "tpm2_reachable");
+	char tcti[TPM_TCTI_MAX];
+	int ret;
 
-	/*
-	 * A TCTI override points at a software TPM, where the kernel resource
-	 * manager is not in play, so the device check would refuse a valid
-	 * setup. The operator's expectation still rejects what a fake TPM
-	 * produces, so this is a convenience, not a relaxation.
-	 */
-	{
-		struct config cfg __cleanup(config_clear) = {};
-		bool override = config_load(&cfg) == 0 && cfg.tpm_tcti[0];
-
-		if (override) {
-			pass(c);
-			if (strsprintf(c->detail, sizeof(c->detail),
-				       "TCTI from the config: %s",
-				       cfg.tpm_tcti) < 0)
-				strscpy_literal(c->detail,
-						"TCTI from the config");
-		}
-		if (override)
-			return;
+	if (image_tpm_mode() == TPM_MODE_NONE) {
+		skip(c, "tpm.mode = none");
+		return;
 	}
-	if (access("/dev/tpmrm0", R_OK | W_OK) == 0)
-		pass(c);
-	else
-		fail(r, c,
-		     "/dev/tpmrm0: %s (shirudo requires a TPM 2.0; for swtpm "
-		     "set tpm.tcti = swtpm:host=...,port=... in "
-		     "/etc/shirudo/shirudo.conf or SHIRUDO_TPM_TCTI)",
-		     strerror(errno));
+	ret = tpm_tcti(tcti, sizeof(tcti));
+	if (ret == -EACCES) {
+		fail(r, c, "tpm.tcti does not begin with device:, as an authenticated image requires");
+		return;
+	}
+	if (ret) {
+		fail(r, c, "the TCTI is longer than %d bytes",
+		     TPM_TCTI_MAX - 1);
+		return;
+	}
+	ret = tpm_probe();
+	if (ret) {
+		ret = tcti_device_error(tcti, ret);
+		fail(r, c, "%s: %s (shirudo requires a TPM 2.0 at tpm.tcti)",
+		     tcti, strerror(-ret));
+		return;
+	}
+	pass(c);
+	if (strscpy(c->detail, tcti, sizeof(c->detail)) < 0)
+		strscpy_literal(c->detail, "?");
 }
 
-void preflight_run(struct preflight_result *out)
+void preflight_run(struct preflight_result *out, int settings_err)
 {
 	memset(out, 0, sizeof(*out));
+	check_settings(out, settings_err);
 	check_root(out);
 	check_bpf_lsm(out);
 	check_bpffs(out);
@@ -461,8 +492,7 @@ void preflight_run(struct preflight_result *out)
 	check_lsm_hooks(out);
 	check_kernel_options(out);
 	check_cert(out);
-	check_cert_algorithm(out);
-	check_cert_kernel_algo(out);
+	check_trusted_set(out);
 	check_keyring(out);
 	check_embedded_loader(out);
 	check_tpm(out);

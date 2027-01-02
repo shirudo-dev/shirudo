@@ -15,6 +15,13 @@ tags. This page states the parts of that process that apply here. The
 kernel's ``Documentation/process/submitting-patches.rst`` is the
 reference for anything not covered.
 
+The rules for every contribution are in :src:`CONTRIBUTING.md` at the
+repository root. They say that you understand every line you submit
+and answer the review yourself, that a new feature or a change to the
+design starts as a GitHub issue or a discussion, that an external
+contributor has at most one pull request open, and when the maintainers
+close a pull request without review.
+
 Participation in the project is governed by the Code of Conduct in
 :src:`CODE_OF_CONDUCT.md` at the repository root. Conduct concerns go to
 conduct@shirudo.dev.
@@ -60,8 +67,8 @@ them:
 - Make it self-contained. Links to reports or discussions are welcome
   (``Link:``, ``Closes:``), but the message must make sense without
   following them.
-- Keep it short and to the point. Leave out what the diff says, repeat
-  nothing from the subject, and never use emojis.
+- Keep it short and to the point. Leave out what the diff says, do not
+  restate the subject, and never use emojis.
 
 An example of the form, from the kernel (commit 43a1e3744548 by Linus
 Torvalds, ``security/keys: fix missed RCU read section on lookup``,
@@ -125,15 +132,17 @@ If you can certify that, add::
 
     Signed-off-by: Random J Developer <random@developer.example.org>
 
-using a known identity. Anonymous or pseudonymous sign-offs are not
-accepted, and neither is an address nobody answers at: a GitHub noreply
-address, the address a coding agent writes with, or anything called
-``[bot]`` is rejected as the author, in a ``Signed-off-by:`` and in a
-``Co-developed-by:``. The sole exception is Dependabot's numbered
-GitHub noreply author identity (the numeric prefix may vary) and
-``dependabot[bot] <support@github.com>`` sign-off, which Dependabot
-uses on generated commits. This is an automation exception, not a human
-certification of the DCO.
+using a known identity: the name you are known by, a given name and a
+surname, as the author and in the sign-off alike. Anonymous or
+pseudonymous sign-offs are not accepted, so a handle, a given name
+alone or a name in lowercase is refused. Neither is an address nobody
+answers at: a GitHub noreply address, the address a coding agent writes
+with, or anything called ``[bot]`` is rejected as the author, in a
+``Signed-off-by:`` and in a ``Co-developed-by:``. The sole exception is
+Dependabot's numbered GitHub noreply author identity (the numeric
+prefix may vary) and ``dependabot[bot] <support@github.com>`` sign-off,
+which Dependabot uses on generated commits. This is an automation
+exception, not a human certification of the DCO.
 ``git commit -s`` and ``git revert -s`` add the line for you.
 
 A commit without a valid sign-off is not merged. A maintainer who
@@ -153,6 +162,14 @@ merge commits:
   contains ``noreply``, ``no-reply`` or ``[bot]``, in any case, except
   for Dependabot's numbered GitHub noreply author identity and
   ``dependabot[bot] <support@github.com>`` sign-off combination.
+- The author, every sign-off and every ``Co-developed-by:`` name a
+  person in full: two words or more, made of letters, with a hyphen, an
+  apostrophe or a period inside a word, and the first and the last word
+  capitalized. ``Random J. van der Developer`` passes; ``rjdev``,
+  ``Random``, ``random developer`` and ``Random Developer2`` do not. A
+  name without an ASCII letter, such as one written in Chinese, can be
+  one word: the check reads ASCII alone and takes every other character
+  for a letter.
 
 CI runs it on every pull request and every push to ``main``, in the
 ``DCO`` workflow.
@@ -223,7 +240,8 @@ Before sending
 --------------
 
 Run the checks CI runs on a pull request, as :ref:`run-ci-checks` lists
-them in order, and the tests the change touches. Then check that:
+them in order, and the tests the change touches. Then check the
+following:
 
 - Each commit holds one logical change that builds and passes on its
   own, so the history bisects. CI builds every commit of a pull request,

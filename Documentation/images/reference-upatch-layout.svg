@@ -1,4 +1,4 @@
-<svg xmlns='http://www.w3.org/2000/svg' width='840.0' height='372.0' viewBox='-72 -72 629.996 278.998' class='fig fig-f-ink' role='img'><!-- Documentation/figures/reference-upatch-layout.tex, sha256 df4df4a2f85d41340af9a582e9c3fdf86eb8844f3ae4fe704f671b3535d9aef8 --><style>.fig-f-ink{fill:var(--fig-ink,#171b22)}.fig-s-ink{stroke:var(--fig-ink,#171b22)}.fig-f-muted{fill:var(--fig-muted,#5d6675)}.fig-s-muted{stroke:var(--fig-muted,#5d6675)}.fig-f-line{fill:var(--fig-line,#8a93a0)}.fig-s-line{stroke:var(--fig-line,#8a93a0)}.fig-f-grid{fill:var(--fig-grid,#e2e6eb)}.fig-s-grid{stroke:var(--fig-grid,#e2e6eb)}.fig-f-axis{fill:var(--fig-axis,#c3c9d1)}.fig-s-axis{stroke:var(--fig-axis,#c3c9d1)}.fig-f-accent{fill:var(--fig-accent,#8b1e3f)}.fig-s-accent{stroke:var(--fig-accent,#8b1e3f)}.fig-f-s1{fill:var(--fig-s1,#2a78d6)}.fig-s-s1{stroke:var(--fig-s1,#2a78d6)}.fig-f-s2{fill:var(--fig-s2,#eb6834)}.fig-s-s2{stroke:var(--fig-s2,#eb6834)}.fig-f-s3{fill:var(--fig-s3,#1baf7a)}.fig-s-s3{stroke:var(--fig-s3,#1baf7a)}.fig-f-s4{fill:var(--fig-s4,#eda100)}.fig-s-s4{stroke:var(--fig-s4,#eda100)}.fig-f-free{fill:var(--fig-free,#dde2e8)}.fig-s-free{stroke:var(--fig-free,#dde2e8)}.fig-f-on{fill:var(--fig-on,#ffffff)}.fig-s-on{stroke:var(--fig-on,#ffffff)}@media (prefers-color-scheme:dark){.fig-f-ink{fill:var(--fig-ink,#e4e8ee)}.fig-s-ink{stroke:var(--fig-ink,#e4e8ee)}.fig-f-muted{fill:var(--fig-muted,#9ba5b3)}.fig-s-muted{stroke:var(--fig-muted,#9ba5b3)}.fig-f-line{fill:var(--fig-line,#8a93a0)}.fig-s-line{stroke:var(--fig-line,#8a93a0)}.fig-f-grid{fill:var(--fig-grid,#262d37)}.fig-s-grid{stroke:var(--fig-grid,#262d37)}.fig-f-axis{fill:var(--fig-axis,#39414c)}.fig-s-axis{stroke:var(--fig-axis,#39414c)}.fig-f-accent{fill:var(--fig-accent,#e8899f)}.fig-s-accent{stroke:var(--fig-accent,#e8899f)}.fig-f-s1{fill:var(--fig-s1,#3987e5)}.fig-s-s1{stroke:var(--fig-s1,#3987e5)}.fig-f-s2{fill:var(--fig-s2,#d95926)}.fig-s-s2{stroke:var(--fig-s2,#d95926)}.fig-f-s3{fill:var(--fig-s3,#199e70)}.fig-s-s3{stroke:var(--fig-s3,#199e70)}.fig-f-s4{fill:var(--fig-s4,#c98500)}.fig-s-s4{stroke:var(--fig-s4,#c98500)}.fig-f-free{fill:var(--fig-free,#2f3640)}.fig-s-free{stroke:var(--fig-free,#2f3640)}.fig-f-on{fill:var(--fig-on,#ffffff)}.fig-s-on{stroke:var(--fig-on,#ffffff)}}</style>
+<svg xmlns='http://www.w3.org/2000/svg' width='840.0' height='372.0' viewBox='-72 -72 629.996 278.998' class='fig fig-f-ink' role='img'><!-- Documentation/figures/reference-upatch-layout.tex, sha256 ba1db4f76edf1f1ec8058f876363b8ae0586f6dc5e387bebd3c042a29b444dc7 --><style>.fig-f-ink{fill:var(--fig-ink,#171b22)}.fig-s-ink{stroke:var(--fig-ink,#171b22)}.fig-f-muted{fill:var(--fig-muted,#5d6675)}.fig-s-muted{stroke:var(--fig-muted,#5d6675)}.fig-f-line{fill:var(--fig-line,#8a93a0)}.fig-s-line{stroke:var(--fig-line,#8a93a0)}.fig-f-grid{fill:var(--fig-grid,#e2e6eb)}.fig-s-grid{stroke:var(--fig-grid,#e2e6eb)}.fig-f-axis{fill:var(--fig-axis,#c3c9d1)}.fig-s-axis{stroke:var(--fig-axis,#c3c9d1)}.fig-f-accent{fill:var(--fig-accent,#8b1e3f)}.fig-s-accent{stroke:var(--fig-accent,#8b1e3f)}.fig-f-s1{fill:var(--fig-s1,#2a78d6)}.fig-s-s1{stroke:var(--fig-s1,#2a78d6)}.fig-f-s2{fill:var(--fig-s2,#eb6834)}.fig-s-s2{stroke:var(--fig-s2,#eb6834)}.fig-f-s3{fill:var(--fig-s3,#1baf7a)}.fig-s-s3{stroke:var(--fig-s3,#1baf7a)}.fig-f-s4{fill:var(--fig-s4,#eda100)}.fig-s-s4{stroke:var(--fig-s4,#eda100)}.fig-f-free{fill:var(--fig-free,#dde2e8)}.fig-s-free{stroke:var(--fig-free,#dde2e8)}.fig-f-on{fill:var(--fig-on,#ffffff)}.fig-s-on{stroke:var(--fig-on,#ffffff)}@media (prefers-color-scheme:dark){.fig-f-ink{fill:var(--fig-ink,#e4e8ee)}.fig-s-ink{stroke:var(--fig-ink,#e4e8ee)}.fig-f-muted{fill:var(--fig-muted,#9ba5b3)}.fig-s-muted{stroke:var(--fig-muted,#9ba5b3)}.fig-f-line{fill:var(--fig-line,#8a93a0)}.fig-s-line{stroke:var(--fig-line,#8a93a0)}.fig-f-grid{fill:var(--fig-grid,#262d37)}.fig-s-grid{stroke:var(--fig-grid,#262d37)}.fig-f-axis{fill:var(--fig-axis,#39414c)}.fig-s-axis{stroke:var(--fig-axis,#39414c)}.fig-f-accent{fill:var(--fig-accent,#e8899f)}.fig-s-accent{stroke:var(--fig-accent,#e8899f)}.fig-f-s1{fill:var(--fig-s1,#3987e5)}.fig-s-s1{stroke:var(--fig-s1,#3987e5)}.fig-f-s2{fill:var(--fig-s2,#d95926)}.fig-s-s2{stroke:var(--fig-s2,#d95926)}.fig-f-s3{fill:var(--fig-s3,#199e70)}.fig-s-s3{stroke:var(--fig-s3,#199e70)}.fig-f-s4{fill:var(--fig-s4,#c98500)}.fig-s-s4{stroke:var(--fig-s4,#c98500)}.fig-f-free{fill:var(--fig-free,#2f3640)}.fig-s-free{stroke:var(--fig-free,#2f3640)}.fig-f-on{fill:var(--fig-on,#ffffff)}.fig-s-on{stroke:var(--fig-on,#ffffff)}}</style>
 <defs>
 <use id='reference-upatch-layout-g5-50' href='#reference-upatch-layout-g1-50' transform='scale(1.081)'/>
 <use id='reference-upatch-layout-g5-53' href='#reference-upatch-layout-g1-53' transform='scale(1.081)'/>
@@ -646,18 +646,18 @@
 <use x='-40.49' y='-72' href='#reference-upatch-layout-g7-114'/>
 <use x='-36.72' y='-72' href='#reference-upatch-layout-g7-121'/>
 </g>
-<g stroke='none' transform='matrix(1.004 0 0 -1.004 569.52 -249.18)' class='fig-f-muted'>
+<g stroke='none' transform='matrix(1.004 0 0 -1.004 570.068 -249.18)' class='fig-f-muted'>
 <use x='-72' y='-72' href='#reference-upatch-layout-g3-49'/>
 <use x='-66.45' y='-72' href='#reference-upatch-layout-g3-54'/>
-<use x='-58.717' y='-72' href='#reference-upatch-layout-g3-66'/>
-<use x='-50.494' y='-72' href='#reference-upatch-layout-g3-112'/>
-<use x='-45.129' y='-72' href='#reference-upatch-layout-g3-101'/>
-<use x='-40.051' y='-72' href='#reference-upatch-layout-g3-114'/>
-<use x='-34.473' y='-72' href='#reference-upatch-layout-g3-101'/>
-<use x='-29.395' y='-72' href='#reference-upatch-layout-g3-110'/>
-<use x='-24.141' y='-72' href='#reference-upatch-layout-g3-116'/>
-<use x='-20.894' y='-72' href='#reference-upatch-layout-g3-114'/>
-<use x='-17.407' y='-72' href='#reference-upatch-layout-g3-121'/>
+<use x='-58.717' y='-72' href='#reference-upatch-layout-g3-98'/>
+<use x='-53.398' y='-72' href='#reference-upatch-layout-g3-121'/>
+<use x='-48.783' y='-72' href='#reference-upatch-layout-g3-116'/>
+<use x='-45.573' y='-72' href='#reference-upatch-layout-g3-101'/>
+<use x='-40.495' y='-72' href='#reference-upatch-layout-g3-115'/>
+<use x='-33.807' y='-72' href='#reference-upatch-layout-g3-101'/>
+<use x='-28.729' y='-72' href='#reference-upatch-layout-g3-97'/>
+<use x='-23.789' y='-72' href='#reference-upatch-layout-g3-99'/>
+<use x='-19.136' y='-72' href='#reference-upatch-layout-g3-104'/>
 </g>
 <g transform='matrix(1.004 0 0 -1.004 649.744 -237.135)' stroke='none' class='fig-f-ink'>
 <use x='-72' y='-72' href='#reference-upatch-layout-g7-116'/>
@@ -668,14 +668,14 @@
 <use x='-54.3' y='-72' href='#reference-upatch-layout-g7-101'/>
 <use x='-48.81' y='-72' href='#reference-upatch-layout-g7-114'/>
 </g>
-<g stroke='none' transform='matrix(1.004 0 0 -1.004 644.831 -249.18)' class='fig-f-muted'>
-<use x='-72' y='-72' href='#reference-upatch-layout-g3-108'/>
-<use x='-69.484' y='-72' href='#reference-upatch-layout-g3-97'/>
-<use x='-64.545' y='-72' href='#reference-upatch-layout-g3-115'/>
-<use x='-60.105' y='-72' href='#reference-upatch-layout-g3-116'/>
-<use x='-54.675' y='-72' href='#reference-upatch-layout-g3-49'/>
-<use x='-49.125' y='-72' href='#reference-upatch-layout-g3-54'/>
-<use x='-41.392' y='-72' href='#reference-upatch-layout-g3-66'/>
+<g stroke='none' transform='matrix(1.004 0 0 -1.004 645.151 -249.18)' class='fig-f-muted'>
+<use x='-72' y='-72' href='#reference-upatch-layout-g3-49'/>
+<use x='-66.45' y='-72' href='#reference-upatch-layout-g3-54'/>
+<use x='-58.717' y='-72' href='#reference-upatch-layout-g3-98'/>
+<use x='-53.398' y='-72' href='#reference-upatch-layout-g3-121'/>
+<use x='-48.783' y='-72' href='#reference-upatch-layout-g3-116'/>
+<use x='-45.573' y='-72' href='#reference-upatch-layout-g3-101'/>
+<use x='-40.495' y='-72' href='#reference-upatch-layout-g3-115'/>
 </g>
 <g stroke='none' transform='matrix(1.004 0 0 -1.004 106.087 -281.551)' class='fig-f-muted'>
 <use x='-72' y='-72' href='#reference-upatch-layout-g3-116'/>

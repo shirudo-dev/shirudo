@@ -5,10 +5,10 @@
 :page-type: Reference
 :audience: Operators
 
-Exposure
-========
+Vulnerabilities
+===============
 
-Every five minutes: which nodes run a vulnerable package or kernel, and
+Every 5 minutes: which nodes run a vulnerable package or kernel, and
 whether a upatch from their tree shields them. Packages come from the SBOM
 of the booted image, the kernel from kernel_release, the shield from the
 mask and node_ops.
@@ -21,22 +21,23 @@ Views, functions and jobs
 ``kver(release)``
    SQL function (global).
 
-   Leading numbers of a kernel release: '7.4.2-shirudo' → [7, 4, 2]. Arrays
-   compare element-wise, so ranges work. A release with no leading number is
-   [].
+   Leading numbers of a kernel release: '7.4.2-shirudo' gives [7, 4, 2].
+   Arrays compare element-wise, so ranges work. A release with no
+   leading number is [].
 
 ``shirudo.node_vulns_mv``
    refreshable MV, every 5 minutes.
 
    Joins node_status, latest, sbom_images, sbom_vulns, kernel_vulns,
-   tree_ops, upatch_fixes and node_ops into node_vulns. Work is done per
+   tree_ops, tree_snapshots, upatch_fixes and node_ops into node_vulns.
+   Work is done per
    image, per kernel release and per tree path, then joined to nodes.
 
 ``jobs/sbom-scan``
    external job.
 
-   Scans every image in the SBOM store with Trivy and loads sbom_images and
-   sbom_vulns.
+   Scans every image in the SBOM store, or those of one tenant, with Trivy
+   and loads sbom_images and sbom_vulns.
 
 shirudo.sbom_images
 -------------------
@@ -45,19 +46,23 @@ shirudo.sbom_images
    :kind: ref
    :written-by: :src:`tools/backend/jobs/sbom-scan` (``file://`` or ``s3://`` store, Trivy as
       matcher)
-   :row-size: ~300 B (estimate).
-   :scale: Images × versions × builds in the SBOM store.
+   :row-size: About 300 B (estimate).
+   :scale: Each image, version and build in the SBOM store.
    :reference: negligible
    :bytes: 100000
 
    One row per image in the SBOM store, with the outcome of its newest scan.
 
    - Only an image with state ok has findings in sbom_vulns.
+   - An image is its tenant's: the same key under two tenants is two rows,
+     and a node reads only the images of its tenant.
    - A node's SBOM is the one with the node's own image_root if present,
      else the newest build of that id and version that has one.
 
-   :image_id: Image name, e.g. fleet-os.
-   :image_version: e.g. 2026.11.1.
+   :tenant: Tenant the image was stored for, the first level of its path in
+      the store. Empty for none.
+   :image_id: Image name, for example ``fleet-os``.
+   :image_version: Image version, for example ``2026.11.1``.
    :image_root: Verity root. Empty for an image built without verity.
    :sbom_format: From image.json; cyclonedx-json when it names none.
    :sbom_sha256: Hash of the SBOM file. Empty unless state is ok. Joins to sbom_vulns.
@@ -72,9 +77,12 @@ shirudo.sbom_vulns
 .. clickhouse-table:: shirudo.sbom_vulns
    :kind: ref
    :written-by: :src:`tools/backend/jobs/sbom-scan`
-   :row-size: ~80 B (estimate: sorted by SBOM, repeated strings compress).
-   :scale: Distinct SBOMs × findings × scans in the last 7 days.
-   :reference: 50 × 500 × 7 daily scans: 175k rows ≈ 15 MB
+   :row-size: About 80 B (estimate: sorted by SBOM, repeated strings
+      compress).
+   :scale: The findings of each distinct SBOM in each scan of the last 7
+      days.
+   :reference: 50 SBOMs of 500 findings, scanned daily for 7 days: 175,000
+      rows, about 15 MB
    :bytes: 1.5e+07
 
    Findings of every scan of an SBOM. An image's current findings are the
@@ -84,8 +92,10 @@ shirudo.sbom_vulns
      the node may run a different kernel than the image ships, so kernel
      findings come from kernel_vulns only.
 
+   :tenant: Tenant of the images the SBOM belongs to. Two tenants' images of
+      one SBOM have findings each.
    :sbom_sha256: Which SBOM.
-   :vuln_id: Advisory id, e.g. a CVE.
+   :vuln_id: Advisory id, for example a CVE.
    :package: Affected package.
    :installed: Installed version.
    :fixed: First fixed version; empty when none exists.
@@ -98,7 +108,7 @@ shirudo.kernel_vulns
 .. clickhouse-table:: shirudo.kernel_vulns
    :kind: ref
    :written-by: the operator
-   :row-size: ~60 B (estimate).
+   :row-size: About 60 B (estimate).
    :scale: Affected release ranges of kernel advisories.
    :reference: thousands of rows, negligible
    :bytes: 200000
@@ -107,7 +117,7 @@ shirudo.kernel_vulns
    against each distinct kernel_release with kver().
 
    :vuln_id: Advisory id.
-   :introduced: First affected release, inclusive, e.g. [7, 0].
+   :introduced: First affected release, inclusive, for example ``[7, 0]``.
    :fixed: First fixed release, exclusive. Empty means no end.
    :severity: As the advisory gives it.
 
@@ -117,15 +127,17 @@ shirudo.node_vulns
 .. clickhouse-table:: shirudo.node_vulns
    :kind: ui
    :queried-by: the UI
-   :row-size: ~60 B (estimate: sorted by node; repeated strings compress well).
-   :scale: Nodes × (findings on their image and kernel + 1). The whole table is
-      rewritten every 5 minutes.
-   :reference: 10,000 × 500: 5M rows ≈ 300 MB, rewritten every 5 minutes
+   :row-size: About 60 B (estimate: sorted by node; repeated strings
+      compress well).
+   :scale: Per node, the findings on its image and kernel, plus one. The
+      whole table is rewritten every 5 minutes.
+   :reference: 10,000 nodes with 500 findings each: 5 million rows, about
+      300 MB, rewritten every 5 minutes
    :bytes: 3e+08
 
    One row per node and finding, plus one row with an empty vuln_id for a
-   node with none, so a clean node differs from a missing one. This is what
-   a UI reads for exposure.
+   node with none, so a clean node differs from a missing one. A UI reads
+   it for exposure.
 
    - A row says where the node is, not where the tree is.
    - A stale scan keeps its findings and sets sbom_stale. It never makes a
@@ -133,7 +145,8 @@ shirudo.node_vulns
    - With several upatches linked to one advisory, the best exposure wins,
      in enum order.
 
-   :node_id, ak_name, host_name: Node, as in node_status.
+   :tenant, node_id, ak_name, host_name: Node, as in node_status; tenant is the
+      first key of the sort.
    :status, trust: Copied from node_status.
    :image_id, image_version: From the node's newest record.
    :binding: How far the SBOM can be trusted to describe the node. verified:

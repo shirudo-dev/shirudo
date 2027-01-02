@@ -87,8 +87,8 @@ Declare the decoder
           decoder per map.
       * - ``source``
         - The Lua file, at most 63 characters, relative to the directory
-          of the ``.bpf.c`` file, or to the current directory when the
-          input is a ``.bpf.o``. No leading ``/``, no ``.`` or ``..``
+          of the ``.bpf.c`` or ``.bpf.rs`` source, or to the current directory
+          for a prebuilt object. No leading ``/``, no ``.`` or ``..``
           component, no backslash. Not empty, at most 16 MiB.
       * - ``entrypoint``
         - The function to call, at most 31 characters.
@@ -96,8 +96,8 @@ Declare the decoder
 Write the function
 ------------------
 
-3. Create the Lua file. The chunk either defines a global function with
-   the entrypoint's name, returns a function, or returns a table that has
+3. Create the Lua file. The chunk defines a global function with the
+   entrypoint's name, returns a function, or returns a table that has
    one under that name. shirudo calls it with one argument, the input
    table:
 
@@ -124,8 +124,8 @@ Write the function
       * - ``data.truncated``
         - whether the read stopped at the entry limit
       * - ``data.entries[i].key_hex``, ``.value_hex``
-        - a directly read entry in hex. A per-CPU value holds one 8-byte
-          aligned slot per CPU.
+        - a directly read entry in hex, one 8-byte aligned slot per CPU for
+          a per-CPU value
       * - ``data.serialized``, ``data.serialized_pages``,
           ``data.serialized_bytes``
         - whether a serializer produced the snapshot, and its size
@@ -157,8 +157,8 @@ Write the function
       * - ``slot:cstring(off, len)``
         - the bytes from ``off`` up to the first NUL, at most ``len``
       * - ``shirudo.u64_add(a, b)``, ``shirudo.u64_sub(a, b)``
-        - exact sum and difference of two decimal strings. The sum stops
-          at the largest value and the difference at 0.
+        - exact sum and difference of two decimal strings, the sum stopping
+          at the largest value and the difference at 0
       * - ``shirudo.hex_u64(hex, off)``
         - the little-endian 64-bit value at byte ``off`` of a hex string,
           as a decimal string
@@ -169,19 +169,27 @@ Write the function
    .. literalinclude:: ../../../upatches/kernel-obs/decoders/watch_stat.lua
       :language: lua
 
+   For a per-CPU ``__u64`` map, ``userns-unshare-counter`` sums the CPU
+   values into one cumulative monotonic sum:
+
+   .. literalinclude:: ../../../upatches/kernel-obs/decoders/userns_unshare.lua
+      :language: lua
+
 4. Return the record. A log decoder returns a table. With ``--otel`` it
    becomes the log record's body: a table whose keys are 1 to n becomes
    an array, any other table a key-value list, a whole number up to 2^53
-   an ``intValue`` and any other number a ``doubleValue``. A metric
+   an ``intValue`` and any other number a ``doubleValue``. The keys of a
+   key-value list, and of an object in a JSON line, come in the byte
+   order of their text, ``schema`` first. A metric
    decoder returns an array of OTLP ``Metric`` objects, exactly as they
    appear in the ``metrics`` array of a ``scopeMetrics`` entry. A string
    or a key that is not valid UTF-8 is exported with U+FFFD in place of
    each bad byte and of each NUL.
 
-   To turn a timestamp a serializer took on the boot-time clock into wall
-   clock time, subtract its age from ``timeUnixNano``. The ``kernel-obs``
-   decoders do it with the time the serializer ran, which their page
-   header carries:
+   To turn a timestamp a serializer took on the boot-time clock into
+   wall-clock time, subtract its age from ``timeUnixNano``. The
+   ``kernel-obs`` decoders do it with the time the serializer ran, which
+   their page header carries:
 
    .. code-block:: lua
 
@@ -239,36 +247,36 @@ Run it on a target
 ------------------
 
 7. Load the upatch on the target, then run the decoder against the live
-   map without draining it:
+   map, which printed on standard output is not drained:
 
    .. code-block:: console
 
-      target# shirudo-runtime upatch map <upatch> <map> --json --peek
+      target# shirudo upatch map <upatch> <map> --json
 
-   ``shirudo-runtime`` is the command in the test VM, as
-   :doc:`/upatches/test/testing`
-   explains. ``<upatch>`` is the upatch name and ``<map>`` the map's. The
-   command prints what the decoder returned as one JSON document. A failure
-   prints one of ``upatch map: decoder load failed: <message>``, ``upatch
-   map: decoder entrypoint '<name>' not found``, ``upatch map: decoder
-   failed: <message>`` or ``upatch map: decoder encode failed: <message>``,
-   and the instruction limit shows as ``decoder instruction limit
-   exceeded``.
+   In the test VM, run it in the shell ``make -C testing vm-ssh`` opens,
+   as :doc:`/upatches/test/testing` explains. ``<upatch>`` is the upatch
+   name and ``<map>`` the map's. The command prints what the decoder
+   returned as one JSON document, and without ``--json`` as an outline;
+   ``--raw`` shows the map as the decoder got it. A failure prints one
+   of ``upatch map: decoder load failed: <message>``, ``upatch map:
+   decoder entrypoint <name> not found``, ``upatch map: decoder failed:
+   <message>`` or ``upatch map: decoder encode failed: <message>``, the
+   instruction limit shows as ``decoder instruction limit exceeded``,
+   and the command exits 1.
 
 8. Send one snapshot to a collector:
 
    .. code-block:: console
 
-      target# shirudo-runtime upatch map <upatch> <map> --peek --otel \
-          --otel-endpoint=<url>
+      target# shirudo upatch map <upatch> <map> --peek --otel
 
-   ``<url>`` is the collector's OTLP/HTTP base URL. A log decoder's record
-   goes to ``<url>/v1/logs``, a metric decoder's metrics to
-   ``<url>/v1/metrics``.
+   The snapshot goes to the collector ``map_export.otel_endpoint``
+   names, ``<url>``: a log decoder's record to ``<url>/v1/logs``, a
+   metric decoder's metrics to ``<url>/v1/metrics``.
 
 A map without a decoder is exported over OTLP as a log record whose body
-lists its entries or serializer pages in hex, and ``--json`` reports ``No
-data available`` for it. An unsigned per-CPU integer map without a decoder
+lists its entries or serializer pages in hex, and ``--json`` writes that
+body as its line. An unsigned per-CPU integer map without a decoder
 is classified as a metric and then fails to export over OTLP with the same
 message, so give such a map a metric decoder.
 

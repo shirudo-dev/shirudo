@@ -17,7 +17,7 @@ the mechanism stops.
 Problem
 -------
 
-Upatches are BPF, so shirudo cannot switch BPF off. It needs a kernel
+upatches are BPF, so shirudo cannot switch BPF off. It needs a kernel
 that accepts BPF the operator signed and refuses BPF from anyone else,
 root with every capability included. Root can issue any system call, so
 the decision has to sit where root cannot step around it.
@@ -25,8 +25,9 @@ the decision has to sit where root cannot step around it.
 A Java upatch is the exception: it carries a jar and no loader, so it
 never takes this path. The target checks its signature in userspace, as
 the Java payloads section of :doc:`/reference/formats/upatch-format`
-describes, and :doc:`/security/threat-model` (T15, R24) says why that
-makes it a mitigation and not a boundary against root.
+describes, and :doc:`/security/threat-model` (:ref:`T15 <tm-t15>`,
+:ref:`R24 <tm-r24>`) says why that makes it a mitigation and not a
+boundary against root.
 
 Why a check in userspace fails
 ------------------------------
@@ -35,7 +36,7 @@ The obvious design puts a privileged service in front of ``bpf()``: the
 service checks a signature and then makes the system call. The check and
 the load are then two steps in two places. Root does not have to ask the
 service; it calls ``bpf()`` itself, and the kernel cannot tell the vetted
-call from the other one. A userspace check also checks a file, while the
+call from the other one. A userspace check also checks a file, whereas the
 kernel loads bytes that root can change between the two.
 
 We need the kernel to verify the signature on the same call that loads
@@ -121,9 +122,9 @@ made inside the test run, reach it with ``kernel`` true.
        the frozen identity record, and ``lsm_link`` is pinned. With
        ``--expect-chain``, the register equals the given value.
    * - take the register lock, undo
-     - The register lock is held from here to the append. The undo pass
-       removes pins and archives this boot's records do not cover, and
-       refuses when the records do not fold to the register.
+     - The undo pass removes pins and archives this boot's records do
+       not cover, and refuses when the records do not fold to the
+       register.
    * - check the artifact
      - The signed name must equal the header name, ``payload_sha256``
        must equal SHA-256 of ``loader_insns || data``, and the signed
@@ -160,11 +161,11 @@ made inside the test run, reach it with ``kernel`` true.
    * - archive, extend, append
      - The artifact is copied to ``/var/lib/shirudo/upatches/``, the
        register is extended with the load event and the eventlog takes
-       the record. A failed copy or a refused extension undoes the load.
+       the record.
 
 ``shirudo bpm`` installs, upgrades and tree operations skip the
-pre-flight row (they pass ``--no-precheck``); the keyring comparison runs
-again inside the load, so those paths keep it.
+pre-flight row; the keyring comparison runs again inside the load, so
+those paths keep it.
 
 When the signed ``SHPL`` section is present, shirudo opens its pinned
 ``shirudo_task_policy`` and ``shirudo_sock_policy`` before the test run
@@ -181,7 +182,16 @@ serializers under ``serializers/``, maps under ``maps/`` and the test-run
 program at ``test`` beside it. A dot in the name is written as ``~d``
 there. The directory carries the
 ``security.bpf.shirudo.payload`` extended attribute with the payload
-digest, which only a task with runtime authority can set.
+digest, which only a task with runtime authority can set, and for a
+uprobe ``security.bpf.shirudo.probed`` with the device and inode of
+the file each program probes, written before the payload. A ``uprobe``
+or ``uretprobe`` link reports its file as the descriptor the load
+attached through, so the load also writes the signed path of the first
+such program to ``security.bpf.shirudo.uprobe``, and the location of
+the upatch names that path. ``status`` compares the probed record with
+the file the signed path names, and each signed policy label with the
+file's ``security.bpf.shirudo.policy``, for its ``BinariesCovered``
+condition.
 :doc:`kernel-interfaces` lists the attributes each call sets.
 XDP expands each program's signed class mask into links on matching
 interfaces in the initial network namespace, with one endpoint per veth
@@ -189,10 +199,46 @@ pair, using native driver mode only.
 Artifacts containing XDP always use ``link_<n>`` pins, including when only
 one link is created, and pin each XDP program at ``xdp_prog_<n>``, which
 keeps it loaded while no device matches its class mask. A load that finds
-no matching device succeeds and attaches nothing until ``upatch
-reconcile`` finds one. Devices without native XDP, and devices that
-vanish or change during the attach, are skipped; any other attachment
-failure removes all links the load created.
+no matching device succeeds without a link, and ``upatch reconcile``
+attaches the program when it finds such a device. Devices without native
+XDP, and devices that vanish or change during the attach, are skipped;
+any other attachment failure removes all links the load created.
+
+.. _signed-loader-phases:
+
+Phases and failures
+-------------------
+
+The operation report of a load that fails names the phase it stopped in
+and a failure category. Figure 2 shows the steps of ``shirudo upatch
+load`` in order, with the phase each reports, the categories each can
+end in, and what a failure or a stop leaves behind. A Java upatch takes
+``java_verify`` in place of ``signed_loader_load``, and
+``java_install`` in place of ``payload_load`` and ``link_create``.
+:doc:`/reference/failure-categories` says what each category means.
+
+.. figure:: /images/internals-load-phases.svg
+   :alt: The steps of shirudo upatch load from top to bottom, each with
+         its phase and the failure categories it can end in: the
+         --expect-version-id check in pre_flight; reading the file and
+         its header in parse; the kernel ABI, keyring, lsm_link,
+         --expect-chain and eventlog checks in pre_flight; the register
+         lock and the undo pass in tpm_extend; refusing a loaded name in
+         pin; the signed name, payload digest and attach metadata in
+         parse; the uprobe and usdt targets in target_verify;
+         __loader.map and the loader's BPF_PROG_LOAD in
+         signed_loader_load; the test run in payload_load; attaching and
+         pinning in link_create; the archive copy in persist; the extend
+         and the append in tpm_extend; then done. A failure before
+         link_create leaves no pin and no archive, one in link_create
+         removes the pins it made, and one in persist, or in tpm_extend
+         before the extend, removes pins and archive. After the extend
+         the load stays. A stop between the pins and the extend leaves
+         them to the undo pass of the next load or unload.
+
+   Figure 2. The steps of ``shirudo upatch load``, the phase each
+   reports a failure in, and what a failure leaves. The tinted steps run
+   under the register lock.
 
 Telling the loader apart from root
 ----------------------------------
@@ -250,12 +296,33 @@ The command never runs that loader.
 The detach is userspace work. The command reads the payload digest from
 the extended attribute on the pin directory and compares it in constant
 time with the signed one; a mismatch, or an attribute it cannot read, is
-``payload_mismatch``. It then extends the register with the unload event,
-and only then removes the map pins, the link pins and the directory, and
-the archived copy. A process stopped between the two leaves a register
-that records an unload that did not finish, never a detach the register
-does not know. A missing pin directory is ``already_unloaded`` and
-extends nothing.
+``payload_mismatch``. It then extends the register with the unload
+event, and only then removes the map pins, the link pins and the
+directory, and the archived copy. A process stopped between the two
+leaves a register that records an unload that did not finish, never a
+detach the register does not know. A missing pin directory is
+``already_unloaded`` and adds no event to the register.
+
+Figure 3 sets the steps of an unload beside those of a load and of a
+revocation's purge, with the span each holds the register lock and what a
+stop between two steps leaves.
+
+.. figure:: /images/internals-register-lock.svg
+   :alt: Three lanes. A upatch load takes the lock, undoes what the records
+         do not cover, loads and attaches, pins, archives, extends the
+         register and appends to the eventlog, then lets the lock go. An
+         unload undoes, verifies its directive, compares the payload,
+         extends, appends, and only then removes the pins and the archive.
+         A revocation's purge reads the archive, checks its signer,
+         extends, appends, and removes the pins and the archive. Markers
+         show that a load stopped before its extend leaves pins the next
+         command undoes, that a failed archive or extend undoes the load,
+         that a failure between extend and append is a desync, and that an
+         unload stopped after its append leaves pins the next command
+         removes.
+
+   Figure 3. The steps of a load, an unload and a purge, the span each
+   holds the register lock, and what an interruption leaves.
 
 Removing the pins detaches because a pin is the only reference shirudo
 keeps to a link, and the link detaches when its last reference goes.

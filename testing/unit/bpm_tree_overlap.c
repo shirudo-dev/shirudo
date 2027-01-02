@@ -5,6 +5,7 @@
 
 #include "bpm_tree.h"
 #include "bpm_tree_overlap.h"
+#include "tree-test.h"
 #include "unit.h"
 
 static void set(char *dst, size_t cap, const char *src)
@@ -19,9 +20,9 @@ static void pair(struct tree_selector_kv **kvs, int *n, const char *key,
 
 	ASSERT_EQ(tree_selector_kv_add(kvs, n, TREE_MAX_LABELS, &kv), 0);
 	set(kv->key, sizeof(kv->key), key);
-	set(kv->values[kv->n_values++], TREE_STRING_MAX, first);
+	tree_test_value(&kv->values, &kv->n_values, first);
 	if (second)
-		set(kv->values[kv->n_values++], TREE_STRING_MAX, second);
+		tree_test_value(&kv->values, &kv->n_values, second);
 }
 
 static void label(struct tree_selector *s, const char *key, const char *first,
@@ -34,7 +35,7 @@ static void an_unconstrained_selector_shares_every_node(void)
 {
 	static struct tree_selector any, some;
 
-	set(some.architecture[some.n_architecture++], TREE_STRING_MAX, "x86_64");
+	tree_test_value(&some.architecture, &some.n_architecture, "x86_64");
 	label(&some, "site", "a", NULL);
 	EXPECT_FALSE(tree_selectors_disjoint(&any, &any));
 	EXPECT_FALSE(tree_selectors_disjoint(&any, &some));
@@ -46,15 +47,17 @@ static void lists_without_a_common_value_are_disjoint(void)
 {
 	static struct tree_selector a, b;
 
-	set(a.architecture[a.n_architecture++], TREE_STRING_MAX, "x86_64");
-	set(b.architecture[b.n_architecture++], TREE_STRING_MAX, "aarch64");
+	tree_test_value(&a.architecture, &a.n_architecture, "x86_64");
+	tree_test_value(&b.architecture, &b.n_architecture, "aarch64");
 	EXPECT_TRUE(tree_selectors_disjoint(&a, &b));
-	set(b.architecture[b.n_architecture++], TREE_STRING_MAX, "x86_64");
+	tree_test_value(&b.architecture, &b.n_architecture, "x86_64");
 	EXPECT_FALSE(tree_selectors_disjoint(&a, &b));
-	set(a.kernel_build_id[a.n_kernel_build_id++], TREE_STRING_MAX, "aa");
+	tree_test_value(&a.kernel_build_id, &a.n_kernel_build_id, "aa");
 	EXPECT_FALSE(tree_selectors_disjoint(&a, &b));
-	set(b.kernel_build_id[b.n_kernel_build_id++], TREE_STRING_MAX, "bb");
+	tree_test_value(&b.kernel_build_id, &b.n_kernel_build_id, "bb");
 	EXPECT_TRUE(tree_selectors_disjoint(&a, &b));
+	tree_selector_free(&a);
+	tree_selector_free(&b);
 }
 
 /* 7.1 takes 7.1.3 and not 7.10.0, as the node reads a prefix. */
@@ -62,10 +65,8 @@ static void release_prefixes_meet_where_one_continues_the_other(void)
 {
 	static struct tree_selector a, b;
 
-	set(a.kernel_release_prefix[a.n_kernel_release_prefix++],
-	    TREE_STRING_MAX, "7.1");
-	set(b.kernel_release_prefix[b.n_kernel_release_prefix++],
-	    TREE_STRING_MAX, "7.10");
+	tree_test_value(&a.kernel_release_prefix, &a.n_kernel_release_prefix, "7.1");
+	tree_test_value(&b.kernel_release_prefix, &b.n_kernel_release_prefix, "7.10");
 	EXPECT_TRUE(tree_selectors_disjoint(&a, &b));
 	EXPECT_TRUE(tree_selectors_disjoint(&b, &a));
 	set(b.kernel_release_prefix[0], TREE_STRING_MAX, "7.1.3");
@@ -73,6 +74,8 @@ static void release_prefixes_meet_where_one_continues_the_other(void)
 	EXPECT_FALSE(tree_selectors_disjoint(&b, &a));
 	set(b.kernel_release_prefix[0], TREE_STRING_MAX, "7");
 	EXPECT_FALSE(tree_selectors_disjoint(&a, &b));
+	tree_selector_free(&a);
+	tree_selector_free(&b);
 }
 
 static void a_key_with_other_values_is_disjoint(void)
@@ -128,14 +131,14 @@ static void an_add_lives_until_a_delete_reaches_all_its_nodes(void)
 
 	op = operation(&pub, "delete", "x");
 	label(&op->selector, "site", "a", "b");
-	set(op->selector.architecture[op->selector.n_architecture++],
-	    TREE_STRING_MAX, "x86_64");
+	tree_test_value(&op->selector.architecture, &op->selector.n_architecture, "x86_64");
 	EXPECT_TRUE(tree_add_live(&pub, 1));
 
 	op = operation(&pub, "delete", "x");
 	label(&op->selector, "site", "b", "a");
 	EXPECT_FALSE(tree_add_live(&pub, 1));
 	EXPECT_TRUE(tree_add_live(&pub, 3));
+	tree_selector_free(&op->selector);
 	pub.n_operations--;
 	EXPECT_TRUE(tree_add_live(&pub, 1));
 

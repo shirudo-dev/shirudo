@@ -170,7 +170,7 @@ static struct keepalive_input with_every_value(void)
 		.image_version = "v",
 		.image_root = HASH,
 		.verdict = "ok",
-		.cond = 5461,
+		.cond = 21845,
 		.flags = 127,
 		.tamper = counters,
 		.integrity = integrity,

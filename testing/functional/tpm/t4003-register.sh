@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# t4003 -- register lifecycle with a TPM-held writer in a pre-init VM.
+# t4003 -- register lifecycle with a TPM-held writer in a pre-init VM, and
+# the index a boot without a TPM finds the register by afterwards.
 
 cd "$(dirname "$0")/../.."
 . ./test-lib.sh
@@ -36,6 +37,10 @@ head -c 700 /dev/urandom >"$WORK/keys/cert.der"
 py() { python3 -c "$1"; }
 sha() { py "import hashlib; print(hashlib.sha256(bytes.fromhex(\"$1\")).hexdigest())"; }
 field() { sed -n "s/^$1=//p"; }
+# A value of attest predict --json, read from standard input.
+pfield() {
+	python3 -c 'import json, sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"
+}
 Z=0000000000000000000000000000000000000000000000000000000000000000
 PAYLOAD=$(py "print(\"ab\"*32)")
 ENTER=$(py "import hashlib; print(hashlib.sha256(b\"enter-initrd\").hexdigest())")
@@ -56,7 +61,7 @@ test_expect_success 'TPM signatures bind the nonce and exact NV command' '
 
 test_expect_success 'attest names a register that is not bound yet' '
 	! $S attest --nonce=00 >/dev/null 2>"$WORK/attest-unbound.err" &&
-	grep -qx "attest: register 0x01818E00 is not bound this boot (tpm_error); run shirudo init first" \
+	grep -qx "attest: register 0x01818E00 is not bound this boot (tpm_error); run \`shirudo init\` first" \
 		"$WORK/attest-unbound.err" &&
 	[ "$(grep -c "not bound" "$WORK/attest-unbound.err")" = 1 ]
 '
@@ -68,10 +73,16 @@ test_expect_success 'attest tells no TPM apart from an unbound register' '
 	! grep -q "shirudo init" "$WORK/attest-notpm.err"
 '
 
+test_expect_success 'a TPM that bound no register, and no TPM, hold no trace of one' '
+	./$R index-defined | grep -qx "rc=0" &&
+	SHIRUDO_TPM_TCTI=device:/nonexistent/tpm ./$R index-defined |
+		grep -qx "rc=0"
+'
+
 test_expect_success 'init binds the register to PCRs 9 and 11 from the initrd and anchors in PCR 9' '
 	./$R pcr-extend 11 "$ENTER" | grep -qx "rc=0" &&
 	[ "$(./$R pcr 11)" = "$PHASE" ] &&
-	init=$($S attest predict --cert="$WORK/keys/cert.der" | sed -n "s/^init_event: //p") &&
+	init=$($S attest predict --json --cert="$WORK/keys/cert.der" | pfield init_event) &&
 	out=$(./$R init "$init") &&
 	echo "$out" | grep -qx "rc=0" &&
 	echo "$out" | grep -qx "reused=0" &&
@@ -87,10 +98,10 @@ test_expect_success 'init binds the register to PCRs 9 and 11 from the initrd an
 '
 
 test_expect_success 'predict names the register from the binding values and TPM writer' '
-	$S attest predict --cert="$WORK/keys/cert.der" --bind-pcr=9=$Z \
+	$S attest predict --json --cert="$WORK/keys/cert.der" --bind-pcr=9=$Z \
 		--bind-pcr=11=$PHASE --writer-public="$WRITER" >"$WORK/predict" &&
-	grep -qx "register_name: $(cat "$WORK/name")" "$WORK/predict" &&
-	grep -qx "pcr9_after_anchor: $(./$R pcr 9)" "$WORK/predict"
+	[ "$(pfield nv_name <"$WORK/predict")" = "$(cat "$WORK/name")" ] &&
+	[ "$(pfield pcr_after_anchor <"$WORK/predict")" = "$(./$R pcr 9)" ]
 '
 
 test_expect_success 'status reports the register bound, logged and anchored' '
@@ -126,6 +137,20 @@ test_expect_success 'a load extends through the written branch and replays' '
 	./$R status | grep -qx "tpm=1 defined=1 written=1 logged=1 anchored=1"
 '
 
+# The record is hidden as root hides it, behind another eventlog; the
+# written bit is the TPM's own.
+test_expect_success 'a later run of init that finds no record leaves the written register alone' '
+	before=$(./$R read | field value) &&
+	touch "$WORK/hidden" &&
+	SHIRUDO_EVENTLOG_PATH="$WORK/hidden" ./$R init-again "$(cat "$WORK/init")" \
+		2>"$WORK/hidden.err" | grep -qx "rc=-17" &&
+	grep -q "register 0x01818e00 is written this boot without a record; not binding another before the next TPM reset" \
+		"$WORK/hidden.err" &&
+	[ ! -s "$WORK/hidden" ] &&
+	./$R status | grep -qx "tpm=1 defined=1 written=1 logged=1 anchored=1" &&
+	[ "$(./$R read | field value)" = "$before" ]
+'
+
 test_expect_success 'evidence verifies against the pinned key, the binding and the predicted state' '
 	nonce=0102030405060708090a0b0c0d0e0f10 &&
 	./$R evidence $nonce >"$WORK/evidence.json" &&
@@ -138,12 +163,26 @@ test_expect_success 'evidence verifies against the pinned key, the binding and t
 		--expect-chain="$value" --strict-anchor --require-initrd \
 		--expect-bind-pcr=9=$Z --expect-bind-pcr=11=$PHASE \
 		>"$WORK/report" &&
-	grep -qx "verdict: ok" "$WORK/report" &&
+	grep -qx "Verdict: *OK" "$WORK/report" &&
 	grep -q "^  OK    register: public area is bound to PCRs 9 and 11" "$WORK/report" &&
 	grep -q "^  OK    binding: PCR 11 held the expected value" "$WORK/report" &&
 	grep -q "^  OK    binding: made while the initrd ran" "$WORK/report" &&
 	grep -q "^  OK    endorsement key: the pinned key" "$WORK/report" &&
 	! grep -q "^  FAIL" "$WORK/report"
+'
+
+test_expect_success 'verify passes an endorsement key on P-384, with --require-p384-ek too' '
+	nonce=0102030405060708090a0b0c0d0e0f10 &&
+	value=$(./$R read | field value) &&
+	grep -qx "  OK    endorsement key: on P-384" "$WORK/report" &&
+	$S attest verify --evidence="$WORK/evidence.json" --nonce=$nonce \
+		--ak-name="$(cat "$WORK/ak")" --ek-name="$(cat "$WORK/ek")" \
+		--expect-chain="$value" --strict-anchor --require-initrd \
+		--expect-bind-pcr=9=$Z --expect-bind-pcr=11=$PHASE \
+		--require-p384-ek >"$WORK/report-required" &&
+	grep -qx "  OK    endorsement key: on P-384" "$WORK/report-required" &&
+	! grep -q "not on P-384" "$WORK/report-required" &&
+	grep -qx "Verdict: *OK" "$WORK/report-required"
 '
 
 test_expect_success 'verify computes the state from cert and set, flags runtime events' '
@@ -156,13 +195,29 @@ test_expect_success 'verify computes the state from cert and set, flags runtime 
 	grep -q "^  FAIL  state: 1 event after boot" "$WORK/report3" &&
 	$S attest verify --evidence="$WORK/evidence.json" --nonce=$nonce \
 		--ak-name="$(cat "$WORK/ak")" --cert="$WORK/keys/cert.der" \
-		--allow-runtime-events | grep -qx "verdict: ok"
+		--allow-runtime-events | grep -qx "Verdict: *OK"
+'
+
+test_expect_success 'verify --json counts the checks the text marks' '
+	nonce=0102030405060708090a0b0c0d0e0f10 &&
+	! $S attest verify --evidence="$WORK/evidence.json" --nonce=$nonce \
+		--ak-name="$(cat "$WORK/ak")" --cert="$WORK/keys/cert.der" \
+		--json >"$WORK/report3.json" &&
+	py "
+import json, re
+doc = json.load(open(\"$WORK/report3.json\"))
+marks = re.findall(r\"^  (OK|FAIL|NOTE)  \", open(\"$WORK/report3\").read(), re.M)
+assert doc[\"verdict\"] == \"fail\", doc
+assert doc[\"failed\"] == marks.count(\"FAIL\") == 1, doc
+assert doc[\"passed\"] == len(marks) - 1 == len(doc[\"checks\"]) - 1, doc
+"
 '
 
 test_expect_success 'predict reproduces the register after the load' '
 	value=$(./$R read | field value) &&
-	$S attest predict --cert="$WORK/keys/cert.der" --event="load:foo=$PAYLOAD" |
-		grep -qx "register_after_events: $value"
+	[ "$($S attest predict --json --cert="$WORK/keys/cert.der" \
+		--event="load:foo=$PAYLOAD" | pfield register_after_events)" = \
+		"$value" ]
 '
 
 test_expect_success 'a wrong nonce, key name, binding value or tampered value fails' '
@@ -238,7 +293,7 @@ test_expect_success 'a tree operation records its digest as the target writes it
 	$S attest verify --evidence="$WORK/evidence-tree.json" --nonce=$nonce \
 		--ak-name="$(cat "$WORK/ak")" --cert="$WORK/keys/cert.der" \
 		--allow-runtime-events >"$WORK/report-tree" &&
-	grep -qx "verdict: ok" "$WORK/report-tree" &&
+	grep -qx "Verdict: *OK" "$WORK/report-tree" &&
 	grep -q "^  OK    eventlog: 3 records replay to the certified value" "$WORK/report-tree" &&
 	! grep -q "does not derive" "$WORK/report-tree"
 '
@@ -249,7 +304,7 @@ test_expect_success 'a challenge needs a vouched-for endorsement key' '
 	grep -q "^  FAIL  no endorsement certificate: pin the key" "$WORK/challenge-none.out" &&
 	[ ! -e "$WORK/challenge-none.json" ] &&
 	! $S attest challenge --evidence="$WORK/evidence.json" \
-		--ek-name="000b$(py "print(\"00\"*32)")" \
+		--ek-name="000c$(py "print(\"00\"*48)")" \
 		--output="$WORK/challenge-wrong.json" >"$WORK/challenge-wrong.out" &&
 	grep -q "^  FAIL  endorsement key: the pinned key" "$WORK/challenge-wrong.out" &&
 	! $S attest challenge --evidence="$WORK/evidence.json" \
@@ -265,9 +320,10 @@ test_expect_success 'a challenge made from the evidence activates on the target'
 		--output="$WORK/challenge.json" >"$WORK/challenge.out" &&
 	grep -q "^  OK    attestation key: the pinned key" "$WORK/challenge.out" &&
 	grep -q "^  OK    endorsement key: the pinned key" "$WORK/challenge.out" &&
-	grep -q "^  OK    endorsement key: TCG default template" "$WORK/challenge.out" &&
+	grep -q "^  OK    endorsement key: TCG high-range P-384 template" "$WORK/challenge.out" &&
 	grep -q "^  NOTE  no endorsement certificate" "$WORK/challenge.out" &&
-	sed -n "s/^credential: //p" "$WORK/challenge.out" >"$WORK/credential" &&
+	grep -qx "Verdict: *OK" "$WORK/challenge.out" &&
+	sed -n "s/^Credential: *//p" "$WORK/challenge.out" >"$WORK/credential" &&
 	[ "$(wc -c <"$WORK/credential")" = 65 ] &&
 	./helper/test-tpm-wire public "$(py "import json; print(json.load(open(\"$WORK/evidence.json\"))[\"ek\"][\"public\"])")" |
 		grep -q "same=1" &&
@@ -277,9 +333,36 @@ test_expect_success 'a challenge made from the evidence activates on the target'
 		--ak-name="$(cat "$WORK/ak")" --cert="$WORK/keys/cert.der" \
 		--allow-runtime-events \
 		--expect-credential="$(cat "$WORK/credential")" >"$WORK/report-cred" &&
-	grep -qx "verdict: ok" "$WORK/report-cred" &&
+	grep -qx "Verdict: *OK" "$WORK/report-cred" &&
 	grep -q "^  OK    attestation key: activated the credential" "$WORK/report-cred" &&
-	grep -q "^  OK    endorsement key: TCG default template" "$WORK/report-cred"
+	grep -q "^  OK    endorsement key: TCG high-range P-384 template" "$WORK/report-cred"
+'
+
+test_expect_success 'challenge --json gives the checks, the path and the credential' '
+	$S attest challenge --evidence="$WORK/evidence.json" \
+		--ak-name="$(cat "$WORK/ak")" --ek-name="$(cat "$WORK/ek")" \
+		--output="$WORK/challenge-json.json" --json >"$WORK/made.json" &&
+	[ -s "$WORK/challenge-json.json" ] &&
+	py "
+import json, re
+d = json.load(open(\"$WORK/made.json\"))
+assert d[\"schema\"] == 1 and d[\"verdict\"] == \"ok\", d
+assert d[\"failed\"] == 0 and d[\"passed\"] == len(d[\"checks\"]) > 0, d
+assert d[\"challenge\"] == \"$WORK/challenge-json.json\", d
+assert re.fullmatch(\"[0-9a-f]{64}\", d[\"credential\"]), d
+" &&
+	! $S attest challenge --evidence="$WORK/evidence.json" \
+		--output="$WORK/challenge-refused.json" --json >"$WORK/refused.json" &&
+	py "
+import json
+d = json.load(open(\"$WORK/refused.json\"))
+assert d[\"verdict\"] == \"fail\" and d[\"failed\"] >= 1, d
+assert d[\"challenge\"] is None and d[\"credential\"] is None, d
+" &&
+	$S attest challenge --evidence="$WORK/evidence.json" --trust-presented-ek \
+		--output=- --json >/dev/null 2>"$WORK/json-stdout.err"; rc=$? &&
+	[ "$rc" = 2 ] &&
+	grep -q -- "--json and --output=- both write to standard output" "$WORK/json-stdout.err"
 '
 
 test_expect_success 'a credential expectation needs the pinned attestation key' '
@@ -303,31 +386,115 @@ test_expect_success 'a wrong credential, a tampered blob and a foreign challenge
 	! ./$R evidence $nonce "$WORK/challenge-tampered.json" >/dev/null 2>&1 &&
 	sed "s/\"ak_name\":\"000b[0-9a-f]\{4\}/\"ak_name\":\"000b0000/" \
 		"$WORK/challenge.json" >"$WORK/challenge-foreign.json" &&
-	! ./$R evidence $nonce "$WORK/challenge-foreign.json" >/dev/null 2>&1
+	! ./$R evidence $nonce "$WORK/challenge-foreign.json" >/dev/null 2>&1 &&
+	py "import json; d=json.load(open(\"$WORK/challenge.json\")); n=bytearray.fromhex(d[\"ek\"][\"name\"]); n[-1]^=1; d[\"ek\"][\"name\"]=n.hex(); open(\"$WORK/challenge-other-ek.json\",\"w\").write(json.dumps(d))" &&
+	! ./$R evidence $nonce "$WORK/challenge-other-ek.json" \
+		>/dev/null 2>"$WORK/other-ek.err" &&
+	grep -q "the challenge was made for another endorsement key" "$WORK/other-ek.err"
+'
+
+test_expect_success 'the P-384 endorsement key protects and activates the challenge' '
+	out=$(./$R ek-public) &&
+	echo "$out" | grep -qx "rc=0" &&
+	./helper/test-tpm-wire public "$(echo "$out" | field public)" |
+		grep -q "^type=0x0023 name_alg=0x000c attrs=0x000300f2 policy_len=48 sym=0x0006/256/0x0043" &&
+	printf "{\"ak\":{\"name\":\"%s\"},\"ek\":{\"type\":\"ecc-p384\",\"public\":\"%s\",\"name\":\"%s\"}}\n" \
+		"$(cat "$WORK/ak")" "$(echo "$out" | field public)" \
+		"$(echo "$out" | field name)" >"$WORK/p384.json" &&
+	$S attest challenge --evidence="$WORK/p384.json" --trust-presented-ek \
+		--output="$WORK/challenge-p384.json" |
+		sed -n "s/^Credential: *//p" >"$WORK/credential-p384" &&
+	nonce=1314 &&
+	./$R evidence $nonce "$WORK/challenge-p384.json" >"$WORK/evidence-p384.json" &&
+	[ "$(py "import json; d=json.load(open(\"$WORK/evidence-p384.json\")); print(d[\"ek\"][\"type\"], d[\"credential\"][\"value\"])")" = "ecc-p384 $(cat "$WORK/credential-p384")" ]
 '
 
 test_expect_success 'an RSA endorsement key protects and activates the challenge too' '
 	out=$(./$R ek-public rsa) &&
 	echo "$out" | grep -qx "rc=0" &&
 	./helper/test-tpm-wire public "$(echo "$out" | field public)" |
-		grep -q "^type=0x0001 attrs=0x000300b2 policy_len=32 sym=0x0006/128/0x0043" &&
+		grep -q "^type=0x0001 name_alg=0x000b attrs=0x000300b2 policy_len=32 sym=0x0006/128/0x0043" &&
 	printf "{\"ak\":{\"name\":\"%s\"},\"ek\":{\"type\":\"rsa\",\"public\":\"%s\",\"name\":\"%s\"}}\n" \
 		"$(cat "$WORK/ak")" "$(echo "$out" | field public)" \
 		"$(echo "$out" | field name)" >"$WORK/rsa.json" &&
 	$S attest challenge --evidence="$WORK/rsa.json" --trust-presented-ek \
 		--output="$WORK/challenge-rsa.json" |
-		sed -n "s/^credential: //p" >"$WORK/credential-rsa" &&
+		sed -n "s/^Credential: *//p" >"$WORK/credential-rsa" &&
 	nonce=1314 &&
 	./$R evidence $nonce "$WORK/challenge-rsa.json" >"$WORK/evidence-rsa.json" &&
 	[ "$(py "import json; d=json.load(open(\"$WORK/evidence-rsa.json\")); print(d[\"ek\"][\"type\"], d[\"credential\"][\"value\"])")" = "rsa $(cat "$WORK/credential-rsa")" ]
 '
 
+test_expect_success 'verify notes an endorsement key that is not on P-384, and fails it on request' '
+	nonce=1314 &&
+	value=$(./$R read | field value) &&
+	ek=$(py "import json; print(json.load(open(\"$WORK/evidence-rsa.json\"))[\"ek\"][\"name\"])") &&
+	$S attest verify --evidence="$WORK/evidence-rsa.json" --nonce=$nonce \
+		--ak-name="$(cat "$WORK/ak")" --ek-name="$ek" \
+		--expect-chain="$value" --strict-anchor --require-initrd \
+		--expect-bind-pcr=9=$Z --expect-bind-pcr=11=$PHASE \
+		>"$WORK/report-rsa" &&
+	grep -qx "  NOTE  endorsement key: on RSA-2048, not on P-384 (--require-p384-ek)" "$WORK/report-rsa" &&
+	grep -qx "Verdict: *OK" "$WORK/report-rsa" &&
+	! $S attest verify --evidence="$WORK/evidence-rsa.json" --nonce=$nonce \
+		--ak-name="$(cat "$WORK/ak")" --ek-name="$ek" \
+		--expect-chain="$value" --strict-anchor --require-initrd \
+		--expect-bind-pcr=9=$Z --expect-bind-pcr=11=$PHASE \
+		--require-p384-ek >"$WORK/report-rsa-required" &&
+	grep -qx "  FAIL  endorsement key: on RSA-2048, not on P-384" "$WORK/report-rsa-required" &&
+	[ "$(grep -c "^  FAIL" "$WORK/report-rsa-required")" = 1 ] &&
+	grep -qx "Verdict: *FAIL" "$WORK/report-rsa-required"
+'
+
+test_expect_success 'a challenge notes an endorsement key that is not on P-384, and refuses it on request' '
+	$S attest challenge --evidence="$WORK/rsa.json" --trust-presented-ek \
+		--output="$WORK/challenge-noted.json" >"$WORK/noted.out" &&
+	grep -qx "  NOTE  endorsement key: on RSA-2048, not on P-384 (--require-p384-ek)" "$WORK/noted.out" &&
+	! $S attest challenge --evidence="$WORK/rsa.json" --trust-presented-ek \
+		--require-p384-ek --output="$WORK/challenge-required.json" \
+		>"$WORK/required.out" &&
+	grep -qx "  FAIL  endorsement key: on RSA-2048, not on P-384" "$WORK/required.out" &&
+	grep -qx "Verdict: *FAIL" "$WORK/required.out" &&
+	[ ! -e "$WORK/challenge-required.json" ]
+'
+
+test_expect_success 'an endorsement key name is 68 or 100 hex characters' '
+	for name in 000b "000b$(py "print(\"00\"*33)")" "000c$(py "print(\"00\"*47)")"; do
+		$S attest challenge --evidence="$WORK/evidence.json" \
+			--ek-name="$name" --output="$WORK/challenge-usage.json" \
+			2>"$WORK/usage.err"; rc=$?
+		[ "$rc" = 2 ] &&
+		grep -q "ek-name must be 68 or 100 hex characters" "$WORK/usage.err" ||
+			exit 1
+	done &&
+	! $S attest challenge --evidence="$WORK/evidence.json" \
+		--ek-name="000c$(py "print(\"00\"*48)")" \
+		--output="$WORK/challenge-usage.json" >"$WORK/usage.out" &&
+	grep -q "^  FAIL  endorsement key: the pinned key" "$WORK/usage.out" &&
+	[ ! -e "$WORK/challenge-usage.json" ]
+'
+
 test_expect_success 'challenge refuses a key that is not an endorsement key' '
-	py "import json; d=json.load(open(\"$WORK/evidence.json\")); d[\"ek\"]={\"type\":\"ecc\",\"public\":d[\"ak\"][\"public\"],\"name\":d[\"ak\"][\"name\"]}; open(\"$WORK/fake-ek.json\",\"w\").write(json.dumps(d))" &&
+	python3 - "$WORK/evidence.json" "$WORK/fake-ek.json" "$WORK/ecc-ek.json" <<"PY" &&
+import hashlib, json, os, struct, sys
+d = json.load(open(sys.argv[1]))
+pub = struct.pack(">HHIHHHHHHH", 0x0023, 0x000c, 0x00030072, 0, 0x0006,
+                  256, 0x0043, 0x0010, 0x0004, 0x0010)
+pub += struct.pack(">H", 48) + os.urandom(48) + struct.pack(">H", 48) + os.urandom(48)
+d["ek"] = {"type": "ecc-p384", "public": pub.hex(),
+           "name": "000c" + hashlib.sha384(pub).hexdigest()}
+json.dump(d, open(sys.argv[2], "w"))
+d["ek"] = {"type": "rsa", "public": d["ak"]["public"], "name": d["ak"]["name"]}
+json.dump(d, open(sys.argv[3], "w"))
+PY
 	! $S attest challenge --evidence="$WORK/fake-ek.json" --trust-presented-ek \
 		--output="$WORK/challenge-fake.json" >"$WORK/fake.out" &&
-	grep -q "^  FAIL  endorsement key: TCG default template" "$WORK/fake.out" &&
-	grep -qx "verdict: fail" "$WORK/fake.out" &&
+	grep -q "^  FAIL  endorsement key: TCG high-range P-384 template" "$WORK/fake.out" &&
+	grep -qx "Verdict: *FAIL" "$WORK/fake.out" &&
+	[ ! -e "$WORK/challenge-fake.json" ] &&
+	! $S attest challenge --evidence="$WORK/ecc-ek.json" --trust-presented-ek \
+		--output="$WORK/challenge-fake.json" >/dev/null 2>"$WORK/ecc.err" &&
+	grep -q "carries no endorsement key" "$WORK/ecc.err" &&
 	[ ! -e "$WORK/challenge-fake.json" ]
 '
 
@@ -348,9 +515,11 @@ test_expect_success 'init refuses a second binding before the next TPM reset' '
 '
 
 test_expect_success 'a TPM reset clears the register; a late init binds it in the root file system' '
+	./$R index-defined | grep -qx "rc=1" &&
 	rm -f "$WORK/tpm/volatile" &&
 	./$R read | grep -qx "rc=-19" &&
-	out=$(env -u SHIRUDO_INITRD_RELEASE ./$R init "$(cat "$WORK/init")") &&
+	./$R index-defined | grep -qx "rc=1" &&
+	out=$(env -u SHIRUDO_INITRD_RELEASE ./$R init-again "$(cat "$WORK/init")") &&
 	echo "$out" | grep -qx "rc=0" &&
 	echo "$out" | grep -qx "reused=0" &&
 	echo "$out" | grep -qx "bound_in=root" &&
@@ -375,7 +544,7 @@ test_expect_success 'a late binding is told apart by the phase value and the ini
 	$S attest verify --evidence="$WORK/evidence2.json" --nonce=$nonce \
 		--ak-name="$(cat "$WORK/ak")" --cert="$WORK/keys/cert.der" \
 		--strict-anchor >"$WORK/report6" &&
-	grep -qx "verdict: ok" "$WORK/report6" &&
+	grep -qx "Verdict: *OK" "$WORK/report6" &&
 	grep -q "^  NOTE  binding: made in the root file system" "$WORK/report6" &&
 	grep -q "^  OK    eventlog: one init record for this TPM reset (2 this boot)" "$WORK/report6" &&
 	grep -q "^  OK    register: init record is of the TPM" "$WORK/report6" &&
@@ -408,6 +577,24 @@ PY
 	grep -q "^  FAIL  eventlog: one init record for this TPM reset" "$WORK/report7" &&
 	cp "$WORK/eventlog.orig" "$WORK/eventlog" &&
 	./$R status | grep -qx "rebound=0"
+'
+
+test_expect_success 'the init record of a register in a map is no record of the TPM'"'"'s' '
+	cp "$WORK/eventlog" "$WORK/eventlog.orig" &&
+	boot_id=$(tail -n 1 "$WORK/eventlog" |
+		python3 -c "import json, sys; print(json.load(sys.stdin)[\"boot_id\"])") &&
+	map="{\"type\":\"init\",\"boot_id\":\"$boot_id\",\"register_epoch\":\"$PAYLOAD\",\"bound_in\":\"initrd\"}" &&
+	printf "%s\n" "$map" >>"$WORK/eventlog" &&
+	./$R status | grep -qx "tpm=1 defined=1 written=1 logged=0 anchored=0" &&
+	./$R status | grep -qx "rebound=0" &&
+	./$R load bar "$PAYLOAD" | grep -qx "rc=-19" &&
+	./$R init "$(cat "$WORK/init")" | grep -qx "rc=-22" &&
+	printf "%s\n" "$map" >"$WORK/eventlog" &&
+	./$R status | grep -qx "tpm=1 defined=1 written=1 logged=0 anchored=0" &&
+	./$R load bar "$PAYLOAD" | grep -qx "rc=-19" &&
+	./$R init "$(cat "$WORK/init")" | grep -qx "rc=-22" &&
+	cp "$WORK/eventlog.orig" "$WORK/eventlog" &&
+	./$R status | grep -qx "tpm=1 defined=1 written=1 logged=1 anchored=1"
 '
 
 test_expect_success 'an init record of another TPM reset fails verification' '

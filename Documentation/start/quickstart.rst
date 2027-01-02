@@ -11,7 +11,8 @@ Quickstart
 In this tutorial you build shirudo from a checkout, boot a protected test
 target in a virtual machine and take one upatch through its whole life:
 you sign it on the operator side, load it on the target, check with the
-target's TPM what the target runs, and unload it again.
+target's Trusted Platform Module (TPM) what the target runs, and unload
+it again.
 
 Your host plays the operator. The test VM plays the target: it boots the
 way a production target does and enforces the same policy.
@@ -54,6 +55,23 @@ Before you begin
   archives the target binary links: libelf, zlib, zstd, LuaJIT and a static
   glibc. The VM scripts stop at the first missing command and print the
   command that installs it.
+- On Arch Linux, these packages for the test kernel and the test VM:
+
+  .. guide-check: skip
+
+  .. code-block:: console
+
+     operator$ sudo pacman -S --needed dpkg qemu-system-x86 qemu-img swtpm tpm2-tools guestfs-tools dhcpcd dracut libisoburn openssh iproute2 socat
+- On Ubuntu 24.04, one link, made as root. Its dracut 060 puts
+  ``systemd-pcrphase-initrd.service`` into an initrd only where it
+  finds a ``systemd-pcrphase`` binary, which systemd 255 installs as
+  ``systemd-pcrextend``. Without the link the build of the VM's initrd
+  stops with ``missing from <initrd>:
+  systemd-pcrphase-initrd.service``:
+
+  .. code-block:: console
+
+     operator$ sudo ln -s systemd-pcrextend /usr/lib/systemd/systemd-pcrphase
 - ``jq`` and the ``openssl`` command, for the attestation step.
 
 :doc:`/operate/plan/system-requirements` lists the requirements in full.
@@ -73,7 +91,7 @@ From the checkout root, download and stage the CI kernel for your host:
 
 ``fetch`` selects the kernel bundle for your architecture from the run
 pinned in :src:`testing/vm/kernel-artifact.sh` and checks its SHA-256
-before extracting it. It downloads the prerelease ZIP from
+before extracting it. It downloads the pre-release ZIP from
 ``shirudo-dev/shirudo`` with ``curl``. Set ``KERNEL_RUN_ID=<run>`` to
 fetch a CI artifact from a shirudo Actions run using authenticated ``gh``.
 If you downloaded the bundle separately, extract it and run
@@ -121,7 +139,7 @@ Boot a test target
 
       operator$ make -C testing vm VM_NAME=quickstart
       ...
-      [test-vm] building an initrd with shirudo for 7.3.0-bpf-next+
+      [test-vm] building an initrd with shirudo for 7.4-shirudo-ci-20261123
       [test-vm] booting bzImage with 4 CPUs and 4G memory
       [test-vm] VM ready: name=quickstart state=.../build/test-vm/vms/quickstart qemu_pid=... swtpm_pid=...
       ...
@@ -141,7 +159,7 @@ Boot a test target
    The root file system then runs ``init`` a second time and takes over.
    One thing differs from production: QEMU starts the kernel and initrd
    directly, not from a signed unified kernel image, so nothing measures
-   the boot phases into PCR 11.
+   the boot phases into platform configuration register (PCR) 11.
 
 2. Open a root shell on the target:
 
@@ -153,25 +171,24 @@ Boot a test target
 
    Commands with the ``target#`` prompt run in this shell.
 
-3. Make ``shirudo`` name the trusted binary in this shell:
-
-   .. code-block:: console
-
-      target# alias shirudo=shirudo-runtime
-
-   On a target, the trusted ``shirudo`` is the binary on the runtime image,
-   ``/run/shirudo/runtime/usr/bin/shirudo``, and the test VM wraps it as
-   ``shirudo-runtime``. The LSM gives access to shirudo's state only to
-   tasks that executed that binary from the runtime image. The test VM
-   keeps an identical copy under ``/usr/local/bin``. That copy prints its
-   version, but every command that reads shirudo's state stops:
+3. See that only the trusted binary reads shirudo's state:
 
    .. guide-check: fail Permission denied
 
    .. code-block:: console
 
       target# /usr/local/bin/shirudo status
-      shirudo: image state: Permission denied
+      status: image state: Permission denied
+
+   On a target, the trusted ``shirudo`` is the binary on the runtime image,
+   ``/run/shirudo/runtime/usr/bin/shirudo``, and the test VM wraps it as
+   ``shirudo-runtime``. The LSM gives access to shirudo's state only to
+   tasks that executed that binary from the runtime image. The test VM
+   keeps an identical copy under ``/usr/local/bin``, which prints its
+   version and stops at every command that reads shirudo's state. In the
+   shell ``make vm-ssh`` opens, ``shirudo`` is an alias of
+   ``shirudo-runtime``; a shell you reach another way, such as the
+   console, needs ``alias shirudo=shirudo-runtime`` first.
 
 4. Change to your checkout inside the guest:
 
@@ -186,6 +203,12 @@ Boot a test target
 Check enforcement
 -----------------
 
+Change to your checkout inside the guest:
+
+.. code-block:: console
+
+   target# cd /workspace/shirudo
+
 1. Read the status report:
 
    .. guide-check: match ^Status:\s+ok$
@@ -196,19 +219,23 @@ Check enforcement
       Host:                  quickstart
       Roles:                 target
       Status:                ok
-      Version ID:            414d0c75238fcc31b1d60ce78b4943a8b450f49556a5cb255d62392061b87ccf
+      Version ID:            f6bdf3bac00f389e530f79e9c13ecb59df583dd60b6c2e491fb641f7c3e9b7d3
+      Initialized:           2026-12-11T16:41:31Z, in the initrd
 
       Conditions:
         TYPE               STATUS  DETAIL
         LsmAttached        OK      lsm/bpf link present and pinned
-        KeyringSealed      OK      bpf serial 1025034781, dm-verity serial 939334546, pins match
+        KeyringSealed      OK      bpf serial 447765470, dm-verity serial 227038234, pins match
         ChainIntact        OK      live register equals the eventlog replay
         UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
         TpmMeasured        OK      NV index 0x01818E00 readable
-        ConfigActive       OK      config bb3a83a57bbd.. is active
+        ConfigActive       OK      config 0bf6491fdc7b.. is active
         XdpCovered         OK      every device an XDP upatch selects runs it
+        BinariesCovered    OK      every labeled or probed file has its label or its probes
+        TreeApplied        OK      no upatch tree configured
 
       Tamper attempts (this boot):
+        COUNTER               COUNT  MEANING
         LoadNotLoader            15  program load that is not a signed loader
         MapCreate                 1  map creation by another executable
         BpfCommand                8  detach, update, delete or unclassified bpf() command
@@ -220,7 +247,11 @@ Check enforcement
       Loaded upatches (0):
         none
 
-      Folded: keyrings, TPM measurement, assets (--show-full)
+      Events (this boot, 1):
+        TIME                  TYPE           NAME  DIGEST
+        2026-12-11T16:41:31Z  init           -     781f2bbe0f725a1d..
+
+      Folded: keyrings, TPM measurement, config, assets (--show-full)
 
    Your serials, digests and counts differ: the bundle generates its own
    keys, and the TPM and the guest are your own. Look at these parts:
@@ -242,27 +273,27 @@ Check enforcement
       target# shirudo status --show-full
       ...
       Keyring (.bpf):
-        Serial:                1025034781
-        Frozen serial:         1025034781  (matches)
+        Serial:                447765470
+        Frozen serial:         447765470  (matches)
         Certificates:          2 trusted, 0 revoked, 0 unvouched, 2 in the bpf keyring
-          bfe7b1df0c07741f9b6f2607d8f8bdfbc58be041d5b65d32e6f78c4b34016647
-            CN=shirudo, ML-DSA-87, issued 2026-11-03
-            key 852704747  shirudo: 605059cd93947285c8b23396e4fc77ae37bface3  (frozen)
-          9bbda47d13266c06324074fb2161f937ece30017ac0530d28646249906479dcf  (primary)
-            CN=shirudo, ML-DSA-87, issued 2026-11-03
-            key 318898416  shirudo: 2fb3cffc6101b3a9fac955424580c135ea3d0ec4  (frozen)
+          b05c204841940197307fef256b1171ef2bd88f1a86edabf70e6e5979e2aa6be8
+            CN=shirudo, ML-DSA-87, issued 2026-12-11
+            key 339833178  shirudo: ac503d1d4549af97f120b364345f9b44beece361  (frozen)
+          af822c422b1f76f693acb053239b5e857065273f56ba2b0fc5bfa15bbee4e158  (primary)
+            CN=shirudo, ML-DSA-87, issued 2026-12-11
+            key 1032436648  shirudo: 7c9c3997362817b28db8da4de13994332a76e04d  (frozen)
       ...
       TPM measurement:
         TPM:                   reachable (device:/dev/tpmrm0)
         NV index:              0x01818E00 (anchored in PCR 9)
-        Chain:                 a249d278a36e3428335fd8184afb251c7ba240108cde06cbab45a3ffaae82d65
-        Register name:         000b3d0f649c322fb97651c45bac7299d2429e8b746b65d788b187ba3af09a703405
+        Chain:                 847d30d222b3d4395daad0b0b7fd80d071a35a57f3b2d704a6e8c296b3991f88
+        NV name:               000b41f74a85e6bae353502b187470ed87cb8590166c058eed268806de6d50a7a9b6
         Anchored:              yes, name on record
         PCR before init:       0000000000000000000000000000000000000000000000000000000000000000
         Phase at init:         0000000000000000000000000000000000000000000000000000000000000000 (PCR 11)
         Bound in:              initrd
         Chain vs eventlog:     matches
-        Eventlog:              /var/lib/shirudo/eventlog  (1 entries, 1975 bytes)
+        Eventlog:              /var/lib/shirudo/eventlog  (1 entry, 1975 bytes)
       ...
 
    The frozen serial matches the live one, and the ``.bpf`` keyring
@@ -320,15 +351,15 @@ VM enrolled its certificate. You sign with that key on the host.
               return 0;
       }
 
-   It attaches to the kernel function ``do_nanosleep()`` and does nothing,
-   which makes it a safe first load.
+   It attaches to the kernel function ``do_nanosleep()`` and only
+   returns 0, which makes it a safe first load.
 
 3. Build and sign it:
 
    .. code-block:: console
 
       operator$ shirudo build testing/fixtures/basic.bpf.c --keys-dir "$KEYS" --vmlinux vendor/linux/vmlinux.h -o basic.upatch
-      wrote basic.upatch (insns=992 sig=4853 data=2400 sections=2 maps=0 progs=1 decoders=0 name=basic)
+      build: wrote basic.upatch, upatch basic, 1 program, 0 maps, 0 decoders, 124 loader instructions
 
    The helper compiles the program with clang against the kernel types in
    ``vendor/linux/vmlinux.h``, turns the object into a loader program that
@@ -342,19 +373,20 @@ VM enrolled its certificate. You sign with that key on the host.
    .. code-block:: console
 
       operator$ shirudo upatch info basic.upatch
-      File:                  basic.upatch
+      Path:                  basic.upatch
       Name:                  basic
-      Type:                  LOAD
+      Type:                  load
       Payload type:          bpf
-      Version:               1
-      Payload sha256:        3f8fda317513fb5bc952bf52c1b6ff05ed48ca64023b41aaaeeaffc19a99d176
-      File size:             8605 bytes
+      Format version:        1
+      Payload sha256:        15a249de073f439e0eb07211fd3f45217a8d19e9c35ed9af3d6d9a1259c236bf
+      File size:             8597 bytes
 
       Loader:
-        Instructions:          off=360 len=992
-        Log buffer size:       1048576
-        Metadata:              (none)
-        Data:                  off=6205 len=2400
+        Instructions offset:   360
+        Instructions length:   992 bytes
+        Log buffer size:       1048576 bytes
+        Data offset:           6205
+        Data length:           2392 bytes
 
       Signature:
         Offset:                1352
@@ -363,7 +395,11 @@ VM enrolled its certificate. You sign with that key on the host.
       Signed sections:
         Name:                  basic
         Attach metadata:       176 bytes
-        Unload payload:        (none)
+        Java agent jar:        none
+        Unload payload:        none
+
+      Decoders (0):
+        none
 
       Decoders:
         (none)
@@ -382,7 +418,7 @@ VM enrolled its certificate. You sign with that key on the host.
    .. code-block:: console
 
       operator$ shirudo build --unload basic --payload-sha256 "$PAYLOAD" --keys-dir "$KEYS" -o basic.unload.upatch
-      wrote basic.unload.upatch (insns=1320 sig=4853 data=2824 sections=2 maps=1 progs=1 decoders=0 name=basic UNLOAD)
+      build: wrote basic.unload.upatch, unload directive of basic, 1 program, 1 map, 0 decoders, 165 loader instructions
 
    An unload is a signed artifact too, and the target runs it through the
    same signature check as a load. The directive names the upatch and the
@@ -392,16 +428,22 @@ VM enrolled its certificate. You sign with that key on the host.
 Load it
 -------
 
+Change to your checkout inside the guest:
+
+.. code-block:: console
+
+   target# cd /workspace/shirudo
+
 1. Load the upatch on the target:
 
    .. code-block:: console
 
       target# shirudo upatch load basic.upatch
-      upatch load: signed loader accepted, keyring 1025034781, 124 instructions
-      upatch load: loader ran, 0 maps and 1 programs
-      upatch load: program 0 (raw_tracepoint) pinned at /run/shirudo/bpffs/upatches/basic/link
-      upatch load: basic loaded, 1 programs, keyring 1025034781
-      upatch load: basic measured, register 2705e01ee2dbc5b81b7ba45749aa06251a32b535142788ef24a40be985b78bf7
+      upatch load: signed loader accepted, keyring 447765470, 124 instructions
+      upatch load: loader ran, 0 maps and 1 program
+      upatch load: program 0 (fentry) pinned at /run/shirudo/bpffs/upatches/basic/link
+      upatch load: basic loaded, 1 program, keyring 447765470
+      upatch load: basic measured, register e236c5bbe00885676bba0e378162b5fd8302af081918ce241e0457b6c83ba51f
 
    The kernel checked the loader's signature against the ``.bpf`` keyring
    (the serial from the status report) before it accepted the load. The
@@ -417,9 +459,9 @@ Load it
    .. code-block:: console
 
       target# shirudo upatch list
-      Archived upatches (/var/lib/shirudo/upatches):
-        NAME                      LOADED  TYPE    KIND  PAYLOAD
-        basic                     yes     load    bpf   3f8fda317513fb5b..
+      upatches (1):
+        NAME                      LOADED  ARCHIVED  TYPE    KIND  PAYLOAD
+        basic                     yes     yes       load    bpf   15a249de073f439e..
 
    The target keeps a copy of the artifact and loads it again at the next
    boot.
@@ -431,12 +473,12 @@ Load it
       target# shirudo status --show-full
       ...
       Loaded upatches (1):
-        NAME                      LOCATION                       MAPS  MISSED  STATUS                        AGE
-        basic                     fentry/do_nanosleep               0       0  success                       1s
+        NAME                      LOCATION                       MAPS  MISSED  AGE
+        basic                     fentry/do_nanosleep               0       0  3s
       ...
       TPM measurement:
         ...
-        Chain:                 2705e01ee2dbc5b81b7ba45749aa06251a32b535142788ef24a40be985b78bf7
+        Chain:                 e236c5bbe00885676bba0e378162b5fd8302af081918ce241e0457b6c83ba51f
         ...
         Eventlog:              /var/lib/shirudo/eventlog  (2 entries, 2311 bytes)
       ...
@@ -459,7 +501,7 @@ nothing but the evidence, your certificates and your artifacts.
 
       operator$ NONCE=$(openssl rand -hex 32)
       operator$ echo "$NONCE"
-      7357590a4a26d4e056e07ebc7f951acf78824b5ec6a5ea009f6102353559e1ed
+      49896130573a6fe87c0b9d292a018b4f6004eb7d30b57500a60d4b6f26c377dd
 
 2. Ask the target for evidence that answers this nonce:
 
@@ -487,22 +529,25 @@ nothing but the evidence, your certificates and your artifacts.
    .. code-block:: console
 
       operator$ shirudo attest predict --cert="$KEYS/cert.der" --cert="$OWN" --event=load:basic="$PAYLOAD"
-      set_digest: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-      init_event: c6e55c20f05634a4f46b4e3933c719c232a090db9a6b132af6f076869e9fc9cc
-      register_at_boot: a249d278a36e3428335fd8184afb251c7ba240108cde06cbab45a3ffaae82d65
-      register_after_events: 2705e01ee2dbc5b81b7ba45749aa06251a32b535142788ef24a40be985b78bf7
+      Set digest:            e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+      Init event:            781f2bbe0f72ef349b4a908c0d31357509d4633dbcfd9d68b01cf829882d76e6
+      Register at boot:      847d30d222b3d4395daad0b0b7fd80d071a35a57f3b2d704a6e8c296b3991f88
+      Register after events: e236c5bbe00885676bba0e378162b5fd8302af081918ce241e0457b6c83ba51f
+      NV name:               none
+      Anchor:                none
+      PCR after anchor:      none
 
-   ``register_at_boot`` is the ``Chain`` that ``status --show-full``
-   printed before the load, and ``register_after_events`` the ``Chain``
+   ``Register at boot`` is the ``Chain`` that ``status --show-full``
+   printed before the load, and ``Register after events`` the ``Chain``
    after it. The boot event covers the set of certificates ``init``
    enrolled, so the prediction takes every enrolled certificate: the test
    VM enrolls two, the bundle's ``cert.der`` and ``own.der``. It also
    covers the upatches restored at boot, none here, which is why
-   ``set_digest`` is the SHA-256 of empty input.
+   ``Set digest`` is the SHA-256 of empty input.
 
 5. Verify the evidence against the prediction:
 
-   .. guide-check: match ^verdict: ok$
+   .. guide-check: match ^Verdict:\s+OK$
 
    .. code-block:: console
 
@@ -512,7 +557,8 @@ nothing but the evidence, your certificates and your artifacts.
         OK    attestation key: name matches its public area
         OK    attestation key: the pinned key
         OK    endorsement key: name matches its public area
-        OK    endorsement key: TCG default template under the endorsement policy
+        OK    endorsement key: TCG high-range P-384 template under the endorsement policy
+        OK    endorsement key: on P-384
         OK    quote: ECDSA signature by the attestation key
         OK    quote: signed by the key as an endorsement primary
         OK    quote: carries the nonce
@@ -524,6 +570,10 @@ nothing but the evidence, your certificates and your artifacts.
         OK    register: certification names the listed index
         OK    register: certified contents match the listed value
         OK    quote and certification are of one TPM boot
+        OK    register after quote: ECDSA signature by the attestation key
+        OK    register after quote: signed by the key as an endorsement primary
+        OK    register after quote: carries the nonce
+        OK    register after quote: same index and value on both sides of the PCR quote
         OK    config: config root history matches the quoted PCR
         NOTE  config root has no operator approval; use --expect-config-root with --expect-config-pcr
         NOTE  config records a selection; operation completion depends on trusted runtime guards
@@ -538,23 +588,29 @@ nothing but the evidence, your certificates and your artifacts.
         OK    anchor: PCR 9 equals the recorded value extended by the anchor
         OK    state: register equals the expected value
         NOTE  event after boot: upatch_load basic
-      verdict: ok
+      Verdict:               OK
 
    ``<register-after-events>`` is the last line of the prediction. The
    checks prove that the target's TPM signed the evidence for your nonce,
    that the eventlog replays to the register value the TPM certified, and
    that this value is the one you predicted. The command exits with 0 on
-   ``verdict: ok`` and with 1 on ``verdict: fail``. The notes name checks
+   ``Verdict: OK`` and with 1 on ``Verdict: FAIL``. The notes name checks
    this page leaves out, such as the approved config image.
    :doc:`/operate/run/attest` covers them.
 
    Here you took the attestation key's name from the evidence itself,
-   which proves nothing about which TPM signed it. :doc:`guides/attest-target`
+   which does not show which TPM signed it. :doc:`guides/attest-target`
    shows how to pin the key once, with a challenge only the target's TPM
    can answer.
 
 Unload it
 ---------
+
+Change to your checkout inside the guest:
+
+.. code-block:: console
+
+   target# cd /workspace/shirudo
 
 1. Unload the upatch:
 
@@ -563,9 +619,9 @@ Unload it
    .. code-block:: console
 
       target# shirudo upatch unload basic.unload.upatch
-      upatch unload: signed loader accepted, keyring 1025034781, 165 instructions
+      upatch unload: signed loader accepted, keyring 447765470, 165 instructions
       upatch unload: basic carries the directive's payload
-      upatch unload: basic measured, register 0100998a4c3a96bd8d36356fd3d3d4fca9217ee926166907272bf8dfa33b9495
+      upatch unload: basic measured, register ac94c0deca16ab944e2ff898792728ba5470ba47050917e0f5c485ef89756d7c
       upatch unload: basic detached and unpinned
 
    The target ran the signed directive, checked that the loaded payload is
@@ -578,12 +634,12 @@ Unload it
    .. code-block:: console
 
       target# shirudo upatch list
-      Archived upatches (/var/lib/shirudo/upatches):
+      upatches (0):
         none
 
    The register did not return to its boot value. It moved forward to a
    third value, and the eventlog records the boot, the load and the
-   unload. The register only starts over when the TPM resets, at the next
+   unload. The register starts over only when the TPM resets, at the next
    boot. To predict it now, give ``attest predict`` both events:
    ``--event=load:basic="$PAYLOAD" --event=unload:basic="$PAYLOAD"``.
 
@@ -622,10 +678,15 @@ them.
 Next steps
 ----------
 
-- :doc:`guides/first-upatch` writes a upatch of your own.
-- :doc:`guides/publish-package` ships a upatch through an OCI registry.
+- :doc:`guides/first-upatch` writes a small upatch.
+- :doc:`guides/publish-package` ships a upatch through an Open Container
+  Initiative (OCI) registry.
 - :doc:`guides/attest-target` enrolls the target's TPM and verifies its
   evidence.
+- :doc:`guides/backend` starts a registry, a collector and the example
+  backend for the use-case guides: :doc:`guides/live-patching`,
+  :doc:`guides/system-hardening` and
+  :doc:`guides/runtime-observability`.
 - :doc:`how-it-works` explains each step of this page.
 - :doc:`install` installs shirudo on real hosts, and
   :doc:`/operate/deploy/boot-integration` brings a target up.

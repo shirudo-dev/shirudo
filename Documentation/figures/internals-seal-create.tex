@@ -1,0 +1,94 @@
+% SPDX-License-Identifier: BSD-2-Clause
+% Copyright (c) 2026 Authors of shirudo
+%
+% A task creates a file in a labeled directory: the entry hook reads the
+% directory's label, refreshes its mark and decides, and the creation
+% hook copies the mark into the new inode's label and mark. The label
+% decides and the mark is a cache (internals/seal.rst).
+\documentclass[tikz,dvisvgm]{standalone}
+\usepackage{shirudo-figure}
+
+% A numbered marker centered at a point.
+\newcommand\figmark[3]{%
+  \fill[fig-accent] (#1,#2) circle (8.5);
+  \node[anchor=center, text=fig-on, font=\figsmall\bfseries]
+    at (#1,#2) {#3};}
+
+\begin{document}
+\begin{tikzpicture}
+  \useasboundingbox (0,0) rectangle (840,460);
+
+  \begin{scope}[box/.append style={rounded corners=3bp}]
+    \draw[box] (10,30) rectangle (160,110);
+    \draw[box] (200,30) rectangle (385,110);
+    \draw[box] (455,30) rectangle (660,110);
+    \draw[box] (695,30) rectangle (830,110);
+    \draw[box] (10,150) rectangle (160,210);
+    \draw[box] (215,245) rectangle (415,315);
+    \draw[box] (455,245) rectangle (650,315);
+  \end{scope}
+  \draw[frame] (200,215) rectangle (665,330);
+
+  \begin{scope}[every node/.append style={anchor=base west}]
+    \node[title] at (22,55) {task};
+    \node[small, note] at (22,74) {makes an entry in};
+    \node[small, note] at (22,90) {a labeled directory};
+    \node[code] at (212,55) {lsm.s/inode\_create};
+    \node[small, note] at (212,74) {or another entry hook};
+    \node[small, note] at (212,90) {decides on the label};
+    \node[code] at (466,55) {lsm/inode\_init\_security};
+    \node[small, note] at (466,74) {in the creation transaction,};
+    \node[small, note] at (466,90) {cannot sleep or read an xattr};
+    \node[title] at (707,55) {new inode};
+    \node[small, note] at (707,74) {label and mark};
+    \node[small, note] at (707,90) {from its creation};
+    \node[title] at (22,174) {refused};
+    \node[small, note] at (22,194) {EACCES, SealEntry};
+    \node[small, note] at (420,237) {directory};
+    \node[title] at (227,269) {label};
+    \node[mono, note] at (227,288) {security.bpf.shirudo};
+    \node[small, note] at (227,305) {xattr on disk, decides};
+    \node[title] at (467,269) {mark};
+    \node[mono, note] at (467,288) {seal\_dir\_marks};
+    \node[small, note] at (467,305) {inode storage, a cache};
+  \end{scope}
+
+  \draw[flow] (160,70) -- (198,70);
+  \draw[flow] (385,70) -- (453,70);
+  \draw[flow] (660,70) -- (693,70);
+  \draw[flow] (260,243) -- (260,112);
+  \draw[flow] (340,110) -- (340,175) -- (520,175) -- (520,243);
+  \draw[flow] (590,245) -- (590,112);
+  \draw[flow] (220,110) -- (220,180) -- (162,180);
+
+  \figmark{260}{150}{1}
+  \figmark{430}{175}{2}
+  \figmark{590}{150}{3}
+  \figmark{677}{70}{4}
+
+  \begin{scope}[every node/.append style={small, note, anchor=base west}]
+    \node at (166,62) {open};
+    \node at (397,62) {allowed};
+    \node at (168,198) {no authority};
+  \end{scope}
+
+  \figmark{18}{372}{1}
+  \figmark{18}{392}{2}
+  \figmark{18}{412}{3}
+  \figmark{18}{432}{4}
+  \begin{scope}[every node/.append style={small, note, anchor=base west}]
+    \node at (34,377) {The entry hook reads the directory's label from the
+      new entry's parent dentry. A label needs runtime authority; no label
+      lets the entry through.};
+    \node at (34,397) {It sets the directory's mark from that read, or
+      clears it when there is no label. A read that fails keeps the
+      mark.};
+    \node at (34,417) {The creation hook passes the mark's label to the
+      file system with bpf\_inode\_init\_xattr(). Without a mark it adds
+      no label.};
+    \node at (34,437) {The file system writes the label with the inode and
+      the hook sets its mark. If the hook cannot add the label, it refuses
+      the creation.};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

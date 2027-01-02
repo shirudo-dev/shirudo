@@ -89,7 +89,7 @@ between on the CPU under each model:
      - Yes
      - Yes
    * - ``lsm``, ``uprobe``, ``uretprobe``, ``uprobe.multi``,
-       ``uretprobe.multi``
+       ``uretprobe.multi``, ``usdt``
      - No
      - No
      - Yes
@@ -101,7 +101,7 @@ between on the CPU under each model:
      - Yes
    * - ``lsm.s``, ``fentry.s``, ``fexit.s``, ``fmod_ret.s``,
        ``uprobe.s``, ``uretprobe.s``, ``uprobe.multi.s``,
-       ``uretprobe.multi.s``
+       ``uretprobe.multi.s``, ``usdt.s``
      - Of the same program for ``fentry.s``, ``fexit.s`` and
        ``fmod_ret.s``; no for the others
      - Yes
@@ -137,6 +137,26 @@ preemptible RCU, so a run in the test VM shows the preemption cases only
 for ``syscall`` and sleepable programs. Do not build a program on a
 guarantee that only its current attach type gives: an ``fentry`` program
 moved to ``lsm`` loses it.
+
+Figure 1 shows the two ways a second run starts on a CPU before the
+first run ends, and where the first hazard below arises. Run A stores
+its data into a per-CPU value. Run B, of the same or another program,
+comes in on top of it or in between and stores into the same value, and
+run A then loads B's data. A run on top also shares the task storage of
+the task it interrupted. A run of another task uses that task's
+storage.
+
+.. figure:: /images/upatches-nested-runs.svg
+   :alt: Two timelines of one CPU. In the first, run A in a process
+         stores into a per-CPU value, an interrupt, a softirq or an NMI
+         runs run B on top, which stores into the same value, and run A
+         continues and loads B's data. In the second, a preemption lets
+         task 2's run B in between task 1's run A and its continuation,
+         with the same result. A note says that the kernel skips run B
+         when it is the same fentry, fexit, fmod_ret or tp_btf program,
+         or when both are kprobe or kretprobe programs.
+
+   Figure 1. Nested runs on one CPU and a per-CPU value both use.
 
 Where each hazard applies
 -------------------------
@@ -233,7 +253,7 @@ that a softirq runs needs the atomic.
 Inserting a missing key
 -----------------------
 
-A lookup that finds nothing followed by an update with ``BPF_ANY``
+A lookup that finds no element, followed by an update with ``BPF_ANY``,
 races with another CPU doing the same: both find the key missing, both
 insert, and the later insert overwrites what the first one stored, and
 any update made to it in between. Insert with ``BPF_NOEXIST``, and when
@@ -251,7 +271,7 @@ valid, not its contents. Read or copy what the code needs before the
 delete. ``bpf_map_use_after_delete`` refuses a read through the pointer
 after a delete from the same map; it cannot tell whether the two keys
 are equal and takes any delete. Testing the pointer against ``NULL``
-reads nothing and is left alone.
+does not dereference it and is left alone.
 
 An update of a key the hash map already holds does the same to the old
 element: the map links a new element in its place and hands the old one
@@ -298,11 +318,12 @@ Which accesses order what:
   ``__atomic_exchange_n()`` and a successful compare-and-swap are full
   barriers. clang 20 and later emit the value-returning instruction for
   ``__sync_fetch_and_add()`` and its kin even when the result is unused.
-  Older clang emits the atomic without fetch there, which orders nothing.
+  Older clang emits the atomic without fetch there, which orders no
+  other memory access.
 - ``__atomic_fetch_add(p, v, __ATOMIC_RELAXED)`` with its result unused
-  orders nothing, nor does a failed compare-and-swap. With its result
-  used, clang emits the value-returning instruction, which orders more
-  than the source asks for.
+  orders no other memory access, nor does a failed compare-and-swap.
+  With its result used, clang emits the value-returning instruction,
+  which orders more than the source asks for.
 - A release store orders the accesses before it, and a load-acquire the
   accesses after it. ``__sync_lock_release()`` is a release store. clang
   refuses ``__atomic_load_n()`` and ``__atomic_store_n()`` with

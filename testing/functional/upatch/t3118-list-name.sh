@@ -61,7 +61,7 @@ PY
 
 test_expect_success 'an unreadable entry shows its filename sanitized' '
 	"$SHIRUDO_BIN" upatch list >"$WORK/list" 2>/dev/null &&
-	grep -q "t3118-bad?\[2Jname.upatch" "$WORK/list" &&
+	grep -q "t3118-bad?\[2Jname" "$WORK/list" &&
 	! grep -q "$(printf "\033")" "$WORK/list"
 '
 

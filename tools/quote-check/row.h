@@ -14,9 +14,10 @@
 #include <shirudo/misc.h>
 
 #include "crypto.h"
+#include "field.h"
 #include "tpm.h"
 
-#define QUOTE_BODY_HEX_LEN	(2 * TPM_DIGEST_LEN)
+#define QUOTE_BODY_HEX_LEN	FIELD_SHA256_HEX_LEN
 /* attest, sig, ak and body_sha256 with the three tabs between them. */
 #define QUOTE_ROW_MAX							\
 	(BASE64_LEN(TPM_ATTEST_MAX) + BASE64_LEN(TPM_SIGNATURE_MAX) +	\

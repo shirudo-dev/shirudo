@@ -18,12 +18,12 @@ stack_prepare()
 	   [ -s "$TLS_DIR/server.key" ]; then
 		return 0
 	fi
-	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+	openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes \
 		-keyout "$TLS_DIR/ca.key" -out "$W/ca.pem" -days 3650 \
 		-subj /CN=shirudo-end2end-ca \
 		-addext 'basicConstraints=critical,CA:TRUE' \
 		-addext 'keyUsage=critical,keyCertSign,cRLSign' 2>/dev/null
-	openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes \
+	openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes \
 		-keyout "$TLS_DIR/server.key" -out "$TLS_DIR/server.csr" \
 		-subj /CN=shirudo-end2end 2>/dev/null
 	# The end-to-end VMs name the registry registry.test; guests reach the
@@ -128,8 +128,8 @@ stack_backend_client()
 }
 
 # Into the ClickHouse of container $1, install the quote checker $3 as
-# tpm_quote_check, as the backend's README installs it, and load the
-# schema of the backend in directory $2.
+# tpm_quote_check and node_signature_check, as the backend's README
+# installs it, and load the schema of the backend in directory $2.
 stack_backend_install()
 {
 	into=$1
@@ -150,9 +150,10 @@ stack_backend_install()
 	stack_clickhouse_client "$into" --query 'SYSTEM RELOAD FUNCTIONS' \
 		</dev/null || return 1
 	attempt=0
-	until stack_clickhouse_client "$into" --query "SELECT name
-		FROM system.functions WHERE name = 'tpm_quote_check'" \
-		</dev/null 2>/dev/null | grep -q .; do
+	until stack_clickhouse_client "$into" --query "SELECT count()
+		FROM system.functions
+		WHERE name IN ('tpm_quote_check', 'node_signature_check')" \
+		</dev/null 2>/dev/null | grep -qx 2; do
 		attempt=$((attempt + 1))
 		[ "$attempt" -lt 150 ] || return 1
 		sleep 0.2
@@ -162,8 +163,8 @@ stack_backend_install()
 
 # The keepalive backend of directory $1 beside the telemetry stack: a
 # ClickHouse of its own on $BACKEND_CLICKHOUSE with the backend's schema
-# and the quote checker $2 as tpm_quote_check, as its README installs
-# them, and a collector on $BACKEND_COLLECTOR with its configuration.
+# and the quote checker $2 as tpm_quote_check and node_signature_check,
+# as its README installs them, and a collector on $BACKEND_COLLECTOR with its configuration.
 stack_backend()
 {
 	backend=$1

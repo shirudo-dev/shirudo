@@ -13,13 +13,8 @@ trap 'rm -rf "$W"' EXIT
 cd "$W" || exit 1
 
 test_expect_success 'OTLP CLI options reject invalid combinations early' '
-	for args in "--otel-retries=11" "--otel --otel-retries=" \
-		    "--otel-insecure" "--tenant-id=tenant-uuid-1234" \
-		    "--s3-uri=s3://bucket" "--otel-endpoint=http://127.0.0.1:1" \
-		    "--otel" "--otel --otel" "--otel --otel-endpoint=" \
-		    "--otel --tenant-id=bad/tenant" \
-		    "--otel --tenant-id=one --tenant-id=two" \
-		    "--otel=s3" "--all unexpected"; do
+	for args in "--otel" "--otel --otel" "--otel=s3" "--all unexpected" \
+		    "--otel-endpoint=http://127.0.0.1:1"; do
 		rc=0
 		"$S" upatch map $args >/dev/null 2>&1 || rc=$?
 		[ "$rc" = 2 ] || {
@@ -31,14 +26,10 @@ test_expect_success 'OTLP CLI options reject invalid combinations early' '
 
 test_expect_success 'a map that cannot be read fails before any export or JSON line' '
 	rc=0
-	"$S" upatch map missing values --json=combined.ndjson --otel \
-		--tenant-id=tenant-uuid-1234 \
-		--otel-endpoint=http://127.0.0.1:1 >/dev/null 2>&1 || rc=$?
-	[ "$rc" = 1 ] && [ ! -e combined.ndjson ] || return 1
-	rc=0
-	"$S" upatch map missing values --otel \
-		--s3-uri=s3://test-bucket/prefix >/dev/null 2>&1 || rc=$?
-	[ "$rc" = 1 ]
+	OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:1 \
+		"$S" upatch map missing values --json=combined.ndjson --otel \
+		>/dev/null 2>&1 || rc=$?
+	[ "$rc" = 1 ] && [ ! -e combined.ndjson ]
 '
 
 test_expect_success 'automatic OTLP signal classification is structural' '
@@ -58,6 +49,16 @@ d=json.load(sys.stdin)
 entry=d["entries"][0]
 assert entry["values_per_cpu"] == ["5", "7"]
 assert entry["sum"] == "12"
+'\''
+'
+
+test_expect_success 'local JSON writes a null sum for a value of another width' '
+	"$H" local-json-wide | python3 -c '\''
+import json,sys
+d=json.load(sys.stdin)
+entry=d["entries"][0]
+assert len(entry["values_per_cpu"]) == 2, entry
+assert entry["sum"] is None, entry
 '\''
 '
 
@@ -195,16 +196,12 @@ assert d["resourceMetrics"][0]["scopeMetrics"][0]["metrics"][0]["gauge"]["dataPo
 '\''
 '
 
-test_expect_success 'remote cleartext requires explicit insecure override' '
+test_expect_success 'remote cleartext needs the insecure override and never carries the token' '
 	"$H" security
 '
 
 test_expect_success '--otel=s3 validates credentials, destinations, and complete views' '
 	"$H" s3-validation
-'
-
-test_expect_success 'tenant IDs are validated after OTEL header decoding' '
-	"$H" tenant-validation
 '
 
 test_expect_success 'OTLP HTTP sends JSON, auth headers, gzip, and retries' '
@@ -356,7 +353,7 @@ test_expect_success 'OTLP request and decoded-record limits reject only oversize
 	python3 -c '\''import json; assert json.load(open("otel.meta"))["attempts"] == 0'\''
 '
 
-test_expect_success 'HTTPS verifies by default and --otel-insecure disables verification noisily' '
+test_expect_success 'HTTPS verifies by default and insecure mode disables verification noisily' '
 	command -v openssl >/dev/null || exit 0;
 	# The exporter only speaks TLS 1.3 with a hybrid ML-KEM group, which
 	# the mock server can offer only on an OpenSSL >= 3.5.
@@ -392,7 +389,6 @@ test_expect_success '--otel=s3 uploads gzip JSON then emits a small reference ev
 	AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=secret \
 	AWS_SESSION_TOKEN=session AWS_REGION=us-east-1 \
 	OTEL_EXPORTER_OTLP_LOGS_ENDPOINT="http://127.0.0.1:$port/v1/logs" \
-	OTEL_EXPORTER_OTLP_LOGS_HEADERS="X-Tenant-ID=ignored-env-tenant" \
 		"$H" send-s3 "http://127.0.0.1:$port" 0 &&
 	wait $server &&
 	python3 -c '\''
@@ -412,7 +408,7 @@ assert put["content_sha256"] == digest
 assert put["checksum_sha256"] == base64.b64encode(hashlib.sha256(raw).digest()).decode()
 assert put["security_token"] == "session"
 assert put["tenant_id"] == ""
-assert post == {"method":"POST","path":"/v1/logs","content_encoding":"","tenant_id":"tenant-uuid-1234"}
+assert post == {"method":"POST","path":"/v1/logs","content_encoding":"","tenant_id":""}
 log=json.load(open("s3.log"))
 record=log["resourceLogs"][0]["scopeLogs"][0]["logRecords"][0]
 assert record["eventName"] == "shirudo.bpf.map.snapshot.reference"

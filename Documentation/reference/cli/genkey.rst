@@ -20,7 +20,7 @@ Usage
 
 .. code-block:: none
 
-   shirudo genkey [--force | -f] [--keys-dir <dir> | --keys-dir=<dir>]
+   shirudo genkey [--force | -f] [--keys-dir <dir>]
 
 Description
 -----------
@@ -34,7 +34,7 @@ Description
    that user.
 #. Without ``--force``, it refuses when ``signing_key.pem`` or
    ``cert.der`` exists in the directory.
-#. It generates an ML-DSA-87 key and writes:
+#. It generates an ML-DSA-87 key and writes these files:
 
    - ``<dir>/signing_key.pem``: the private key, PEM, mode 0600
    - ``<dir>/cert.der``: a self-signed X.509 certificate, DER, mode 0600,
@@ -45,16 +45,26 @@ Description
 #. It logs ``genkey: created shirudo ML-DSA-87 signing material at
    <dir>`` at audit priority.
 
-With ``--force``, ``genkey`` writes the new pair as ``*.new``, keeps the
-old key as ``signing_key.pem.old`` until both new files are in place,
-then removes the old key. A failure between the two renames puts the old
-key back.
+``genkey`` stages both files as ``*.new`` and locks the keys directory
+while installing them. The first install refuses to replace existing
+files. On file systems without a no-replace rename, it links the files
+into place. With ``--force``, ``genkey`` renames the files and keeps the
+previous key as ``signing_key.pem.old`` until both are in place. After a
+stop during installation, re-run ``genkey`` in the same directory. If the
+staged certificate matches the installed key, it finishes that pair
+and returns without generating another.
 
 The signing commands read a key only when it is a regular file with mode
-0600. Pass the same ``--keys-dir`` to :doc:`build`, :doc:`keys`
-``vouch``, :doc:`bpm` ``build`` and ``tree append``, and :doc:`image`
-``build``. ``bpm push`` ignores ``SHIRUDO_KEYS_DIR`` and signs only with
-an explicit ``--keys-dir`` or ``--index-key`` and ``--index-cert``.
+0600. Pass the same ``--keys-dir`` to every command that signs:
+
+- :doc:`build` and :doc:`keys` ``vouch``
+- :doc:`bpm build <bpm-build>` and :doc:`bpm config update <bpm-config>`
+- :doc:`bpm tree create <bpm-tree-create>`, :doc:`bpm tree append
+  <bpm-tree-append>` and :doc:`bpm tree merge <bpm-tree-merge>`
+- :doc:`image` ``build``
+
+``bpm push`` ignores ``SHIRUDO_KEYS_DIR`` and signs only with an
+explicit ``--keys-dir`` or ``--index-key`` and ``--index-cert``.
 
 .. warning::
 

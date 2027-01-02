@@ -13,17 +13,18 @@
 #include "../../../util/string.c"
 #include "../../../util/hex.c"
 #include "../../../util/json.c"
+#include "json-model.h"
 
 #define STR_CAP	3
 
-static bool in(__s64 c, __s64 lo, __s64 hi)
+static bool between(__s64 c, __s64 lo, __s64 hi)
 {
 	return c >= lo && c <= hi;
 }
 
 static size_t digits_end(const __u8 *t, size_t n, size_t i)
 {
-	while (i < n && in(t[i], '0', '9'))
+	while (i < n && between(t[i], '0', '9'))
 		i++;
 	return i;
 }
@@ -35,7 +36,7 @@ static size_t integer_end(const __u8 *t, size_t n, size_t i)
 		i++;
 	if (i < n && t[i] == '0')
 		return i + 1;
-	if (i < n && in(t[i], '1', '9'))
+	if (i < n && between(t[i], '1', '9'))
 		return digits_end(t, n, i);
 	return 0;
 }
@@ -86,7 +87,11 @@ static void string(const __u8 *t, size_t i)
 	struct json_field f = { "k", JSON_T_STRING, NULL, STR_CAP, 0, NULL,
 				0 };
 	char str[STR_CAP];
-	int ret;
+	__u8 want[LEN + 1];
+	size_t used = 0, end = 0;
+	struct room room = { .dst = true, .cap = STR_CAP,
+			     .max = JSON_MAX_STRING_BYTES };
+	int ret, model;
 
 	f.dst = str;
 	ret = parse_value(&c, &f);
@@ -98,6 +103,12 @@ static void string(const __u8 *t, size_t i)
 		__CPROVER_assert(ret == -EINVAL, "no string refused");
 		return;
 	}
+	model = model_read(t + i, LEN - i, &room, want, &used, &end);
+	__CPROVER_assert(ret == model, "string reader's exact result");
+	if (!ret)
+		__CPROVER_assert(c.p == (const char *)t + i + end &&
+				 !memcmp(str, want, used) && !str[used],
+				 "string reader's decoded bytes and cursor");
 	__CPROVER_assert(!ret == f.seen && (!ret || ret == -EINVAL ||
 					    ret == -ENOSPC),
 			 "a string taken, or refused");

@@ -4,6 +4,7 @@
 [Unit]
 Description=shirudo: export loaded upatch maps
 After=shirudo.service
+ConditionPathIsMountPoint=/run/shirudo/runtime
 ConditionPathExists=/run/shirudo/bpffs/lsm_link
 
 [Service]
@@ -11,5 +12,5 @@ Type=oneshot
 SyslogIdentifier=shirudo
 LimitMEMLOCK=infinity
 TimeoutStartSec=5min
-EnvironmentFile=-/etc/shirudo/map-export.env
-ExecStart=@bindir@/shirudo upatch map --all
+EnvironmentFile=-/run/shirudo/config/etc/shirudo/map-export.env
+ExecStart=/run/shirudo/runtime/usr/bin/shirudo upatch map --all

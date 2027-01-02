@@ -6,6 +6,7 @@
  * the operator.
  */
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -118,42 +119,99 @@ static void emit_hex(struct json_emit *e, const char *key,
 	json_kv_string(e, key, hex);
 }
 
-/* The PCR digest a quote of the PCRs in mask carries for these values. */
+/*
+ * The PCR digest a quote of the PCRs in mask carries for these values.
+ * The TPM hashes them with the hash of the key that signs, SHA-384.
+ */
 static int pcr_values_digest(__u32 mask, const __u8 values[24][32],
-			     __u8 digest[32])
+			     __u8 digest[TPM_SHA384_LEN])
 {
-	struct sha256_ctx ctx;
+	__u8 selected[24 * 32];
+	size_t len = 0;
 	__u32 i;
-	int ret;
 
-	ret = sha256_init(&ctx);
-	if (ret)
-		return ret;
 	for (i = 0; i < 24; i++) {
 		if (!(mask & (1u << i)))
 			continue;
-		ret = sha256_update(&ctx, values[i], 32);
-		if (ret) {
-			sha256_free(&ctx);
-			return ret;
-		}
+		memcpy(selected + len, values[i], 32);
+		len += 32;
 	}
-	return sha256_final(&ctx, digest);
+	return sha384_buffer(selected, len, digest);
 }
 
 /* A quote is accepted only when it covers the PCR values read beside it. */
 static bool quote_covers(const struct tpm_attestation *quote,
 			 __u32 mask, __u8 values[24][32])
 {
+	__u8 digest[TPM_SHA384_LEN];
 	struct tpm_attest a;
-	__u8 digest[32];
 
 	if (tpm_attest_parse(quote->attest, quote->attest_len, &a) ||
 	    a.type != TPM_ST_ATTEST_QUOTE || a.pcr_mask != mask)
 		return false;
 	if (pcr_values_digest(mask, values, digest))
 		return false;
-	return !memneq_explicit(digest, a.pcr_digest, 32);
+	return !memneq_explicit(digest, a.pcr_digest, sizeof(digest));
+}
+
+/*
+ * Both NV indexes are extend-only within the boot. Certify each on both
+ * sides of one PCR quote. The quote commits to the opening signatures,
+ * and the closing certifications commit to the quote signature. Including
+ * the TPM signatures establishes order even when TPM clock ticks coincide.
+ */
+static int snapshot_quote_nonce(const struct tpm_attestation *reg,
+				const struct tpm_attestation *config,
+				__u8 nonce[32])
+{
+	__u8 hashes[2][32] = {};
+	int ret;
+
+	ret = sha256_buffer(reg->signature, reg->signature_len, hashes[0]);
+	if (!ret && config->signature_len)
+		ret = sha256_buffer(config->signature, config->signature_len,
+				    hashes[1]);
+	return ret ? ret : sha256_buffer(hashes, sizeof(hashes), nonce);
+}
+
+static bool same_nv(const struct tpm_attest *a, const struct tpm_attest *b)
+{
+	return a->type == TPM_ST_ATTEST_NV && b->type == TPM_ST_ATTEST_NV &&
+	       a->reset_count == b->reset_count &&
+	       a->restart_count == b->restart_count &&
+	       a->firmware_version == b->firmware_version &&
+	       a->offset == 0 && b->offset == 0 &&
+	       a->index_name_len == TPM_NAME_LEN && b->index_name_len == TPM_NAME_LEN &&
+	       !memcmp(a->index_name, b->index_name, TPM_NAME_LEN) &&
+	       a->nv_len == 32 && b->nv_len == 32 &&
+	       !memcmp(a->nv_data, b->nv_data, 32);
+}
+
+static int certify_after_quote(struct tpm *tpm, struct tpm_key *ak, __u32 index,
+			       const __u8 nonce[32],
+			       const struct tpm_attestation *before,
+			       struct tpm_attestation *after)
+{
+	struct tpm_attest a, b;
+	int ret;
+
+	ret = tpm_nv_certify(tpm, ak, index, nonce, 32, after);
+	if (ret)
+		return ret;
+	if (tpm_attest_parse(before->attest, before->attest_len, &a) ||
+	    tpm_attest_parse(after->attest, after->attest_len, &b))
+		return -EBADMSG;
+	return same_nv(&a, &b) ? 0 : -EAGAIN;
+}
+
+static void emit_certification(struct json_emit *e,
+			       const struct tpm_attestation *before,
+			       const struct tpm_attestation *after)
+{
+	emit_hex(e, "attest", before->attest, before->attest_len);
+	emit_hex(e, "signature", before->signature, before->signature_len);
+	emit_hex(e, "after_attest", after->attest, after->attest_len);
+	emit_hex(e, "after_signature", after->signature, after->signature_len);
 }
 
 int attest_evidence_config(const __u8 *nonce, size_t nonce_len,
@@ -166,7 +224,9 @@ int attest_evidence_config(const __u8 *nonce, size_t nonce_len,
 	struct tpm_key ak = { .handle = 0 }, ek = { .handle = 0 };
 	struct tpm_key ak_copy = {}, ek_copy = {};
 	struct tpm_attestation quote = {}, certify = {};
-	struct tpm_attestation config_certify = {};
+	struct tpm_attestation config_certify = {}, config_after = {};
+	struct tpm_attestation reg_after = {};
+	__u8 quote_nonce[32], after_nonce[32];
 	struct config_evidence config = {};
 	struct tpm_attest quoted, certified;
 	struct tpm_nv_info nv, config_nv = {};
@@ -208,22 +268,44 @@ int attest_evidence_config(const __u8 *nonce, size_t nonce_len,
 		ret = -ENODEV;
 		goto out;
 	}
-	ret = tpm_nv_read(tpm, NV_INDEX, reg);
-	if (ret)
-		goto out;
 	ret = tpm_ak_create(tpm, &ak);
 	if (ret)
 		goto out;
-	for (attempt = 0; attempt < QUOTE_ATTEMPTS; attempt++) {
-		for (i = 0; i < 24; i++) {
-			if (!(pcr_mask & (1u << i)))
-				continue;
-			ret = tpm_pcr_read(tpm, i, values[i]);
-			if (ret)
-				goto out;
+	ret = tpm_nv_certify(tpm, &ak, NV_INDEX, nonce, nonce_len, &certify);
+	if (ret)
+		goto out;
+	if (tpm_attest_parse(certify.attest, certify.attest_len, &certified) ||
+	    certified.type != TPM_ST_ATTEST_NV || certified.nv_len != sizeof(reg)) {
+		ret = -EBADMSG;
+		goto out;
+	}
+	memcpy(reg, certified.nv_data, sizeof(reg));
+	if (nvpcr) {
+		ret = tpm_nv_info(tpm, config.pcr, &config_nv);
+		if (!ret)
+			ret = tpm_nv_certify(tpm, &ak, config.pcr, nonce,
+					     nonce_len, &config_certify);
+		if (ret)
+			goto out;
+		if (tpm_attest_parse(config_certify.attest,
+				     config_certify.attest_len, &certified) ||
+		    certified.reset_count != config.reset_count ||
+		    certified.restart_count != config.restart_count ||
+		    certified.offset != 0 || certified.nv_len != 32 ||
+		    memcmp(certified.nv_data, config.value, 32)) {
+			ret = -EUCLEAN;
+			goto out;
 		}
-		ret = tpm_quote(tpm, &ak, nonce, nonce_len, pcr_mask,
-				&quote);
+	}
+	ret = snapshot_quote_nonce(&certify, &config_certify, quote_nonce);
+	if (ret)
+		goto out;
+	for (attempt = 0; attempt < QUOTE_ATTEMPTS; attempt++) {
+		ret = tpm_pcr_read_mask(tpm, pcr_mask, values);
+		if (ret)
+			goto out;
+		ret = tpm_quote(tpm, &ak, quote_nonce, sizeof(quote_nonce),
+				pcr_mask, &quote);
 		if (ret)
 			goto out;
 		if (quote_covers(&quote, pcr_mask, values))
@@ -243,26 +325,13 @@ int attest_evidence_config(const __u8 *nonce, size_t nonce_len,
 		ret = -EUCLEAN;
 		goto out;
 	}
-	/* The quote does not cover an NV index: certify the config NvPCR. */
-	if (nvpcr) {
-		ret = tpm_nv_info(tpm, config.pcr, &config_nv);
-		if (!ret)
-			ret = tpm_nv_certify(tpm, &ak, config.pcr, nonce,
-					     nonce_len, &config_certify);
-		if (ret)
-			goto out;
-		if (tpm_attest_parse(config_certify.attest,
-				     config_certify.attest_len, &certified) ||
-		    certified.reset_count != config.reset_count ||
-		    certified.restart_count != config.restart_count ||
-		    certified.offset != 0 || certified.nv_len != 32 ||
-		    memcmp(certified.nv_data, config.value, 32)) {
-			ret = -EUCLEAN;
-			goto out;
-		}
-	}
-	ret = tpm_nv_certify(tpm, &ak, NV_INDEX, nonce,
-			     nonce_len, &certify);
+	ret = sha256_buffer(quote.signature, quote.signature_len, after_nonce);
+	if (!ret && nvpcr)
+		ret = certify_after_quote(tpm, &ak, config.pcr, after_nonce,
+					  &config_certify, &config_after);
+	if (!ret)
+		ret = certify_after_quote(tpm, &ak, NV_INDEX, after_nonce,
+					  &certify, &reg_after);
 	if (ret)
 		goto out;
 	ek_cert = xmalloc(EK_CERT_MAX);
@@ -284,7 +353,7 @@ int attest_evidence_config(const __u8 *nonce, size_t nonce_len,
 	/*
 	 * The endorsement key the certificate describes, or the one the
 	 * challenge was made for; a TPM without a certificate yields its
-	 * ECC key, which the operator pins by name.
+	 * P-384 key, which the operator pins by name.
 	 */
 	ek_rsa = challenge ? challenge->ek_rsa : ek_cert_rsa;
 	ret = tpm_ek_create(tpm, ek_rsa, &ek);
@@ -295,6 +364,12 @@ int attest_evidence_config(const __u8 *nonce, size_t nonce_len,
 		    memcmp(challenge->ak_name, ak.name, TPM_NAME_LEN)) {
 			pr_err("attest: the challenge was made for another "
 			       "attestation key");
+			ret = -EKEYREJECTED;
+			goto out;
+		}
+		if (ek.name_len != challenge->ek_name_len ||
+		    memcmp(challenge->ek_name, ek.name, ek.name_len)) {
+			pr_err("attest: the challenge was made for another endorsement key");
 			ret = -EKEYREJECTED;
 			goto out;
 		}
@@ -369,7 +444,7 @@ int attest_evidence_config(const __u8 *nonce, size_t nonce_len,
 	emit_hex(&e, "name", ak_copy.name, ak_copy.name_len);
 	json_obj_close(&e);
 	json_obj_open_key(&e, "ek");
-	json_kv_string(&e, "type", ek_rsa ? "rsa" : "ecc");
+	json_kv_string(&e, "type", ek_rsa ? "rsa" : ATTEST_EK_TYPE);
 	emit_hex(&e, "public", ek_copy.public, ek_copy.public_len);
 	emit_hex(&e, "name", ek_copy.name, ek_copy.name_len);
 	json_obj_close(&e);
@@ -382,16 +457,12 @@ int attest_evidence_config(const __u8 *nonce, size_t nonce_len,
 	json_kv_int(&e, "pcr", CHAIN_PCR);
 	emit_hex(&e, "name", nv.name, nv.name_len);
 	emit_hex(&e, "value", reg, sizeof(reg));
-	emit_hex(&e, "attest", certify.attest, certify.attest_len);
-	emit_hex(&e, "signature", certify.signature, certify.signature_len);
+	emit_certification(&e, &certify, &reg_after);
 	json_obj_close(&e);
 	if (nvpcr) {
 		json_obj_open_key(&e, "config_nvpcr");
 		emit_hex(&e, "name", config_nv.name, config_nv.name_len);
-		emit_hex(&e, "attest", config_certify.attest,
-			 config_certify.attest_len);
-		emit_hex(&e, "signature", config_certify.signature,
-			 config_certify.signature_len);
+		emit_certification(&e, &config_certify, &config_after);
 		json_obj_close(&e);
 	}
 	json_arr_open(&e, "eventlog");
@@ -489,27 +560,28 @@ struct init_record {
 	char		anchor[CHAIN_ANCHOR_MAX];
 };
 
+struct signed_fields {
+	char attest_hex[2 * TPM_ATTEST_MAX + 1];
+	char sig_hex[2 * TPM_SIGNATURE_MAX + 1];
+	struct tpm_attestation wire;
+};
+
 struct parse {
+	struct signed_fields quote, reg, reg_after, nvpcr, nvpcr_after;
 	char		writer_public_hex[2 * TPM_NV_RSA_BYTES + 1];
 	char nvpcr_name_hex[69];
-	char nvpcr_attest_hex[2 * TPM_ATTEST_MAX + 1];
-	char nvpcr_sig_hex[2 * TPM_SIGNATURE_MAX + 1];
 	char		nonce_hex[2 * ATTEST_NONCE_MAX + 1];
 	__s64		pcr_mask;
 	char		ak_public_hex[2 * TPM_PUBLIC_MAX + 1];
 	char		ak_name_hex[2 * TPM_NAME_LEN + 1];
-	char		quote_attest_hex[2 * TPM_ATTEST_MAX + 1];
-	char		quote_sig_hex[2 * TPM_SIGNATURE_MAX + 1];
-	char		ek_type[8];
+	char		ek_type[16];
 	char		ek_public_hex[2 * TPM_PUBLIC_MAX + 1];
-	char		ek_name_hex[2 * TPM_NAME_LEN + 1];
+	char		ek_name_hex[2 * TPM_EK_NAME_LEN + 1];
 	char		cred_hex[2 * TPM_CREDENTIAL_LEN + 1];
 	char		reg_index[16];
 	__s64		reg_pcr;
 	char		reg_name_hex[2 * TPM_NAME_LEN + 1];
 	char		reg_value_hex[65];
-	char		reg_attest_hex[2 * TPM_ATTEST_MAX + 1];
-	char		reg_sig_hex[2 * TPM_SIGNATURE_MAX + 1];
 	__s64		pcr_index;
 	char		pcr_value_hex[65];
 	__u32		pcr_have;
@@ -532,6 +604,9 @@ struct parse {
 	char		tree_op[16];
 	char		tree_digest_hex[sizeof("sha256:") + 64];
 	__s64		tree_seq;
+	char		left_tree[CHAIN_TREE_ID_MAX + 1];
+	char		left_root_hex[65];
+	__s64		left_seq;
 	char		key_fingerprint[65];
 	char		key_sha_hex[65];
 	struct record	*recs;
@@ -561,6 +636,17 @@ static bool record_word(const char *s)
 {
 	for (; *s; s++)
 		if ((*s < 'a' || *s > 'z') && *s != '_')
+			return false;
+	return true;
+}
+
+/* A tree ID as the report may print it: the bytes of a package name. */
+static bool tree_id_word(const char *s)
+{
+	if (!*s)
+		return false;
+	for (; *s; s++)
+		if (!isalnum((__u8)*s) && *s != '.' && *s != '_' && *s != '-')
 			return false;
 	return true;
 }
@@ -655,6 +741,19 @@ static int on_record(void *ctx)
 				       p->tree_digest_hex + 7) < 0)
 				return -E2BIG;
 		}
+	} else if (!strcmp(p->type, "tree_leave")) {
+		__u8 root[32], event[32];
+
+		if (tree_id_word(p->left_tree) && p->left_seq >= 0 &&
+		    !hex_decode(p->left_root_hex, root, 32) &&
+		    !chain_tree_leave_event(p->left_tree, p->left_seq, root,
+					    event)) {
+			r->derived = !memneq_explicit(event, r->digest, 32);
+			if (strsprintf(r->label, sizeof(r->label),
+				       "tree %s at seq %lld", p->left_tree,
+				       (__s64)p->left_seq) < 0)
+				return -E2BIG;
+		}
 	} else if (!strcmp(p->type, "key_revoke")) {
 		__u8 sha[32], event[32];
 
@@ -681,12 +780,15 @@ static int on_record(void *ctx)
 	p->tree_id[0] = '\0';
 	p->tree_op[0] = '\0';
 	p->tree_digest_hex[0] = '\0';
+	p->left_tree[0] = '\0';
+	p->left_root_hex[0] = '\0';
 	p->key_fingerprint[0] = '\0';
 	p->key_sha_hex[0] = '\0';
 	p->anchor[0] = '\0';
 	p->writer_public_hex[0] = '\0';
 	p->bound_in[0] = '\0';
 	p->tree_seq = 0;
+	p->left_seq = 0;
 	p->rec_pcr = -1;
 	p->rec_phase_pcr = -1;
 	p->rec_reset = -1;
@@ -763,12 +865,8 @@ struct verify {
 	size_t				nonce_len;
 	struct tpm_ecc_public		ak_pub;
 	__u8				ak_name[TPM_NAME_LEN];
-	/*
-	 * check_signed() decodes each attestation here, the register's
-	 * over the quote's and the config NvPCR's over the register's: the
-	 * pointers of only the last one decoded stay valid.
-	 */
-	__u8				attest[TPM_ATTEST_MAX];
+	__u8				quote_nonce[32];
+	__u8				after_nonce[32];
 	struct tpm_attest		quote;
 	struct tpm_attest		certify;
 	int				qrc;	/* check_signed() of the quote */
@@ -779,25 +877,36 @@ struct verify {
 	size_t				runtime;	/* records after init */
 };
 
+static int decode_signed(struct signed_fields *s)
+{
+	struct tpm_attestation *w = &s->wire;
+
+	if (hex_decode_max(s->attest_hex, w->attest, sizeof(w->attest),
+			   &w->attest_len) || !w->attest_len ||
+	    hex_decode_max(s->sig_hex, w->signature, sizeof(w->signature),
+			   &w->signature_len) || !w->signature_len)
+		return -EINVAL;
+	return 0;
+}
+
+/* A NULL qualifier selects the verifier's original challenge. */
 static int check_signed(struct verify *v, const char *what,
-			const char *attest_hex, const char *sig_hex,
+			const struct signed_fields *s, const __u8 *qualifier,
 			struct tpm_attest *parsed)
 {
+	const struct tpm_attestation *w = &s->wire;
+	const __u8 *nonce = qualifier ? qualifier : v->nonce;
+	size_t nonce_len = qualifier ? 32 : v->nonce_len;
 	struct reporter *rep = &v->rep;
-	__u8 sig[TPM_SIGNATURE_MAX];
-	size_t attest_len, sig_len;
 	bool signer = false;
 	int ret;
 
-	if (hex_decode_max(attest_hex, v->attest, sizeof(v->attest),
-			   &attest_len) ||
-	    hex_decode_max(sig_hex, sig, sizeof(sig), &sig_len))
-		return -EINVAL;
-	if (tpm_attest_parse(v->attest, attest_len, parsed)) {
+	if (tpm_attest_parse(w->attest, w->attest_len, parsed)) {
 		say(rep, false, "%s: attestation structure unparseable", what);
 		return -EKEYREJECTED;
 	}
-	ret = tpm_attest_verify(v->attest, attest_len, sig, sig_len,
+	ret = tpm_attest_verify(w->attest, w->attest_len,
+				w->signature, w->signature_len,
 				v->ak_pub.x, v->ak_pub.y);
 	if (ret == -EBADMSG) {
 		say(rep, false, "%s: signature structure unparseable", what);
@@ -806,9 +915,8 @@ static int check_signed(struct verify *v, const char *what,
 	say(rep, ret == 0, "%s: ECDSA signature by the attestation key", what);
 	say(rep, !tpm_attest_signer(parsed, v->ak_name, &signer) && signer,
 	    "%s: signed by the key as an endorsement primary", what);
-	say(rep, parsed->extra_len == v->nonce_len &&
-	    (v->nonce_len == 0 ||
-	     !memneq_explicit(parsed->extra, v->nonce, v->nonce_len)),
+	say(rep, parsed->extra_len == nonce_len &&
+	    (!nonce_len || !memneq_explicit(parsed->extra, nonce, nonce_len)),
 	    "%s: carries the nonce", what);
 	return 0;
 }
@@ -831,10 +939,10 @@ static int evidence_parse(struct verify *v, const char *evidence, size_t len)
 		  sizeof(p->ak_name_hex), 0, NULL, 0 },
 	};
 	struct json_field quote_sub[] = {
-		{ "attest", JSON_T_STRING, p->quote_attest_hex,
-		  sizeof(p->quote_attest_hex), 0, NULL, 0 },
-		{ "signature", JSON_T_STRING, p->quote_sig_hex,
-		  sizeof(p->quote_sig_hex), 0, NULL, 0 },
+		{ "attest", JSON_T_STRING, p->quote.attest_hex,
+		  sizeof(p->quote.attest_hex), 0, NULL, 0 },
+		{ "signature", JSON_T_STRING, p->quote.sig_hex,
+		  sizeof(p->quote.sig_hex), 0, NULL, 0 },
 	};
 	struct json_field ek_sub[] = {
 		{ "type", JSON_T_STRING, p->ek_type,
@@ -857,18 +965,26 @@ static int evidence_parse(struct verify *v, const char *evidence, size_t len)
 		  sizeof(p->reg_name_hex), 0, NULL, 0 },
 		{ "value", JSON_T_STRING, p->reg_value_hex,
 		  sizeof(p->reg_value_hex), 0, NULL, 0 },
-		{ "attest", JSON_T_STRING, p->reg_attest_hex,
-		  sizeof(p->reg_attest_hex), 0, NULL, 0 },
-		{ "signature", JSON_T_STRING, p->reg_sig_hex,
-		  sizeof(p->reg_sig_hex), 0, NULL, 0 },
+		{ "attest", JSON_T_STRING, p->reg.attest_hex,
+		  sizeof(p->reg.attest_hex), 0, NULL, 0 },
+		{ "signature", JSON_T_STRING, p->reg.sig_hex,
+		  sizeof(p->reg.sig_hex), 0, NULL, 0 },
+		{ "after_attest", JSON_T_STRING, p->reg_after.attest_hex,
+		  sizeof(p->reg_after.attest_hex), 0, NULL, 0 },
+		{ "after_signature", JSON_T_STRING, p->reg_after.sig_hex,
+		  sizeof(p->reg_after.sig_hex), 0, NULL, 0 },
 	};
 	struct json_field nvpcr_sub[] = {
 		{ "name", JSON_T_STRING, p->nvpcr_name_hex,
 		  sizeof(p->nvpcr_name_hex), 0, NULL, 0 },
-		{ "attest", JSON_T_STRING, p->nvpcr_attest_hex,
-		  sizeof(p->nvpcr_attest_hex), 0, NULL, 0 },
-		{ "signature", JSON_T_STRING, p->nvpcr_sig_hex,
-		  sizeof(p->nvpcr_sig_hex), 0, NULL, 0 },
+		{ "attest", JSON_T_STRING, p->nvpcr.attest_hex,
+		  sizeof(p->nvpcr.attest_hex), 0, NULL, 0 },
+		{ "signature", JSON_T_STRING, p->nvpcr.sig_hex,
+		  sizeof(p->nvpcr.sig_hex), 0, NULL, 0 },
+		{ "after_attest", JSON_T_STRING, p->nvpcr_after.attest_hex,
+		  sizeof(p->nvpcr_after.attest_hex), 0, NULL, 0 },
+		{ "after_signature", JSON_T_STRING, p->nvpcr_after.sig_hex,
+		  sizeof(p->nvpcr_after.sig_hex), 0, NULL, 0 },
 	};
 	struct json_field upatch_sub[] = {
 		{ "name", JSON_T_STRING, p->upatch_name,
@@ -894,6 +1010,13 @@ static int evidence_parse(struct verify *v, const char *evidence, size_t len)
 		{ "operation_digest", JSON_T_STRING,
 		  p->tree_digest_hex, sizeof(p->tree_digest_hex), 0,
 		  NULL, 0 },
+	};
+	struct json_field leave_sub[] = {
+		{ "tree_id", JSON_T_STRING, p->left_tree,
+		  sizeof(p->left_tree), 0, NULL, 0 },
+		{ "last_seq", JSON_T_INT, &p->left_seq, 0, 0, NULL, 0 },
+		{ "projection_root", JSON_T_STRING, p->left_root_hex,
+		  sizeof(p->left_root_hex), 0, NULL, 0 },
 	};
 	struct json_field rec_sub[] = {
 		{ "type", JSON_T_STRING, p->type,
@@ -930,6 +1053,8 @@ static int evidence_parse(struct verify *v, const char *evidence, size_t len)
 		  upatch_sub, ARRAY_SIZE(upatch_sub) },
 		{ "tree", JSON_T_OBJECT, NULL, 0, 0, tree_sub,
 		  ARRAY_SIZE(tree_sub) },
+		{ "leave", JSON_T_OBJECT, NULL, 0, 0, leave_sub,
+		  ARRAY_SIZE(leave_sub) },
 		{ "key", JSON_T_OBJECT, NULL, 0, 0, key_sub,
 		  ARRAY_SIZE(key_sub) },
 	};
@@ -968,10 +1093,16 @@ static int evidence_parse(struct verify *v, const char *evidence, size_t len)
 	v->have_ek = ek_sub[0].seen && ek_sub[1].seen && ek_sub[2].seen;
 	v->have_cred = cred_sub[0].seen;
 	v->have_nvpcr = top[ARRAY_SIZE(top) - 1].seen;
-	if (v->have_nvpcr && (!nvpcr_sub[0].seen || !nvpcr_sub[1].seen ||
-			      !nvpcr_sub[2].seen))
+	if (decode_signed(&p->quote) || decode_signed(&p->reg) ||
+	    decode_signed(&p->reg_after) ||
+	    (v->have_nvpcr && (!nvpcr_sub[0].seen || decode_signed(&p->nvpcr) ||
+			       decode_signed(&p->nvpcr_after))))
 		return -EINVAL;
-	return 0;
+	ret = snapshot_quote_nonce(&p->reg.wire, &p->nvpcr.wire, v->quote_nonce);
+	if (ret)
+		return ret;
+	return sha256_buffer(p->quote.wire.signature, p->quote.wire.signature_len,
+			     v->after_nonce);
 }
 
 static int evidence_parse_config(struct verify *v, const char *evidence,
@@ -1018,7 +1149,7 @@ static int verify_ak(struct verify *v)
 		return -EINVAL;
 	if (tpm_ecc_public_parse(ak_public, ak_public_len, &v->ak_pub)) {
 		say(rep, false, "attestation key: public area is not a "
-		    "P-256 ECDSA key");
+		    "P-384 ECDSA key");
 		return -EKEYREJECTED;
 	}
 	say(rep, (v->ak_pub.attrs & AK_ATTRS_REQUIRED) == AK_ATTRS_REQUIRED,
@@ -1037,45 +1168,112 @@ static int verify_ak(struct verify *v)
 	return 0;
 }
 
+/* The TCG high-range P-384 template under its endorsement policy. */
+static bool ek_template_p384(const struct tpm_public *pub)
+{
+	return pub->type == TPM_ALG_ECC && pub->curve == TPM_ECC_NIST_P384 &&
+	       pub->name_alg == TPM_ALG_SHA384 &&
+	       pub->attrs == TPM_EK_HIGH_ATTRS &&
+	       pub->sym_alg == TPM_ALG_AES && pub->sym_bits == 256 &&
+	       pub->scheme == TPM_ALG_NULL &&
+	       pub->policy_len == TPM_SHA384_LEN &&
+	       !memneq_explicit(pub->policy, shirudo_tpm_ek_policy_sha384,
+				TPM_SHA384_LEN);
+}
+
+/* The TCG low-range RSA-2048 template under the endorsement policy. */
+static bool ek_template_rsa2048(const struct tpm_public *pub)
+{
+	return pub->type == TPM_ALG_RSA && pub->rsa_bits == 2048 &&
+	       pub->name_alg == TPM_ALG_SHA256 && pub->attrs == TPM_EK_ATTRS &&
+	       pub->policy_len == 32 &&
+	       !memneq_explicit(pub->policy, shirudo_tpm_ek_policy, 32);
+}
+
+/* A template check's line: the P-384 one, or with rsa the RSA one. */
+static const char *ek_template_line(bool rsa)
+{
+	return rsa ? "endorsement key: TCG default template under the "
+		     "endorsement policy" :
+		     "endorsement key: TCG high-range P-384 template under "
+		     "the endorsement policy";
+}
+
+static bool ek_template_matches(const struct tpm_public *pub, bool rsa)
+{
+	return rsa ? ek_template_rsa2048(pub) : ek_template_p384(pub);
+}
+
+/*
+ * P-384 is the strongest endorsement key a TPM has for shirudo. One on
+ * RSA-2048 passes with a note unless the operator requires P-384.
+ */
+static void say_ek_strength(struct reporter *rep, const struct tpm_public *pub,
+			    bool require_p384)
+{
+	if (pub->type == TPM_ALG_ECC)
+		say(rep, true, "endorsement key: on P-384");
+	else if (require_p384)
+		say(rep, false, "endorsement key: on RSA-2048, not on P-384");
+	else
+		note(rep, "endorsement key: on RSA-2048, not on P-384 (--require-p384-ek)");
+}
+
+static bool ek_name_is(const __u8 *name, size_t len, const __u8 *want,
+		       size_t want_len)
+{
+	return len == want_len && !memneq_explicit(name, want, len);
+}
+
+int attest_parse_ek_name(const char *hex, __u8 name[TPM_EK_NAME_LEN],
+			 size_t *len)
+{
+	if (hex_decode_max(hex, name, TPM_EK_NAME_LEN, len) ||
+	    (*len != TPM_NAME_LEN && *len != TPM_EK_NAME_LEN))
+		return -EINVAL;
+	return 0;
+}
+
 static int verify_ek(struct verify *v)
 {
 	const struct attest_expect *expect = v->expect;
+	__u8 ek_name[TPM_EK_NAME_LEN], computed[TPM_EK_NAME_LEN];
+	size_t ek_name_len = 0, computed_len;
 	struct reporter *rep = &v->rep;
 	struct parse *p = v->p;
 
 	if (v->have_ek) {
 		__u8 ek_public[TPM_PUBLIC_MAX];
-		__u8 ek_name[TPM_NAME_LEN], computed[TPM_NAME_LEN];
 		struct tpm_public ek_pub;
 		size_t ek_public_len;
-		bool parsed;
+		bool parsed, rsa;
 
 		if (hex_decode_max(p->ek_public_hex, ek_public,
 				   sizeof(ek_public), &ek_public_len) ||
-		    hex_decode(p->ek_name_hex, ek_name, TPM_NAME_LEN))
+		    attest_parse_ek_name(p->ek_name_hex, ek_name, &ek_name_len))
 			return -EINVAL;
+		rsa = !strcmp(p->ek_type, "rsa");
 		parsed = tpm_public_parse(ek_public, ek_public_len,
 					  &ek_pub) == 0;
 		say(rep, parsed &&
-		    !tpm_object_name(ek_public, ek_public_len, computed) &&
-		    !memneq_explicit(computed, ek_name, TPM_NAME_LEN),
+		    !tpm_ek_name(ek_public, ek_public_len, computed,
+				 &computed_len) &&
+		    ek_name_is(computed, computed_len, ek_name, ek_name_len),
 		    "endorsement key: name matches its public area");
-		say(rep, parsed && ek_pub.attrs == TPM_EK_ATTRS &&
-		    ek_pub.policy_len == 32 &&
-		    !memneq_explicit(ek_pub.policy, shirudo_tpm_ek_policy, 32),
-		    "endorsement key: TCG default template under the "
-		    "endorsement policy");
+		say(rep, parsed && ek_template_matches(&ek_pub, rsa), "%s",
+		    ek_template_line(rsa));
+		if (parsed)
+			say_ek_strength(rep, &ek_pub, expect->require_p384_ek);
+	} else if (expect->require_p384_ek) {
+		say(rep, false, "no endorsement key in the evidence");
 	} else {
 		note(rep, "no endorsement key in the evidence");
 	}
-	if (expect->have_ek_name) {
-		__u8 ek_name[TPM_NAME_LEN];
-
+	if (expect->have_ek_name)
 		say(rep, v->have_ek &&
-		    !hex_decode(p->ek_name_hex, ek_name, TPM_NAME_LEN) &&
-		    !memneq_explicit(ek_name, expect->ek_name, TPM_NAME_LEN),
+		    ek_name_is(ek_name, ek_name_len, expect->ek_name,
+			       expect->ek_name_len),
 		    "endorsement key: the pinned key");
-	}
 	return 0;
 }
 
@@ -1110,13 +1308,12 @@ static int verify_quote(struct verify *v)
 	struct parse *p = v->p;
 	int ret;
 
-	ret = check_signed(v, "quote", p->quote_attest_hex, p->quote_sig_hex,
-			   quote);
+	ret = check_signed(v, "quote", &p->quote, v->quote_nonce, quote);
 	if (ret == -EINVAL)
 		return ret;
 	v->qrc = ret;
 	if (ret == 0) {
-		__u8 digest[32] = {};
+		__u8 digest[TPM_SHA384_LEN] = {};
 		bool complete =
 			quote->type == TPM_ST_ATTEST_QUOTE &&
 			p->pcr_mask == (__s64)quote->pcr_mask &&
@@ -1127,7 +1324,8 @@ static int verify_quote(struct verify *v)
 		    "quote: covers the PCRs the document lists");
 		vouched = complete &&
 			  !pcr_values_digest(quote->pcr_mask, p->pcrs, digest) &&
-			  !memneq_explicit(digest, quote->pcr_digest, 32);
+			  !memneq_explicit(digest, quote->pcr_digest,
+					   sizeof(digest));
 		say(rep, vouched,
 		    "quote: PCR digest matches the listed values");
 		if (!vouched)
@@ -1135,6 +1333,21 @@ static int verify_quote(struct verify *v)
 	} else {
 		p->pcr_have = 0;
 	}
+	return 0;
+}
+
+static int verify_after_quote(struct verify *v, const char *what,
+			      const struct tpm_attest *before,
+			      const struct signed_fields *after)
+{
+	struct tpm_attest last = {};
+	int ret;
+
+	ret = check_signed(v, what, after, v->after_nonce, &last);
+	if (ret)
+		return ret;
+	say(&v->rep, same_nv(before, &last),
+	    "%s: same index and value on both sides of the PCR quote", what);
 	return 0;
 }
 
@@ -1147,8 +1360,7 @@ static int verify_register(struct verify *v)
 	struct parse *p = v->p;
 	int ret;
 
-	ret = check_signed(v, "register", p->reg_attest_hex, p->reg_sig_hex,
-			   certify);
+	ret = check_signed(v, "register", &p->reg, NULL, certify);
 	if (ret == -EINVAL)
 		return ret;
 	v->crc = ret;
@@ -1177,7 +1389,9 @@ static int verify_register(struct verify *v)
 		    quote->restart_count == certify->restart_count &&
 		    quote->firmware_version == certify->firmware_version,
 		    "quote and certification are of one TPM boot");
-	return 0;
+	if (v->crc)
+		return 0;
+	return verify_after_quote(v, "register after quote", certify, &p->reg_after);
 }
 
 /* The quote does not cover an NV index: the config NvPCR is certified. */
@@ -1199,8 +1413,7 @@ static int verify_config_nvpcr(struct verify *v)
 	}
 	if (hex_decode(p->nvpcr_name_hex, name, sizeof(name)))
 		return -EINVAL;
-	ret = check_signed(v, "config NvPCR", p->nvpcr_attest_hex,
-			   p->nvpcr_sig_hex, &nvpcr);
+	ret = check_signed(v, "config NvPCR", &p->nvpcr, NULL, &nvpcr);
 	if (ret == -EINVAL)
 		return ret;
 	contents = !ret && nvpcr.type == TPM_ST_ATTEST_NV &&
@@ -1224,7 +1437,9 @@ static int verify_config_nvpcr(struct verify *v)
 		memcpy(v->nvpcr_value, nvpcr.nv_data, 32);
 		v->have_nvpcr_value = true;
 	}
-	return 0;
+	if (ret)
+		return 0;
+	return verify_after_quote(v, "config NvPCR after quote", &nvpcr, &p->nvpcr_after);
 }
 
 static void verify_config(struct verify *v)
@@ -1566,13 +1781,16 @@ int attest_verify(const char *evidence, size_t len,
 	return ret;
 }
 
-int attest_challenge_read(const char *path,
-			  struct attest_challenge *out)
+int attest_challenge_parse(const char *doc, size_t len,
+			   struct attest_challenge *out)
 {
-	char blob_hex[2 * TPM_ID_OBJECT_LEN + 1], secret_hex[2 * 256 + 1];
-	char ak_hex[2 * TPM_NAME_LEN + 1], kind[32], type[8];
+	char blob_hex[2 * TPM_ID_OBJECT_SHA384_LEN + 1], secret_hex[2 * 256 + 1];
+	char ak_hex[2 * TPM_NAME_LEN + 1], kind[32], type[16];
+	char ek_hex[2 * TPM_EK_NAME_LEN + 1];
 	struct json_field ek_sub[] = {
 		{ "type", JSON_T_STRING, type, sizeof(type), 0, NULL,
+		  0 },
+		{ "name", JSON_T_STRING, ek_hex, sizeof(ek_hex), 0, NULL,
 		  0 },
 	};
 	struct json_field top[] = {
@@ -1587,36 +1805,58 @@ int attest_challenge_read(const char *path,
 		{ "secret", JSON_T_STRING, secret_hex,
 		  sizeof(secret_hex), 0, NULL, 0 },
 	};
-	size_t len;
-	char *doc;
 	int ret;
 
 	memset(out, 0, sizeof(*out));
 	kind[0] = '\0';
 	type[0] = '\0';
+	ek_hex[0] = '\0';
 	ak_hex[0] = '\0';
 	blob_hex[0] = '\0';
 	secret_hex[0] = '\0';
-	ret = read_file(path, ATTEST_CHALLENGE_MAX, &doc, &len);
-	if (ret)
-		return ret;
+	if (len > ATTEST_CHALLENGE_MAX)
+		return -EINVAL;
 	ret = json_parse(doc, len, top, ARRAY_SIZE(top));
-	xfree(doc, len + 1);
 	if (ret || !top[0].seen || strcmp(kind, "shirudo-credential") ||
-	    !ek_sub[0].seen || !top[2].seen || !top[3].seen || !top[4].seen)
+	    !ek_sub[0].seen || !ek_sub[1].seen || !top[2].seen ||
+	    !top[3].seen || !top[4].seen ||
+	    attest_parse_ek_name(ek_hex, out->ek_name, &out->ek_name_len))
 		return -EINVAL;
 	if (!strcmp(type, "rsa"))
 		out->ek_rsa = true;
-	else if (strcmp(type, "ecc"))
+	else if (strcmp(type, ATTEST_EK_TYPE))
 		return -EINVAL;
-	if (hex_decode(ak_hex, out->ak_name, TPM_NAME_LEN) ||
+	/* Only the key on P-384 has a SHA-384 name, and the longer blob. */
+	if (out->ek_name_len != (out->ek_rsa ? TPM_NAME_LEN :
+					       TPM_EK_NAME_LEN) ||
+	    hex_decode(ak_hex, out->ak_name, TPM_NAME_LEN) ||
 	    hex_decode_max(blob_hex, out->blob, sizeof(out->blob),
 			   &out->blob_len) ||
-	    out->blob_len != TPM_ID_OBJECT_LEN ||
+	    out->blob_len != (out->ek_rsa ? TPM_ID_OBJECT_LEN :
+					    TPM_ID_OBJECT_SHA384_LEN) ||
 	    hex_decode_max(secret_hex, out->secret, sizeof(out->secret),
 			   &out->secret_len) || !out->secret_len)
 		return -EINVAL;
 	return 0;
+}
+
+int attest_challenge_read(const char *path,
+			  struct attest_challenge *out)
+{
+	size_t len;
+	char *doc;
+	int ret;
+
+	memset(out, 0, sizeof(*out));
+	if (!strcmp(path, "-"))
+		ret = read_stream(STDIN_FILENO, ATTEST_CHALLENGE_MAX, &doc, &len);
+	else
+		ret = read_file(path, ATTEST_CHALLENGE_MAX, &doc, &len);
+	if (ret)
+		return ret;
+	ret = attest_challenge_parse(doc, len, out);
+	xfree(doc, len + 1);
+	return ret;
 }
 
 /* The certificate's key must be the endorsement key of the evidence. */
@@ -1631,8 +1871,32 @@ static bool cert_describes(const struct cert_pubkey *key,
 		return key->n_len == pub->n_len &&
 		       !memneq_explicit(key->n, pub->n, pub->n_len) &&
 		       key->e == (pub->rsa_exponent ? pub->rsa_exponent : 65537);
-	return !memneq_explicit(key->x, pub->x, 32) &&
-	       !memneq_explicit(key->y, pub->y, 32);
+	return !memneq_explicit(key->x, pub->x, TPM_P384_BYTES) &&
+	       !memneq_explicit(key->y, pub->y, TPM_P384_BYTES);
+}
+
+/*
+ * The seed a P-384 endorsement key recovers in TPM2_ActivateCredential
+ * (Part 1, 24.4 and C.6.1): KDFe over one ephemeral ECDH with the key,
+ * and the ephemeral point as the TPMS_ECC_POINT secret.
+ */
+static int credential_seed(const struct tpm_public *ek,
+			   __u8 seed[TPM_SHA384_LEN],
+			   __u8 secret[4 + 2 * TPM_P384_BYTES])
+{
+	__u8 z[TPM_P384_BYTES], eph_x[TPM_P384_BYTES], eph_y[TPM_P384_BYTES];
+	int ret;
+
+	ret = ecdh_p384_ephemeral(ek->x, ek->y, eph_x, eph_y, z);
+	if (!ret)
+		ret = tpm_kdfe(z, "IDENTITY", eph_x, sizeof(eph_x), ek->x,
+			       TPM_P384_BYTES, seed);
+	memzero_explicit(z, sizeof(z));
+	if (ret)
+		return ret;
+	tpm_put2b(secret, eph_x, sizeof(eph_x));
+	tpm_put2b(secret + 2 + sizeof(eph_x), eph_y, sizeof(eph_y));
+	return 0;
 }
 
 int attest_challenge_make(const char *evidence, size_t len,
@@ -1645,12 +1909,13 @@ int attest_challenge_make(const char *evidence, size_t len,
 	bool vouched = pol->ek_name || pol->trust_presented;
 	struct reporter rep = { .buf = report, .cap = report_cap };
 	char ek_public_hex[2 * TPM_PUBLIC_MAX + 1], hex[2 * 256 + 1];
-	char ak_hex[2 * TPM_NAME_LEN + 1], ek_type[8];
-	char ek_name_hex[2 * TPM_NAME_LEN + 1];
-	__u8 ak_name[TPM_NAME_LEN], ek_name[TPM_NAME_LEN];
-	__u8 ek_public[TPM_PUBLIC_MAX], computed[TPM_NAME_LEN];
-	__u8 seed[32], z[32], eph_x[32], eph_y[32], secret[256];
-	__u8 blob[TPM_ID_OBJECT_LEN], *der = NULL;
+	char ak_hex[2 * TPM_NAME_LEN + 1], ek_type[16];
+	char ek_name_hex[2 * TPM_EK_NAME_LEN + 1];
+	__u8 ek_name[TPM_EK_NAME_LEN], computed[TPM_EK_NAME_LEN];
+	__u8 secret[256], seed[TPM_SHA384_LEN], ak_name[TPM_NAME_LEN];
+	__u8 blob[TPM_ID_OBJECT_SHA384_LEN], ek_public[TPM_PUBLIC_MAX];
+	size_t ek_name_len, computed_len, secret_len, blob_len;
+	__u8 *der = NULL;
 	struct cert_pubkey cert_key;
 	struct tpm_public pub;
 	struct cert cert = {};
@@ -1676,7 +1941,7 @@ int attest_challenge_make(const char *evidence, size_t len,
 		{ "ek_certificate", JSON_T_STRING, cert_b64,
 		  EK_CERT_B64_MAX, 0, NULL, 0 },
 	};
-	size_t ek_public_len, secret_len = 0, der_len = 0;
+	size_t ek_public_len, der_len = 0;
 	const char *reason = "";
 	int ret = -EINVAL;
 	bool rsa;
@@ -1694,20 +1959,22 @@ int attest_challenge_make(const char *evidence, size_t len,
 	ek_public_hex[0] = '\0';
 	ek_name_hex[0] = '\0';
 	if (json_parse(evidence, len, top, ARRAY_SIZE(top)) ||
-	    !ak_sub[0].seen || !ek_sub[0].seen || !ek_sub[1].seen ||
-	    !ek_sub[2].seen ||
-	    hex_decode(ak_hex, ak_name, TPM_NAME_LEN) ||
+	    !ak_sub[0].seen) {
+		ret = -EBADMSG;
+		goto out;
+	}
+	ret = -ENOKEY;
+	if (!ek_sub[0].seen || !ek_sub[1].seen || !ek_sub[2].seen)
+		goto out;
+	ret = -EINVAL;
+	if (hex_decode(ak_hex, ak_name, TPM_NAME_LEN) ||
 	    hex_decode_max(ek_public_hex, ek_public, sizeof(ek_public),
 			   &ek_public_len) ||
-	    hex_decode(ek_name_hex, ek_name, TPM_NAME_LEN))
+	    attest_parse_ek_name(ek_name_hex, ek_name, &ek_name_len))
 		goto out;
-	if (!strcmp(ek_type, "rsa"))
-		rsa = true;
-	else if (!strcmp(ek_type, "ecc"))
-		rsa = false;
-	else
-		goto out;
-	if (tpm_public_parse(ek_public, ek_public_len, &pub) ||
+	rsa = !strcmp(ek_type, "rsa");
+	if ((!rsa && strcmp(ek_type, ATTEST_EK_TYPE)) ||
+	    tpm_public_parse(ek_public, ek_public_len, &pub) ||
 	    pub.type != (rsa ? TPM_ALG_RSA : TPM_ALG_ECC))
 		goto out;
 
@@ -1719,17 +1986,17 @@ int attest_challenge_make(const char *evidence, size_t len,
 		say(&rep, !memneq_explicit(ak_name, pol->ak_name, TPM_NAME_LEN),
 		    "attestation key: the pinned key");
 	if (pol->ek_name)
-		say(&rep, !memneq_explicit(ek_name, pol->ek_name, TPM_NAME_LEN),
+		say(&rep, ek_name_is(ek_name, ek_name_len, pol->ek_name,
+				     pol->ek_name_len),
 		    "endorsement key: the pinned key");
 
 	/* The key must be an endorsement key, not any decryption key. */
-	say(&rep, !tpm_object_name(ek_public, ek_public_len, computed) &&
-	    !memneq_explicit(computed, ek_name, TPM_NAME_LEN),
+	say(&rep, !tpm_ek_name(ek_public, ek_public_len, computed,
+			       &computed_len) &&
+	    ek_name_is(computed, computed_len, ek_name, ek_name_len),
 	    "endorsement key: name matches its public area");
-	say(&rep, pub.attrs == TPM_EK_ATTRS && pub.policy_len == 32 &&
-	    !memneq_explicit(pub.policy, shirudo_tpm_ek_policy, 32),
-	    "endorsement key: TCG default template under the endorsement "
-	    "policy");
+	say(&rep, ek_template_matches(&pub, rsa), "%s", ek_template_line(rsa));
+	say_ek_strength(&rep, &pub, pol->require_p384_ek);
 	if (top[2].seen) {
 		der = xmalloc(EK_CERT_MAX);
 		if (!der) {
@@ -1741,7 +2008,7 @@ int attest_challenge_make(const char *evidence, size_t len,
 		    cert_read_der(der, der_len, &cert) ||
 		    cert_pubkey(&cert, &cert_key)) {
 			say(&rep, false, "endorsement certificate: parseable "
-			    "with a P-256 or RSA-2048 key");
+			    "with a P-384 or RSA key");
 		} else {
 			say(&rep, cert_describes(&cert_key, &pub),
 			    "endorsement certificate: describes the "
@@ -1788,26 +2055,20 @@ int attest_challenge_make(const char *evidence, size_t len,
 	    TPM_CREDENTIAL_LEN)
 		goto out;
 	if (rsa) {
-		if (getrandom(seed, sizeof(seed), 0) != (ssize_t)sizeof(seed) ||
+		if (getrandom(seed, 32, 0) != 32 ||
 		    rsa_oaep_encrypt(pub.n, pub.n_len, pub.rsa_exponent,
-				     "IDENTITY", sizeof("IDENTITY"),
-				     seed, sizeof(seed), secret,
-				     sizeof(secret), &secret_len))
+				     "IDENTITY", sizeof("IDENTITY"), seed, 32,
+				     secret, sizeof(secret), &secret_len) ||
+		    tpm_credential_protect(TPM_ALG_SHA256, 128, seed, ak_name,
+					   credential, blob, &blob_len))
 			goto out;
 	} else {
-		if (ecdh_p256_ephemeral(pub.x, pub.y, eph_x, eph_y, z) ||
-		    tpm_kdfe(z, "IDENTITY", eph_x, 32, pub.x, 32, seed))
+		if (credential_seed(&pub, seed, secret) ||
+		    tpm_credential_protect(TPM_ALG_SHA384, 256, seed, ak_name,
+					   credential, blob, &blob_len))
 			goto out;
-		secret[0] = 0;
-		secret[1] = 32;
-		memcpy(secret + 2, eph_x, 32);
-		secret[34] = 0;
-		secret[35] = 32;
-		memcpy(secret + 36, eph_y, 32);
-		secret_len = 68;
+		secret_len = 4 + 2 * TPM_P384_BYTES;
 	}
-	if (tpm_credential_protect(seed, ak_name, credential, blob))
-		goto out;
 
 	*cap = 4096;
 	*out = xmalloc(*cap);
@@ -1820,11 +2081,11 @@ int attest_challenge_make(const char *evidence, size_t len,
 	json_kv_int(&e, "schema", 1);
 	json_kv_string(&e, "kind", "shirudo-credential");
 	json_obj_open_key(&e, "ek");
-	json_kv_string(&e, "type", rsa ? "rsa" : "ecc");
+	json_kv_string(&e, "type", rsa ? "rsa" : ATTEST_EK_TYPE);
 	json_kv_string(&e, "name", ek_name_hex);
 	json_obj_close(&e);
 	json_kv_string(&e, "ak_name", ak_hex);
-	hex_encode(blob, sizeof(blob), hex);
+	hex_encode(blob, blob_len, hex);
 	json_kv_string(&e, "credential_blob", hex);
 	hex_encode(secret, secret_len, hex);
 	json_kv_string(&e, "secret", hex);
@@ -1838,7 +2099,6 @@ int attest_challenge_make(const char *evidence, size_t len,
 	ret = 0;
 out:
 	memzero_explicit(seed, sizeof(seed));
-	memzero_explicit(z, sizeof(z));
 	cert_free(&cert);
 	xfree(der, der ? EK_CERT_MAX : 0);
 	xfree(cert_b64, EK_CERT_B64_MAX);

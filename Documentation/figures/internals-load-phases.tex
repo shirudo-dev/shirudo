@@ -1,0 +1,127 @@
+% SPDX-License-Identifier: BSD-2-Clause
+% Copyright (c) 2026 Authors of shirudo
+%
+% The steps of shirudo upatch load in order, the phase of the operation
+% report each belongs to, the failure categories it can end in, and what
+% a failure or a stop leaves (internals/signed-loader.rst).
+\documentclass[tikz,dvisvgm]{standalone}
+\usepackage{shirudo-figure}
+
+% A numbered marker centered at a point.
+\newcommand\figmark[3]{%
+  \fill[fig-accent] (#1,#2) circle (8.5);
+  \node[anchor=center, text=fig-on, font=\figsmall\bfseries]
+    at (#1,#2) {#3};}
+
+\begin{document}
+\begin{tikzpicture}
+  \useasboundingbox (0,0) rectangle (840,876);
+
+  \begin{scope}[every node/.append style={anchor=base west}]
+  \fill[fig-s2, opacity=0.12, rounded corners=3bp] (20,192) rectangle (316,768);
+    \node[small, note, font=\figsmall\bfseries] at (28,22) {Step and its phase};
+    \node[small, note, font=\figsmall\bfseries] at (324,22) {Failure categories};
+    \node[small, note, font=\figsmall\bfseries] at (680,22) {A failure leaves};
+  \draw[box, rounded corners=3bp] (28,36) rectangle (308,76);
+    \node at (40,53) {check -{}-expect-version-id};
+    \node[mono, note] at (40,67) {pre\_flight};
+    \node[mono] at (324,60) {version\_mismatch};
+  \draw[link, thin] (308,56) -- (318,56);
+  \draw[box, rounded corners=3bp] (28,84) rectangle (308,124);
+    \node at (40,101) {read the file, check its header};
+    \node[mono, note] at (40,115) {parse};
+    \node[mono] at (324,108) {parser\_rejected};
+  \draw[link, thin] (308,104) -- (318,104);
+  \draw[box, rounded corners=3bp] (28,132) rectangle (308,186);
+    \node at (40,149) {kernel ABI, keyring, lsm\_link,};
+    \node at (40,163) {-{}-expect-chain, eventlog room};
+    \node[mono, note] at (40,177) {pre\_flight};
+    \node[mono] at (324,149) {kernel\_abi\_unsupported, keyring\_missing,};
+    \node[mono] at (324,163) {tampered, lsm\_denied, tpm\_error,};
+    \node[mono] at (324,177) {eventlog\_full, unknown};
+  \draw[link, thin] (308,159) -- (318,159);
+  \draw[box, rounded corners=3bp] (28,212) rectangle (308,266);
+    \node at (40,229) {take the register lock, undo what};
+    \node at (40,243) {this boot's records do not cover};
+    \node[mono, note] at (40,257) {tpm\_extend};
+    \node[mono] at (324,236) {tpm\_error, tampered;};
+    \node[mono] at (324,250) {upatches\_full in pre\_flight};
+  \draw[link, thin] (308,239) -- (318,239);
+  \draw[box, rounded corners=3bp] (28,274) rectangle (308,314);
+    \node at (40,291) {refuse a name that is loaded};
+    \node[mono, note] at (40,305) {pin};
+    \node[mono] at (324,298) {already\_loaded, unknown};
+  \draw[link, thin] (308,294) -- (318,294);
+  \draw[box, rounded corners=3bp] (28,322) rectangle (308,376);
+    \node at (40,339) {keyring again, signed name,};
+    \node at (40,353) {payload\_sha256, attach metadata};
+    \node[mono, note] at (40,367) {parse};
+    \node[mono] at (324,346) {parser\_rejected, unknown;};
+    \node[mono] at (324,360) {keyring\_missing, tampered in pre\_flight};
+  \draw[link, thin] (308,349) -- (318,349);
+  \draw[box, rounded corners=3bp] (28,384) rectangle (308,438);
+    \node at (40,401) {open the uprobe and usdt targets,};
+    \node at (40,415) {compare their build IDs};
+    \node[mono, note] at (40,429) {target\_verify};
+    \node[mono] at (324,408) {attach\_target\_missing, binary\_mismatch,};
+    \node[mono] at (324,422) {parser\_rejected, lsm\_denied, unknown};
+  \draw[link, thin] (308,411) -- (318,411);
+  \draw[box, rounded corners=3bp] (28,446) rectangle (308,514);
+    \node at (40,470) {create \_\_loader.map, then};
+    \node at (40,484) {BPF\_PROG\_LOAD of the loader};
+    \node[mono, note] at (40,498) {signed\_loader\_load};
+    \node[mono] at (324,463) {signature\_rejected, keyring\_missing,};
+    \node[mono] at (324,477) {signature\_unsupported, lsm\_denied,};
+    \node[mono] at (324,491) {verifier\_rejected, parser\_rejected,};
+    \node[mono] at (324,505) {unknown};
+  \draw[link, thin] (308,480) -- (318,480);
+  \draw[box, rounded corners=3bp] (28,522) rectangle (308,562);
+    \node at (40,539) {BPF\_PROG\_TEST\_RUN of the loader};
+    \node[mono, note] at (40,553) {payload\_load};
+    \node[mono] at (324,546) {verifier\_rejected, unknown};
+  \draw[link, thin] (308,542) -- (318,542);
+  \draw[box, rounded corners=3bp] (28,570) rectangle (308,652);
+    \node at (40,601) {attach, check and pin each link,};
+    \node at (40,615) {record the payload on the pins};
+    \node[mono, note] at (40,629) {link\_create};
+    \node[mono] at (324,587) {attach\_scope\_mismatch, binary\_mismatch,};
+    \node[mono] at (324,601) {attach\_target\_missing, lsm\_denied,};
+    \node[mono] at (324,615) {kernel\_abi\_unsupported, xdp\_device\_occupied,};
+    \node[mono] at (324,629) {xdp\_driver\_refused, parser\_rejected,};
+    \node[mono] at (324,643) {xdp\_multibuf\_unsupported, unknown};
+  \draw[link, thin] (308,611) -- (318,611);
+    \node[small, note] at (680,608) {the pins it made};
+    \node[small, note] at (680,622) {are removed};
+  \draw[box, rounded corners=3bp] (28,660) rectangle (308,700);
+    \node at (40,677) {copy the artifact to the archive};
+    \node[mono, note] at (40,691) {persist};
+    \node[mono] at (324,684) {unknown};
+  \draw[link, thin] (308,680) -- (318,680);
+    \node[small, note] at (680,677) {pins and archive};
+    \node[small, note] at (680,691) {are removed};
+  \draw[box, rounded corners=3bp] (28,708) rectangle (308,762);
+    \node at (40,725) {extend the register, append};
+    \node at (40,739) {the eventlog record};
+    \node[mono, note] at (40,753) {tpm\_extend};
+    \node[mono] at (324,739) {tampered, tpm\_error};
+  \draw[link, thin] (308,735) -- (318,735);
+    \node[small, note] at (680,725) {before the extend: pins};
+    \node[small, note] at (680,739) {and archive are removed;};
+    \node[small, note] at (680,753) {after it the load stays};
+  \draw[box, rounded corners=3bp] (28,770) rectangle (308,810);
+    \node at (40,787) {the load is measured};
+    \node[mono, note] at (40,801) {done};
+  \draw[link, thin] (662,36) -- (668,36) -- (668,562) -- (662,562);
+    \node[small, note] at (680,296) {nothing is pinned};
+    \node[small, note] at (680,310) {or archived};
+    \node[small, text=fig-s2, font=\figsmall\bfseries] at (28,205) {register lock held};
+  \draw[fig-accent, thin] (26,578) -- (12,578);
+  \draw[fig-accent, ->] (26,735) -- (12,735) -- (12,239) -- (26,239);
+  \figmark{12}{656.5}{1}
+  \figmark{18}{828}{1}
+    \node[small, note] at (34,832) {A load stopped between its pins and its extend leaves pins, and the archive if the copy ran, that this boot's records};
+    \node[small, note] at (34,848) {do not cover. status reports UpatchesMeasured, and the undo pass of the next upatch load or unload takes};
+    \node[small, note] at (34,864) {them out.};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

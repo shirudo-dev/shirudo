@@ -35,6 +35,13 @@ static int gethex(const char *hex, __u8 *out, size_t cap, size_t *len)
 	return hex_decode(hex, out, n / 2);
 }
 
+static __u16 hash_alg(const char *name)
+{
+	if (!strcmp(name, "sha256"))
+		return TPM_ALG_SHA256;
+	return strcmp(name, "sha384") ? 0 : TPM_ALG_SHA384;
+}
+
 int main(int argc, char **argv)
 {
 	__u8 public[TPM_NV_RSA_BYTES];
@@ -161,6 +168,16 @@ int main(int argc, char **argv)
 		puthex(name, sizeof(name));
 		return 0;
 	}
+	if (strcmp(argv[1], "ek-name") == 0 && argc == 3) {
+		__u8 name[TPM_EK_NAME_LEN];
+		size_t name_len;
+
+		if (gethex(argv[2], buf, sizeof(buf), &len) ||
+		    tpm_ek_name(buf, len, name, &name_len))
+			return 1;
+		puthex(name, name_len);
+		return 0;
+	}
 	if (strcmp(argv[1], "ecc-public") == 0 && argc == 3) {
 		struct tpm_ecc_public pub;
 		int ret;
@@ -173,8 +190,8 @@ int main(int argc, char **argv)
 			return 0;
 		printf("attrs=0x%08x scheme=0x%04x hash=0x%04x curve=0x%04x\n",
 		       pub.attrs, pub.scheme, pub.hash, pub.curve);
-		puthex(pub.x, 32);
-		puthex(pub.y, 32);
+		puthex(pub.x, sizeof(pub.x));
+		puthex(pub.y, sizeof(pub.y));
 		return 0;
 	}
 	if (strcmp(argv[1], "public") == 0 && argc == 3) {
@@ -189,9 +206,10 @@ int main(int argc, char **argv)
 		printf("rc=%d\n", ret);
 		if (ret)
 			return 0;
-		printf("type=0x%04x attrs=0x%08x policy_len=%zu sym=0x%04x/%u/0x%04x "
-		       "scheme=0x%04x/0x%04x curve=0x%04x rsa_bits=%u exponent=%u "
-		       "n_len=%zu\n", pub.type, pub.attrs, pub.policy_len,
+		printf("type=0x%04x name_alg=0x%04x attrs=0x%08x policy_len=%zu "
+		       "sym=0x%04x/%u/0x%04x scheme=0x%04x/0x%04x curve=0x%04x "
+		       "rsa_bits=%u exponent=%u n_len=%zu\n", pub.type,
+		       pub.name_alg, pub.attrs, pub.policy_len,
 		       pub.sym_alg, pub.sym_bits, pub.sym_mode, pub.scheme,
 		       pub.scheme_hash, pub.curve, pub.rsa_bits,
 		       pub.rsa_exponent, pub.n_len);
@@ -201,54 +219,62 @@ int main(int argc, char **argv)
 		       ret == 0 && again_len == len && !memcmp(again, buf, len));
 		return 0;
 	}
-	if (strcmp(argv[1], "kdfa") == 0 && argc == 6) {
+	if (strcmp(argv[1], "kdfa") == 0 && argc == 7) {
 		__u8 key[64], ctx[64], res[64];
-		size_t key_len, ctx_len, res_len = (size_t)atoi(argv[5]);
+		size_t key_len, ctx_len, res_len = (size_t)atoi(argv[6]);
 
-		if (gethex(argv[2], key, sizeof(key), &key_len) ||
-		    gethex(strcmp(argv[4], "-") ? argv[4] : "", ctx, sizeof(ctx),
+		if (gethex(argv[3], key, sizeof(key), &key_len) ||
+		    gethex(strcmp(argv[5], "-") ? argv[5] : "", ctx, sizeof(ctx),
 			   &ctx_len) || res_len > sizeof(res))
 			return 2;
-		if (tpm_kdfa(key, key_len, argv[3], ctx, ctx_len, NULL, 0,
-			     res, res_len))
+		if (tpm_kdfa(hash_alg(argv[2]), key, key_len, argv[4], ctx,
+			     ctx_len, NULL, 0, res, res_len))
 			return 1;
 		puthex(res, res_len);
 		return 0;
 	}
 	if (strcmp(argv[1], "kdfe") == 0 && argc == 6) {
-		__u8 z[32], u[64], v[64], res[32];
-		size_t z_len, u_len, v_len;
+		__u8 z[TPM_P384_BYTES], u[TPM_P384_BYTES], v[TPM_P384_BYTES];
+		__u8 res[TPM_SHA384_LEN];
+		size_t n, u_len, v_len;
 
-		if (gethex(argv[2], z, sizeof(z), &z_len) || z_len != 32 ||
+		if (gethex(argv[2], z, sizeof(z), &n) || n != sizeof(z) ||
 		    gethex(argv[4], u, sizeof(u), &u_len) ||
 		    gethex(argv[5], v, sizeof(v), &v_len))
 			return 2;
 		if (tpm_kdfe(z, argv[3], u, u_len, v, v_len, res))
 			return 1;
-		puthex(res, 32);
+		puthex(res, sizeof(res));
 		return 0;
 	}
 	if (strcmp(argv[1], "ek-policy") == 0) {
 		puthex(shirudo_tpm_ek_policy, 32);
 		return 0;
 	}
-	if (strcmp(argv[1], "credential") == 0 && argc == 5) {
-		__u8 seed[32], name[TPM_NAME_LEN], cred[32];
-		__u8 blob[TPM_ID_OBJECT_LEN];
-		size_t n;
+	if (strcmp(argv[1], "ek-policy-sha384") == 0) {
+		puthex(shirudo_tpm_ek_policy_sha384,
+		       sizeof(shirudo_tpm_ek_policy_sha384));
+		return 0;
+	}
+	if (strcmp(argv[1], "credential") == 0 && argc == 7) {
+		__u8 seed[48] = {}, name[TPM_NAME_LEN], cred[32];
+		__u8 blob[TPM_ID_OBJECT_SHA384_LEN];
+		__u16 hash = hash_alg(argv[2]);
+		size_t n, blob_len;
 
-		if (gethex(argv[2], seed, sizeof(seed), &n) || n != 32 ||
-		    gethex(argv[3], name, sizeof(name), &n) ||
+		if (gethex(argv[4], seed, sizeof(seed), &n) ||
+		    gethex(argv[5], name, sizeof(name), &n) ||
 		    n != TPM_NAME_LEN ||
-		    gethex(argv[4], cred, sizeof(cred), &n) || n != 32)
+		    gethex(argv[6], cred, sizeof(cred), &n) || n != 32)
 			return 2;
-		if (tpm_credential_protect(seed, name, cred, blob))
+		if (tpm_credential_protect(hash, (__u16)atoi(argv[3]), seed,
+					   name, cred, blob, &blob_len))
 			return 1;
-		puthex(blob, sizeof(blob));
+		puthex(blob, blob_len);
 		return 0;
 	}
 	if (strcmp(argv[1], "signature") == 0 && argc == 3) {
-		__u8 r[32], s[32];
+		__u8 r[TPM_P384_BYTES], s[TPM_P384_BYTES];
 		int ret;
 
 		if (gethex(argv[2], buf, sizeof(buf), &len))
@@ -257,8 +283,8 @@ int main(int argc, char **argv)
 		printf("rc=%d\n", ret);
 		if (ret)
 			return 0;
-		puthex(r, 32);
-		puthex(s, 32);
+		puthex(r, sizeof(r));
+		puthex(s, sizeof(s));
 		return 0;
 	}
 	if (strcmp(argv[1], "attest") == 0 && argc == 3) {
@@ -280,7 +306,7 @@ int main(int argc, char **argv)
 		if (at.type == TPM_ST_ATTEST_QUOTE) {
 			printf("mask=0x%06x\n", at.pcr_mask);
 			printf("pcr_digest=");
-			puthex(at.pcr_digest, 32);
+			puthex(at.pcr_digest, sizeof(at.pcr_digest));
 		} else {
 			printf("index_name=");
 			puthex(at.index_name, at.index_name_len);

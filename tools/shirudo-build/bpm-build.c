@@ -44,6 +44,7 @@
 #include "package.h"
 #include "paths.h"
 #include "upatch.h"
+#include "uprobe-source.h"
 #include "version.h"
 #include "vmlinux.h"
 
@@ -272,6 +273,25 @@ static int build_parse_string_array(const char *value,
 	return 0;
 }
 
+static int build_parse_selector_values(const char *value,
+				       char (**dst)[TREE_STRING_MAX], int *n)
+{
+	char rows[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX] = {};
+	int count, ret;
+
+	if (*n)
+		return -EINVAL;
+	ret = build_parse_string_array(value, rows, ARRAY_SIZE(rows), &count);
+	if (ret)
+		return ret;
+	*dst = xcalloc((size_t)count, sizeof(**dst));
+	if (!*dst)
+		return -ENOMEM;
+	memcpy(*dst, rows, (size_t)count * sizeof(**dst));
+	*n = count;
+	return 0;
+}
+
 static int build_parse_selector_kv(const char *key, const char *value,
 				   struct tree_selector_kv **kvs,
 				   int max, int *n)
@@ -296,11 +316,7 @@ static int build_parse_selector_kv(const char *key, const char *value,
 		return ret;
 	memcpy(kv->key, key, key_len);
 	kv->key[key_len] = '\0';
-	if (build_parse_string_array(value, kv->values,
-				     TREE_MAX_SELECTOR_VALUES,
-				     &kv->n_values))
-		return -EINVAL;
-	return 0;
+	return build_parse_selector_values(value, &kv->values, &kv->n_values);
 }
 
 bool bpm_fix_id_ok(const char *id)
@@ -319,7 +335,8 @@ static int strings_compare(const void *left, const void *right)
 
 void bpm_strings_sort(char strings[][TREE_STRING_MAX], int n)
 {
-	qsort(strings, (size_t)n, TREE_STRING_MAX, strings_compare);
+	if (n > 1)
+		qsort(strings, (size_t)n, TREE_STRING_MAX, strings_compare);
 }
 
 static int build_parse_fixes(const char *value, struct bpm_fixes *fixes)
@@ -382,6 +399,41 @@ static bool build_version_ok(const char *s)
 	return s && strlen(s) < 128 && bpm_semver_valid(s);
 }
 
+/* A name of [upatches.config], given once and not empty. */
+static int build_parse_config_name(const char *value, char *out, size_t cap)
+{
+	if (out[0] || build_parse_string(value, out, cap) || !out[0])
+		return -EINVAL;
+	return 0;
+}
+
+static int build_parse_config(struct bpm_build_upatch *u, const char *key,
+			      const char *value)
+{
+	__u64 slot;
+
+	if (!strcmp(key, "base"))
+		return build_parse_config_name(value, u->config.base,
+					       sizeof(u->config.base));
+	if (!strcmp(key, "map"))
+		return build_parse_config_name(value, u->config.map,
+					       sizeof(u->config.map));
+	if (strcmp(key, "key") || u->config_key_set ||
+	    parse_u64(value, strlen(value), UINT32_MAX, &slot))
+		return -EINVAL;
+	u->config.key = (__u32)slot;
+	u->config_key_set = true;
+	return 0;
+}
+
+/* A config names its base, the map and the key, and is BPF. */
+static bool build_config_ok(const struct bpm_build_upatch *u)
+{
+	return !u->config_present ||
+	       (u->config.base[0] && u->config.map[0] && u->config_key_set &&
+		!strcmp(u->type, "bpf") && !u->n_policies);
+}
+
 /*
  * A BPF upatch, or a Java agent jar, which has no maps to rewrite or
  * label and no programs for the tree's device classes.
@@ -410,6 +462,8 @@ static int build_default_targets(struct bpm_build_upatch *u)
 	} else if (strlen(base) > 6 &&
 		   !strcmp(base + strlen(base) - 6, ".bpf.o")) {
 		base[strlen(base) - 6] = '\0';
+	} else if (name_has_suffix(base, strlen(base), ".bpf.rs")) {
+		base[strlen(base) - 7] = '\0';
 	} else {
 		slash = strrchr(base, '.');
 		if (slash)
@@ -449,6 +503,7 @@ static bool build_bare_key(const char *key, bool dots)
 static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 {
 	struct bpm_build_upatch *upatch = NULL, *tree_owner = NULL;
+	struct bpm_build_upatch *config = NULL;
 	struct bpm_build_policy *policy = NULL;
 	struct bpm_build_rodata *rodata = NULL;
 	struct bpm_build_file *file = NULL;
@@ -491,6 +546,7 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 				return -EINVAL;
 			file = NULL;
 			upatch = NULL;
+			config = NULL;
 			rodata = NULL;
 			policy = NULL;
 			tree_section = !array &&
@@ -533,6 +589,11 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 				policy = &tree_owner->policies[tree_owner->n_policies++];
 			} else if (array) {
 				return -EINVAL;
+			} else if (!strcmp(section, "upatches.config")) {
+				if (!tree_owner || tree_owner->config_present)
+					return -EINVAL;
+				tree_owner->config_present = true;
+				config = tree_owner;
 			} else if (tree_section) {
 				/* The tree tables qualify the preceding [[upatches]]. */
 				if (!tree_owner)
@@ -607,6 +668,9 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 				return -EINVAL;
 			}
 			if (build_parse_string(value, dst, cap))
+				return -EINVAL;
+		} else if (config) {
+			if (build_parse_config(config, key, value))
 				return -EINVAL;
 		} else if (policy) {
 			if (!strcmp(key, "id")) {
@@ -690,23 +754,22 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 			if (build_parse_string(value, dst, cap))
 				return -EINVAL;
 		} else if (tree_section && !strcmp(section, "upatches.tree.selector")) {
-			char (*dst)[TREE_STRING_MAX];
+			char (**dst)[TREE_STRING_MAX];
 			int *n;
 
 			if (!strcmp(key, "kernel_release_prefix")) {
-				dst = sel->kernel_release_prefix;
+				dst = &sel->kernel_release_prefix;
 				n = &sel->n_kernel_release_prefix;
 			} else if (!strcmp(key, "kernel_build_id")) {
-				dst = sel->kernel_build_id;
+				dst = &sel->kernel_build_id;
 				n = &sel->n_kernel_build_id;
 			} else if (!strcmp(key, "architecture")) {
-				dst = sel->architecture;
+				dst = &sel->architecture;
 				n = &sel->n_architecture;
 			} else {
 				return -EINVAL;
 			}
-			if (*n || build_parse_string_array(value, dst,
-							   TREE_MAX_SELECTOR_VALUES, n))
+			if (build_parse_selector_values(value, dst, n))
 				return -EINVAL;
 		} else if (tree_section && !strcmp(section, "upatches.tree.selector.kconfig")) {
 			if (build_parse_selector_kv(key, value, &sel->kconfig,
@@ -740,7 +803,8 @@ static int build_parse_spec(struct bpm_build_spec *spec, char *body)
 			strscpy_literal(u->type, "bpf");
 		for (p = u->type; *p; p++)
 			*p = (char)tolower((__u8)*p);
-		if (!build_upatch_type_ok(u) || build_default_targets(u))
+		if (!build_upatch_type_ok(u) || !build_config_ok(u) ||
+		    build_default_targets(u))
 			return -EINVAL;
 		for (size_t j = 0; j < u->n_rodata; j++) {
 			struct bpm_build_rodata *r = &u->rodata[j];
@@ -810,6 +874,11 @@ void bpm_build_spec_free(struct bpm_build_spec *spec)
 		      BPM_BUILD_MAX_POLICIES *
 		      sizeof(*spec->upatches[i].policies));
 	}
+	xstrfree(spec->rustc_version);
+	xstrfree(spec->llc_version);
+	xstrfree(spec->clang_version);
+	xstrfree(spec->opt_version);
+	xstrfree(spec->llvm_link_version);
 	xfree(spec->build_file, spec->build_file_len + 1);
 	xfree(spec, sizeof(*spec));
 }
@@ -1243,6 +1312,8 @@ int build_upatch_name(const char *source, char *out, size_t cap)
 	if (name_has_suffix(out, n, ".bpf.c") ||
 	    name_has_suffix(out, n, ".bpf.o"))
 		out[n - 6] = '\0';
+	else if (name_has_suffix(out, n, ".bpf.rs"))
+		out[n - 7] = '\0';
 	else if (name_has_suffix(out, n, ".o"))
 		out[n - 2] = '\0';
 	else if (name_has_suffix(out, n, ".jar"))
@@ -1291,18 +1362,6 @@ static const char *build_vmlinux_from_cwd(char *out, size_t cap)
 		if (realpath(paths[i], out))
 			return out;
 	return NULL;
-}
-
-static const char *build_shirudo_bpf_include(char *out)
-{
-	char header[PATH_MAX];
-
-	if (!realpath("bpf/lib", out))
-		return NULL;
-	if (strsprintf(header, sizeof(header), "%s/serializer.h",
-		       out) < 0 || access(header, R_OK))
-		return NULL;
-	return out;
 }
 
 static int build_remove_tree(const char *path)
@@ -1435,13 +1494,19 @@ static int build_policy_labels(const struct bpm_build_upatch *u,
 	return 0;
 }
 
+struct build_compilers {
+	const char *vmlinux;
+	struct build_rust_toolchain rust;
+	bool rust_core;
+};
+
 static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
-			  const char *cert, const char *vmlinux_override,
-			  const char *shirudo_bpf_incdir,
+			  const char *cert, const struct build_compilers *compilers,
 			  const struct bpm_build_input_override *overrides,
-			  size_t n_overrides, bool update)
+			  size_t n_overrides, struct uprobe_source *usrc,
+			  bool update)
 {
-	const char *vmlinux_h = vmlinux_override;
+	const char *vmlinux_h = compilers->vmlinux ?: build_locate_vmlinux(NULL);
 
 	for (size_t i = 0; i < spec->n_upatches; i++) {
 		char source[PATH_MAX], load[PATH_MAX], unload[PATH_MAX];
@@ -1450,6 +1515,7 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 		struct bpm_build_upatch *u = &spec->upatches[i];
 		const char *bpf_o = source, *src_path = NULL;
 		__u32 nr_labels = 0;
+		bool rust_source;
 		int ret;
 
 		if (build_resolve_source(spec, u->source, source, sizeof(source),
@@ -1470,28 +1536,40 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 				return ret;
 			continue;
 		}
-		if (name_has_suffix(source, strlen(source), ".bpf.c")) {
-			if (!vmlinux_h) {
-				vmlinux_h = build_locate_vmlinux(NULL);
+		rust_source = name_has_suffix(source, strlen(source), ".bpf.rs");
+		if (rust_source || name_has_suffix(source, strlen(source), ".bpf.c")) {
+			if (strsprintf(object, sizeof(object), "%s.bpf.o", load) < 0)
+				return -ENAMETOOLONG;
+			if (rust_source) {
+				if (compilers->rust_core && !vmlinux_h) {
+					pr_err("bpm build: vmlinux.h not found");
+					return -ENOENT;
+				}
+				if (compilers->rust_core)
+					ret = build_compile_rust_core(source, object,
+								      compilers->rust.rustc,
+								      compilers->rust.sysroot,
+								      vmlinux_h);
+				else
+					ret = build_compile_rust(source, object, &compilers->rust);
+			} else {
 				if (!vmlinux_h) {
 					pr_err("bpm build: vmlinux.h not found (tried "
 					       "./vmlinux.h, ./vendor/linux/vmlinux.h, %s)",
 					       VMLINUX_PATH);
 					return -ENOENT;
 				}
+				ret = build_compile(source, object, vmlinux_h, NULL);
 			}
-			if (strsprintf(object, sizeof(object), "%s.bpf.o", load) < 0)
-				return -ENAMETOOLONG;
-			ret = build_compile(source, object, vmlinux_h, NULL,
-					    shirudo_bpf_incdir);
 			if (ret) {
-				pr_err("bpm build: compile %s failed", u->source);
-				return ret < 0 ? ret : -EIO;
+				pr_err("bpm build: %s does not compile", u->source);
+				/* -EINVAL: said, which the caller then leaves. */
+				return -EINVAL;
 			}
 			bpf_o = object;
 			src_path = source;
 		} else if (!name_has_suffix(source, strlen(source), ".o")) {
-			pr_err("bpm build: %s is neither .bpf.c nor .bpf.o", u->source);
+			pr_err("bpm build: %s must end in .bpf.c, .bpf.rs or .o", u->source);
 			return -EINVAL;
 		}
 		if (build_upatch_name(source, name, sizeof(name)))
@@ -1509,7 +1587,9 @@ static int build_upatches(struct bpm_build_spec *spec, const char *pkey,
 			}
 		}
 		ret = build_package_load(bpf_o, src_path, load, name,
-					 labels, nr_labels, pkey, cert);
+					 labels, nr_labels,
+					 u->config_present ? &u->config : NULL,
+					 usrc, pkey, cert);
 		xfree(labels, size_mul(nr_labels, sizeof(*labels)));
 		if (bpf_o == object)
 			unlink(object);
@@ -1562,6 +1642,17 @@ static int build_environment(const struct bpm_build_spec *spec,
 	json_kv_string(&e, "version", shirudo_version);
 	json_kv_string(&e, "spki_sha256_fingerprint", fingerprint);
 	json_obj_close(&e);
+	if (spec->rustc_version) {
+		json_obj_open_key(&e, "rust_toolchain");
+		json_kv_string(&e, "rustc_version", spec->rustc_version);
+		json_kv_string(&e, "llc_version", spec->llc_version);
+		if (spec->clang_version) {
+			json_kv_string(&e, "clang_version", spec->clang_version);
+			json_kv_string(&e, "opt_version", spec->opt_version);
+			json_kv_string(&e, "llvm_link_version", spec->llvm_link_version);
+		}
+		json_obj_close(&e);
+	}
 	json_arr_open(&e, "upatches");
 	for (size_t i = 0; i < spec->n_upatches; i++) {
 		const struct bpm_build_upatch *u = &spec->upatches[i];
@@ -1798,20 +1889,34 @@ enum bpm_build_opt {
 	BPM_BUILD_VERSION,
 	BPM_BUILD_KEYS_DIR,
 	BPM_BUILD_VMLINUX,
+	BPM_BUILD_RUST_SYSROOT,
+	BPM_BUILD_RUST_CORE,
 	BPM_BUILD_RODATA_INPUT,
+	BPM_BUILD_SYSROOT,
+	BPM_BUILD_UPROBE_FILE,
 };
 
 static const struct opt_spec bpm_build_opts[] = {
-	[BPM_BUILD_FILE] = { "--file", 0, 0, "<name>.bee",
+	[BPM_BUILD_FILE] = { "--file", 0, 0, "<file.bee>",
 		"the Beefile to build, in the context directory" },
 	[BPM_BUILD_VERSION] = { "--version", 0, 0, "<version>",
 		"the SemVer 2.0.0 version of the package" },
 	[BPM_BUILD_KEYS_DIR] = { "--keys-dir", 0, 0, "<dir>",
 		"read signing_key.pem and cert.der from <dir>" },
 	[BPM_BUILD_VMLINUX] = { "--vmlinux", 0, 0, "<vmlinux.h>",
-		"compile against it" },
+		"kernel header for C and Rust CO-RE sources" },
+	[BPM_BUILD_RUST_SYSROOT] = { "--rust-sysroot", 0, 0, "<dir>",
+		"Rust sysroot containing core for bpfel-unknown-none" },
+	[BPM_BUILD_RUST_CORE] = { "--experimental-rust-core", 0, 0, NULL,
+		"generate Rust CO-RE accessors (experimental)" },
 	[BPM_BUILD_RODATA_INPUT] = { "--rodata-input", 0, OPT_REPEAT,
 		"<name>=<path>", "a file for a .rodata input (repeatable)" },
+	[BPM_BUILD_SYSROOT] = { "--sysroot", 0, 0, "<dir>",
+		"read the binary of each uprobe section inside <dir>, a copy "
+		"of the target's root" },
+	[BPM_BUILD_UPROBE_FILE] = { "--uprobe-file", 0, OPT_REPEAT,
+		"<path>=<file>", "read <file> for the uprobe binary <path>, "
+		"over --sysroot (repeatable)" },
 };
 
 static const struct help_section bpm_build_sections[] = {
@@ -1819,15 +1924,26 @@ static const struct help_section bpm_build_sections[] = {
 };
 
 static const struct help bpm_build_help = {
-	.usage	    = "shirudo bpm build [context] --version <version> "
-		      "[--file <name>.bee]\n"
+	.usage	    = "shirudo bpm build [<context>] --version <version> "
+		      "[--file <file.bee>]\n"
 		      "                         [--keys-dir <dir>] "
 		      "[--vmlinux <vmlinux.h>]\n"
-		      "                         [--rodata-input <name>=<path>]...",
-	.summary    = "Build a signed .bee package from a Beefile. Operator-only; "
-		      "needs the\nsigning keys.",
+		      "                         [--rust-sysroot <dir>] [--experimental-rust-core]\n"
+		      "                         [--rodata-input <name>=<path>]...\n"
+		      "                         [--sysroot <dir>] "
+		      "[--uprobe-file <path>=<file>]...",
+	.summary    = "Build a signed .bee package from the Beefile of a "
+		      "context directory.\nRuns on the operator host, with "
+		      "the signing key.",
 	.sections   = bpm_build_sections,
 	.n_sections = ARRAY_SIZE(bpm_build_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo bpm build upatches/kernel-obs --version 1.0.0 "
+		      "--keys-dir <keys-dir>\n"
+		      "  shirudo bpm build upatches/tls-pqc-kex --version 1.0.0 "
+		      "\\\n"
+		      "      --keys-dir <keys-dir> --uprobe-file \\\n"
+		      "      /usr/lib/x86_64-linux-gnu/libssl.so.3=<libssl.so.3>",
 };
 
 enum config_update_opt {
@@ -1840,13 +1956,14 @@ enum config_update_opt {
 };
 
 static const struct opt_spec config_update_opts[] = {
-	[CONFIG_UPDATE_FILE] = { "--file", 0, 0, "<name>.bee",
+	[CONFIG_UPDATE_FILE] = { "--file", 0, 0, "<file.bee>",
 		"the Beefile, instead of the base package's" },
 	[CONFIG_UPDATE_BASE_PACKAGE] = { "--base-package", 0, 0,
-		"<package.bee|oci://host/repo:tag>",
-		"the package the update builds on" },
+		"<package>",
+		"the package the update builds on, a .bee file or an oci:// "
+		"reference" },
 	[CONFIG_UPDATE_BASE_DIGEST] = { "--base-digest", 0, 0,
-		"sha256:<manifest>",
+		"sha256:<hex>",
 		"the manifest digest of an oci:// base package" },
 	[CONFIG_UPDATE_VERSION] = { "--version", 0, 0, "<version>",
 		"the SemVer 2.0.0 version of the update" },
@@ -1861,30 +1978,87 @@ static const struct help_section config_update_sections[] = {
 };
 
 static const struct help config_update_help = {
-	.usage	    = "shirudo bpm config update --base-package "
-		      "<package.bee|oci://host/repo:tag>\n"
-		      "                                 --version <version> "
-		      "[options]",
+	.usage	    = "shirudo bpm config update --base-package <package> "
+		      "--version <version>\n"
+		      "                                 [options]",
 	.summary    = "Build a config update package on a base package. Without "
 		      "--file, the\nBeefile and the updater inputs come from "
 		      "--base-package and are trusted\nas operator-side code. "
 		      "An oci:// base package needs --base-digest, the\n"
-		      "manifest digest bpm push printed for it.",
+		      "manifest digest bpm push printed for it. Runs on the "
+		      "operator host, with\nthe signing key.",
 	.sections   = config_update_sections,
 	.n_sections = ARRAY_SIZE(config_update_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo bpm config update --version 1.0.1 \\\n"
+		      "      --base-package ./site-config-1.0.0.bee "
+		      "--keys-dir <keys-dir>",
 };
 
+static int build_select_compilers(struct bpm_build_spec *spec,
+				  struct build_compilers *compilers,
+				  struct opt_parser *opts,
+				  const char *vmlinux, char vmlinux_abs[PATH_MAX],
+				  const char *rust_sysroot)
+{
+	bool has_c = false, has_rust = false;
+	int ret;
+
+	for (size_t i = 0; i < spec->n_upatches; i++) {
+		const struct bpm_build_upatch *u = &spec->upatches[i];
+		char source[PATH_MAX];
+
+		if (!strcmp(u->type, "java"))
+			continue;
+		ret = build_resolve_source(spec, u->source, source, sizeof(source),
+					   &(struct stat){});
+		if (ret)
+			return ret;
+		has_c |= name_has_suffix(source, strlen(source), ".bpf.c");
+		has_rust |= name_has_suffix(source, strlen(source), ".bpf.rs");
+	}
+	if (rust_sysroot && !has_rust) {
+		opt_usage(opts, "--rust-sysroot requires a .bpf.rs input");
+		return EXIT_USAGE;
+	}
+	if (vmlinux && !realpath(vmlinux, vmlinux_abs)) {
+		ret = -errno;
+		pr_err("bpm build: cannot resolve vmlinux.h %s: %s", vmlinux,
+		       strerror(-ret));
+		return ret;
+	}
+	if (vmlinux && !has_c && !compilers->rust_core)
+		pr_info("bpm build: note: no member uses --vmlinux");
+	if ((has_c || compilers->rust_core) && vmlinux)
+		compilers->vmlinux = vmlinux_abs;
+	else if (has_c || compilers->rust_core)
+		compilers->vmlinux = build_vmlinux_from_cwd(vmlinux_abs, PATH_MAX);
+	if (compilers->rust_core && !has_rust) {
+		opt_usage(opts, "--experimental-rust-core requires a .bpf.rs input");
+		return EXIT_USAGE;
+	}
+	if (!has_rust)
+		return 0;
+	ret = build_find_rust(&compilers->rust, rust_sysroot);
+	spec->rustc_version = compilers->rust.rustc_version;
+	spec->llc_version = compilers->rust.llc_version;
+	if (!ret && compilers->rust_core)
+		ret = build_core_versions(&spec->clang_version, &spec->opt_version,
+					  &spec->llvm_link_version);
+	return ret;
+}
+
 static int __build_bpm_build(int argc, const char **argv,
-			     struct bpm_build_input_override *overrides)
+			     struct bpm_build_input_override *overrides,
+			     struct uprobe_source *usrc)
 {
 	const char *context = ".", *file_arg = NULL, *version = NULL;
 	const char *keys_arg = NULL, *vmlinux_arg = NULL;
 	size_t n_overrides = 0;
-	const char *vmlinux_override = NULL;
-	const char *shirudo_bpf_incdir = NULL;
+	struct build_compilers compilers = {};
+	const char *rust_sysroot = NULL;
 	char build_file[PATH_MAX], resolved_file[PATH_MAX];
 	char keys_dir[PATH_MAX], vmlinux_abs[PATH_MAX];
-	char shirudo_bpf_incdir_buf[PATH_MAX];
 	char keys_abs[PATH_MAX], pkey[PATH_MAX], cert_path[PATH_MAX];
 	char fingerprint[CRYPTO_SHA256_LEN * 2 + 1];
 	__u8 digest[CRYPTO_SHA256_LEN];
@@ -1911,6 +2085,12 @@ static int __build_bpm_build(int argc, const char **argv,
 		case BPM_BUILD_VMLINUX:
 			vmlinux_arg = p.value;
 			break;
+		case BPM_BUILD_RUST_SYSROOT:
+			rust_sysroot = p.value;
+			break;
+		case BPM_BUILD_RUST_CORE:
+			compilers.rust_core = true;
+			break;
 		case BPM_BUILD_RODATA_INPUT:
 			ret = parse_rodata_input(p.value, overrides,
 						 &n_overrides,
@@ -1921,6 +2101,26 @@ static int __build_bpm_build(int argc, const char **argv,
 			}
 			if (ret)
 				return ret;
+			break;
+		case BPM_BUILD_SYSROOT:
+			ret = uprobe_source_set_sysroot(usrc, p.value);
+			if (ret) {
+				pr_err("bpm build: --sysroot %s: %s", p.value,
+				       strerror(-ret));
+				return ret;
+			}
+			break;
+		case BPM_BUILD_UPROBE_FILE:
+			ret = uprobe_source_add_file(usrc, p.value);
+			if (ret > 0) {
+				opt_usage(&p, "--uprobe-file takes <path>=<file>, an absolute <path> once");
+				return EXIT_USAGE;
+			}
+			if (ret) {
+				pr_err("bpm build: --uprobe-file %s: %s",
+				       p.value, strerror(-ret));
+				return ret;
+			}
 			break;
 		case OPT_ARG:
 			if (++positional > 1) {
@@ -1937,7 +2137,7 @@ static int __build_bpm_build(int argc, const char **argv,
 		}
 	}
 	if (!version) {
-		opt_usage(&p, "--version <version> is required");
+		opt_usage(&p, "takes --version <version>");
 		return EXIT_USAGE;
 	}
 	if (!build_version_ok(version)) {
@@ -1956,19 +2156,8 @@ static int __build_bpm_build(int argc, const char **argv,
 		return ret;
 	if (build_check_keys(pkey, cert_path))
 		return -EACCES;
-	if (vmlinux_arg && !realpath(vmlinux_arg, vmlinux_abs)) {
-		pr_err("bpm build: cannot resolve vmlinux.h %s: %s",
-		       vmlinux_arg, strerror(errno));
-		return -errno;
-	}
-	if (vmlinux_arg)
-		vmlinux_override = vmlinux_abs;
-	else
-		vmlinux_override = build_vmlinux_from_cwd(vmlinux_abs,
-							  sizeof(vmlinux_abs));
 	if (!getcwd(out_dir, sizeof(out_dir)))
 		return -errno;
-	shirudo_bpf_incdir = build_shirudo_bpf_include(shirudo_bpf_incdir_buf);
 	if (file_arg) {
 		if (strscpy(build_file, file_arg, sizeof(build_file)) < 0)
 			return -ENAMETOOLONG;
@@ -2004,6 +2193,10 @@ static int __build_bpm_build(int argc, const char **argv,
 		pr_err("bpm build: %s is not a valid Beefile", resolved_file);
 		goto out;
 	}
+	ret = build_select_compilers(spec, &compilers, &p, vmlinux_arg,
+				     vmlinux_abs, rust_sysroot);
+	if (ret)
+		goto out;
 	ret = build_rodata_overrides_known(spec, overrides, n_overrides);
 	if (ret)
 		goto out;
@@ -2026,8 +2219,10 @@ static int __build_bpm_build(int argc, const char **argv,
 	ret = build_stage_open(spec);
 	if (ret)
 		goto out_cert;
-	ret = build_upatches(spec, pkey, cert_path, vmlinux_override,
-			     shirudo_bpf_incdir, overrides, n_overrides, false);
+	ret = build_upatches(spec, pkey, cert_path, &compilers, overrides,
+			     n_overrides, usrc, false);
+	if (!ret)
+		ret = uprobe_source_check_used(usrc, "bpm build");
 	if (!ret)
 		ret = build_archive("bpm build", spec, version, cert_path,
 				    fingerprint, out_dir);
@@ -2044,12 +2239,15 @@ out:
 static int build_bpm_build(int argc, const char **argv)
 {
 	struct bpm_build_input_override *overrides;
+	struct uprobe_source usrc;
 	int ret;
 
 	overrides = xcalloc(BPM_BUILD_MAX_ENTRIES, sizeof(*overrides));
 	if (!overrides)
 		return -ENOMEM;
-	ret = __build_bpm_build(argc, argv, overrides);
+	uprobe_source_init(&usrc);
+	ret = __build_bpm_build(argc, argv, overrides, &usrc);
+	uprobe_source_free(&usrc);
 	xfree(overrides, BPM_BUILD_MAX_ENTRIES * sizeof(*overrides));
 	return ret;
 }
@@ -2529,17 +2727,25 @@ static int build_bpm_config_update(int argc, const char **argv)
 }
 
 static const struct help bpm_operator_help = {
-	.usage	 = "shirudo bpm build [context] --version <version> [options]\n"
-		   "       shirudo bpm config update --base-package "
-		   "<package> --version <version> [options]\n"
-		   "       shirudo bpm push <package-file> <repository> "
+	.usage	 = "shirudo bpm build [<context>] --version <version> "
 		   "[options]\n"
-		   "       shirudo bpm tree append <package-file> <repository> "
+		   "       shirudo bpm config update --base-package "
+		   "<package> --version <version>\n"
+		   "                                 [options]\n"
+		   "       shirudo bpm push <file.bee> <repository> [options]\n"
+		   "       shirudo bpm tree create <repository> --tree-id <id> "
+		   "[options]\n"
+		   "       shirudo bpm tree append <package> <repository> "
+		   "[options]\n"
+		   "       shirudo bpm tree merge <repository> --tree-id <id> "
 		   "[options]\n"
 		   "       shirudo bpm tree show <repository> --cert <cert.der> "
 		   "[options]",
-	.summary = "Operator-only BPM commands, implemented in shirudo-build "
-		   "and reached\nthrough `shirudo bpm`. Each takes --help.",
+	.summary = "The bpm commands of the operator host, which the "
+		   "shirudo-build helper\nruns for `shirudo bpm`. Each takes "
+		   "--help.",
+	.footer	 = "Examples:\n"
+		   "  shirudo help bpm build",
 };
 
 int build_bpm(int argc, const char **argv)
@@ -2551,6 +2757,8 @@ int build_bpm(int argc, const char **argv)
 		return argc < 2 ? EXIT_USAGE : 0;
 	}
 	if (!strcmp(argv[1], "build")) {
+		build_cmd = "bpm build";
+		build_cmd_reports = false;
 		ret = build_bpm_build(argc - 1, argv + 1);
 		if (ret == EXIT_USAGE)
 			return EXIT_USAGE;
@@ -2560,6 +2768,8 @@ int build_bpm(int argc, const char **argv)
 	}
 	if (!strcmp(argv[1], "config") && argc >= 3 &&
 	    !strcmp(argv[2], "update")) {
+		build_cmd = "bpm config update";
+		build_cmd_reports = false;
 		ret = build_bpm_config_update(argc - 2, argv + 2);
 		if (ret == EXIT_USAGE)
 			return EXIT_USAGE;
@@ -2567,10 +2777,21 @@ int build_bpm(int argc, const char **argv)
 			pr_err("bpm config update: %s", strerror(-ret));
 		return ret ? 1 : 0;
 	}
-	if (!strcmp(argv[1], "push"))
+	if (!strcmp(argv[1], "push")) {
+		build_cmd = "bpm push";
 		return build_bpm_push(argc - 1, argv + 1);
-	if (!strcmp(argv[1], "tree"))
+	}
+	if (!strcmp(argv[1], "tree")) {
+		if (argc >= 3 && !strcmp(argv[2], "create"))
+			build_cmd = "bpm tree create";
+		else if (argc >= 3 && !strcmp(argv[2], "merge"))
+			build_cmd = "bpm tree merge";
+		else if (argc >= 3 && !strcmp(argv[2], "show"))
+			build_cmd = "bpm tree show";
+		else
+			build_cmd = "bpm tree append";
 		return build_bpm_tree(argc - 1, argv + 1);
+	}
 	pr_err("bpm: '%s' is not an operator bpm command", argv[1]);
 	return EXIT_USAGE;
 }

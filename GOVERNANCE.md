@@ -2,8 +2,9 @@
 
 shirudo is an open source project with the following governance rules:
 
-1. Anyone may open issues and pull requests, and comment on or review
-   those of others.
+1. Anyone can open issues, comment and review pull requests. However, the
+   repository enforces a limit on external contributors to a maximum of one open
+   pull request.
 
 2. The maintainers are listed in [MAINTAINERS.md](./MAINTAINERS.md).
    Together they manage the project's resources and contributors. Each
@@ -32,7 +33,9 @@ shirudo is an open source project with the following governance rules:
    they vote: each maintainer has one vote, and a simple majority
    decides.
 
-8. Communication happens in public where possible, through GitHub
-   issues, pull requests and discussions. The maintainers also have a
-   private channel, among other things for votes and for changes to
-   the set of maintainers.
+8. Communication happens in public where possible, through
+   [GitHub issues](https://github.com/shirudo-dev/shirudo/issues) and
+   [pull requests](https://github.com/shirudo-dev/shirudo/pulls) and on
+   [shirudo's Zulip](https://shirudo.zulipchat.com). The maintainers
+   also have a private channel, among other things for votes and for
+   changes to the set of maintainers.

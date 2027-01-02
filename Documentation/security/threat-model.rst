@@ -34,35 +34,42 @@ Every entry has a stable ID that commits, issues and other pages cite:
      - Meaning
    * - G1 to G8
      - Security goals: what shirudo sets out to provide.
-   * - A1 to A15
+   * - A1 to A16
      - Assumptions the goals depend on, and whether shirudo checks them.
    * - ADV-A to ADV-G
      - Adversaries.
    * - T1 to T15
      - Threats shirudo addresses, each with a fact box.
-   * - R1 to R23
+   * - R1 to R30
      - Residual risks: known and bounded limits of the mechanisms.
    * - U1 to U20
      - Threats to resolve: gaps in the code that are not closed yet.
-   * - D1 to D10
+   * - D1 to D12
      - Deferred mitigations that are in scope.
 
-Each threat is explained in prose and then summarized in a fact box.
-The fields of the box are:
+An entry that a change closes leaves the page, and its ID is not given
+to a new entry, so a citation never points at a different entry. R15,
+U2 and D6 are such IDs.
+
+Figure 1 in `Trust boundaries`_ places each threat on the boundary it
+crosses. Each threat is explained in prose and then summarized in a
+fact box.
+The box has these fields:
 
 - Adversary: who mounts the threat
 - Enforced at: the BPF LSM programs that refuse it, by their section
-  name in :src:`bpf/`, and after them the programs that refuse nothing
-  and keep the state the refusals read
+  name in :src:`bpf/`, and after them the programs that refuse no
+  operation and keep the state the refusals read
 - Refusal: what the caller sees
 - Counters: the tamper counters the refusal moves, described in
   :doc:`tamper-counters`
 - Tests: the target tests under :src:`testing/functional/` that exercise
   the refusal
-- Proofs: where a userspace check stands against the threat, the CBMC
-  and Lean 4 proofs of it in
-  :doc:`/contribute/testing/proof-coverage`; a proof holds for the code
-  it reads, within its bounds, not for the kernel or the hooks
+- Proofs: the CBMC and Lean 4 proofs that support a userspace check of
+  the threat, with the properties, bounds and assumptions of each in
+  :doc:`/contribute/testing/proof-coverage`; CBMC checks the C code
+  within each proof's bounds and Lean 4 a model under its assumptions,
+  and neither covers the kernel or its hooks
 - Residual: the residual risks and threats to resolve that bound it
 
 A claim on this page is one of three kinds, and the text says which. A
@@ -81,39 +88,55 @@ Security goals
    * - ID
      - Goal
      - Threats
-   * - G1
+   * - .. _tm-g1:
+
+       G1
      - After ``init`` has attached the gates, every BPF program that a
        userspace process loads through ``bpf()`` is a signed loader the
        kernel verified against the sealed ``.bpf`` keyring, or a
        program such a loader loads.
-     - T1, T4
-   * - G2
+     - :ref:`T1 <tm-t1>`, :ref:`T4 <tm-t4>`
+   * - .. _tm-g2:
+
+       G2
      - The enforcement programs and the loaded upatches stay attached
        until shirudo removes them or the target reboots.
-     - T2, T6
-   * - G3
+     - :ref:`T2 <tm-t2>`, :ref:`T6 <tm-t6>`
+   * - .. _tm-g3:
+
+       G3
      - Only shirudo changes its writable state, its keyrings and its
        authorized processes.
-     - T3, T11
-   * - G4
+     - :ref:`T3 <tm-t3>`, :ref:`T11 <tm-t11>`
+   * - .. _tm-g4:
+
+       G4
      - Every change to the set of loaded upatches is measured in the
        TPM before or as it takes effect.
-     - T5, T12, T14
-   * - G5
+     - :ref:`T5 <tm-t5>`, :ref:`T12 <tm-t12>`, :ref:`T14 <tm-t14>`
+   * - .. _tm-g5:
+
+       G5
      - A verifier tells a target in the expected state from one that is
        not by TPM-signed evidence, not by the target's own report.
-     - T9
-   * - G6
+     - :ref:`T9 <tm-t9>`
+   * - .. _tm-g6:
+
+       G6
      - A refused attempt leaves a trace on the target.
-     - T10
-   * - G7
+     - :ref:`T10 <tm-t10>`
+   * - .. _tm-g7:
+
+       G7
      - The artifacts, packages, trees and configs a target accepts are
        the ones the operator's keys signed.
-     - T7, T8, T11
-   * - G8
+     - :ref:`T7 <tm-t7>`, :ref:`T8 <tm-t8>`, :ref:`T11 <tm-t11>`
+   * - .. _tm-g8:
+
+       G8
      - No process without runtime authority reads or drains the maps
        and pins of shirudo and its upatches.
-     - T13
+     - :ref:`T13 <tm-t13>`
 
 The goals hold only together with the assumptions below. None of them
 says that a upatch is correct: shirudo establishes provenance, not
@@ -137,12 +160,16 @@ without the protection.
      - Assumption
      - Why it matters
      - Checked by shirudo
-   * - A1
+   * - .. _tm-a1:
+
+       A1
      - The kernel is trusted: the BPF verifier and JIT, the keyring and
        PKCS#7 code, dm-verity and the TPM driver behave as specified.
      - Every hook and every signature check runs in it.
      - No.
-   * - A2
+   * - .. _tm-a2:
+
+       A2
      - The BPF LSM is active. Another LSM ordered before ``bpf`` can
        refuse an operation first, and the BPF program then does not
        run.
@@ -150,7 +177,9 @@ without the protection.
      - Yes, the pre-flight check ``bpf_lsm_active`` reads
        ``/sys/kernel/security/lsm``. The order of the LSMs is not
        checked.
-   * - A3
+   * - .. _tm-a3:
+
+       A3
      - The kernel has the signed-loader ABI of the bpf-next tree shirudo
        targets, the ``tpm_command`` LSM hook, xattr kfuncs that return
        a ``security.bpf.`` label to an LSM program without the calling
@@ -159,19 +188,22 @@ without the protection.
        ``inode_remove_acl``, ``inode_file_setattr`` and
        ``inode_copy_up``, a ``dentry->d_parent`` the verifier trusts,
        and the ``mm_read_access`` LSM hook. Upstream has none of these,
-       and :src:`testing/kernel/` carries them in the
+       and :src:`kernel/` carries them in the
        target kernel build.
-     - T1 needs the ABI, T5 the hook, T3 the label read, the sleepable
-       hooks, the trusted parent and the read-only mm access hook.
+     - :ref:`T1 <tm-t1>` needs the ABI, :ref:`T5 <tm-t5>` the hook,
+       :ref:`T3 <tm-t3>` the label read, the sleepable hooks, the
+       trusted parent and the read-only mm access hook.
      - Partly. The pre-flight checks ``signed_loader_kernel_abi`` and
        ``kernel_lsm_hooks`` test the ABI and every LSM hook the
        programs attach to, ``tpm_command`` and ``mm_read_access``
-       included, before ``init`` loads anything. Without the sleepable
+       included, before ``init`` loads a BPF object. Without the sleepable
        hooks and the trusted parent the ``seal`` object does not load;
        ``init`` fails either way. Without the
        label read, the seal falls back to its marks where a read fails
-       for the caller (T3).
-   * - A4
+       for the caller (:ref:`T3 <tm-t3>`).
+   * - .. _tm-a4:
+
+       A4
      - The kernel checks module signatures (``CONFIG_MODULE_SIG``), or
        loads no modules (``CONFIG_MODULES=n``).
      - An unsigned module is kernel code of root's choosing. A kernel
@@ -184,8 +216,8 @@ without the protection.
        which that mode leaves readable (``ModuleSignature`` and the
        other integrity counters, ``t6154``). The
        kernel's lockdown LSM is not needed for them, and where it runs
-       it decides first. A kernel without ``CONFIG_MODULE_SIG`` asks
-       nothing and loads any module.
+       it decides first. A kernel without ``CONFIG_MODULE_SIG`` checks
+       no module signature and loads any module.
      - Yes. The pre-flight check ``module_signatures`` refuses a
        kernel whose BTF shows modules (``__module_address``) without
        ``mod_verify_sig``, which only ``CONFIG_MODULE_SIG`` builds.
@@ -194,13 +226,17 @@ without the protection.
        ``bpf_probe_read_kernel()`` from shirudo's own programs and stop
        ``init``. This is a reading of the kernel source and is not
        tested.
-   * - A5
+   * - .. _tm-a5:
+
+       A5
      - 32-bit compatibility is off: ``CONFIG_COMPAT=n``, and on x86-64
        also ``CONFIG_IA32_EMULATION=n`` and ``CONFIG_X86_X32_ABI=n``.
      - The device-mapper and perf checks hook the native and the compat
        ioctl paths; no other 32-bit entry point is considered.
      - No.
-   * - A6
+   * - .. _tm-a6:
+
+       A6
      - The target boots with Secure Boot from a signed, measured UKI
        whose initrd carries shirudo, its bootstrap settings and the
        runtime root hash, and systemd measures the ``enter-initrd`` and
@@ -210,7 +246,9 @@ without the protection.
        the initrd rests on the PCR 11 phase values.
      - No. shirudo checks neither Secure Boot nor where the initrd came
        from. ``init`` warns when PCR 11 holds no phase measurement.
-   * - A7
+   * - .. _tm-a7:
+
+       A7
      - Config signing keys are selected by the authenticated runtime
        bootstrap's repeated ``config.verification_key`` entries.
      - A config chooses repository certificates, vouched signers,
@@ -219,14 +257,18 @@ without the protection.
        signature against that exact certificate set. The kernel's
        dm-verity signature check is required as well. A built-in,
        secondary or platform key alone cannot authorize a config.
-   * - A8
+   * - .. _tm-a8:
+
+       A8
      - The TPM is reachable only through the kernel driver: no
        ``i2c-dev`` or ``spidev`` driver that root could bind to the
-       TPM's bus, and no MMIO access to it (A4).
+       TPM's bus, and no MMIO access to it (:ref:`A4 <tm-a4>`).
      - ``lsm/tpm_command`` sees only commands written to ``/dev/tpm0``
        and ``/dev/tpmrm0``.
      - No.
-   * - A9
+   * - .. _tm-a9:
+
+       A9
      - The boot resumes from no hibernation image: the command line has
        no ``resume=``, ``CONFIG_PM_STD_PARTITION`` is empty and the
        initrd names no resume device, or hibernation is off from boot
@@ -242,28 +284,37 @@ without the protection.
        The behavior of the register across hibernation is not analyzed
        here.
      - No.
-   * - A10
+   * - .. _tm-a10:
+
+       A10
      - No process writes to the block device under a mounted file
        system: ``CONFIG_BLK_DEV_WRITE_MOUNTED=n``.
      - The seal guards file operations. A write to the device under
        ``/var/lib/shirudo`` bypasses it.
-     - No. See R19.
-   * - A11
+     - No. See :ref:`R19 <tm-r19>`.
+   * - .. _tm-a11:
+
+       A11
      - The kernel command line is authenticated as part of the UKI. It
        carries ``lsm=`` with ``bpf``, ``bpf.keyring_unsealed=1`` and
-       ``dm_verity.keyring_unsealed=1``, no ``resume=`` (A9), and
-       nothing that masks or skips ``shirudo-initrd.service``.
+       ``dm_verity.keyring_unsealed=1``, no ``resume=``
+       (:ref:`A9 <tm-a9>`), and no parameter that masks or skips
+       ``shirudo-initrd.service``.
      - The command line decides whether the LSM runs, whether the
        keyrings accept shirudo's keys and whether ``init`` runs at all.
      - Partly. ``init`` refuses a ``.bpf`` keyring the kernel sealed
        empty at boot, which is what a boot without
        ``bpf.keyring_unsealed=1`` leaves.
-   * - A12
+   * - .. _tm-a12:
+
+       A12
      - The operator host is trusted: the signing key, clang/LLVM,
        libbpf, ``veritysetup`` and ``mkfs.ext4``.
      - They produce every signature and every image.
      - No.
-   * - A13
+   * - .. _tm-a13:
+
+       A13
      - The initrd is a dracut initrd with systemd 256 or newer and the
        phase measurement, and no other component restricts ``.bpf`` or
        ``.dm-verity`` before ``init``.
@@ -272,20 +323,40 @@ without the protection.
        keys.
      - Partly. ``init`` refuses a ``.bpf`` keyring that another task
        restricted or filled (``t6129``).
-   * - A14
+   * - .. _tm-a14:
+
+       A14
      - The runtime image holds no executable that exposes a generic
        primitive: a shell or interpreter, ``bpftool``, TPM tools,
        ``keyctl``, mount or device-mapper tools, a file editor.
-     - Authority follows the exec, not the program. Every executable on
-       the runtime image hands root shirudo's authority.
+     - Authority follows the exec, not the program. Exec of an executable
+       the bootstrap bound from the image's ``usr/bin``, the entry
+       ``usr/bin/shirudo`` and the image's own tools, hands root shirudo's
+       authority. The image's loader and libraries grant none.
      - No.
-   * - A15
-     - The TPM is a correct TPM 2.0 with RSA-3072 and ECC P-256 support
-       and an endorsement hierarchy without an authorization value.
+   * - .. _tm-a15:
+
+       A15
+     - The TPM is a correct TPM 2.0 with RSA-3072, ECC P-384, SHA-384
+       and AES-256 support and an endorsement hierarchy without an
+       authorization value.
      - The register, the NV writer, the session key and the attestation
        key live in it.
-     - Partly. ``init`` requires ECC endorsement-key creation, salted
+     - Partly. ``init`` requires P-384 session key creation, salted
        session setup and RSA-3072 NV writer creation.
+   * - .. _tm-a16:
+
+       A16
+     - The cryptographic algorithms are not broken. ML-DSA-87 signatures
+       cannot be forged without the key, and SHA-256 and SHA-512 resist
+       preimage and collision attacks, with or without a quantum
+       computer. For TPM evidence the same is assumed of ECDSA P-384,
+       RSA, HMAC and AES.
+     - Every artifact is authorized by one ML-DSA-87 signature. SHA-256
+       ties a loader to its payload, the register to its events and an
+       image to its dm-verity root. Neither algorithm has a fallback
+       (:ref:`R25 <tm-r25>`).
+     - No.
 
 Assets
 ------
@@ -299,40 +370,41 @@ Assets
      - What protects it
    * - Signing private key
      - The operator host, ``signing_key.pem`` beside ``cert.der``
-     - Operator custody (A12). The signing code refuses a key file whose
-       mode is not ``0600``. It never reaches a target.
+     - Operator custody (:ref:`A12 <tm-a12>`). The signing code refuses
+       a key file whose mode is not ``0600``. It never reaches a target.
    * - Enrolled BPF certificates
      - ``.bpf`` keyring
      - Sealed by ``init`` with a reject-all restriction;
-       ``lsm/key_permission`` (T3).
+       ``lsm/key_permission`` (:ref:`T3 <tm-t3>`).
    * - Config certificate
      - ``.dm-verity`` keyring, from the runtime image
-     - Sealed by ``init``; ``lsm/key_permission`` (T3). The kernel also
-       trusts the keyrings A7 names.
+     - Sealed by ``init``; ``lsm/key_permission`` (:ref:`T3 <tm-t3>`).
+       The kernel also trusts the keyrings :ref:`A7 <tm-a7>` names.
    * - Runtime image and its root hash
      - A dm-verity mapping mounted at ``/run/shirudo/runtime``; the root
        hash in the initrd's bootstrap settings and in the identity map
-     - dm-verity, ``lsm.s/bdev_setintegrity`` and the mount hooks (T11);
-       the boot chain (A6).
+     - dm-verity, ``lsm.s/bdev_setintegrity`` and the mount hooks
+       (:ref:`T11 <tm-t11>`); the boot chain (:ref:`A6 <tm-a6>`).
    * - Config images
      - Cache under ``/var/lib/shirudo/images``; the active one mounted
        at ``/run/shirudo/config``
      - The kernel's root-hash signature check, dm-verity, the seal on
-       the cache (T11).
+       the cache (:ref:`T11 <tm-t11>`).
    * - Enforcement links and upatch links
      - Pins in the private bpffs at ``/run/shirudo/bpffs``
-     - The bpffs inode and mount guards, the descriptor checks (T2).
+     - The bpffs inode and mount guards, the descriptor checks
+       (:ref:`T2 <tm-t2>`).
    * - Identity map
      - ``shirudo_bpffs_sb``, pinned as ``identity``
      - Frozen by ``init`` and created with ``BPF_F_RDONLY_PROG``, so
        neither userspace nor a BPF program can write it; opened only by
-       tasks with runtime authority (T13). It holds the keyring
-       serials, the runtime root, the EK name, the NV writer seed and
-       public key, and the NV index.
+       tasks with runtime authority (:ref:`T13 <tm-t13>`). It holds the
+       keyring serials, the runtime root, the EK name, the NV writer
+       seed and public key, and the NV index.
    * - Task marks
      - ``shirudo_tasks`` task storage, pinned as ``task_authority``
      - Frozen against ``bpf()`` writes; only the seal's programs set a
-       mark (T3).
+       mark (:ref:`T3 <tm-t3>`).
    * - Task policy bits
      - ``shirudo_task_policy`` task storage, pinned as ``task_policy``
      - Frozen against userspace writes; exec hooks OR protected inode
@@ -344,67 +416,76 @@ Assets
    * - Device records and expected roots
      - ``shirudo_devices`` (frozen) and ``shirudo_roots`` (not frozen,
        written by authorized tasks for their own config mapping)
-     - The descriptor checks (T13); ``lsm.s/bdev_setintegrity`` (T11).
+     - The descriptor checks (:ref:`T13 <tm-t13>`);
+       ``lsm.s/bdev_setintegrity`` (:ref:`T11 <tm-t11>`).
    * - Tamper counters
      - ``shirudo_tamper``, pinned as ``tamper``
-     - Frozen; only the hooks add to it (T10).
+     - Frozen; only the hooks add to it (:ref:`T10 <tm-t10>`).
    * - Integrity counters
      - ``shirudo_integrity``, pinned as ``integrity``
-     - Frozen; only the hooks add to it (T6, T10).
-   * - Payload binding of a pin
-     - The ``security.bpf.shirudo.payload`` xattr on each upatch pin
+     - Frozen; only the hooks add to it (:ref:`T6 <tm-t6>`,
+       :ref:`T10 <tm-t10>`).
+   * - Payload binding of a pin and the files it probes
+     - The ``security.bpf.shirudo.payload``,
+       ``security.bpf.shirudo.probed`` and
+       ``security.bpf.shirudo.uprobe`` xattrs on each upatch pin
        directory
      - ``lsm/inode_setxattr`` and ``lsm/inode_removexattr`` in the
-       private bpffs (T4).
+       private bpffs (:ref:`T4 <tm-t4>`).
    * - Measurement register
      - TPM NV index ``0x01818E00``, cleared at TPM reset
-     - Its write policy and ``lsm/tpm_command`` (T5).
+     - Its write policy and ``lsm/tpm_command`` (:ref:`T5 <tm-t5>`).
    * - NV writer
      - An RSA-3072 owner-hierarchy primary, recreated from the seed in
        the identity map
      - The private key never leaves the TPM; the seed is not secret
-       (T5).
+       (:ref:`T5 <tm-t5>`).
    * - Attestation key
-     - An ECDSA P-256 endorsement-hierarchy primary; its name pinned
+     - An ECDSA P-384 endorsement-hierarchy primary; its name pinned
        by the operator after enrollment
-     - The TPM; the verifier's pin of its name (T9).
+     - The TPM; the verifier's pin of its name (:ref:`T9 <tm-t9>`).
    * - Eventlog
      - ``/var/lib/shirudo/eventlog``; the initrd's record at
        ``/run/shirudo/eventlog.pending`` until adoption
-     - The seal (T3) and replay against the register (T5).
+     - The seal (:ref:`T3 <tm-t3>`) and replay against the register
+       (:ref:`T5 <tm-t5>`).
    * - Writable state
      - ``/var/lib/shirudo``: archived upatches, keys, package and tree
        state, the config selection journal
-     - The seal (T3). Across reboots only signatures and the register
-       (R19).
+     - The seal (:ref:`T3 <tm-t3>`). Across reboots only signatures and
+       the register (:ref:`R19 <tm-r19>`).
    * - TPM owner password
      - ``tpm.owner_auth`` in the runtime image's ``shirudo.conf``
-     - Nothing on the target: root reads it (R20).
+     - Nothing on the target: root reads it (:ref:`R20 <tm-r20>`).
    * - Registry and collector credentials
      - The environment of the bpm and export units, Docker and registry
-       auth files, ``/etc/shirudo/map-export.env``
-     - File permissions only; root reads them (U3).
-   * - Host EnvironmentFiles
-     - ``/etc/shirudo/bpm/environment``,
-       ``/etc/shirudo/map-export.env``, ``/etc/shirudo/init.env``
+       auth files, the config image's ``map-export.env``
+     - File permissions only; root reads them (:ref:`U3 <tm-u3>`).
+   * - Host environment of the units
+     - ``/etc/shirudo/bpm/environment`` and drop-ins of the shirudo
+       units
      - Nothing: root writes them, and the processes that read them hold
-       runtime authority (U3).
+       runtime authority (:ref:`U3 <tm-u3>`).
    * - Repository certificates
      - The signed config image
-     - The config signature (T11).
+     - The config signature (:ref:`T11 <tm-t11>`).
    * - Status, reports and telemetry
      - The target's output and the collector
      - Nothing for reports and map snapshots. A keepalive's body is quoted
        by the TPM's attestation key, which shows it unchanged on the way
        but not that the key is a TPM's. All of them are the target's own
-       account (R17).
+       account (:ref:`R17 <tm-r17>`).
 
 .. _tm-trust-boundaries:
 
 Trust boundaries
 ----------------
 
-Figure 1 shows the parties and where trust ends.
+Figure 1 shows the parties, where trust ends, and the boundary each
+threat crosses. Root's attacks cross into the sealed state or into the
+target's TCB, the delivery path crosses from the network into the
+target, and a target that misreports its state crosses the evidence
+boundary.
 
 .. figure:: /images/security-trust-boundaries.svg
    :alt: The operator host and the verifier on the left, the untrusted
@@ -412,42 +493,52 @@ Figure 1 shows the parties and where trust ends.
          the target on the right with its TCB of runtime tasks, kernel
          and TPM below the untrusted root processes and the sealed
          state. The evidence box splits the TPM-signed quote and NV
-         certification from the target's own account.
+         certification from the target's own account. Threat IDs sit on
+         the boundaries: T3, T12 and T15 on the sealed state; T1, T2,
+         T3, T4, T5, T6, T10, T11, T13 and T14 on the TCB; T7 and T8 at
+         the pull from the registry; T9 on the evidence boundary.
 
-   Figure 1. Trust boundaries and the evidence boundary.
+   Figure 1. Trust boundaries, the evidence boundary and the threats
+   that cross each.
 
-The target TCB is the kernel with its configuration and command line
-(A1, A4, A11) and the kernel project patches (A3); the firmware, boot loader
-and UKI (A6); the TPM (A15); the initrd and every unit it runs before
-``shirudo-initrd.service`` completes; and the runtime image. The
-runtime image holds the shirudo binary with its two embedded BPF
-objects, ``bpf2`` and ``seal``, the libraries it links (OpenSSL,
-libcurl, tpm2-tss, libbpf, libelf, zlib, zstd, LuaJIT, the C library),
-every other executable on the image (A14), the certificates
+The target's trusted computing base (TCB) is the kernel with its
+configuration and command line (:ref:`A1 <tm-a1>`, :ref:`A4 <tm-a4>`,
+:ref:`A11 <tm-a11>`) and the kernel project patches (:ref:`A3 <tm-a3>`);
+the firmware, boot loader and UKI (:ref:`A6 <tm-a6>`); the TPM
+(:ref:`A15 <tm-a15>`); the initrd and every unit it runs before
+``shirudo-initrd.service`` completes; and the runtime image. The runtime
+image holds the shirudo binary with its two embedded BPF objects,
+``bpf2`` and ``seal``, the libraries it links (OpenSSL, libcurl,
+tpm2-tss, libbpf, libelf, zlib, zstd, LuaJIT, the C library), every
+other executable on the image (:ref:`A14 <tm-a14>`), the certificates
 and the bootstrap settings. The memory of every task with runtime
 authority is in the TCB too, the Lua decoders it runs included.
 
 Every other process on the target, root with every capability among
 them, is outside the TCB and constrained by it. Root is not trusted
 because it is root. A task gains authority only by a successful exec of
-a file on the runtime image (T3).
+an executable the bootstrap bound from the runtime image's ``usr/bin``.
+A task with authority keeps it across exec of another file on the same
+image (:ref:`T3 <tm-t3>`). Direct exec of the image's ELF loader grants
+none.
 
 The operator TCB is the operator host, the signing key, clang/LLVM,
-libbpf, ``veritysetup`` and ``mkfs.ext4`` (A12). The verifier is a
-party of its own: it trusts the TPM's signatures and the values it
-pinned, and nothing the target says about itself.
+libbpf, ``veritysetup`` and ``mkfs.ext4`` (:ref:`A12 <tm-a12>`). The
+verifier is a separate party: it trusts the TPM's signatures and the
+values it pinned, and no value the target reports about itself.
 
 Outside both are the OCI registries, the network, the collectors, their
 TLS certificates, and whatever remote access an administrator uses. A
 registry can withhold and replay signed content. It cannot forge a
-upatch, because the kernel verifies every loader (T1). What a registry
-can do to indexes, tree publications and the transport is described in
-T7 and U3 to U4.
+upatch, because the kernel verifies every loader (:ref:`T1 <tm-t1>`).
+What a registry can do to indexes, tree publications and the transport
+is described in :ref:`T7 <tm-t7>` and :ref:`U3 <tm-u3>`.
 
-The evidence boundary runs through the attestation document. Only two
-parts of what ``shirudo attest`` produces are authenticated: the
-``TPM2_Quote`` over the selected PCRs and the ``TPM2_NV_Certify`` of the
-register, both signed by the attestation key over the verifier's nonce.
+The evidence boundary runs through the attestation document. The TPM
+authenticates the PCR quote and the certifications of the measurement
+register and optional config NvPCR. The verifier's nonce starts the
+exchange and each subsequent step commits to the preceding TPM
+signatures.
 Everything else in the document is the target's own account: the
 eventlog records, the config history, the fields of the init record
 (``bound_in``, ``ts``, ``boot_id``, the certificate list and the set),
@@ -463,12 +554,17 @@ not trim. A check on a field no digest covers, such as
 Adversaries
 -----------
 
+.. _tm-adv-a:
+
 ADV-A, unprivileged local code
    Constrained by the kernel. shirudo adds nothing it needs, but every
    caller reaches ``lsm/bpf`` before the kernel checks capabilities, so
-   unprivileged code can move the ``bpf()`` tamper counters (T10). Where
-   an installation left a file or a directory of shirudo's to another
-   user, the commands refuse the file (T3).
+   unprivileged code can move the ``bpf()`` tamper counters
+   (:ref:`T10 <tm-t10>`). Where an installation left a file or a
+   directory of shirudo's to another user, the commands refuse the file
+   (:ref:`T3 <tm-t3>`).
+
+.. _tm-adv-b:
 
 ADV-B, root on the target without the signing key
    The main adversary: a compromised administrator account, a container
@@ -479,19 +575,26 @@ ADV-B, root on the target without the signing key
    shirudo's BPF, from changing shirudo's state unnoticed, and from
    making a tampered target look healthy to a verifier.
 
+.. _tm-adv-c:
+
 ADV-C, root with mount-namespace and device control
-   A refinement of ADV-B that uses private mount namespaces, bind
-   mounts over shirudo's paths, overlays, substitute device nodes and
-   ``/proc`` substitution to show a shirudo command a different world.
-   T3, T11 and T14 address parts of it. R22 and U9 are the parts
-   that remain.
+   A refinement of :ref:`ADV-B <tm-adv-b>` that uses private mount
+   namespaces, bind mounts over shirudo's paths, overlays, substitute
+   device nodes and ``/proc`` substitution to show a shirudo command a
+   different world. :ref:`T3 <tm-t3>`, :ref:`T11 <tm-t11>` and
+   :ref:`T14 <tm-t14>` address parts of it. :ref:`R22 <tm-r22>` is the
+   part that remains.
+
+.. _tm-adv-d:
 
 ADV-D, network and registry
-   Towards the target: observes, drops, delays and replays traffic, and
+   Toward the target: observes, drops, delays and replays traffic, and
    serves any content a registry holds, old signed content included
-   (T7, R8). Towards the operator: it serves what ``bpm tree append``
-   and ``bpm config update`` build on, which the operator pins by
-   ``--tree-id`` and ``--base-digest``.
+   (:ref:`T7 <tm-t7>`, :ref:`R8 <tm-r8>`). Toward the operator: it
+   serves what ``bpm tree append`` and ``bpm config update`` build on,
+   which the operator pins by ``--tree-id`` and ``--base-digest``.
+
+.. _tm-adv-e:
 
 ADV-E, malicious collector
    Receives keepalives and map snapshots. It can refuse or delay them
@@ -499,25 +602,32 @@ ADV-E, malicious collector
    change enforcement or state. A map snapshot it receives is
    unauthenticated; a keepalive it changes no longer matches its quote,
    but it can replay an old one to a backend that does not order them
-   by the quote's clock (R17).
+   by the quote's clock (:ref:`R17 <tm-r17>`).
+
+.. _tm-adv-f:
 
 ADV-F, holder of a compromised or revoked signing key
    Its blast radius: every target whose ``.bpf`` keyring holds the key
    loads any loader it signed, until a config that revokes the key is
-   activated there (R13). It unloads any upatch whose payload digest it
-   knows (R1). Its loaders run ``bpf()`` calls from kernel context,
-   which both gates admit, so it can open shirudo's maps and attach
-   programs that write them: the maps are frozen against ``bpf()``
-   writes, not against programs. A upatch does what its author wrote,
-   disabling enforcement included. Keys it vouched for stay admitted
-   where a config lists them (U13). Tree publications require a
-   non-revoked member of the active config's BPF signer set.
-   A key that signs configs (A7) chooses repositories, vouched signers
-   and revocations.
+   activated there (:ref:`R13 <tm-r13>`). It unloads any upatch whose
+   payload digest it knows (:ref:`R1 <tm-r1>`). Its loaders run
+   ``bpf()`` calls from kernel context, which both gates admit, so it
+   can open shirudo's maps and attach programs that write them: the maps
+   are frozen against ``bpf()`` writes, not against programs. A upatch
+   does what its author wrote, disabling enforcement included. Keys it
+   vouched for stay admitted where a config lists them
+   (:ref:`U13 <tm-u13>`). The tree publication a sync starts from, at
+   the tag, requires a non-revoked member of the active config's BPF
+   signer set; the segments it names by digest are taken on that
+   signature, whichever key signed them. A key that signs configs
+   (:ref:`A7 <tm-a7>`) chooses repositories, vouched signers and
+   revocations.
+
+.. _tm-adv-g:
 
 ADV-G, physical access and TPM hardware
    Out of scope: bus interposers, TPM fault injection, cold boot, and
-   offline changes to the disk beyond what R19 states.
+   offline changes to the disk beyond what :ref:`R19 <tm-r19>` states.
 
 Threats addressed
 -----------------
@@ -527,7 +637,7 @@ Threats addressed
 T1 Loading unsigned BPF
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-Root's most direct move is to load a BPF program of its own: a kprobe,
+Root's most direct move is to load a BPF program it wrote: a kprobe,
 an LSM program that allows what shirudo refuses, a program that writes
 kernel data. The kernel would allow it, since root holds ``CAP_BPF`` and
 ``CAP_SYS_ADMIN``. Capabilities cannot tell root from shirudo, so the
@@ -557,7 +667,7 @@ the keyring.
 Root cannot assemble a validly signed loader outside shirudo either. A
 loader needs its metadata map, and ``BPF_MAP_CREATE`` needs runtime
 authority (``MapCreate``), as do filling and freezing the map
-(``MapWrite``) and the routes to an existing one (T13).
+(``MapWrite``) and the routes to an existing one (:ref:`T13 <tm-t13>`).
 The programs a verified loader loads run in kernel context, and both
 hooks admit calls whose ``kernel`` argument is set.
 
@@ -567,20 +677,23 @@ the keyring does not hold fails in the kernel's signature check, before
 ``EKEYREJECTED``. Those refusals move no counter.
 
 The gates cover ``bpf()`` from userspace. In-kernel BPF users, classic
-BPF and programs loaded before ``init`` are outside them (R18, R7), and
-any loader the key ever signed passes (R16).
+BPF and programs loaded before ``init`` are outside them
+(:ref:`R18 <tm-r18>`, :ref:`R7 <tm-r7>`), and any loader the key ever
+signed passes (:ref:`R16 <tm-r16>`).
 
 .. rst-class:: facts
 
-:Adversary: ADV-B, root on the target without the signing key
+:Adversary: :ref:`ADV-B <tm-adv-b>`, root on the target without the
+   signing key
 :Enforced at: ``lsm/bpf``, ``lsm/bpf_prog_load``
 :Refusal: ``EACCES`` from ``bpf()``; the kernel's signature errors, such
    as ``ENOKEY``, ``EKEYREJECTED``, or ``EPERM`` for a caller-supplied
    keyring
 :Counters: ``LoadNotLoader``, ``LoadUnsigned``, ``LoadUnverified``,
    ``LoadKeyringKind``, ``LoadKeyring``, ``MapCreate``, ``MapWrite``
-:Tests: ``t6102``, ``t6103``, ``t6104``, ``t6107``, ``t6108``, ``t6138``
-:Residual: R7, R16, R18
+:Tests: ``t3131``, ``t6102``, ``t6103``, ``t6104``, ``t6107``, ``t6108``,
+   ``t6138``
+:Residual: :ref:`R7 <tm-r7>`, :ref:`R16 <tm-r16>`, :ref:`R18 <tm-r18>`
 
 .. _tm-t2:
 
@@ -592,7 +705,7 @@ pin in a bpffs or an open descriptor. shirudo's commands exit after each
 operation, so the pins in the private bpffs at ``/run/shirudo/bpffs`` are
 the only lasting references to the enforcement links and the upatch
 links. After a refused load, root's next move is to drop those
-references, or to take one of its own that outlives them.
+references, or to take another reference that outlives them.
 
 ``lsm/bpf`` refuses to every userspace caller, shirudo included, the
 commands that detach or replace a link or a program:
@@ -617,7 +730,7 @@ open for other program types. ``lsm/bpf_prog`` refuses an XDP descriptor
 to a task without runtime authority (``ObjGet``), including acquisition by
 ID, because netlink accepts it outside the ``bpf()`` attach guard. Other
 shipped types attach nowhere without the commands above or the ioctl
-below (R18).
+below (:ref:`R18 <tm-r18>`).
 
 The one attach that does not pass through ``bpf()`` is
 ``PERF_EVENT_IOC_SET_BPF``, which binds a program reached by id to a
@@ -627,18 +740,57 @@ authority (``PerfAttach``).
 
 In the private bpffs, unlink, rename, mkdir, symlink, hard link, rmdir
 and xattr changes need runtime authority (``PinUnlink``, ``PinRename``,
-``PinEntry``, ``PinXattr``; rmdir is refused without a counter). The
+``PinEntry``, ``PinXattr``). The
 VFS removes a rename's victim without asking ``inode_unlink``, so the
 rename hook checks both directories. A symbolic link in place of a pin
 directory would send the next load's pins into a bpffs of root's, and a
 hard link to a pin would keep a link alive past its unlink.
 
+After bootstrap, even a trusted task needs a deletion grant for one
+upatch's directory. The native and compat ioctl hooks take the directory
+from an open file description on the recorded private bpffs. The grant
+is task-local. The caller holds the directory open, keeping its inode
+number unique on that superblock, until it explicitly releases the grant.
+Fork starts without a grant and successful exec clears it. Removing
+the directory consumes it. No grant names a core pin or the upatches
+root. Renaming a pin after bootstrap is refused. This protects against
+unintended cleanup by trusted code. Signed unload verification, the
+payload comparison and measurement still take place in userspace.
+
 The pins live as long as the bpffs superblock, which goes with its last
 mount. ``lsm/sb_umount``, ``lsm/move_mount``, ``lsm/sb_mount`` and
 ``lsm/sb_remount`` refuse every caller, shirudo included, an unmount, a
 move, a mount over or a remount of the private bpffs (``BpffsUmount``,
-``BpffsMount``). Figure 2 shows the two ways an operation on a mount far
-from the bpffs takes it along.
+``BpffsMount``). They go by the superblock, as the guards on the pins
+do, and not by the path. A legacy ``mount(2)`` with ``MS_BIND`` names
+its source in a string that ``lsm/sb_mount`` cannot resolve, so root can
+bind the bpffs at a second path. That is a second name for the same pins
+and no other way to them: through it a pin is no more unlinked, renamed
+or opened, and the second mount is no more unmounted, remounted or
+mounted over than the first (``t6159``, :ref:`R3 <tm-r3>`). Figure 2
+shows the two ways an operation on a mount far from the bpffs takes it
+along.
+
+Bootstrap in the initrd records the unique mount IDs of its root and the
+target root. In the protected namespace, only host PID 1 can pivot from
+the first to the second. It may change propagation on the bpffs ancestry
+while it is on the initrd root. Any caller may make a mount shared at any
+time. The kernel refuses to move a mount whose parent is shared, so shared
+is the state these guards keep: systemd asks for it after the switch and
+``ip netns add`` asks for it on ``/run/netns``. That refusal does not
+hold on its own, since ``mount_setattr(2)`` changes propagation without
+a hook on the pinned kernel (:ref:`R3 <tm-r3>`), and a legacy
+``MS_MOVE`` reaches ``lsm/sb_mount`` with its target alone. The hook
+therefore refuses every legacy move onto a mount of the protected
+namespace (``BpffsMount``), whatever it moves, to every caller but host
+PID 1 on the initrd root. A move there goes through ``move_mount(2)``,
+where ``lsm/move_mount`` sees both paths and refuses, with the same
+exception, a move of the bpffs or of a mount above it, which would take
+the bpffs along. A program that knows only the legacy call no longer
+moves a mount in that namespace. Before allowing the old root to detach,
+the unmount guard checks that the new root has a copy of the same bpffs
+subtree outside the reach of the unmount and transfers its protection to
+that copy.
 
 .. figure:: /images/security-bpffs-mounts.svg
    :alt: Three mount namespaces. In init's, the root, /run, the
@@ -692,13 +844,14 @@ and the returned link's ifindex around attachment.
 
 .. rst-class:: facts
 
-:Adversary: ADV-B, root on the target without the signing key
+:Adversary: :ref:`ADV-B <tm-adv-b>`, root on the target without the
+   signing key
 :Enforced at: ``lsm/bpf``, ``lsm/bpf_prog``, ``lsm/file_open``, ``lsm/file_ioctl``,
    ``lsm/file_ioctl_compat``, ``lsm/inode_unlink``,
    ``lsm/inode_rename``, ``lsm/inode_mkdir``, ``lsm/inode_symlink``,
    ``lsm/inode_link``, ``lsm/inode_rmdir``, ``lsm/inode_setxattr``,
    ``lsm/inode_removexattr``, ``lsm/sb_umount``, ``lsm/move_mount``,
-   ``lsm/sb_mount``, ``lsm/sb_remount``
+   ``lsm/sb_mount``, ``lsm/sb_remount``, ``lsm/sb_pivotroot``
 :Refusal: ``EACCES`` from ``bpf()``, from opening a pin and from the
    perf ioctl; ``EPERM`` from the inode and mount guards;
    ``attach_scope_mismatch`` from ``shirudo upatch load``
@@ -707,8 +860,9 @@ and the returned link's ifindex around attachment.
    ``PinXattr``, ``BpffsUmount``, ``BpffsUmountAbove``, ``BpffsMount``
 :Tests: ``t6105``, ``t6106``, ``t6107``, ``t6108``, ``t6109``,
    ``t6116``, ``t6119``, ``t6120``, ``t6121``, ``t6138``, ``t6155``,
-   ``t3111``
-:Residual: R1, R2, R3, U17
+   ``t6158``, ``t3111``
+:Residual: :ref:`R1 <tm-r1>`, :ref:`R2 <tm-r2>`, :ref:`R3 <tm-r3>`,
+   :ref:`U17 <tm-u17>`
 
 .. _tm-t3:
 
@@ -747,27 +901,29 @@ the directories above the state root on its file system with
 ``security.bpf.shirudo.ancestor``, and the seal refuses a task without
 authority a rename of a marked directory or over it (``SealRename``)
 and the setting or removal of the mark (``SealLabel``) (``t6150``).
-What the next boot mounts at the path stays root's choice (R19).
+What the next boot mounts at the path stays root's choice
+(:ref:`R19 <tm-r19>`).
 
 The label is a public constant, the same on every build. It marks a
 target and never grants authority: a file system root mounts can carry
-it, and a binary that carries it gains nothing. What a label read decides is the
-table of :ref:`seal-label-verdict`: no label, or no security extended
-attributes, lets an operation through, a permission error does so only
-where neither the inode nor the directory the operation changes carries
-a mark, and every other result requires authority (``t6111``). With
-the carried xattr patch (A3) the permission errors do not occur;
-upstream, root brings them about with an idmapped bind mount or an ACL
-and a file system uid that cannot read. The seal marks every inode
-it labels at creation, every file shirudo opens, every file anyone
-opens for writing, every directory anyone opens and the directory of
-every new entry, from the label the entry hook reads; the marks are a
-cache that only ``lsm/inode_init_security``, which has no dentry to
-read from, decides by. The labels
-themselves are refused to such a caller whatever the read said: root
-takes a file system uid that cannot read the inode with ``setfsuid()``
-and keeps the ``CAP_SYS_ADMIN`` that a ``security.*`` xattr change
-needs, so the read fails where the removal would pass (``t6111``).
+it, and a binary that carries it gets no authority from it. What a label
+read decides is the table of :ref:`seal-label-verdict`: no label, or no
+security extended attributes, lets an operation through, a permission
+error does so only where neither the inode nor the directory the
+operation changes carries a mark, and every other result requires
+authority (``t6111``). With the carried xattr patch (:ref:`A3 <tm-a3>`)
+the permission errors do not occur; upstream, root brings them about
+with an idmapped bind mount or an ACL and a file system uid that cannot
+read. The seal marks every inode it labels at creation, every file
+shirudo opens, every file anyone opens for writing, every directory
+anyone opens and the directory of every new entry, from the label the
+entry hook reads; the marks are a cache that only
+``lsm/inode_init_security``, which has no dentry to read from, decides
+by. The labels themselves are refused to such a caller whatever the read
+said: root takes a file system uid that cannot read the inode with
+``setfsuid()`` and keeps the ``CAP_SYS_ADMIN`` that a ``security.*``
+xattr change needs, so the read fails where the removal would pass
+(``t6111``).
 
 Executables may carry ``security.bpf.shirudo.policy``, an 8-byte
 target-native ``__u64`` bitset. During exec, the seal ORs the value from
@@ -800,15 +956,16 @@ receive no binding to these maps.
 A labeled directory takes new entries, by create, mkdir, symlink,
 mknod, hard link or rename, only from authorized tasks (``SealEntry``):
 each entry hook reads the directory's label from the new entry's parent
-dentry, which the carried patches 0022 and 0023 (A3) make possible by
-letting a sleepable program attach to ``inode_mkdir`` and ``inode_link``
-and by trusting ``dentry->d_parent``, and refreshes the directory's
-mark on the way, from which ``lsm/inode_init_security`` gives the new
-inode its label inside the transaction that creates it. Evicting the
-inode cache therefore opens nothing (``t6118``, ``t6144``). A labeled
-inode is hard-linked nowhere by a task without authority, so its label
-cannot be kept alive beside the state it left. An overlay copy-up of a
-labeled inode is refused to every caller, shirudo included
+dentry, which the carried patches 0022 and 0023 (:ref:`A3 <tm-a3>`) make
+possible by letting a sleepable program attach to ``inode_mkdir`` and
+``inode_link`` and by trusting ``dentry->d_parent``, and refreshes the
+directory's mark on the way, from which ``lsm/inode_init_security``
+gives the new inode its label inside the transaction that creates it.
+A task without authority that evicts the inode cache therefore still
+cannot add an entry to a labeled directory (``t6118``, ``t6144``).
+A labeled inode is hard-linked nowhere by a task without authority, so
+its label cannot be kept alive beside the state it left. An overlay
+copy-up of a labeled inode is refused to every caller, shirudo included
 (``SealCopyUp``), so a write through an overlay root mounts over sealed
 state fails instead of landing in root's upper directory.
 
@@ -830,9 +987,9 @@ root with ``openat2(2)`` and ``RESOLVE_BENEATH``, or one component at a
 time without following links, never through a ``/proc/<pid>/fd`` path
 that root could mount over. shirudo opens that descriptor once and
 checks it where it opened it, for the image's device and the root inode
-of its file system: a path checked and then opened is root's to swap in
-between, and a directory of the image bound in place of its mount has
-the image's device but leads every relative path elsewhere (``t6149``).
+of its file system. Root could swap a path between its check and its
+open, and a directory of the image bound in place of its mount has the
+image's device but leads every relative path elsewhere (``t6149``).
 
 The ``.bpf`` and ``.dm-verity`` keyrings are sealed with
 ``KEYCTL_RESTRICT_KEYRING`` and no restriction type, so the kernel
@@ -858,8 +1015,9 @@ A task that dumps core loses its authority (``SealCoreDump``). The
 kernel's dump code runs as the task and unlinks and creates the file
 ``kernel.core_pattern`` names, root's choice. An exec can fail after
 its mark was committed, when root gives it a stack too small for its
-arguments, and the task then dumps core before shirudo has run: a pin
-or a sealed file at that path was the dump's to remove (``t6145``).
+arguments, and the task then dumps core before shirudo has run. If the
+task kept its authority, the dump could remove a pin or a sealed file
+at that path (``t6145``).
 
 A task whose memory a uprobe reaches loses its authority as well
 (``SealUprobe``, ``t6146``). Root sets uprobes on the runtime binary
@@ -868,7 +1026,7 @@ reference counter has the kernel add to a value in the task's writable
 data at every exec: a variable shirudo reads before ``main()`` runs, a
 descriptor it takes for closed among them, changed under it. What a
 probe reads, a command's arguments and memory, is what root learns by
-running the command (R2).
+running the command (:ref:`R2 <tm-r2>`).
 
 An authorized process is protected against being taken over:
 
@@ -879,17 +1037,18 @@ An authorized process is protected against being taken over:
   ``/proc/<pid>/exe``, ``environ``, ``maps`` and the ``fd`` links,
   without a counter. ``lsm/mm_read_access`` refuses the read-only
   access ``mm_access()`` would otherwise grant ``CAP_PERFMON`` past that
-  refusal (carried patch 0024, A3).
+  refusal (carried patch 0024, :ref:`A3 <tm-a3>`).
 - ``lsm/perf_event_alloc`` refuses a perf event bound to a marked task
   (``SealPerf``). Events on all tasks of a CPU, and events opened on a
-  task before the exec that marks it, are not checked (D9).
+  task before the exec that marks it, are not checked (:ref:`D9 <tm-d9>`).
 - ``lsm/task_kill`` counts a signal to a marked task from a task
   without authority (``SealSignal``) and lets it through: root can stop
-  a command (R2, U17), and the count shows that it did. A command resets
-  its file size and CPU time limits and disarms its interval timers
-  when it starts, since exec keeps them and the kernel would signal it
-  by them, and ``lsm/task_setrlimit`` refuses another task a change of
-  its limits (``SealRlimit``, ``t6156``).
+  a command (:ref:`R2 <tm-r2>`, :ref:`U17 <tm-u17>`), and the count
+  shows that it did. A command resets its file size and CPU time limits
+  and disarms its interval timers when it starts, because exec keeps them
+  and the kernel would signal it by them, and ``lsm/task_setrlimit``
+  refuses another task a change of its limits (``SealRlimit``,
+  ``t6156``).
 - The exec of a runtime file by a traced task is refused
   (``ExecTraced``), and so is one by a task that shares its root and
   working directory with another process (``ExecShared``), which could
@@ -925,8 +1084,8 @@ it opens and checks again a file renamed over in between. Anything else
 is refused with ``EPERM``, or ``ESTALE`` for a name that keeps
 changing. The check holds another user, not root, who passes it and is
 held by the seal and the config image instead. It applies to a path as
-the command was given it: one that the environment or an option points
-elsewhere is the caller's to vouch for (U3).
+the command was given it. The caller has to vouch for a path that the
+environment or an option points elsewhere (:ref:`U3 <tm-u3>`).
 
 .. note::
 
@@ -941,7 +1100,8 @@ elsewhere is the caller's to vouch for (U3).
 
 .. rst-class:: facts
 
-:Adversary: ADV-B and ADV-C; ADV-A where a file's permissions went wrong
+:Adversary: :ref:`ADV-B <tm-adv-b>` and :ref:`ADV-C <tm-adv-c>`;
+   :ref:`ADV-A <tm-adv-a>` where a file's permissions went wrong
 :Enforced at: ``lsm.s/file_open``, ``lsm.s/inode_unlink``,
    ``lsm.s/inode_rmdir``, ``lsm.s/inode_rename``, ``lsm/file_ioctl``,
    ``lsm/file_ioctl_compat``,
@@ -977,12 +1137,13 @@ elsewhere is the caller's to vouch for (U3).
    ``t6124``, ``t6127``, ``t6129``, ``t6131``, ``t6133``, ``t6134``,
    ``t6135``, ``t6136``, ``t6137``, ``t6144``, ``t6145``, ``t6146``,
    ``t6149``, ``t6150``, ``t6152``, ``t6153``, ``t6156``, ``t7114``
-:Residual: R2, R19, R22
+:Residual: :ref:`R2 <tm-r2>`, :ref:`R19 <tm-r19>`, :ref:`R22 <tm-r22>`
+
+.. _tm-t4:
 
 T4 Substituting artifacts
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A signed artifact is only as useful to root as the parts it can change.
 If the name a upatch loads under, the sites it attaches at, or the
 upatch an unload directive removes sat outside the signature, root
 could aim a signed program elsewhere or turn one directive against
@@ -1014,7 +1175,7 @@ shirudo, root without runtime authority can neither create nor fill a
 metadata map, and the signed bytes as instructions alone end in data no
 instruction reaches, which the verifier refuses.
 
-An unload directive is a signed loader of its own and goes through the
+An unload directive is itself a signed loader and goes through the
 same ``BPF_PROG_LOAD``. Before it removes anything, shirudo compares the
 payload digest recorded on the upatch's pin directory, in the xattr
 ``security.bpf.shirudo.payload`` that only authorized tasks can change
@@ -1030,22 +1191,44 @@ when its bytes hash to the payload digest on the pin directory, so a
 decoder runs only beside the maps of the payload it was signed with. No
 test makes the two differ, which takes runtime authority.
 
+A config upatch's binding to its base, the base's name, its outer map
+and the key of the slot, is in the signed ``UCFG`` section too.
+shirudo puts the config's map into that slot only, and only when the
+config's signature and the archive of the loaded base each have one
+signer and the two name the same key identifier (``base_mismatch``).
+The kernel finds the key it verifies a signature with by that
+identifier, so a config whose identifier root changed fails
+``BPF_PROG_LOAD``, and a config another enrolled key signed cannot fill
+a base's slot. A signature with several signers is refused: the kernel
+accepts one that a single signer verifies and skips a signer whose
+digest it lacks, so the other signers name no key it used. Root cannot
+fill or empty a slot itself: ``BPF_MAP_UPDATE_ELEM`` needs runtime
+authority (``MapWrite``, T13), and ``BPF_MAP_DELETE_ELEM`` is refused to
+every userspace caller (``BpfCommand``), so shirudo empties a slot with
+an update too, of an empty map it creates. The
+binding recorded on the config's pin directory,
+``security.bpf.shirudo.config``, which an unload reads to empty the slot
+and to refuse the base's unload (``base_in_use``), is guarded as the
+payload is (``PinXattr``).
+
 .. rst-class:: facts
 
-:Adversary: ADV-B, root on the target without the signing key
+:Adversary: :ref:`ADV-B <tm-adv-b>`, root on the target without the
+   signing key
 :Enforced at: ``lsm/bpf_prog_load``, ``lsm/inode_setxattr``,
    ``lsm/inode_removexattr``
 :Refusal: the kernel's signature error for a modified loader;
-   ``payload_mismatch`` and ``parser_rejected`` from ``shirudo upatch``
-:Counters: ``PinXattr`` for a forged payload binding; none for a
-   modified loader, which the kernel refuses first
-:Tests: ``t2002``, ``t3104``, ``t6117``, ``t6138``
+   ``payload_mismatch``, ``parser_rejected`` and ``base_mismatch`` from
+   ``shirudo upatch``
+:Counters: ``PinXattr`` for a forged payload or config binding; none
+   for a modified loader, which the kernel refuses first
+:Tests: ``t2002``, ``t3104``, ``t3125``, ``t6117``, ``t6138``
 :Proofs: ``upatch-header``, ``upatch-signed-sections``,
    ``upatch-signed-name``, ``upatch-name``, ``upatch-prog-specs``,
    ``upatch-prog-uprobes``, ``upatch-uprobe-targets``,
-   ``upatch-prog-kprobes``, ``upatch-decoders``,
+   ``upatch-usdt-specs``, ``upatch-prog-kprobes``, ``upatch-decoders``,
    ``upatch-policy-labels``
-:Residual: R1, R16
+:Residual: :ref:`R1 <tm-r1>`, :ref:`R16 <tm-r16>`
 
 .. _tm-t5:
 
@@ -1056,8 +1239,9 @@ A target that loads or unloads upatches without a record cannot be told
 apart from a healthy one. Every ``init``, load, unload, revocation and
 tree operation therefore extends the measurement register with a
 domain-separated SHA-256 event and appends the event to
-``/var/lib/shirudo/eventlog``. A TPM 2.0 is mandatory and there is no
-unmeasured mode. :doc:`/internals/measurement-register` describes the
+``/var/lib/shirudo/eventlog``. A target needs a TPM 2.0 for it unless its
+bootstrap settings say ``tpm.mode = none``; :ref:`R32 <tm-r32>` says
+what that gives up. :doc:`/internals/measurement-register` describes the
 register in detail.
 
 The register is a TPM NV extend index, ``0x01818E00``, that the TPM
@@ -1069,33 +1253,36 @@ writer over the session nonce and the hash of the exact
 ``TPM2_NV_Extend`` command, and with ``PolicyCommandCode`` for
 ``TPM2_NV_Extend``. ``init`` performs the first write from the initrd,
 before ``leave-initrd`` moves PCR 11, and extends PCR 9 with the index
-name right after it. An index recreated at runtime under the same
+name right after it. An index recreated at run time under the same
 policy cannot be written, because PCR 11 has moved. One recreated under
 a policy over the runtime PCR values has another name, which a verifier
-that pins the binding values rejects (U9).
+that pins the binding values rejects.
 
 The NV writer is an RSA-3072 primary key in the owner hierarchy. Its
 private key never leaves the TPM, but the seed it is recreated from is
 not secret, so root can recreate the writer and have the TPM sign. A
 signature alone does not change the register: the TPM must receive the
-``TPM2_NV_Extend``. ``lsm/tpm_command``, the hook of A3, sees every
-command written to ``/dev/tpm0`` or ``/dev/tpmrm0`` before the driver
-queues it, and refuses an ``NV_Extend`` of shirudo's frozen index from a
-task without authority, through inherited and nonblocking descriptors
-too (``TpmExtend``). The same hook classifies every other command
-(:doc:`/internals/measurement-register`, TPM command authority). Only shirudo may
-mutate its register, extend or reset the config PCR, change the
-hierarchies or send an unknown command. systemd's NvPCRs accept
-extensions only, so no root process can delete and recreate one that its
-PCR 9 anchor names. Every refusal counts as ``TpmWrite``. Other NV
-indices, other PCRs and TPM signing stay open to everyone.
+``TPM2_NV_Extend``. ``lsm/tpm_command``, the hook of :ref:`A3 <tm-a3>`,
+sees every command written to ``/dev/tpm0`` or ``/dev/tpmrm0`` before
+the driver queues it, and refuses an ``NV_Extend`` of shirudo's frozen
+index from a task without authority, through inherited and nonblocking
+descriptors too (``TpmExtend``). The same hook classifies every other
+command (:doc:`/internals/measurement-register`, TPM command authority).
+Only shirudo may mutate its register, extend or reset the config PCR,
+change the hierarchies or send an unknown command. systemd's NvPCRs
+accept extensions only, so no root process can delete and recreate one
+that its PCR 9 anchor names. Every refusal counts as ``TpmWrite``. Other
+NV indices, other PCRs and TPM signing stay open to everyone.
 
 The order of the steps decides what a crash or a stopped process
 leaves, and Figure 3 in :ref:`register-lock` draws it for a load, an
 unload and a purge. A load whose archive copy or extension fails is
 undone, pins and archive. An unload or a purge is measured before it
 detaches, so an interruption leaves a register that claims more than
-happened, never a detach it does not know. A load that root stops
+happened, never a detach it does not know. The unloads of a target that
+leaves its upatch tree are purges of that kind, and the ``tree_leave``
+event follows the last of them; a leave that stops is finished by the
+next sync from the record it wrote first. A load that root stops
 between its pins and its extend, with ``SIGKILL`` say (counted as
 ``SealSignal``), leaves pins the register does not cover and the upatch
 attached: ``shirudo status`` reports them (``UpatchesMeasured``, verdict
@@ -1112,42 +1299,51 @@ derives every record's digest from its fields and folds them to the
 value the TPM reports, and refuses ``tampered`` when they do not fold. A
 boot ID that root binds over ``/proc``, or a pending record in a
 ``/run`` of root's making, which no reader takes since it carries no
-seal label, therefore moves nothing (``t6147``). One lock, the root of
-the private bpffs, orders every extend and append and covers the undo,
-in every mount namespace, so the register and the log advance in one
-order and the undo never takes a load in flight for a stopped one
-(``t6128``). A failure or a stop between an extend
-and its append leaves the register ahead of the log; shirudo reports
-the desync, ``shirudo status`` reports a register its replay cannot
-explain, and every later load and unload refuses until the next reboot.
+seal label, therefore leaves the measured upatch's link and archive in
+place (``t6147``). One lock, the root of the private bpffs, orders every
+extend and append and covers the undo, in every mount namespace, so the
+register and the log advance in one order and the undo never takes a
+load in flight for a stopped one (``t6128``). A failure or a stop
+between an extend and its append leaves the register ahead of the log;
+shirudo reports the desync, ``shirudo status`` reports a register its
+replay cannot explain, and every later load and unload refuses until the
+next reboot.
 
 ``init`` binds one register per TPM reset. On a re-run with this boot's
 record it reuses the register and adds no event; when the register it
 recorded is gone or replaced it refuses ``tampered``. Which record
-counts as this boot's depends on what the caller sees (U9). A load or
-an unload refuses ``eventlog_full`` before it touches the TPM when the
-log would exceed ``eventlog.max_bytes``, and ``init`` checks the limit
-before it binds; each refuses as well when the settings that hold the
-limit cannot be read. The ``tree_op`` and ``key_revoke`` events do not
-check it (U6).
-``upatch load`` and ``upatch unload`` given ``--expect-chain`` compare
-it with the register before acting. The comparison is not atomic with
-the extend and does not serialize concurrent commands, and package and
-tree operations run without it.
+counts as this boot's depends on what the caller sees, so a run that
+root shows no record, behind another boot ID bound over ``/proc`` or
+another eventlog, goes by the TPM: it refuses ``tampered`` when the
+index is written, and only the run that brings enforcement up binds
+over a written index (``t4003``, ``t6161``). A load or an unload
+refuses ``eventlog_full``
+before it touches the TPM when the log would exceed
+``eventlog.max_bytes``, and ``init`` checks the limit before it binds;
+each refuses as well when the settings that hold the limit cannot be
+read. The ``tree_op``, ``tree_leave`` and ``key_revoke`` events do not
+check it (:ref:`U6 <tm-u6>`). ``upatch load`` and ``upatch unload``
+given ``--expect-chain`` compare it with the register before acting. The
+comparison is not atomic with the extend and does not serialize
+concurrent commands, and package and tree operations run without it.
 
 .. rst-class:: facts
 
-:Adversary: ADV-B, root on the target without the signing key
+:Adversary: :ref:`ADV-B <tm-adv-b>`, root on the target without the
+   signing key
 :Enforced at: ``lsm/tpm_command``
 :Refusal: ``EACCES`` from ``write(2)`` on the TPM device; ``tampered``,
    ``tpm_error`` and ``eventlog_full`` from shirudo
 :Counters: ``TpmExtend``, ``TpmWrite``
 :Tests: ``t0057``, ``t4002``, ``t4003``, ``t4102``, ``t4103``, ``t6115``,
-   ``t6122``, ``t6128``, ``t6143``, ``t6144``, ``t6147``
+   ``t6122``, ``t6128``, ``t6143``, ``t6144``, ``t6147``, ``t6161``
 :Proofs: ``Shirudo.Chain``, ``Shirudo.Events``, ``Shirudo.Measured``,
    ``Shirudo.UpatchLoad``, ``chain-events``, ``measured-fold-model``,
    ``eventlog-records``, ``tpm-digest``
-:Residual: R4, R12, R20, U6, U9
+:Residual: :ref:`R4 <tm-r4>`, :ref:`R12 <tm-r12>`, :ref:`R20 <tm-r20>`,
+   :ref:`U6 <tm-u6>`
+
+.. _tm-t6:
 
 T6 Boot window
 ~~~~~~~~~~~~~~
@@ -1179,7 +1375,7 @@ The kernel that runs this boot has other ways in: ``/dev/mem``, MSRs,
 port I/O, PCI resources, debugfs writes and ACPI table overrides change
 it, an unsigned module joins it, and ``/proc/kcore`` reads it.
 ``lsm/locked_down`` refuses what lockdown in integrity mode refuses, an
-unsigned module the kernel asks about included (A4), and
+unsigned module the kernel asks about included (:ref:`A4 <tm-a4>`), and
 ``/proc/kcore`` with it, to every task, whatever the command line says,
 and counts each refusal on the integrity counter of its reason. A
 kernel that does not ask about an unsigned module, one without
@@ -1188,12 +1384,13 @@ kernel that does not ask about an unsigned module, one without
 Hibernation is refused too, but a resume runs in the initrd before
 ``init``: ``lsm/file_open`` refuses the write of a ``HibernateLocation``
 EFI variable, which would have the next boot's initrd resume from a
-device root chose (``HibernateLocation``), and A9 keeps the UKI from
-naming one. :doc:`integrity-counters` lists the counters.
+device root chose (``HibernateLocation``), and :ref:`A9 <tm-a9>` keeps
+the UKI from naming one. :doc:`integrity-counters` lists the counters.
 
 .. rst-class:: facts
 
-:Adversary: ADV-B, root on the target without the signing key
+:Adversary: :ref:`ADV-B <tm-adv-b>`, root on the target without the
+   signing key
 :Enforced at: ``lsm/kernel_load_data``, ``lsm/kernel_read_file``,
    ``lsm/locked_down``, ``lsm/file_open``
 :Refusal: ``EPERM`` from ``kexec_load(2)`` and ``kexec_file_load(2)``,
@@ -1207,7 +1404,8 @@ naming one. :doc:`integrity-counters` lists the counters.
    ``RtasErrorInjection``, ``XenUserActions``, ``Kcore``,
    ``HibernateLocation`` and ``Other``
 :Tests: ``t4003``, ``t4101``, ``t6126``, ``t6154``, ``t6157``
-:Residual: R6, R7, R12, U11, U16
+:Residual: :ref:`R6 <tm-r6>`, :ref:`R7 <tm-r7>`, :ref:`R12 <tm-r12>`,
+   :ref:`U11 <tm-u11>`, :ref:`U16 <tm-u16>`
 
 .. _tm-t7:
 
@@ -1219,54 +1417,106 @@ not trust. ``shirudo bpm repo update`` fetches a repository's index and
 its detached CMS signature and verifies them against the repository
 certificate in the signed config image. A package installed from a
 repository must match the digests in that index, and the loader in it
-is a signed upatch the kernel verifies at load (T1).
+is a signed upatch the kernel verifies at load (:ref:`T1 <tm-t1>`).
 
-``shirudo bpm tree sync`` fetches a signed tree publication and verifies
-it against the active config's non-revoked BPF signer set. Every
-member must also be present in the sealed ``.bpf`` keyring. A publication
-carries a digest for each operation, is the one the target recorded or
-has a higher generation, and names its parent, which the target
-compares when the generation is exactly one higher. The target records
+Which tree a target follows comes from its signed config image, or from
+a tree service the image names. The service's answer is a tree ID, a
+repository and a reference, and is not signed. The target fetches and
+verifies that tree as it does one the config names, holds the
+publication to the tree ID, and leaves a tree it already follows only
+for one whose signed publication accepts it, so the service chooses
+among what the operator signed and no more (:ref:`R28 <tm-r28>`,
+:ref:`R29 <tm-r29>`).
+
+``shirudo bpm tree sync`` fetches a signed tree publication at a tag and
+verifies it against the active config's non-revoked BPF signer set, the
+only signature of the tree it checks. Every member must also be present
+in the sealed ``.bpf`` keyring. A publication carries a digest for each
+operation, is the one the target recorded or has a higher generation,
+and names its parent, which the target
+compares when the generation is exactly one higher. That check never
+applies between two heads, the publications the tag names, which hold
+no operations and are two generations apart, because each append writes
+the open segment between them. The target records
 a publication when it accepts it, before it applies the first new
 operation, so one it stopped in the middle of is not followed by an
 older one. It refuses a publication whose operations up to its last
 applied one are not the ones it processed, by the history root its
 ``outcomes`` record holds, and a segment that does not start from that
-root at its base. It takes a publication only under the manifest that
-``bpm tree append`` writes for its two layers, byte for byte, so that the
-manifest digest it records and a successor names follows from the signed
-layers: a registry that serves them under a manifest of its own, which
+root at its base; these two checks hold the open segment a head names
+to the node's history. A node that joined through a snapshot past a
+segment's base has no root there, and the check of the operations alone
+holds that segment: its base root and its operations fold to the root
+the node joined with only when they are the tree's. It takes a
+publication only under the manifest that
+``bpm tree append`` writes for its two layers, byte for byte, or, for a
+segment fetched by digest, for its document layer alone, so that the
+manifest digest it records and a successor names follows from the
+layers: a registry that serves them under a different manifest, which
 would leave a node with one digest refusing the other for good, is
-refused before the node records anything. A node behind the segment the tag names walks back
-through the sealed segments by digest, each signed and naming the one
-before it, up to a limit of 65,536 operations, or 1,048,576 for a node
-that has processed none, so a registry can neither splice another
-history in nor keep a node walking without end. A delete applies
+refused before the node records anything. A node behind the head the
+tag names walks back through the open segment and the sealed segments
+by digest, each held to the digest the publication after it names and
+naming the one before it, up to a limit of 65,536 operations, or
+1,048,576 for a node that has processed none. It checks no signature of
+a segment: the digests carry the signature at the tag down the chain,
+so the registry can serve no segment that the signed publication at the
+tag does not name. Each segment it passes must start before the one
+after it, which a segment without operations cannot, so the walk
+fetches at most one segment per operation of that distance. A registry
+can neither splice another history in nor keep a node walking without
+end. A node that has
+processed no operation walks back to the newest segment that names a
+snapshot, joins through it and fetches no segment before it. The
+publications from the signed one to that segment name the
+snapshot's manifest by digest and its number of operations, and the
+node takes it only under the one canonical manifest, for the tree and
+``seq`` of that segment's base, with the base's ``history_root``
+and with every operation carrying the digest of its canonical form, so a
+registry can serve no other snapshot than the one the operator signed
+for. Nothing the node holds says that those operations are the ones in
+effect in the segments before it (:ref:`R30 <tm-r30>`). A delete applies
 the signed unload directive whose name equals the operation's id. An
 operation's ``fixes``, which the backend reads and the operation digest
 does not cover, the target's parser skips: a malformed one cannot make
 it refuse a publication.
 
-The transport is TLS 1.3 only, with the hybrid groups
-``X25519MLKEM768`` and ``SecP256r1MLKEM768`` and certificate
-verification. ``tls.classical_hosts`` in the runtime image's bootstrap
-settings opts exact host names into the classical groups ``X25519`` and
-``secp256r1`` as well, and shirudo logs a warning when one is
-negotiated.
+A merged tree is a signed tree like any other to the target: its
+operations are copies ``bpm tree merge`` makes of the operations of its
+source trees, and the target verifies the copy, never the source. The
+publisher of a merged tree therefore signs what its sources published.
+It reads every source with the certificate of the merged tree, so it
+copies only what its own key signed, and it reads the sources and their
+cursors from the merged tree's signed publication, never from the
+registry's listing. A registry that serves another history of a source
+is refused by the history root the merged tree recorded at its cursor,
+and one that serves an older publication of a source can withhold
+operations from the merged tree, as it can from a node
+(:ref:`R8 <tm-r8>`), and no more. The ``merge`` and ``from`` keys are
+the publisher's and the backend's: the target's parser skips them as it
+skips ``fixes``.
 
-A registry can still withhold or replay signed content (R8). The
-environment of the bpm units selects parts of the transport (U3), index
-and tree signatures accept algorithms other than ML-DSA (U4).
+The transport is TLS 1.3 only, with certificate verification and the
+hybrid groups ``SecP384r1MLKEM1024``, ``X25519MLKEM768`` and
+``SecP256r1MLKEM768``. ``tls.classical_hosts`` in the runtime
+image's bootstrap settings opts exact host names into the classical
+groups ``secp384r1``, ``secp521r1`` and ``X25519`` as well, and shirudo
+logs a warning when one is negotiated.
+
+A registry can still withhold or replay signed content
+(:ref:`R8 <tm-r8>`), and the environment of the bpm units selects parts
+of the transport (:ref:`U3 <tm-u3>`).
 
 .. rst-class:: facts
 
-:Adversary: ADV-D, network and registry
+:Adversary: :ref:`ADV-D <tm-adv-d>`, network and registry
 :Enforced at: no hook; ``shirudo bpm`` verifies in userspace, and the
-   kernel verifies each loader (T1)
-:Refusal: the ``bpm`` command fails and installs nothing
+   kernel verifies each loader (:ref:`T1 <tm-t1>`)
+:Refusal: the ``bpm`` command fails and installs no package
 :Counters: none
-:Tests: ``t7005``, ``t7101``, ``t7102``, ``t7103``, ``t7104``,
-   ``t7105``, ``t7106``, ``t7107``, ``t7108``, ``t7111``, ``t8005``
+:Tests: ``t7005``, ``t7008``, ``t7101``, ``t7102``, ``t7103``, ``t7104``,
+   ``t7105``, ``t7106``, ``t7107``, ``t7108``, ``t7111``, ``t7117``,
+   ``t7118``, ``t7119``, ``t8005``
 :Proofs: ``bpm-tar-header``, ``bpm-tar-octal``, ``bpm-archive-path``,
    ``bpm-oci-challenge``, ``bpm-oci-token``, ``bpm-oci-header``,
    ``bpm-oci-descriptor``, ``bpm-semver-model``, ``Shirudo.SemVer``,
@@ -1274,38 +1524,62 @@ and tree signatures accept algorithms other than ML-DSA (U4).
    ``Shirudo.JsonString``, ``Shirudo.TreeSync``, ``bpm-tree-follows``,
    ``bpm-tree-sync-model``, ``bpm-tree-sync-application``,
    ``bpm-tree-sync-pending``, ``bpm-tree-recovery-model``,
-   ``bpm-tree-state-pending``, ``bpm-tree-state-replay``,
-   ``bpm-tree-reader``, ``json-string``,
-   ``json-limits``
-:Residual: R8, R9, U3, U4, U15
+   ``bpm-tree-chain-signature``, ``bpm-tree-leave-model``,
+   ``bpm-tree-leave-point``, ``bpm-tree-state-pending``,
+   ``bpm-tree-state-replay``,
+   ``bpm-tree-reader``, ``hex-digest``, ``tree-service-replies``,
+   ``json-string``, ``json-limits``
+:Residual: :ref:`R8 <tm-r8>`, :ref:`R9 <tm-r9>`, :ref:`R28 <tm-r28>`,
+   :ref:`R29 <tm-r29>`, :ref:`R30 <tm-r30>`, :ref:`U3 <tm-u3>`,
+   :ref:`U15 <tm-u15>`
 
-T8 Quantum-capable adversaries against the trust anchor
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.. _tm-t8:
+
+T8 Quantum and cryptanalytic attacks on the trust anchor
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Embedded fleets keep trusting a certificate for years. A signature that
 a future adversary could forge would let it install BPF on every device
-that still trusts the old certificate. shirudo signs with ML-DSA-87
-(FIPS 204) only. ``shirudo genkey`` makes nothing else, every operator
-signature refuses a key that is not ML-DSA-87, and ``shirudo keys
-vouch`` and ``shirudo keys add`` refuse another kind of certificate.
-Digests are SHA-256 and SHA-512. :doc:`cryptography` lists every
-algorithm and where it is used.
+that still trusts the old certificate. RSA and elliptic-curve
+signatures can be forged with a large enough quantum computer, and a
+classical advance in factoring or in computing discrete logarithms
+would have the same effect.
 
-On the target, the pre-flight check ``cert_algorithm`` refuses a
-certificate other than ML-DSA-87 in the key directory it reads. In the
-initrd that is ``/etc/shirudo/keys``, not the runtime image's set that
-``init`` enrolls (U4).
+shirudo signs with ML-DSA-87 (FIPS 204) only, which depends on neither
+problem. ``shirudo genkey`` makes no other kind of key, every operator
+signature refuses a key that is not ML-DSA-87, and ``shirudo keys
+vouch``, ``shirudo keys add``, ``shirudo bpm config register add``,
+``shirudo bpm key add`` and the image generators refuse another kind of
+certificate. Digests are SHA-256 and SHA-512. :doc:`cryptography` lists
+every algorithm and where it is used.
+
+On the target, every signature shirudo checks itself verifies only
+under an ML-DSA-87 certificate, whatever key the certificate it is given
+holds: a repository index, a tree publication, a vouch, a config root
+and a Java upatch. The kernel verifies a loader with whatever algorithm
+a key in ``.bpf`` has, so there the rule is kept by what the keyring
+holds. A trusted set takes only ML-DSA-87 certificates, the runtime
+image's certificate and every vouched signer, the smaller ML-DSA
+parameter sets refused like RSA: ``init`` refuses a set with any other
+certificate before it enrolls one, and ``shirudo image update`` a config
+that vouches for one. The pre-flight check ``cert_algorithm`` fails for
+one in the initrd's ``/etc/shirudo/keys``, a copy of the operator's
+certificates that ``init`` does not enroll.
 
 .. rst-class:: facts
 
-:Adversary: a future adversary with a cryptographically relevant
-   quantum computer and recorded signatures and traffic
-:Enforced at: no hook; the operator's signing code and the pre-flight
-   check ``cert_algorithm``
-:Refusal: the signing command fails; ``init`` fails its pre-flight
+:Adversary: a future adversary that can forge RSA or elliptic-curve
+   signatures, with a cryptographically relevant quantum computer or
+   through a cryptanalytic advance, and that has recorded signatures
+   and traffic
+:Enforced at: no hook; the operator's signing code, shirudo's check of
+   a signature and the trusted set ``init`` enrolls
+:Refusal: the signing command fails; a signature does not verify;
+   ``init`` and ``shirudo image update`` fail and name the certificate
 :Counters: none
-:Tests: ``t2001``, ``t2002``, ``t2004``
-:Residual: R9, U4
+:Tests: ``t2001``, ``t2002``, ``t2003``, ``t2004``, ``t5001``,
+   ``t5003``, ``t5010``, ``t5101``, ``t7001``, ``t7003``, ``t7008``
+:Residual: :ref:`R9 <tm-r9>`, :ref:`R25 <tm-r25>`
 
 .. _tm-t9:
 
@@ -1316,8 +1590,10 @@ T9 A target lying about its state
 target's own account, and a compromised target says what root wants.
 ``shirudo attest`` makes the TPM speak instead. It produces a quote
 over the selected PCRs, by default 0 to 7, 9 and 11 to 15, and a
-certification of the register, both signed by the attestation key with
-the verifier's nonce. The attestation key is an ECDSA P-256 primary
+pair of register certifications signed on either side of that quote.
+The opening certification carries the verifier's nonce. The quote commits
+to the opening signatures and the closing certifications commit to the
+quote signature. The attestation key is an ECDSA P-384 primary
 with a fixed template under the endorsement hierarchy. A credential the
 verifier makes under the target's endorsement key (``shirudo attest
 challenge``), and the target activates while attesting, proves that the
@@ -1329,7 +1605,9 @@ attestation key, its name against its public area and, with
 ``--ak-name``, against the pinned name. It checks the quote's PCR
 digest, that the certification names the listed index and value, and
 that both come from one TPM boot, with the same reset and restart
-counts, as a restart clears the register too. It recomputes the index's
+counts, as a restart clears the register too. Both readings of each
+extend-only index must agree. This ties the config and patch measurements
+to the instant of the quote. It recomputes the index's
 public area from the recorded PCR 9 and 11 binding values and the NV
 writer's public key, so a recreated index fails. It replays the eventlog
 to the certified value, checks that every event's digest derives from
@@ -1343,14 +1621,14 @@ owner's policy.
 
 The evidence boundary of :ref:`tm-trust-boundaries` applies: what is
 not signed by the TPM is the target's account. Without ``--ak-name`` a
-document can carry a software key's signatures (U1).
+document can carry a software key's signatures (:ref:`U1 <tm-u1>`).
 :doc:`/operate/run/attest` is the procedure.
 
 .. rst-class:: facts
 
-:Adversary: ADV-B and ADV-C
+:Adversary: :ref:`ADV-B <tm-adv-b>` and :ref:`ADV-C <tm-adv-c>`
 :Enforced at: no hook; the TPM signs and the verifier checks
-:Refusal: ``verdict: fail`` from ``shirudo attest verify``, with the
+:Refusal: ``Verdict: FAIL`` from ``shirudo attest verify``, with the
    failed check named
 :Counters: none
 :Tests: ``t4003``, ``t4004``, ``t4102``
@@ -1358,7 +1636,7 @@ document can carry a software key's signatures (U1).
    ``tpm-public``, ``attest-pcr``, ``attest-fields``,
    ``attest-name-digest``, ``config-evidence-parse``,
    ``config-evidence-verify``, ``Shirudo.Chain``, ``Shirudo.Events``
-:Residual: R10, R11, U1, U9
+:Residual: :ref:`R10 <tm-r10>`, :ref:`R11 <tm-r11>`, :ref:`U1 <tm-u1>`
 
 .. _tm-t10:
 
@@ -1369,15 +1647,15 @@ A refusal the operator never sees invites the next attempt. Each named
 point at which a guard refuses counts the refusal in ``shirudo_tamper``,
 an array map ``init`` creates, freezes and pins at every boot. One
 point counts what it lets through: a signal to an authorized task from
-a task without authority (``SealSignal``, T3). Only the
+a task without authority (``SealSignal``, :ref:`T3 <tm-t3>`). Only the
 hooks add to it, and no task resets it from userspace. ``shirudo
 status`` lists the counters that are not zero with their meaning,
 ``status --json`` carries them all, and so does the keepalive body,
 which the TPM quotes, in its ``tamper`` list. The refusals of changes to
-the running kernel (T6) count apart from those of shirudo's own state,
-in ``shirudo_integrity``, which ``init`` creates, freezes and pins the
-same way; ``status`` reports them in their own section and key, and the
-keepalive in its ``integrity`` list.
+the running kernel (:ref:`T6 <tm-t6>`) count apart from those of
+shirudo's own state, in ``shirudo_integrity``, which ``init`` creates,
+freezes and pins the same way; ``status`` reports them in their own
+section and key, and the keepalive in its ``integrity`` list.
 
 A counter is evidence of an attempt, not of a compromise. Some
 refusals move no counter: the kernel's signature errors, the guards of
@@ -1389,13 +1667,13 @@ without one, and :doc:`integrity-counters` the integrity counters.
 
 .. rst-class:: facts
 
-:Adversary: ADV-A and ADV-B
+:Adversary: :ref:`ADV-A <tm-adv-a>` and :ref:`ADV-B <tm-adv-b>`
 :Enforced at: every hook that counts; :doc:`tamper-counters` and
    :doc:`integrity-counters` list them
 :Refusal: the refused operation fails and its counter moves
 :Counters: all, see :doc:`tamper-counters` and :doc:`integrity-counters`
 :Tests: ``t6003``, ``t6108``
-:Residual: R17
+:Residual: :ref:`R17 <tm-r17>`
 
 .. _tm-t11:
 
@@ -1415,7 +1693,7 @@ kernel sets its root. A root equal to the frozen runtime root makes the
 device a runtime device. A config device needs an authorized task that
 staged that exact root for itself first, and the stage is used once.
 Other mappings gain no status. Only a file directly on a runtime device,
-on a read-only superblock, grants authority at exec (T3).
+on a read-only superblock, grants authority at exec (:ref:`T3 <tm-t3>`).
 
 ``lsm/file_ioctl`` and ``lsm/file_ioctl_compat`` refuse every
 device-mapper control ioctl other than the read-only ones to tasks
@@ -1432,13 +1710,15 @@ the config's files through the held root and refuses symbolic links and
 special files. A config never authorizes an executable, supplies no
 bootstrap key or TPM setting, and cannot enroll a key while the target
 runs: a live activation that would trust a key the ``.bpf`` keyring does
-not hold refuses before it changes anything.
+not hold refuses and leaves the active config, the ``.bpf`` keyring and
+the config PCR as they were.
 
-The configured certificate set determines which keys can sign a config (A7).
+The configured certificate set determines which keys can sign a config
+(:ref:`A7 <tm-a7>`).
 
 .. rst-class:: facts
 
-:Adversary: ADV-B and ADV-C
+:Adversary: :ref:`ADV-B <tm-adv-b>` and :ref:`ADV-C <tm-adv-c>`
 :Enforced at: ``lsm.s/bdev_setintegrity``, ``lsm/bdev_free_security``,
    ``lsm/file_ioctl``, ``lsm/file_ioctl_compat``, ``lsm/sb_mount``,
    ``lsm/move_mount``, ``lsm/sb_umount``, ``lsm/sb_remount``,
@@ -1452,7 +1732,9 @@ The configured certificate set determines which keys can sign a config (A7).
    ``t6113``, ``t6127``, ``t6130``, ``t6131``, ``t6132``
 :Proofs: ``config-image``, ``image-bootstrap``, ``image-path``,
    ``dm-names``
-:Residual: R5, R14
+:Residual: :ref:`R5 <tm-r5>`, :ref:`R14 <tm-r14>`
+
+.. _tm-t12:
 
 T12 Interrupted image activation
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1465,10 +1747,10 @@ durable before it extends the PCR. A validation failure before that
 point leaves the active config in use. After it, including on an
 ambiguous TPM response, the target needs a manual reboot. A resume from
 suspend or a TPM restart is none: the TPM boot is the TPM's reset count,
-which neither changes, so a hand-run ``init`` after one records nothing.
-The target keeps running, shirudo never reboots it, refuses further
-state changes and config attestation, and ``shirudo status`` reports
-``reboot-pending``.
+which neither changes, so a hand-run ``init`` after one records no boot
+event. The target keeps running, shirudo never reboots it, refuses
+further state changes and config attestation, and ``shirudo status``
+reports ``reboot-pending``.
 
 At the next boot, ``init`` verifies the selected image again, reads its
 whole mapping, extends the config PCR with a fresh boot event and
@@ -1478,14 +1760,17 @@ invalid fails ``init`` rather than falling back to an older config.
 
 .. rst-class:: facts
 
-:Adversary: ADV-B, and faults such as a crash or power loss
+:Adversary: :ref:`ADV-B <tm-adv-b>`, and faults such as a crash or power
+   loss
 :Enforced at: no hook
 :Refusal: state-changing commands refuse while the activation is
    pending; ``shirudo status`` reports ``reboot-pending``
 :Counters: none
 :Tests: ``t4004``, ``t5105``
 :Proofs: ``Shirudo.ConfigActivation``, ``config-update-follows``
-:Residual: R4, R14
+:Residual: :ref:`R4 <tm-r4>`, :ref:`R14 <tm-r14>`
+
+.. _tm-t13:
 
 T13 Reading or draining upatch state
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1510,17 +1795,20 @@ therefore neither reads nor drains the maps, and reads the identity
 only through a runtime command such as ``shirudo status``.
 
 The boundary is the command interface: root can run the runtime binary,
-and ``shirudo upatch map`` drains a serializer unless ``--peek`` is
-given (R2).
+and an export by ``shirudo upatch map`` drains a serializer unless
+``--peek`` is given (:ref:`R2 <tm-r2>`).
 
 .. rst-class:: facts
 
-:Adversary: ADV-B, root on the target without the signing key
+:Adversary: :ref:`ADV-B <tm-adv-b>`, root on the target without the
+   signing key
 :Enforced at: ``lsm/bpf``, ``lsm/bpf_map``, ``lsm/file_open``
 :Refusal: ``EACCES`` from ``bpf()`` and from opening a pin
 :Counters: ``ObjGet``, ``MapFdWrite``, ``MapWrite``, ``ProgRun``
 :Tests: ``t6107``, ``t6108``, ``t6109``, ``t6110``
-:Residual: R2
+:Residual: :ref:`R2 <tm-r2>`
+
+.. _tm-t14:
 
 T14 Substituting the TPM
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1528,28 +1816,31 @@ T14 Substituting the TPM
 shirudo reaches the TPM through a device node it opens by path. In image
 mode it accepts only a device TCTI, by default ``device:/dev/tpmrm0``,
 set in the authenticated bootstrap settings. Root can put another
-device at that path in a mount namespace of its own, an emulator for
+device at that path in a mount namespace it creates, an emulator for
 instance, and the emulator would answer every check that compares
 public values, since the index name, the policy and the reset count are
 in the readable init record.
 
-Every connection recreates the ECC endorsement primary and, while
-enforcement is active, compares its name with the one ``init`` froze.
-That primary salts HMAC and policy sessions. Successful TPM replies,
-including the extension acknowledgments and NV, PCR and clock readbacks,
-are authenticated. A device that forwards the key creation but suppresses
-an extension cannot produce a valid success response or fabricate the
-readback. Session failures are not retried as measurements.
+Every connection recreates the session key, a P-384 endorsement primary,
+and, while enforcement is active, compares its name with the one
+``init`` froze. That primary salts HMAC and policy sessions. Successful
+TPM replies, including the extension acknowledgments and NV, PCR and
+clock readbacks, are authenticated. A device that forwards the key
+creation but suppresses an extension cannot produce a valid success
+response or fabricate the readback. Session failures are not retried as
+measurements.
 
 Initial enrollment trusts the authenticated initrd and the kernel TPM
-device it opens (A1, A6, A8). An unreadable frozen identity, a missing pin
-or a different session key fails rather than enrolling a replacement.
+device it opens (:ref:`A1 <tm-a1>`, :ref:`A6 <tm-a6>`,
+:ref:`A8 <tm-a8>`). An unreadable frozen identity, a missing pin or a
+different session key fails rather than enrolling a replacement.
 ``lsm/tpm_command`` refuses unauthorized extensions that reach the real
 driver; sessions do not prevent denial of service by dropping requests.
 
 .. rst-class:: facts
 
-:Adversary: ADV-C, root with mount-namespace and device control
+:Adversary: :ref:`ADV-C <tm-adv-c>`, root with mount-namespace and
+   device control
 :Enforced at: ``lsm/tpm_command`` for commands that reach the driver;
    pinned-key and session-response checks in userspace
 :Refusal: the TPM operation fails; measuring commands refuse
@@ -1557,16 +1848,22 @@ driver; sessions do not prevent denial of service by dropping requests.
    refused command; none for a substituted device
 :Tests: ``t4005``, ``t4103``, ``t6125``
 :Proofs: ``tpm-public``, ``tpm-kdf``
-:Residual: trusted bootstrap (A1, A6, A8); denial of service
+:Residual: trusted bootstrap (:ref:`A1 <tm-a1>`, :ref:`A6 <tm-a6>`,
+   :ref:`A8 <tm-a8>`); denial of service
+
+.. _tm-t15:
 
 T15 Installing an unsigned Java agent
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-A Java upatch installs a jar that every JVM started with shirudo's
-options loads as an agent, with the JVM's privileges. Root who could
-install a jar of its own there, change the installed one, or have a BPF
-artifact taken for a Java one, or the reverse, would run code the
-operator never signed under a name the register records as signed.
+The Java upatch ``java-agent`` installs the jar that every JVM started
+with shirudo's options loads as an agent, with the JVM's privileges, and
+that agent installs every other Java upatch, a shield, in the JVM from
+its jar and the index of shields shirudo writes beside the jars. Root
+who could install another jar or index there, change the installed
+ones, or have a BPF artifact taken for a Java one, or the reverse, would
+run code the operator never signed under a name the register records as
+signed.
 
 No kernel check covers a Java upatch: it has no loader. ``upatch load``
 and boot restore check its signature over the signed data in userspace
@@ -1580,40 +1877,92 @@ a key a later config drops without revoking it stays in the ring and
 still signs a BPF upatch, but no Java one. They also check its signed
 name, signed type and payload digest. The header's type is not signed,
 so the reader refuses a file whose type differs from the signed ``PTYP``
-section; a BPF artifact carries none and cannot be relabelled Java. A
+section; a BPF artifact carries none and cannot be relabelled Java.
+The jar of ``java-agent`` must name a ``Premain-Class`` and an
+``Agent-Class`` and any other jar a ``Shirudo-Shield-Class``, so a
+shield signed under the name ``java-agent`` is refused at the load
+rather than stopping every JVM the options reach. A
 Java artifact relabelled BPF is refused by that check too. The two
 signatures cover one byte stream under one key with no type in it,
 though: signed Java data split into a loader and data has a section
 directory that no longer ends at its trailer, reads as BPF without
 signed sections, and is then refused because it has no signed name,
-and its bytes are no loader the verifier accepts (D10). The jar is written
-sealed under ``/run/shirudo-java``, which ``init`` makes and labels
-before anyone else can, outside the state root, which stays ``0700``.
-The seal refuses a write, rename, unlink or label change of the jar, and
-the removal of its directory, to every task without runtime authority.
-Boot restore writes the jar from the archive at each boot, and a later
-run of ``init`` in the same boot refuses a jar that is missing or
-another rather than writing it again, which would hide that JVMs started
-without it. An unload or a purge leaves a jar in its place whose agent
-does nothing, which is part of the shirudo binary and stays until the
-next boot, so that a JVM whose options still name the jar starts. Its
-load and unload are measured as ``java_load`` and
-``java_unload`` events, which no BPF event can be read as, and
+and its bytes are no loader the verifier accepts (:ref:`D10 <tm-d10>`).
+The jar is written sealed under ``/run/shirudo-java``, which ``init``
+makes and labels before anyone else can, outside the state root, which
+stays ``0700``, and so is the index, which names each shield with its
+payload digest and which the agent's options name by its SHA-256. The
+seal refuses a write, rename, unlink or label change of the jars, the
+index and ``apply``, a new entry in their directory and its removal, to
+every task without runtime authority. The agent reads the agent's jar and each shield's
+jar whole into memory before it defines a class from them, so a jar
+replaced later changes no class loaded already. Boot restore writes the jar from the archive at each
+boot, and a later run of ``init`` in the same boot refuses a jar that is
+missing or another rather than writing it again, which would hide that
+JVMs started without it. An unload or a purge leaves a jar in its place
+whose agent has an empty ``premain()``, which is part of the shirudo
+binary and stays until the next boot, so that a JVM whose options still
+name the jar starts. Its load and unload are measured as ``java_load``
+and ``java_unload`` events, which no BPF event can be read as, and
 ``status`` reports a measured agent whose jar is missing or another.
+
+Inside a JVM the agent is trusted code with the JVM's privileges, and
+so is each shield. The agent appends ``ShirudoHooks`` to the bootstrap
+class path, from a ``hooks.jar`` it writes into a private temporary
+directory of the JVM's user and removes once the class is loaded; that
+user owns the JVM already and gains nothing by changing the file. Code
+a shield rewrites calls the shield through a slot of ``ShirudoHooks``,
+and a slot changes only with a capability the agent claims the first
+time it runs in the JVM and holds after, so application code that sees
+the class cannot put its own handle in a shield's slot. Application code
+can still undo what a shield does, as :ref:`R24 <tm-r24>` says.
+
+A load or an unload also writes the SHA-256 of the index to ``apply``
+beside it, which a thread of the agent reads every second in each JVM
+that runs the agent. A new digest there only has the agent apply the
+index the directory holds, as an attach does: a file that names another
+digest brings in no other index. The load then asks the JVMs already
+running whose agent does not apply the index to load the agent again,
+through the attach listener of each (:ref:`java-agents-running`). The jar it names
+is the sealed one, by its path, and a JVM is asked only where that path
+names the same file. What a JVM is and answers belongs to its user, who
+may be the adversary: ``load`` reads the JVM's ``/proc`` entries through
+a descriptor of the process, creates its one file in the JVM's ``/tmp``
+exclusively, without following a link and inside the JVM's root, takes
+the listener only for a socket of the JVM's user whose listening process
+is the JVM, and bounds each answer in size and, from the request to its
+last byte, to 30 seconds. The JVMs are asked one after another, so a
+user with many processes that pass for JVMs and do not answer delays the
+command by that much for each. It connects with the
+JVM's effective user and group while its real and saved IDs stay root's,
+so that user can neither signal nor trace it meanwhile. It signals only a
+process that handles ``SIGQUIT``, by a pidfd. It asks a JVM for the
+system property the agent sets to the digest of the index it applied,
+and leaves out one that has this one: the property is the JVM user's to
+set, who keeps the shields out of that user's own JVM with it, as with
+the JVM's options. It waits up to ten seconds for a batch of JVMs whose
+agent says, in another property, that it has yet to read the digest:
+the JVM's user can set that one too, and hold the load as long, less
+than the 30 seconds a JVM can take to answer. Nothing a JVM answers
+is measured or trusted, and none of it fails the load.
 
 .. rst-class:: facts
 
-:Adversary: ADV-B, root on the target without the signing key
+:Adversary: :ref:`ADV-B <tm-adv-b>`, root on the target without the
+   signing key
 :Enforced at: ``java_upatch_verify()`` and the reader's type check in
-   userspace; ``lsm.s/file_open`` and the seal's inode hooks for the jar
+   userspace; ``lsm.s/file_open`` and the seal's inode hooks for the
+   jars, the index and its digest file
 :Refusal: ``signature_rejected`` or ``parser_rejected``; ``EACCES`` on
-   the jar
+   the jars, the index and its digest file
 :Counters: ``SealWrite``, ``SealUnlink``, ``SealRename``, ``SealSetattr``,
-   ``SealXattr`` for the jar; none for a refused load
-:Tests: ``t3014``, ``t3114``
+   ``SealXattr``, ``SealEntry`` for the jars, the index and its digest
+   file; none for a refused load
+:Tests: ``t3014``, ``t3114``, ``t3124``
 :Proofs: ``upatch-header``, ``upatch-signed-sections``, ``chain-events``,
-   ``Shirudo.Events``
-:Residual: R2, R24
+   ``Shirudo.Events``, ``java-attach-reply``, ``java-attach-property``,
+   ``java-attach-proc``
+:Residual: :ref:`R2 <tm-r2>`, :ref:`R24 <tm-r24>`
 
 Residual risks
 --------------
@@ -1622,50 +1971,219 @@ Each residual risk is known and bounded, and each says how an operator
 detects it. Several stay silent on the target and show only in
 evidence a verifier checks.
 
+The table lists every residual risk with the way an operator detects
+that it happened. The entries below explain them.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 7 40 53
+
+   * - ID
+     - Residual risk
+     - How an operator detects it
+   * - R1
+     - :ref:`Unload runs in userspace, and directives are reusable <tm-r1>`
+     - Every application is an unload event in the register, with the
+       reason ``key_revoke`` or ``tree_leave`` where no directive was
+       applied.
+   * - R2
+     - :ref:`The command interface of the runtime binary is the boundary
+       <tm-r2>`
+     - Loads and unloads are measured, and a signal that stops a command
+       counts as ``SealSignal``. Drains, a stop by the kernel and lock
+       holding: none.
+   * - R3
+     - :ref:`Pins depend on the mount tree <tm-r3>`
+     - A mount over the pins: ``status`` reports the LSM as not attached,
+       and ``upatch load`` and ``upatch unload`` refuse as ``tampered``
+       with ``lsm_detached``. Changed mount attributes or propagation:
+       none.
+   * - R4
+     - :ref:`Config PCR writers are not authenticated <tm-r4>`
+     - None reliable.
+   * - R5
+     - :ref:`The boot chain and process memory stay trusted <tm-r5>`
+     - None.
+   * - R6
+     - :ref:`A failed or skipped init leaves the target unprotected
+       <tm-r6>`
+     - ``status`` reports the LSM as not attached, and attestation fails
+       without an init record.
+   * - R7
+     - :ref:`The boot window before init <tm-r7>`
+     - ``attest verify`` with ``--expect-bind-pcr`` set to the initrd's
+       values rejects a binding after the initrd. What a process in the
+       initrd attached: none.
+   * - R8
+     - :ref:`Registry withholding and replay <tm-r8>`
+     - Compare the payloads and tree operations that ``attest verify``
+       certifies with what you published, and the pushed index with your
+       releases.
+   * - R9
+     - :ref:`Classical pieces <tm-r9>`
+     - None.
+   * - R10
+     - :ref:`Endorsement key trust <tm-r10>`
+     - None.
+   * - R11
+     - :ref:`The anchor shares PCR 9 <tm-r11>`
+     - A note from ``attest verify``, a failure with ``--strict-anchor``.
+   * - R12
+     - :ref:`A process before init can bind first <tm-r12>`
+     - ``init`` warns when it rebinds the register, and ``attest verify``
+       with ``--expect-bind-pcr=9`` rejects what changed PCR 9.
+   * - R13
+     - :ref:`Revocation reaches a target only through a config <tm-r13>`
+     - A ``key_revoke`` event in the register for a live revocation; after
+       a boot, the init event's certificate list.
+   * - R14
+     - :ref:`Configs roll back <tm-r14>`
+     - ``attest verify`` with ``--expect-config-root`` and
+       ``--expect-config-pcr``.
+   * - R16
+     - :ref:`Any artifact ever signed loads at any time <tm-r16>`
+     - The load is measured, and ``attest verify`` with an expected state
+       sees it.
+   * - R17
+     - :ref:`Telemetry has no proof of origin <tm-r17>`
+     - None on the target: only ``attest verify`` is evidence.
+   * - R18
+     - :ref:`BPF outside the gates <tm-r18>`
+     - None.
+   * - R19
+     - :ref:`Raw device and offline writes bypass the seal <tm-r19>`
+     - Across a reboot, a changed upatch fails its signature at restore,
+       and the init event measures what loads. Package, tree and config
+       selection state: none.
+   * - R20
+     - :ref:`The TPM owner password is not a secret on the target <tm-r20>`
+     - An undefined register: ``status`` reports ``degraded`` with ``no
+       register bound this boot``, and every measuring command refuses
+       until the next TPM reset. Other uses of the owner hierarchy: none.
+   * - R21
+     - :ref:`upatches can be neutralized by changing their targets
+       <tm-r21>`
+     - A replaced probed file or an uncovered XDP device:
+       ``BinariesCovered`` or ``XdpCovered`` warns and the verdict, which
+       the keepalive carries, is ``degraded``. After a reboot onto a
+       replaced binary, ``attest verify`` fails when you name the upatch.
+       An unloaded module: none.
+   * - R22
+     - :ref:`Labeled inodes are interchangeable <tm-r22>`
+     - A bind over the state root in ``init``'s namespace: every command
+       refuses the state as foreign. A bind in a namespace root creates:
+       none.
+   * - R23
+     - :ref:`Policy labels follow the inode <tm-r23>`
+     - ``BinariesCovered`` lists a signed file without its label's bit,
+       with the verdict ``degraded``, which the keepalive carries. None in
+       the evidence.
+   * - R24
+     - :ref:`A Java agent reaches only the JVMs its options reach <tm-r24>`
+     - The ``java-watch`` upatch lists the running JVMs with the jars of
+       Java upatches each opened; without it, ``jcmd <pid>
+       VM.command_line`` and ``VM.system_properties``.
+   * - R25
+     - :ref:`ML-DSA-87 and SHA-2 as single points of failure <tm-r25>`
+     - None.
+   * - R26
+     - :ref:`An enrollment service is trusted with enrollment <tm-r26>`
+     - The service's records and its log.
+   * - R27
+     - :ref:`Self-enrollment takes input from the network with seal
+       authority <tm-r27>`
+     - ``shirudo.nodes`` in the backend and the enrollment service's
+       records.
+   * - R28
+     - :ref:`A tree service is trusted with the choice of a tree <tm-r28>`
+     - The keepalive names the tree a target follows, and the evidence
+       carries a ``tree_leave`` event for every tree it left.
+   * - R29
+     - :ref:`Tree sync takes an answer from the network with runtime
+       authority <tm-r29>`
+     - The ``assignment_`` phases of a failed sync in the journal, and the
+       warning of a leave that reads its tree again.
+   * - R30
+     - :ref:`No node checks a snapshot against the segments it stands for
+       <tm-r30>`
+     - ``bpm tree show --walk`` prints every segment. A joined node's
+       evidence holds a ``tree_op`` event for each snapshot operation it
+       applied, and its keepalive names ``join_seq``.
+   * - R31
+     - :ref:`A node key proves an install, not a machine <tm-r31>`
+     - The enrollment service's records, two hosts that renew with one
+       key, and keepalives of one key whose numbers collide or fall
+       back.
+   * - R32
+     - :ref:`A target without a TPM vouches only for itself <tm-r32>`
+     - A target that had a TPM and lost it: ``status`` reports
+       ``tampered`` while its eventlog records the TPM or its TPM holds
+       the register's index. A target that lies about its state: none.
+
+.. _tm-r1:
+
 R1 Unload runs in userspace, and directives are reusable
    The kernel's ``bpf_sys_bpf()`` cannot detach a link or remove a pin,
    so a signed unload directive authorizes and shirudo removes the pins
    in userspace. The directive's target name and expected payload are
-   signed, so root cannot aim it at another upatch. Root keeps the
-   moment: every directive ever published is root's to apply at any
-   time. A directive is not bound to the signer of the load either. Any
-   key in the ``.bpf`` keyring that signed a directive with the right
-   name and payload digest, both visible in ``shirudo status`` and the
-   eventlog, unloads the upatch. Detection: every application is an
-   unload event in the register. Mitigation: D5.
+   signed, so root cannot aim it at another upatch. Root can apply any
+   directive ever published, at any time. A directive is not bound to
+   the signer of the load either. Any key in the ``.bpf`` keyring that
+   signed a directive with the right name and payload digest, both
+   visible in ``shirudo status`` and the eventlog, unloads the upatch.
+   A signed config can unload without a directive in two ways: a
+   revocation purges what the revoked key signed, and a config whose
+   ``upatch-tree.conf`` names another tree by ``tree_id`` makes the
+   target leave its tree, which unloads what that tree loaded
+   (``t7118``). Detection: every application is an unload event in the
+   register, with the reason ``key_revoke`` or ``tree_leave`` when no
+   directive was applied, and a leave adds a ``tree_leave`` event.
+   Mitigation: :ref:`D5 <tm-d5>`.
+
+.. _tm-r2:
 
 R2 The command interface of the runtime binary is the boundary
    Root can run any command of the runtime binary. It can load any
-   signed artifact (R16), apply any published directive (R1), drain a
-   serializer with ``shirudo upatch map`` and send the output where it
-   chooses, and hold the lock files shirudo serializes on. No hook
-   refuses signals, so root can also stop a running command, which
-   ``lsm/task_kill`` counts (``SealSignal``) and which keeps open
-   whatever descriptors it holds (U17); a load stopped before its
-   extend is reported and undone (T5). A stop by the kernel, through
-   ``cgroup.kill``, the OOM killer, a pipe root closes or the cgroup
-   freezer, passes no hook and is not counted.
-   ``CAP_SYS_RESOURCE`` can rewrite a process's executable link, which
-   ``lsm/task_prctl`` refuses and the mark does not depend on. The
-   initrd's bootstrap binary and the memory of authorized tasks stay
-   in the TCB. Detection: loads and unloads are measured; drains,
-   stops and lock holding are not.
+   signed artifact (:ref:`R16 <tm-r16>`), apply any published directive
+   (:ref:`R1 <tm-r1>`), drain a serializer with ``shirudo upatch map``
+   and send the output where it chooses, and hold the lock files shirudo
+   serializes on. No hook refuses signals, so root can also stop a
+   running command, which ``lsm/task_kill`` counts (``SealSignal``) and
+   which keeps open whatever descriptors it holds (:ref:`U17 <tm-u17>`);
+   a load stopped before its extend is reported and undone
+   (:ref:`T5 <tm-t5>`). A stop by the kernel, through ``cgroup.kill``,
+   the OOM killer, a pipe root closes or the cgroup freezer, passes no
+   hook and is not counted. ``CAP_SYS_RESOURCE`` can rewrite a process's
+   executable link, which ``lsm/task_prctl`` refuses and the mark does
+   not depend on. The initrd's bootstrap binary and the memory of
+   authorized tasks stay in the TCB. Detection: loads and unloads are
+   measured; drains, stops and lock holding are not.
+
+.. _tm-r3:
 
 R3 Pins depend on the mount tree
    The pins hold the links through the bpffs superblock. The guards of
-   T2 cover unmounts of the bpffs and of mounts above it in ``init``'s
-   namespace. A private copy of the tree in another namespace is any
-   process's to drop, which releases nothing. Legacy ``mount(2)`` with
-   ``MS_MOVE`` reaches ``lsm/sb_mount`` with the target only, so the
-   source mount is not checked (D8). ``pivot_root(2)`` is not hooked,
-   and ``mount_setattr(2)`` has no LSM hook at all, so root can change
-   mount attributes and propagation, making the bpffs read-only for
-   instance. A mount over ``/run`` or an ancestor hides the pins without
-   releasing them: enforcement continues, ``shirudo status`` reports the
-   LSM as not attached, and ``upatch load`` and ``upatch unload`` refuse
-   ``tampered`` with the message ``lsm_detached`` in their pre-flight.
-   The walk's bounds refuse every unmount of a tree they cannot cover.
-   Mitigation: D7.
+   :ref:`T2 <tm-t2>` cover unmounts of the bpffs and of mounts above it
+   in ``init``'s namespace. Any process can drop a private copy of the
+   tree in another namespace, and that releases no pin. On the pinned
+   kernel, ``mount_setattr(2)`` has no propagation hook, so root can
+   change mount attributes and propagation, making the bpffs read-only
+   or the mounts above it private for instance. A private parent no
+   longer lets the bpffs move: ``lsm/sb_mount`` refuses every legacy
+   move in that namespace and ``lsm/move_mount`` a move of the bpffs or
+   of a mount above it. A mount over ``/run`` or an ancestor hides the
+   pins without releasing them: enforcement continues, ``shirudo
+   status`` reports the LSM as not attached, and ``upatch load`` and
+   ``upatch unload`` refuse ``tampered`` with the message
+   ``lsm_detached`` in their pre-flight. A second mount of the bpffs,
+   which root binds with the legacy ``mount(2)``, holds the same pins
+   under the same guards, the one on its unmount included: an unmount of
+   it is refused as one of the first is, so it stays for as long as the
+   mount it sits on. The walk's bounds refuse every unmount of a tree
+   they cannot cover. Mitigations: :ref:`D7 <tm-d7>`,
+   :ref:`D11 <tm-d11>`.
+
+.. _tm-r4:
 
 R4 Config PCR writers are not authenticated
    The config PCR, one of 0 to 15 other than 9 and 11 chosen in the
@@ -1684,39 +2202,51 @@ R4 Config PCR writers are not authenticated
    a second time in one PCR lifetime, and a repeated reset count lets a
    record name the TPM boot it is in while the PCR does not hold its
    replay, which refuses commands until a reboot. A suspend to RAM, or a
-   TPM restart that clears the PCR, keeps the TPM boot and changes
-   nothing but refusals. The Lean proofs of the activation that count
-   extensions or explain a refusal assume neither
+   TPM restart that clears the PCR, keeps the TPM boot, and its only
+   effect is that commands refuse until a reboot. The Lean proofs of the
+   activation that count extensions or explain a refusal assume neither
    (``Shirudo.ConfigActivation``). Detection: none reliable. Mitigation:
-   D1. ``config.nvpcr``
-   narrows it: the config NvPCR is extended only by the full role and
-   starts at a known value, which the verifier requires; that an
-   activation completed is still not proven.
+   :ref:`D1 <tm-d1>`. ``config.nvpcr`` narrows it: the config NvPCR is
+   extended only by the full role and starts at a known value, which the
+   verifier requires; that an activation completed is still not proved.
+
+.. _tm-r5:
 
 R5 The boot chain and process memory stay trusted
    dm-verity verifies runtime blocks as they are read. It does not
    protect process memory, and it trusts the UKI and the kernel that
-   chose the root hash (A6). ``SHIRUDO_VERSION_ID`` keeps an operator
-   and a target of different builds apart; it authenticates nothing.
+   chose the root hash (:ref:`A6 <tm-a6>`). ``SHIRUDO_VERSION_ID`` keeps
+   an operator and a target of different builds apart; it does not
+   authenticate the binary that reports it.
+
+.. _tm-r6:
 
 R6 A failed or skipped init leaves the target unprotected
    There is no fallback mode. When ``init`` fails in the initrd, or
    the unit does not run, the boot continues without enforcement and
-   without a bound register (U11). Detection: attestation fails for
-   want of an init record, and ``shirudo status`` reports the LSM as
-   not attached.
+   without a bound register (:ref:`U11 <tm-u11>`). Detection:
+   attestation fails for want of an init record, and ``shirudo status``
+   reports the LSM as not attached.
+
+.. _tm-r7:
 
 R7 The boot window before init
    Before ``init`` attaches ``lsm/bpf`` in the initrd, any process in
    the initrd can load and attach BPF, and what it leaves attached
    stays. The initrd is measured into PCR 9 and, on a measured UKI
-   boot, its phases into PCR 11, and it is in the TCB (A6). Without
-   the phase measurements PCR 11 holds no phase, and a verifier tells
-   an initrd binding from a later one by PCR 9 alone. A first ``init``
-   from the root file system runs after every process before it, reads
-   its settings from the root file system's ``/etc/shirudo/shirudo.conf``
-   and binds the register after ``leave-initrd``. ``--expect-bind-pcr``
-   with the initrd's values rejects such a binding.
+   boot, its phases into PCR 11, and it is in the TCB
+   (:ref:`A6 <tm-a6>`). Without the phase measurements PCR 11 holds no
+   phase, and a verifier tells an initrd binding from a later one by PCR
+   9 alone. A first ``init`` from the root file system runs after every
+   process before it, reads its settings from the root file system's
+   ``/etc/shirudo/shirudo.conf`` and binds the register after
+   ``leave-initrd``. ``--expect-bind-pcr`` with the initrd's values
+   rejects such a binding. Where that file and the runtime image it
+   names say ``tpm.mode = none``, the register is a map and there is no
+   binding to reject: the target gives no evidence
+   (:ref:`R32 <tm-r32>`).
+
+.. _tm-r8:
 
 R8 Registry withholding and replay
    A registry or a network adversary can withhold any content and
@@ -1729,16 +2259,30 @@ R8 Registry withholding and replay
    packages added since; a registry that claims to have none is refused
    unless ``--new-index`` is given. ``bpm tree append`` builds the next
    publication on the one the registry serves the same way, so an older
-   one makes the operator sign a second branch of the tree. It extends
+   one makes the operator sign a second branch of the tree. A registry
+   that serves a tree's manifest and withholds a layer is refused, and
+   not taken for one without the tree, where the operator would sign a
+   first generation in the tree's place (``t7005``). With
+   ``--parent-digest``, the append extends only the generation whose
+   manifest digest the caller names, which a caller that kept the digest
+   of its last publication passes (``t7005``). The append extends
    only the tree ``--tree-id`` names, which an existing tree requires,
    so a registry that serves another tree the key signs in its place, a
    canary tree at ``stable``, is refused (``t7005``, ``t7008``). A target
+   refuses it as well when its subscription names the tree with
+   ``tree_id`` (``t7117``, ``t7118``); without that key, a target that
+   has recorded no tree takes the first one it is served. A target that
+   left a tree and joins it again has dropped the state that refuses an
+   older publication; the mark it kept of the leave refuses one in its
+   place, at every sync (``t7118``, ``t7124``). A target keeps the marks
+   of the 64 trees it left last, so it takes any signed publication of a
+   tree it left before those. A target
    that processed an operation the second branch does not have refuses
    it, as its operations up to the target's cursor do not fold to the
    ``history_root`` the target holds, in a segment and at a segment's
    base alike; a target behind the point where the branches part takes
    either. A registry can still withhold the latest publication or a
-   sealed segment, which stops a walk, and keep serving a stale tag,
+   segment, which stops a walk, and keep serving a stale tag,
    which a target takes for current until a later one reaches it. A
    registry that answers slowly holds each transfer of a timer's
    command, and the config operation lock every other command waits for
@@ -1749,16 +2293,31 @@ R8 Registry withholding and replay
    ``attest verify`` certifies with what you published, and the pushed
    index with the versions you released.
 
+.. _tm-r9:
+
 R9 Classical pieces
    The WebPKI certificates of registries and collectors authenticate
    the transport, not the artifacts. Hosts opted into
-   ``tls.classical_hosts`` get a classical key exchange, so recorded
-   traffic to them may be exposed to a future quantum-capable
-   adversary. The attestation key is ECDSA P-256, because TPMs sign
-   with nothing post-quantum today, the NV writer's authorization is
-   RSA-3072, and credential activation uses the endorsement key's RSA
-   or ECC algorithm. The evidence is therefore classical even though
-   the artifacts it describes are not.
+   ``tls.classical_hosts`` get a classical key exchange over P-384,
+   P-521 or X25519, whichever the server selects. An adversary that
+   records this traffic and later breaks the curve it used, with a
+   quantum computer or through cryptanalysis, can decrypt it. The
+   attestation key is ECDSA P-384, because TPM chips in deployed
+   machines have no post-quantum signature algorithm, the NV writer's
+   authorization is RSA-3072, and credential activation uses the
+   P-384 or the RSA-2048 endorsement key. The target chooses the key
+   it presents, so only a verifier that pins the name of the key on
+   P-384 or passes ``--require-p384-ek`` refuses the one on RSA-2048.
+   The evidence is therefore classical even though the artifacts it
+   describes are not. An adversary that computes the private
+   attestation key from its public part can sign evidence for a state
+   the target is not in (:ref:`G5 <tm-g5>`). An adversary that forges a
+   WebPKI certificate can impersonate a registry or a collector. It
+   receives the credentials a target sends and can do what
+   :ref:`R8 <tm-r8>` and :ref:`R17 <tm-r17>` describe, but it cannot
+   make a target accept an artifact.
+
+.. _tm-r10:
 
 R10 Endorsement key trust
    Credential activation ties the attestation key to the endorsement
@@ -1768,8 +2327,17 @@ R10 Endorsement key trust
    ``--ek-ca``, the key is pinned with ``--ek-name`` from an inventory,
    or the operator waives the check with ``--trust-presented-ek``,
    which proves only that the same party answers each time. Virtual
-   TPMs usually have no certificate. Which issuers to trust is the
-   operator's decision.
+   TPMs usually have no certificate: an operator then needs the name
+   from whoever made the TPM. With ``attest enroll`` an enrollment
+   service supplies it, from the EC2 API for a NitroTPM, or checks the
+   certificate and an inventory (:ref:`R26 <tm-r26>`). Which issuers,
+   which inventory and which service to trust is the operator's
+   decision. Independent of that choice, a chain is refused if it has a
+   key with less than 112 bits of security, such as an RSA key shorter
+   than 2048 bits, or a SHA-1 or MD5 signature on a certificate below
+   the trusted issuer.
+
+.. _tm-r11:
 
 R11 The anchor shares PCR 9
    PCR 9 also carries the initrd measurements and systemd's NvPCR
@@ -1777,7 +2345,9 @@ R11 The anchor shares PCR 9
    is measured into PCR 9 after ``init``; otherwise it reports a note
    and leaves the replay of the systemd measurement log, which the
    evidence carries, to the verifier. ``--strict-anchor`` turns the
-   note into a failure. Mitigation: D3.
+   note into a failure. Mitigation: :ref:`D3 <tm-d3>`.
+
+.. _tm-r12:
 
 R12 A process before init can bind first
    A process that runs before ``init`` in the same boot phase can define
@@ -1788,8 +2358,10 @@ R12 A process before init can bind first
    this boot that such a process leaves names an NV writer it cannot
    know, since ``init`` draws the writer's seed at random each boot, and
    ``init`` then refuses to bind, a denial of service. From the initrd
-   such a process is part of the TCB (A6); from the root file system it
-   is R7.
+   such a process is part of the TCB (:ref:`A6 <tm-a6>`); from the root
+   file system it is :ref:`R7 <tm-r7>`.
+
+.. _tm-r13:
 
 R13 Revocation reaches a target only through a config
    A revocation arrives with a signed config that the target activates,
@@ -1798,22 +2370,46 @@ R13 Revocation reaches a target only through a config
    measures a ``key_revoke`` event and then purges the key's upatches,
    each with an unload event. If that extension fails, the key stays
    unlinked, the revocation is unmeasured and the purge does not run.
+   The archive scan checks each signer under the register lock. An
+   archive that does not parse, is filed under another name than it
+   signs or carries no signer cannot be purged by key, so an activation
+   with revocation records checks every archive first, before it extends
+   the config PCR and again before it unlinks the first key, and refuses
+   without changing anything while one is there. An error that the check
+   could not foresee still fails the purge part-way, and the activation
+   stays pending. A boot activation does not make that check: it enrolls
+   no revoked key, so nothing such a key signed passes the signature
+   check of a restore, and an archive the purge cannot attribute is left
+   for the restore to ignore as long as nothing runs under its name. A
+   node boots with such an archive, less the upatch it held; a refusal
+   would fail ``init`` at every boot, with no command that removes the
+   file.
+   BPF loads require a complete CMS envelope, and the purge reads an
+   archived signature by the same rule.
    At boot the revoked key is not enrolled, and the init event's
    certificate list shows it. A target that has not activated the
-   config still trusts the key. Historical vouches are U13.
+   config still trusts the key. Historical vouches are :ref:`U13 <tm-u13>`.
+
+.. _tm-r14:
 
 R14 Configs roll back
    shirudo accepts any validly signed config. A live activation cannot
    add a key to ``.bpf`` this boot, but it can roll back every other
    setting: repositories and their certificates, the tree subscription,
    export endpoints, the eventlog limit and revocation records, and the
-   selection persists across reboots. The selection journal under
+   selection persists across reboots. An older config that names another
+   tree by ``tree_id`` takes the target back to that tree: the target
+   leaves the one it follows, unloads what it loaded and joins the older
+   one again, at no publication older than the one it left that tree
+   at while that tree is among the 64 it left last. The selection journal under
    ``/var/lib/shirudo/config-update`` is not authenticated, so a change
    to it between boots selects any config in the cache under
    ``/var/lib/shirudo/images``, its trusted set included. The config
    certificate itself changes only with the runtime image and a reboot.
    Detection: ``--expect-config-root`` with ``--expect-config-pcr``.
-   Mitigation: D2.
+   Mitigation: :ref:`D2 <tm-d2>`.
+
+.. _tm-r16:
 
 R16 Any artifact ever signed loads at any time
    There is no version floor, no expiry and no per-target
@@ -1822,6 +2418,8 @@ R16 Any artifact ever signed loads at any time
    version or load a signed debug upatch. Detection: the load is
    measured, and a verifier with an expected state sees it. The only
    way to retire one artifact is to revoke the key that signed it.
+
+.. _tm-r17:
 
 R17 Telemetry has no proof of origin
    Map snapshots are unsigned and not bound to the TPM. A keepalive
@@ -1835,55 +2433,114 @@ R17 Telemetry has no proof of origin
    backend's check 2 does, or a silent node reads as alive. It does not prove
    that the key lives in a genuine TPM: only ``attest challenge`` ties
    the key to an endorsement key, and a backend treats every node as
-   ``untrusted`` until a future workflow does that. Nor does it vouch
-   for the body: root on the target can have the TPM quote a body of
-   its own. ``host.name`` is the target's host name, and the
+   ``untrusted`` until an operator, a builder's records or an
+   enrollment service (:ref:`R26 <tm-r26>`) has done that. Nor does it
+   vouch for the body: root on the target can have the TPM quote a body
+   it wrote. ``host.name`` is the target's host name, and the
    credentials come from files root reads. ``map_export.otel_insecure``
-   turns certificate verification off. Root can withhold, drain or
-   forge telemetry. Only ``attest verify`` is evidence.
+   turns certificate verification off. Root can withhold, drain or forge
+   telemetry. Only ``attest verify`` is evidence.
+
+   A target with ``tpm.mode = none`` has its node key sign the body in
+   place of the quote, with a boot count and a number that order the
+   keepalives of that key (:doc:`/reference/formats/keepalive`). The
+   signature ties a record to the node key and proves no more than the
+   key does (:ref:`R31 <tm-r31>`, :ref:`R32 <tm-r32>`).
+
+   The example backend files a keepalive under the tenant its key
+   enrolled into, and under none for a key that has not enrolled. Only
+   the quote ties a record to its key, and so to its tenant. Check 7
+   holds a node only against the nodes of its tenant, so the records
+   of one tenant's nodes do not make another tenant's node an outlier. A
+   tree is loaded for one tenant, and the checks and ``node_vulns`` hold
+   a node only against its own tenant's tree, so another tenant's
+   publication under the same ``tree_id`` moves neither. An image's SBOM
+   is stored for one tenant, and ``node_vulns`` reads a node's packages
+   only from its own tenant's SBOMs, so another tenant's SBOM under the
+   same image key does not change what ``node_vulns`` reports for the
+   node.
+
+.. _tm-r18:
 
 R18 BPF outside the gates
    ``lsm/bpf`` and ``lsm/bpf_prog_load`` admit every call whose
    ``kernel`` argument is set. That includes in-kernel light skeletons
    loaded through ``kern_sys_bpf()``, such as the ``bpf_preload`` module,
-   which a signed module can bring in (A4). Classic BPF, for seccomp
-   filters and ``SO_ATTACH_FILTER``, does not use ``bpf()``. Program
-   descriptors other than XDP stay open to root, and the attach paths outside
-   ``bpf()`` that take one, socket options and netlink among them,
-   accept only program types those paths support. The operator's build
-   refuses sections of those types except XDP, whose descriptors
-   ``lsm/bpf_prog`` guards; the kernel does not refuse these types in a
-   signed loader.
+   which a signed module can bring in (:ref:`A4 <tm-a4>`). Classic BPF,
+   for seccomp filters and ``SO_ATTACH_FILTER``, does not use ``bpf()``.
+   Program descriptors other than XDP stay open to root, and the attach
+   paths outside ``bpf()`` that take one, socket options and netlink
+   among them, accept only program types those paths support. The
+   operator's build refuses sections of those types except XDP, whose
+   descriptors ``lsm/bpf_prog`` guards; the kernel does not refuse these
+   types in a signed loader.
+
+.. _tm-r19:
 
 R19 Raw device and offline writes bypass the seal
    The seal guards file operations. A write to the block device under
-   ``/var/lib/shirudo`` while it is mounted (A10), or any change between
-   boots, bypasses it. Removing the label from the state root offline
-   makes the next bootstrap run of ``init`` label everything under it,
-   and so does another tree at ``/var/lib/shirudo`` on the next boot,
-   which root chooses on the running system too: the root file system's
-   ``fstab`` decides what the initrd mounts at ``/var`` and below
-   (``x-initrd.mount``). Only the rename of a directory above the state
-   root on its own file system is refused (T3).
-   Across reboots only signatures and the register protect state:
-   upatches are verified at load and measured in the init event, and
-   the package, tree and config selection state is not authenticated.
+   ``/var/lib/shirudo`` while it is mounted (:ref:`A10 <tm-a10>`), or
+   any change between boots, bypasses it. Removing the label from the
+   state root offline makes the next bootstrap run of ``init`` label
+   everything under it, and so does another tree at ``/var/lib/shirudo``
+   on the next boot, which root chooses on the running system too: the
+   root file system's ``fstab`` decides what the initrd mounts at
+   ``/var`` and below (``x-initrd.mount``). Only the rename of a
+   directory above the state root on its own file system is refused
+   (:ref:`T3 <tm-t3>`). Across reboots only signatures and the register
+   protect state: upatches are verified at load and measured in the init
+   event, and the package, tree and config selection state is not
+   authenticated.
+
+.. _tm-r20:
 
 R20 The TPM owner password is not a secret on the target
    ``tpm.owner_auth`` lives in the runtime image's ``shirudo.conf``,
    where root reads it. shirudo uses it in HMAC authorization, but this
-   does not hide it on disk. Root can undefine the register, which makes
-   every measuring command refuse until the next TPM reset, or use the
-   owner hierarchy.
+   does not hide it on disk. With it root uses the owner hierarchy for
+   whatever ``lsm/tpm_command`` leaves open (:ref:`T5 <tm-t5>`): other
+   NV indices and keys, not the register's index, a clear or a change of
+   the hierarchy's authorization. On a boot without enforcement
+   (:ref:`R6 <tm-r6>`) it also removes the register's index.
    An image shared across a fleet shares the password.
+
+.. _tm-r21:
 
 R21 upatches can be neutralized by changing their targets
    A upatch stays loaded and measured while root makes it ineffective:
    by unloading the module a kprobe targets, by replacing the binary a
    ``uprobe``, ``uretprobe``, ``uprobe.multi`` or ``uretprobe.multi``
-   target names with a new inode. Disabling kprobes through debugfs is
-   a debugfs write, which ``bpf2``'s lockdown refuses (A4). These
-   are readings of the kernel source and are not tested.
+   target names with a new inode. The next boot restore probes the
+   file the path names then. When that file is gone or has another
+   build ID, the restore leaves the upatch out and removes its archive
+   instead of failing ``init``, which would lock the host out of every
+   command for a file root can replace at will. A reboot onto a
+   replaced binary therefore takes the upatch off the target, and
+   nothing on the target refuses it: the ``init`` event's set, the
+   keepalive's digest and count of the loaded upatches and the evidence
+   are without it, so ``attest verify`` fails for an operator who names
+   the upatch among the artifacts expected, and ``status`` lists the
+   upatch as not restored under ``BinariesCovered`` with the verdict
+   ``degraded``.
+   That entry lasts for the boot; from the next boot on only the loaded
+   set shows that the upatch is missing, so an operator who reads the
+   verdict alone does not see it. Before a reboot, the evidence does not
+   show a replaced file: the register records the load, not the file its
+   probes are in, and ``attest verify`` gives the verdict it gave
+   before. ``status`` shows it: its ``BinariesCovered`` check compares
+   the file the path names with the device and inode the load recorded
+   on the pin directory, lists a file that was replaced or rewritten and
+   gives the verdict ``degraded``, which the keepalive carries in its
+   TPM-quoted body. A file root moves away from the path is not listed,
+   and a process root starts from the copy it kept elsewhere runs
+   without the probes: the condition says what the signed path names,
+   not what runs. Root can stop the keepalive, which its collector sees
+   as silence. Disabling kprobes through debugfs is a debugfs write,
+   which ``bpf2``'s lockdown refuses (:ref:`A4 <tm-a4>`). The module and
+   debugfs cases are readings of the kernel source and are not tested;
+   ``t5108`` replaces a probed binary, ``t3122`` reads the condition and
+   ``t5109`` reboots with one probed binary gone and another replaced by
+   another build.
 
    XDP coverage is reconciled, not continuous. A device added after load
    runs without the upatch until ``upatch reconcile`` next runs, and is
@@ -1933,29 +2590,51 @@ R21 upatches can be neutralized by changing their targets
    past the guards, can detach an XDP link unreported until the next pass.
    Every other pin a upatch must hold is checked.
 
+.. _tm-r22:
+
 R22 Labeled inodes are interchangeable
    The label carries no identity. Any labeled inode passes shirudo's
    checks at any sealed path, and ``lsm/sb_mount`` does not guard the
-   file system that holds ``/var/lib/shirudo``. In a mount namespace of
-   its own, root can bind one labeled inode over another sealed path
-   for a shirudo command it runs there. U9 is one consequence; others
-   are a hidden eventlog, which makes measuring commands fail, and
-   package or tree state read from the wrong file. What root can bind is
-   what shirudo labeled: no target command writes a temporary file,
-   which a sealed directory bound over ``/tmp`` would have labeled with
-   content from a registry (``t7002``). This is a reading of
-   the code and is not reproduced. A bind mount over the state root in
-   ``init``'s namespace, an idmapped one among them, was reproduced:
-   every command refuses the state as foreign from then on. The lock
-   that keeps the register in step rests on no label: a lock file
-   beside the eventlog would let a command in root's namespace lock a
-   decoy and undo the pins of a load still in flight in another, which
-   then measures an upatch nothing runs. The register lock is the root
-   of the private bpffs, which takes no mount and no entry from root, so
-   a command in any namespace waits for the same inode (``t6128``). The
-   bpm lock, ``locks/bpm.lock``, still rests on a label: two package or
-   tree commands under a decoy can interleave their own state, while
-   each step they measure still waits for the register lock.
+   file system that holds ``/var/lib/shirudo``. In a mount namespace it
+   creates, root can bind one labeled inode over another sealed path for
+   a shirudo command it runs there. The consequences are a hidden
+   eventlog, which makes measuring commands and a re-run of ``init``
+   fail, and package or tree state read from the wrong file.
+   This is a reading of the code and is not reproduced. Root can bind
+   only what shirudo labeled, and no target command writes a temporary
+   file, which a sealed directory bound over ``/tmp`` would label with
+   content from a registry (``t7002``).
+
+   A bind mount over the state root in ``init``'s namespace, an idmapped
+   one among them, was reproduced: every command refuses the state as
+   foreign from then on.
+
+   The lock that keeps the register in step does not depend on a label.
+   With a lock file beside the eventlog, a command in root's namespace
+   could lock a decoy and undo the pins of a load still in flight in
+   another namespace, which would then measure a upatch nothing runs.
+   The register lock is the root of the private bpffs, which takes no
+   mount and no entry from root, so a command in any namespace waits for
+   the same inode (``t6128``).
+
+   BPM commands on an enforcing target lock the state root directory
+   itself. ``init`` records its device and inode in the frozen identity
+   map before enforcement starts. BPM verifies both on the open
+   directory, which also has to carry the seal and reside outside bpffs.
+   Package install and upgrade stage the archive, extract the version,
+   read its certificate, load its members and unload the version they
+   replace relative to directories they open once below that root. The
+   digest they check is of the bytes the extraction reads, taken from
+   the descriptor that wrote them. Package uninstall opens its
+   directives and removes the package tree relative to held directory
+   descriptors. Those lookups reject mount crossings below the state
+   root, including binds on the same file system and one file bound over
+   another (``t7115``, ``t7116``). BPM reads and replaces its package
+   state file relative to the verified BPM directory as well. ``bpm tree
+   sync`` still names the artifact it checks and then loads by its path
+   in the cache.
+
+.. _tm-r23:
 
 R23 Policy labels follow the inode
    A policy label is an xattr of the executable's inode, applied at
@@ -1975,23 +2654,335 @@ R23 Policy labels follow the inode
    bits. Root can therefore give its own processes any bits: an
    enforcement upatch decides what an execution without policy bits
    may do, lets a bit restrict rather than exempt, and the operator
-   reloads after a change to a labeled path. Detection: none on the
-   target.
+   reloads after a change to a labeled path. Detection: ``status``
+   lists under ``BinariesCovered`` each file a signed label names, or a
+   regular file its pattern matches, that does not carry the label's
+   bit, and gives the verdict ``degraded``, which the keepalive
+   carries (``t3122``). It reads the signed paths only: a labeled copy
+   under another name and the bits a task already holds are not
+   listed. None in the evidence: the register records the load, not
+   the inodes that carry its labels, and ``attest verify`` gives the
+   same verdict with and without them.
+
+.. _tm-r24:
 
 R24 A Java agent reaches only the JVMs its options reach
-   The options that name the agents are
+   The options that name the agent are
    ``/run/environment.d/shirudo.conf``, which is not sealed, and which
    systemd's user managers read. Root can change or remove it, set
-   ``JAVA_TOOL_OPTIONS`` for a JVM of its own, or start one without a
-   user manager, and a JVM running when the agent loads keeps the agents
-   it started with. A user manager reads the options when it starts: one
-   started before a load starts its JVMs without the agent until it
-   restarts, and another ``environment.d`` file can set
-   ``JAVA_TOOL_OPTIONS`` over shirudo's. An agent is Java code in the JVM it guards, which
+   ``JAVA_TOOL_OPTIONS`` for a JVM it starts, or start one without a
+   user manager. A JVM running when a Java upatch loads or unloads takes
+   the change only from ``/run/shirudo-java/apply``, where it runs the
+   agent, or through its attach listener: ``java-agent`` must be loaded,
+   the operator must not have loaded the upatch with
+   ``--no-java-attach``, which holds the shield back from the JVMs that
+   run then until they restart, and a JVM without the agent that does not see
+   the agent's jar, as in a container, one started with
+   ``-XX:+DisableAttachMechanism``, or with ``-Xrs`` on a JVM that opens
+   no listener at its start, and one that refuses the load keep the
+   shields they ran. Such a JVM keeps a
+   shield until it restarts, past an unload, a purge and a key
+   revocation: the code of a revoked signer runs on in the JVMs the
+   unload does not reach. The unload of ``java-agent`` takes the shields
+   out of every JVM whose agent runs, which finds the index gone; the
+   agent's stub stays in the JVM and runs no shield. A
+   shield taken out of a JVM keeps what it did outside its ``Context``
+   that its ``uninstall()`` does not undo. A process that handles
+   ``SIGQUIT`` when ``load`` reads its status and executes another
+   program before the signal arrives is ended by it. A user manager reads the options when it starts: one
+   started before the load of ``java-agent`` starts its JVMs without the
+   agent until it restarts, and another ``environment.d`` file can set
+   ``JAVA_TOOL_OPTIONS`` over shirudo's. A shield is Java code in the JVM it guards, which
    the application can undo. A Java upatch is therefore a mitigation in
    the applications that start with it, not a boundary against root,
-   which only a BPF upatch is. Detection: a JVM's ``-javaagent``
-   arguments, ``jcmd <pid> VM.command_line``; none from shirudo.
+   which only a BPF upatch is. A shield's metrics are what the JVM
+   reports to the ``metrics-bridge`` upatch, under a nonce ``java-agent``
+   draws in each JVM. The first report of a process that maps
+   ``libjvm.so`` binds the nonce in that process's own task storage, so
+   another process cannot report for the JVM, and the bridge reads the
+   cgroup from the kernel. Code in the JVM can read the nonce, or bind
+   one of its own before the agent's first report when the agent is
+   attached to a JVM that runs already or the bridge is loaded again, and
+   any process can map a file of that name: the metrics are not evidence
+   against the application or root. Detection: the ``java-watch`` upatch of
+   :src:`upatches/java-watch` lists the running JVMs with the sealed
+   jars of Java upatches each opened. It finds a JVM by the name of its
+   ``libjvm.so``, so a renamed copy runs unlisted, and lists a JVM that
+   started before it loaded without its jars, which that JVM opened
+   before it could see them. The agent's property ``shirudo.agent``,
+   ``jcmd <pid> VM.system_properties``, names the index the JVM applied.
+   Without ``java-watch``, a JVM's ``-javaagent``
+   arguments, ``jcmd <pid> VM.command_line``.
+
+.. _tm-r25:
+
+R25 ML-DSA-87 and SHA-2 as single points of failure
+   Every loader, Java upatch, index, tree publication, vouch and config
+   root is authorized by one ML-DSA-87 signature. With OpenSSL 3.x the
+   signature covers the SHA-512 digest of the content. SHA-256 ties a
+   loader to its payload, the register to its events and an image to
+   its dm-verity root. If ML-DSA-87 signatures can be forged,
+   :ref:`G1 <tm-g1>` and :ref:`G7 <tm-g7>` no longer hold on any target.
+   With a second preimage for SHA-512, an existing signature is valid
+   for other content. With one for SHA-256, a signed dm-verity root or a
+   measured event matches other content (:ref:`G1 <tm-g1>`,
+   :ref:`G5 <tm-g5>`, :ref:`G7 <tm-g7>`). Neither algorithm has a
+   fallback. The TLS key exchange combines ML-KEM with an elliptic
+   curve, so an adversary has to break both (:ref:`T7 <tm-t7>`), but an
+   artifact carries only one signature. The kernel shirudo requires does
+   not allow a second signature of another kind on a loader. Its X.509
+   parser accepts RSA, ECDSA, EC-RDSA and ML-DSA keys, but no hash-based
+   scheme. It also accepts a PKCS#7 message as soon as one of the
+   signers chains to the keyring, so it cannot be told to require two. A
+   move to another algorithm needs a shirudo release that accepts it, a
+   kernel that verifies it and a new runtime image on every target. A
+   signed config cannot switch the algorithm.
+
+.. _tm-r26:
+
+R26 An enrollment service is trusted with enrollment
+   An enrollment service decides which attestation keys a backend
+   reads as ``enrolled``. Whoever controls it can enroll any key, as an
+   operator running ``enroll-put`` can. What it cannot do is make
+   ``attest verify`` pass for a key that is in no TPM it vouches for:
+   the answer it verified, with the nonce and the credential of its
+   challenge, verifies again offline.
+
+   A node's request is not authenticated. Anyone who reaches the
+   service can claim any EC2 instance or endorsement key, and gets a
+   credential challenge that only the TPM behind that key answers. On
+   the ``tpm`` provider the certificate shows that the key is in a
+   genuine TPM, and the service's own records that the machine is the
+   operator's, so a wrong record enrolls a wrong machine. On the
+   ``aws`` provider the EC2 API vouches for the key, and whoever can
+   launch an instance the service accepts can enroll it.
+
+   A node can name its tenant with the tenant's token, which every
+   target of the tenant holds in its config image, so whoever reads one
+   image holds it. A service that enrolls a key into the tenant a token
+   names, without checking that the machine is that tenant's, lets a
+   token that leaks bring a machine into the tenant. Detection: the
+   service's records and its log.
+
+.. _tm-r27:
+
+R27 Self-enrollment takes input from the network with seal authority
+   ``attest enroll`` runs from the runtime image, so it holds the task
+   mark while it reads an enrollment service's replies. A flaw in how
+   it reads them would run with that authority, as one in ``bpm`` or
+   the OTLP export would. What it reads is small: a challenge and a
+   result of bounded size, through ``json_parse()`` and the parser
+   ``attest`` reads a challenge file with, each with a fuzz target and
+   a proof or, for the ``token`` provider's, a fuzz target alone
+   (``node-token``), and on the ``aws`` provider the DMI board asset tag, held
+   to the form of an instance ID. It writes one sealed file,
+   ``/var/lib/shirudo/enrolled``, and with the ``token`` provider the
+   node key and the node token beside it. ``bpm tree sync``, ``status
+   --otel`` and ``upatch map --otel`` read the same replies when they
+   renew a node token.
+
+   Nothing the target sends is trusted by the service, and nothing the
+   service answers changes what the target enforces. TLS to the
+   service, under the authority ``enroll.ca_file`` names, keeps the
+   evidence private, which carries the eventlog, the measurement logs
+   and the config history, and keeps another party from answering
+   ``enrolled``, after which the target would not ask again until
+   ``attest enroll --force``. It does not protect the binding, which
+   rests on the credential. With a config image active the authority
+   is read from the image's verified root, so that root cannot name its
+   own in the bootstrap file or mount one over the path. ``/var/lib/shirudo/enrolled`` and the line of
+   ``shirudo status`` it feeds are what the service told the target,
+   not evidence of enrollment. Root can remove the file, which only
+   makes the target enroll again. Detection: ``shirudo.nodes`` in the
+   backend and the enrollment service's records.
+
+.. _tm-r28:
+
+R28 A tree service is trusted with the choice of a tree
+   A target whose tree subscription names a tree service asks it which
+   tree to follow. Whoever controls the service decides what each
+   target that asks it is told. What the service
+   cannot do is make a target load an unsigned upatch: the tree it names
+   is fetched from the registry and verified against the config's signer
+   set as any tree is, the tree ID it names is held against the
+   publication, and a target that follows a tree leaves it only for a
+   tree whose signed publication lists that tree in ``accepts``
+   (``t7119``). A leave records the tree it joins as the target's tree
+   before it applies anything of it, so a join that stops or fails
+   leaves no target without a tree for the service to place anywhere,
+   and none on an older generation than the leave checked. Within
+   that, the service decides. A target that follows
+   no tree yet takes whichever signed tree it names, an old or an empty
+   one included. Between trees that accept each other it can move a
+   target back and forth, and each move unloads what the left tree
+   loaded and adds records to the eventlog (:ref:`U6 <tm-u6>`). A
+   target keeps the marks of the 64 trees it left last, so a service
+   that moves it through 64 other trees after it left one can then send
+   it back to that tree at any signed publication of it, one older than
+   the target left it at included; the leave that drops the mark prints
+   a line that names the tree. It can answer ``unassigned`` or not at
+   all. The target then stays on its tree with what the tree loaded and
+   applies no operation appended to
+   it meanwhile, though the registry holds it, as with a registry that
+   withholds (:ref:`R8 <tm-r8>`). It does not go on from the assignment
+   it last had. ``shirudo-bpm-tree-sync.timer`` asks the service again
+   every minute, after a sync that failed as after any other, and the
+   target follows the tree the first answer names (``t9121``). The
+   service names the registry the target fetches the tree from, so a
+   target presents the registry credentials of
+   ``/etc/shirudo/bpm/environment`` to a host of the service's choosing;
+   credentials given for one host in an auth file go to that host alone.
+   A target's query carries its tenant's token and proves no key, so a
+   service that answers by the token tells which tree that target
+   follows to anyone who can reach it and holds the token from any
+   config image of the tenant and the name of one of the tenant's
+   attestation keys. Detection: a target's keepalive names the tree it
+   follows, and its evidence carries a ``tree_leave`` event for every
+   tree it left.
+
+.. _tm-r29:
+
+R29 Tree sync takes an answer from the network with runtime authority
+   ``bpm tree sync`` runs from the runtime image, so it holds the task
+   mark while it reads a tree service's answer, as it does while it
+   reads a registry. What it reads is one document of at most 4 KiB,
+   through ``json_parse()`` and a parser with a fuzz target and a proof
+   (``tree-service-replies``), which takes a tree ID, an ``oci://``
+   repository and a reference of plain bytes and no other value. TLS to
+   the service, under the authority ``ca_file`` of ``upatch-tree.conf``
+   names, keeps another party from answering in its place (``t7119``).
+   With a
+   config image active the authority is read from the image's verified
+   root (``t7119``), not through a path, which root can mount over. Of
+   the answer the sync keeps the repository and the reference, in
+   ``state.json``, after it has fetched and verified the tree there.
+   The tree ID a target records is the one of the signed publication.
+   A leave that finds a damaged artifact in its cache reads the tree
+   again at the recorded repository, even after the config has stopped
+   naming the service that gave it, and presents the registry
+   credentials there as a sync does (:ref:`R28 <tm-r28>`). What it takes
+   from that registry is held to the recorded tree ID, to the signer set
+   and, for each artifact, to the digest in the name of its cached file,
+   as :doc:`/reference/formats/upatch-tree` describes for a leave.
+   Detection: the ``assignment_`` phases of a failed sync in the
+   journal, and the warning of a leave that reads its tree again,
+   which names the repository.
+
+.. _tm-r30:
+
+R30 No node checks a snapshot against the segments it stands for
+   A node that joins a tree walks back to the newest segment that names
+   a snapshot and loads the snapshot's operations. The publication's
+   signature covers the snapshot's digest, and the node checks its
+   tree, ``seq``, ``history_root`` and operation digests, but
+   ``history_root`` folds every operation up to the base and does not
+   show which of them are still in effect. The node fetches no segment
+   before that one to compare. A snapshot that leaves out an ``add``,
+   or keeps one a ``delete`` withdrew, is
+   therefore taken by every node that joins through it, while the
+   nodes already on the tree, which never read a snapshot, are
+   unaffected. Only a holder of the signing key can publish one, by a
+   fault of ``bpm tree append`` or on purpose, and that holder can
+   sign any operation as it is (:ref:`ADV-F <tm-adv-f>`); what the
+   snapshot adds is that the difference reaches joining nodes alone and
+   no operation of the tree shows it. Detection: ``bpm tree show
+   --walk`` prints every segment, from which the operations in effect at
+   a base follow by the rule of :doc:`/reference/formats/upatch-tree`; a
+   joined node's evidence holds a ``tree_op`` event for every snapshot
+   operation it applied; its keepalive names ``join_seq``. The example
+   backend holds a joined node's record against the snapshot as it was
+   published and its root against the nodes of the same ``join_seq``
+   (checks 4, 6 and 7 of :doc:`/operate/backend/read/status`), and
+   compares no snapshot with the segments before it: a joined node
+   passes whether or not the snapshot is right. Mitigation, not built:
+   a node already on the tree compares the snapshot with what it has
+   loaded when it crosses into the segment that names it.
+
+.. _tm-r31:
+
+R31 A node key proves an install, not a machine
+   With ``enroll.provider = token`` a target enrolls a key it made
+   itself, and the tenant token is all that admits it. Whoever reads one
+   config image of the tenant can enroll keys of their own and ask the
+   tree service and file telemetry as nodes that do not exist. No TPM
+   vouches for the key, which lies in ``/var/lib/shirudo/node.key``. The
+   seal keeps tasks without runtime authority from changing or replacing
+   it, not from reading it: root on the target can copy it, and so can
+   whoever reads the disk while ``shirudo`` does not run. A copy gets
+   node tokens from another machine until an operator blocks the key. A
+   copied node token works wherever it is sent, for at most a day.
+
+   On a target with ``tpm.mode = none`` the node key signs the keepalive
+   as well. Whoever holds a copy signs a body of any content under the
+   key's ID, from any machine, and can give it a boot count or a number
+   so high that the target's own keepalives are never the newest of that
+   key. A backend keeps a signed keepalive under the ID of the node key,
+   never under the name of an attestation key, and takes it as the
+   holder's word.
+
+   None of this loads code. The tree a stolen token learns is signed, a
+   target verifies it as any tree, and the keepalive's quote still names
+   the attestation key of the TPM that made it (:ref:`G5 <tm-g5>`).
+   Detection: the enrollment service's records, compared with the
+   machines the operator has, two hosts that renew with one key, and
+   keepalives of one key whose numbers collide or fall back.
+
+.. _tm-r32:
+
+R32 A target without a TPM vouches only for itself
+   With ``tpm.mode = none`` the measurement register is an entry of the
+   BPF map ``shirudo_register``. Enforcement does not depend on it: the
+   ``bpf()`` gates refuse root a descriptor of the map
+   (:ref:`T2 <tm-t2>`), so only a task with runtime authority changes it.
+   An event whose command was killed right after it logged it can still
+   be dropped from the map, by a load or unload that reads a shorter
+   eventlog (:ref:`register-map`). The target's own eventlog then no
+   longer matches the register.
+
+   What is missing is a signature by a key root cannot read. ``attest``
+   refuses. The keepalive carries the signature of the node key, which
+   root reads (:ref:`R31 <tm-r31>`), so it is the target's word, as what
+   ``status`` prints is. The number that orders a keepalive lies in the
+   same map as the register: root raises it only by running ``status
+   --otel``, and signs any number with a copy of the key. An attacker
+   with the kernel, or who boots the machine without shirudo, can claim
+   any state, and nothing shows the operator that the initrd that ran was
+   the operator's.
+
+   The setting is in the initrd's and the runtime image's authenticated
+   settings, a config image cannot carry it, and ``init`` never takes a
+   TPM that does not answer for it. Whoever can boot another UKI, one the
+   operator signed with ``tpm.mode = none`` included, can still move a
+   target that had a TPM off it. Sign the images of the two modes with
+   different Secure Boot keys, so that a machine that boots one never
+   boots the other.
+
+   ``init`` locks a target that has ``tpm.mode = none`` and a trace of a
+   register in a TPM. The eventlog is one trace, and holds only while it
+   is there: root can have the next boot mount another ``/var``
+   (:ref:`R19 <tm-r19>`), and a boot whose ``init`` never ran from the
+   root file system left its record under ``/run``. The register's index
+   is the other. It stays defined in the TPM from one boot to the next,
+   and ``lsm/tpm_command`` refuses root its deletion and a clear of the
+   TPM under any boot of shirudo's (:ref:`T5 <tm-t5>`). ``init`` itself
+   deletes the index to define the one of its boot, and a run that root
+   shows no record of the boot does not do so to a written index
+   (``t6161``). Root can still stop a run between the two commands where
+   one binds an unwritten index with enforcement up: after a TPM reset
+   in the same boot, or after a run that failed before it bound the
+   register. The index is gone with the TPM as well, as when a
+   hypervisor detaches a virtual one, and after a clear from the
+   firmware or from a boot without shirudo. A TPM that answers and
+   cannot say what it holds only draws a warning.
+
+   A locked target sends no keepalive. One that was moved off its TPM
+   unseen sends none its TPM quoted: what it sends under a node key is
+   the record of another node to a backend that keeps the two apart. So
+   the record that counts is the operator's: a target whose quoted
+   keepalives stop is one to look at, whatever reports under its name.
+   The enrollment of a node key names no machine, so an
+   enrollment service cannot refuse one machine a node key. It can take
+   node keys only into tenants whose targets have no TPM.
 
 Threats to resolve
 ------------------
@@ -2001,19 +2992,23 @@ what it affects, the consequence, whether it is confirmed in the code
 or a reading of a code path that is not reproduced yet, and what a
 deployer can do meanwhile.
 
+.. _tm-u1:
+
 U1 Verification passes without a pinned key or an expected state
    :Affects: ``shirudo attest verify``.
    :Consequence: ``--ak-name`` is optional and its absence only warns;
-      the document then authenticates nothing, since a software P-256
-      key can carry the required attribute bits. Without ``--cert``,
-      ``--upatch`` or ``--expect-chain`` the register's value is
-      reported, not checked. ``--require-initrd`` reads ``bound_in``,
-      which no digest covers.
+      a passing check then does not show that a TPM signed the document,
+      because a software P-384 key can carry the required attribute
+      bits. Without ``--cert``, ``--upatch`` or ``--expect-chain`` the
+      register's value is reported, not checked. ``--require-initrd``
+      reads ``bound_in``, which no digest covers.
    :Status: Confirmed in code.
    :Meanwhile: Always pass ``--ak-name``, an expected state,
       ``--expect-bind-pcr=9=<value>`` and ``--expect-bind-pcr=11=<value>``,
       and ``--expect-config-root`` with ``--expect-config-pcr``. See
       :doc:`/operate/run/attest`.
+
+.. _tm-u3:
 
 U3 The environment reaches authorized processes
    :Affects: The bpm and export units and any runtime command root
@@ -2021,42 +3016,32 @@ U3 The environment reaches authorized processes
    :Consequence: ``BPM_OCI_SCHEME=http`` turns TLS off,
       ``BPM_OCI_CA_FILE`` adds a trust anchor, proxy variables redirect
       the traffic, and credentials come from the environment and auth
-      files. The environment files of the shipped units are writable
-      by root. ``TSS2_LOGFILE`` (tpm2-tss) and ``SSLKEYLOGFILE``
-      (libcurl), which open a file root names with the process's
-      authority, are refused on a target like shirudo's own overrides
-      (``t6136``): with the first set, ``shirudo status`` wrote the
-      library's log into a sealed file. The personality the caller sets
-      is dropped at start (``t6151``): under ``UNAME26``, ``uname()``
-      reported a 2.6 release to the tree selector, and an operation it
-      skipped for that release stayed skipped.
+      files. The bpm units' environment file is writable by root, and a
+      drop-in can add variables to any unit. ``TSS2_LOGFILE``
+      (tpm2-tss), ``SSLKEYLOGFILE`` (libcurl) and
+      ``SYSTEMD_MEASURE_LOG_USERSPACE`` (the anchor record of ``init``),
+      which open a file root names with the process's authority, are
+      refused on a target like shirudo's own overrides (``t6136``): with
+      the first set, ``shirudo status`` wrote the library's log into a
+      sealed file. The personality the caller sets is dropped at start
+      (``t6151``): under ``UNAME26``, ``uname()`` reported a 2.6 release
+      to the tree selector, and an operation it skipped for that release
+      stayed skipped.
    :Status: Confirmed in code for shirudo's own variables; the library
       log file was reproduced on a test VM and is refused now.
-   :Meanwhile: Keep ``/etc/shirudo/bpm/environment``,
-      ``/etc/shirudo/map-export.env`` and ``/etc/shirudo/init.env``
-      absent or empty and owned by root, and watch who runs runtime
-      commands.
+   :Meanwhile: Keep ``/etc/shirudo/bpm/environment`` absent or empty
+      and owned by root, give the shirudo units no drop-in that sets
+      variables, and watch who runs runtime commands.
 
-U4 Signatures other than ML-DSA-87 are accepted in places
-   :Affects: Repository indexes, tree publications and the trust set
-      ``init`` enrolls.
-   :Consequence: Index and tree signatures verify with whatever
-      algorithm the certificate holds, and no step checks that a
-      repository certificate is ML-DSA-87. The pre-flight check
-      ``cert_algorithm`` runs on the initrd's ``/etc/shirudo/keys``,
-      not on the runtime image's certificate and the vouched signers
-      that ``init`` enrolls, and the kernel accepts other algorithms in
-      ``.bpf``.
-   :Status: Code-path reading, not reproduced.
-   :Meanwhile: Use only certificates that ``shirudo genkey`` made, for
-      repositories too.
+.. _tm-u6:
 
 U6 The eventlog becomes unreadable at 8 MiB
    :Affects: Every reader of the eventlog: replay, ``shirudo status``,
       ``shirudo attest`` and ``init``.
    :Consequence: The readers stop at 8 MiB, ``eventlog.max_bytes`` has
-      no default, the log is never rotated, and the ``tree_op`` and
-      ``key_revoke`` events do not check the limit. Root can grow the log by
+      no default, the log is never rotated, and the ``tree_op``,
+      ``tree_leave`` and ``key_revoke`` events do not check the limit. Root
+      can grow the log by
       applying published load and unload pairs. Past 8 MiB, status,
       replay and attestation fail across reboots. With a limit set,
       measuring commands and ``init`` refuse ``eventlog_full`` instead.
@@ -2064,38 +3049,10 @@ U6 The eventlog becomes unreadable at 8 MiB
       reading, not reproduced.
    :Meanwhile: Watch the size of ``/var/lib/shirudo/eventlog``.
 
-U7 The shipped timer units run the host binary
-   :Affects: ``shirudo-keepalive.service``,
-      ``shirudo-map-export.service``,
-      ``shirudo-bpm-repo-update.service`` and
-      ``shirudo-bpm-tree-sync.service``.
-   :Consequence: Only ``shirudo.service`` receives the drop-in that
-      ``shirudo-gen-runtime --unit-output`` generates. The others start
-      ``shirudo`` from the root file system, which has no runtime
-      authority: it cannot open the identity pin, so the command fails
-      once enforcement is live and moves ``ObjGet`` at every run.
-   :Status: Confirmed in code; the failure of each unit is a code-path
-      reading, not reproduced.
-   :Meanwhile: Install a drop-in for each of these services that
-      starts its commands from the runtime image, as the test VM does
-      in :src:`testing/vm/guest.sh`.
-
-U9 init can rebind the register after hiding this boot's record
-   :Affects: The one-binding-per-reset rule (T5).
-   :Consequence: ``init`` decides whether it bound the register this
-      boot from the eventlog and the boot ID it reads by path in its
-      mount namespace. When it finds no record it undefines and
-      redefines the register under the current PCR values (R22). Once
-      the earlier init record is dropped from the document, the evidence
-      of such a binding passes every check except a pin of the binding
-      PCRs.
-   :Status: Code-path reading, not reproduced.
-   :Meanwhile: Always pass ``--expect-bind-pcr=9`` and
-      ``--expect-bind-pcr=11`` with the initrd's values, or
-      ``--expect-pcr=9`` with the predicted value.
+.. _tm-u10:
 
 U10 Kernel prerequisites are not checked
-   :Affects: A5, A9 and A10.
+   :Affects: :ref:`A5 <tm-a5>`, :ref:`A9 <tm-a9>` and :ref:`A10 <tm-a10>`.
    :Consequence: A target with 32-bit compatibility, with a resume
       device in its UKI or with writes under mounted file systems
       allowed initializes without an error and without the protection
@@ -2104,16 +3061,19 @@ U10 Kernel prerequisites are not checked
    :Meanwhile: Build the kernel and its command line as
       :doc:`/operate/plan/hardening` describes.
 
+.. _tm-u11:
+
 U11 The boot continues when init fails
    :Affects: ``shirudo-initrd.service`` and the root file system's
-      ``init`` (R6, R7).
+      ``init`` (:ref:`R6 <tm-r6>`, :ref:`R7 <tm-r7>`).
    :Consequence: The initrd unit is wanted by ``initrd.target`` and has
       conditions, so a failure or a skip lets the target boot
       unprotected. A first ``init`` from the root file system is not
-      refused and takes its settings from the root file system. An
-      ``init`` that crashes once it has pinned the identity map leaves
-      the guards it attached so far, and every later ``init`` of that
-      boot refuses, so enforcement stays partial until the next reboot.
+      refused and takes its settings from the root file system,
+      ``tpm.mode`` among them. An ``init`` that crashes once it has
+      pinned the identity map leaves the guards it attached so far, and
+      every later ``init`` of that boot refuses, so enforcement stays
+      partial until the next reboot.
    :Status: Confirmed in code; what a crash leaves is a code-path
       reading, not reproduced.
    :Meanwhile: Attest every target after every boot with the bind PCRs
@@ -2121,8 +3081,10 @@ U11 The boot continues when init fails
       prefers a halted boot can add an ``OnFailure=`` drop-in to
       ``shirudo-initrd.service``; this is not tested.
 
+.. _tm-u13:
+
 U13 A revoked signer's historical vouches remain valid
-   :Affects: Vouched keys (R13).
+   :Affects: Vouched keys (:ref:`R13 <tm-r13>`).
    :Consequence: Vouches carry no time. A revoked key's vouch for another
       key still admits it when a config lists that key. This supports
       planned rotation but does not distinguish a legitimate earlier
@@ -2132,18 +3094,25 @@ U13 A revoked signer's historical vouches remain valid
       dependent key whose authority should no longer be trusted. A
       planned overlap is not sufficient compromise recovery by itself.
 
+.. _tm-u15:
+
 U15 Certificates are fetched without a pin
    :Affects: ``tools/gen-initrd/install.sh --cert <url>`` and
       ``shirudo bpm key add oci://...``, which image mode refuses on a
       target.
-   :Consequence: The certificate installed is whatever the URL served.
+   :Consequence: The target installs any certificate the URL serves.
    :Status: Confirmed in code.
    :Meanwhile: Pass a local file after checking its fingerprint.
 
+.. _tm-u16:
+
 U16 Boot restore is not all or nothing
-   :Affects: ``init`` (T6).
-   :Consequence: ``init`` restores archived upatches in name order and
-      stops at the first failure. The upatches it already restored stay
+   :Affects: ``init`` (:ref:`T6 <tm-t6>`).
+   :Consequence: ``init`` restores archived upatches in name order,
+      config upatches last, and stops at the first failure, other than a
+      uprobe target that is missing or another build, for which it
+      leaves the upatch out, and a config whose base it left out, which
+      it leaves out with its base. The upatches it already restored stay
       attached and pinned while no register is bound, so they run
       unmeasured.
    :Status: Confirmed in code.
@@ -2151,8 +3120,10 @@ U16 Boot restore is not all or nothing
       for want of an init record. See
       :doc:`/operate/troubleshoot/incident-tampered`.
 
+.. _tm-u17:
+
 U17 A stopped runtime command keeps its descriptors
-   :Affects: The descriptor checks of T2.
+   :Affects: The descriptor checks of :ref:`T2 <tm-t2>`.
    :Consequence: Runtime commands open link pins for short checks. No
       hook refuses signals, ``lsm/task_kill`` only counts them
       (``SealSignal``), and the kernel's own signals and the cgroup
@@ -2163,6 +3134,8 @@ U17 A stopped runtime command keeps its descriptors
    :Meanwhile: A stopped shirudo process is visible in the process
       list; compare the loaded links with the measured set when one is
       found.
+
+.. _tm-u20:
 
 U20 The keepalive reports only the last 512 tree operations
    :Affects: The keepalive body (``base_seq``, ``base_root``, ``mask``)
@@ -2175,7 +3148,11 @@ U20 The keepalive reports only the last 512 tree operations
       and compare the node with nodes of the same labels, but not which
       upatches added before the window the node should run, so it
       cannot check ``set_sha256`` against them. Every node that joins a
-      tree of more than 512 operations is in that case. The node keeps
+      tree of more than 512 operations from its first operation is in
+      that case. A node that joined through a snapshot reports the
+      operations of the snapshot before the ones past its join, and is
+      in that case once both together are more than 512 when the
+      backend first hears from it. The node keeps
       every outcome in ``upatch-tree/outcomes``; only the body leaves
       them out.
    :Status: Confirmed in code.
@@ -2183,60 +3160,115 @@ U20 The keepalive reports only the last 512 tree operations
       ``shirudo attest`` when its set matters: the register measures
       every upatch it loaded. See :doc:`/operate/run/attest`.
 
+.. _tm-u21:
+
+U21 Two readings of an archived Java upatch can disagree
+   :Affects: The index of shields (``/run/shirudo-java/index``) and the
+      jars under ``/run/shirudo-java/``.
+   :Consequence: The index is written from the header of each archive
+      alone, as a shield's jar can be megabytes, and the jars and the
+      agent's payload from the whole archive. Each reading takes an
+      archive it cannot parse for no Java load, but only the whole
+      archive is checked past its header: an archive too large, or one
+      whose header parses and whose body does not, is a Java load to the
+      index and none to the jars. The index then names a shield whose
+      jar the target does not install. The ``fuzz-upatch`` target holds
+      the header alone to the one the whole archive gives wherever the
+      whole archive parses, but not the other way. The archives are
+      sealed and only a
+      load that verified them writes them, so it takes a damaged file,
+      not root alone.
+   :Status: Code-path reading, not reproduced.
+   :Meanwhile: Nothing to do on a target whose archives only shirudo
+      wrote; a target that reports a shield in the index without its
+      jar under ``/run/shirudo-java/`` has a damaged archive, which an
+      unload and a load of that upatch replace.
+
 Deferred mitigations
 --------------------
 
 These are in scope and not built yet:
 
+.. _tm-d1:
+
 D1 Authenticated config PCR writers
    Restrict who extends the config PCR and bind its measurements to
-   completed activations (R4).
+   completed activations (:ref:`R4 <tm-r4>`).
+
+.. _tm-d2:
 
 D2 Config rollback prevention
    Refuse a config older than the one a target activated, and
-   authenticate the selection journal (R14).
+   authenticate the selection journal (:ref:`R14 <tm-r14>`).
+
+.. _tm-d3:
 
 D3 The register as a systemd NvPCR
    Register the index as a systemd NvPCR, so that its name follows the
    UKI signing key instead of each boot's PCR values and systemd-aware
    verifiers find it in PCR 9, and measure the anchor through
-   ``systemd-pcrextend`` so that systemd's log explains it (R11).
+   ``systemd-pcrextend`` so that systemd's log explains it
+   (:ref:`R11 <tm-r11>`).
+
+.. _tm-d4:
 
 D4 Signed PCR policies
    Signed policies for the kernel and initrd PCRs, so that a verifier
    needs no golden values.
 
+.. _tm-d5:
+
 D5 In-kernel detach
    Detach and unpin from the signed unload directive in kernel context,
    which :src:`bpf/unload.c` holds a placeholder for, once ``bpf_sys_bpf()``
-   supports it (R1).
+   supports it (:ref:`R1 <tm-r1>`).
+
+.. _tm-d7:
 
 D7 Pins without the mount tree
    Keep the enforcement links alive without depending on the bpffs
-   mount (R3), tracked in `issue 22
+   mount (:ref:`R3 <tm-r3>`), tracked in `issue 22
    <https://github.com/shirudo-dev/shirudo/issues/22>`__.
 
-D8 Legacy mount moves
-   Check the source of a legacy ``MS_MOVE`` (R3), tracked in `issue 12
-   <https://github.com/shirudo-dev/shirudo/issues/12>`__.
+.. _tm-d9:
 
 D9 Perf events across exec
    Refuse task-bound perf events that a task opened before the exec
-   that marks it (T3), tracked in `issue 11
+   that marks it (:ref:`T3 <tm-t3>`), tracked in `issue 11
    <https://github.com/shirudo-dev/shirudo/issues/11>`__.
+
+.. _tm-d10:
 
 D10 A payload type in the signed message
    Sign the payload type with the loader and the data, so that a
-   signature made for a Java upatch verifies for nothing a BPF header
-   can describe, and the reverse, without resting on the signed
-   sections that follow (T15).
+   signature made for a Java upatch verifies for no payload a BPF
+   header can describe, and the reverse, without resting on the signed
+   sections that follow (:ref:`T15 <tm-t15>`).
+
+.. _tm-d11:
+
+D11 Propagation changes through the new mount API
+   The pivot and legacy propagation guards cover the initrd handoff
+   (:ref:`T2 <tm-t2>`). The pinned kernel still needs an LSM hook for
+   propagation changes through ``mount_setattr(2)``, including recursive
+   changes. Compare both interfaces when testing a kernel with that
+   hook. See the `propagation review on PR 213
+   <https://github.com/shirudo-dev/shirudo/pull/213#issuecomment-7111496290>`__.
+
+.. _tm-d12:
+
+D12 Leave a tree without a gap
+   A target that leaves a tree unloads what that tree loaded and loads
+   the new tree's set, so a upatch both trees carry is gone for the
+   length of one sync (:ref:`R1 <tm-r1>`). Walk the new tree before the
+   leave and spare what it would load again.
 
 Out of scope
 ------------
 
 - Compromise of the operator host or of the signing key itself.
 - A malicious or faulty kernel, verifier, TPM or hardware, and physical
-  attacks (ADV-G).
+  attacks (:ref:`ADV-G <tm-adv-g>`).
 - Denial of service: removing the binary, cutting the network, filling
   the disk, holding a lock file, stopping a process. shirudo refuses
   rather than fail over, and several such refusals are listed above.
@@ -2258,48 +3290,55 @@ the procedures.
 The deployer:
 
 - Builds the kernel with the signed-loader ABI and the kernel project
-  patch set (A3), ``CONFIG_MODULE_SIG`` (A4), ``CONFIG_COMPAT=n`` (A5),
-  the TPM driver without ``i2c-dev`` or ``spidev`` on its bus (A8), and
-  ``CONFIG_BLK_DEV_WRITE_MOUNTED=n`` (A10); the pre-flight of ``init``
-  refuses a kernel without A4
+  patch set (:ref:`A3 <tm-a3>`), ``CONFIG_MODULE_SIG``
+  (:ref:`A4 <tm-a4>`), ``CONFIG_COMPAT=n`` (:ref:`A5 <tm-a5>`), the TPM
+  driver without ``i2c-dev`` or ``spidev`` on its bus
+  (:ref:`A8 <tm-a8>`), and ``CONFIG_BLK_DEV_WRITE_MOUNTED=n``
+  (:ref:`A10 <tm-a10>`); the pre-flight of ``init`` refuses a kernel
+  without :ref:`A4 <tm-a4>`
 - Boots a signed, measured UKI under Secure Boot whose command line
   carries ``lsm=`` with ``bpf``, ``bpf.keyring_unsealed=1`` and
   ``dm_verity.keyring_unsealed=1``, and whose command line, kernel and
-  initrd name no resume device (A6, A9, A11)
-- Keeps generic tools off the runtime image (A14)
-- Keeps the environment files of the units absent or empty (U3) and
-  starts every shirudo unit from the runtime image (U7)
-- Uses only ML-DSA-87 certificates from ``shirudo genkey``, repository
-  certificates included (U4)
-- Treats the TPM owner password as known to root (R20)
-- Checks the fingerprint of every certificate it installs (U15)
-- Watches the size of the eventlog (U6) and the keepalives, and treats a
-  ``tampered`` status as an incident to understand, not a condition to
-  retry (:doc:`/operate/troubleshoot/incident-tampered`)
+  initrd name no resume device (:ref:`A6 <tm-a6>`, :ref:`A9 <tm-a9>`,
+  :ref:`A11 <tm-a11>`)
+- Keeps generic tools off the runtime image (:ref:`A14 <tm-a14>`)
+- Keeps the environment files of the units absent or empty
+  (:ref:`U3 <tm-u3>`)
+- Treats the TPM owner password as known to root (:ref:`R20 <tm-r20>`)
+- Checks the fingerprint of every certificate it installs
+  (:ref:`U15 <tm-u15>`)
+- Watches the size of the eventlog (:ref:`U6 <tm-u6>`) and the
+  keepalives, and treats a ``tampered`` status as an incident to
+  understand, not a condition to retry
+  (:doc:`/operate/troubleshoot/incident-tampered`)
 
 The verifier:
 
 - Uses a fresh, unique ``--nonce`` for each verification
 - Records the attestation key name at enrollment after a challenge whose
   endorsement key chains through ``--ek-ca`` or matches ``--ek-name``,
-  and passes ``--ak-name`` on every verification (U1, R10)
+  and passes ``--ak-name`` on every verification (:ref:`U1 <tm-u1>`,
+  :ref:`R10 <tm-r10>`)
 - Pins the binding with ``--expect-bind-pcr=9=<value>`` and
-  ``--expect-bind-pcr=11=<value>`` (U9, R7, R12)
+  ``--expect-bind-pcr=11=<value>`` (:ref:`R7 <tm-r7>`,
+  :ref:`R12 <tm-r12>`)
 - Gives an expected state: ``--cert`` with ``--upatch`` or ``--expect``
-  and ``--tree-root``, or ``--expect-chain`` (U1)
-- Gives ``--expect-config-root`` with ``--expect-config-pcr`` (R14)
-- Gives ``--strict-anchor`` where nothing else measures into PCR 9
-  after ``init`` (R11), and ``--expect-pcr`` for the firmware, kernel and
-  initrd values its policy accepts
+  and ``--tree-root``, or ``--expect-chain`` (:ref:`U1 <tm-u1>`)
+- Gives ``--expect-config-root`` with ``--expect-config-pcr``
+  (:ref:`R14 <tm-r14>`)
+- Gives ``--strict-anchor`` where no other component measures into PCR 9
+  after ``init`` (:ref:`R11 <tm-r11>`), and ``--expect-pcr`` for the
+  firmware, kernel and initrd values its policy accepts
 - Treats ``bound_in``, the eventlog's content beyond the replay,
   ``shirudo status``, the keepalives and the tamper counters as the
-  target's own account (R17)
+  target's own account (:ref:`R17 <tm-r17>`)
 
 Related
 -------
 
 - :doc:`security-model` for the short version
 - :doc:`tamper-counters` for every counter and its hooks
+- :ref:`coverage-by-threat` for the tests that exercise each threat
 - :doc:`cryptography` for every algorithm and where it is used
 - :doc:`/internals/enforcement`, :doc:`/internals/seal`,
   :doc:`/internals/signed-loader` and

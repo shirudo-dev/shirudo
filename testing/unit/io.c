@@ -147,6 +147,19 @@ static void bpffs_mounted_at_wants_the_root_of_a_bpffs(void)
 	EXPECT_EQ(bpffs_mounted_at("/dev/null"), -ENOTDIR);
 }
 
+static void open_beneath_same_mount_stops_at_proc(void)
+{
+	int root = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	int fd;
+
+	ASSERT_TRUE(root >= 0);
+	fd = open_beneath(root, "proc", O_RDONLY | O_DIRECTORY);
+	ASSERT_TRUE(fd >= 0);
+	close(fd);
+	EXPECT_EQ(open_beneath_same_mount(root, "proc", O_RDONLY | O_DIRECTORY), -EXDEV);
+	close(root);
+}
+
 static int etc_fd = -1;
 
 static int remove_entry(const char *path, const struct stat *st, int type,
@@ -592,6 +605,101 @@ static void check_trusted_follows_its_prefix_linked_elsewhere(void)
 	remove_etc();
 }
 
+static void open_beneath_same_mount_refuses_a_bind(void)
+{
+	char source[PATH_MAX], alias[PATH_MAX];
+	int fd;
+
+	need_root("needs root for a private bind mount");
+	if (unshare(CLONE_NEWNS))
+		unit_skip("cannot make a mount namespace");
+	ASSERT_EQ(mount(NULL, "/", NULL, MS_REC | MS_PRIVATE, NULL), 0);
+	make_etc();
+	make_dir("source", 0700);
+	make_dir("alias", 0700);
+	ASSERT_TRUE(strsprintf(source, sizeof(source), "%s/source", etc_dir) > 0);
+	ASSERT_TRUE(strsprintf(alias, sizeof(alias), "%s/alias", etc_dir) > 0);
+	ASSERT_EQ(mount(source, alias, NULL, MS_BIND, NULL), 0);
+	fd = open_beneath(etc_fd, "alias", O_RDONLY | O_DIRECTORY);
+	ASSERT_TRUE(fd >= 0);
+	close(fd);
+	EXPECT_EQ(open_beneath_same_mount(etc_fd, "alias", O_RDONLY | O_DIRECTORY), -EXDEV);
+	ASSERT_EQ(umount(alias), 0);
+	remove_etc();
+}
+
+static void open_in_root_resolves_as_the_root_would(void)
+{
+	char outside[PATH_MAX];
+	struct stat st, want;
+	int fd;
+
+	make_etc_in("/tmp");
+	make_dir("usr", 0755);
+	make_file("usr/lib", 0644);
+	make_link("/usr/lib", "abs");
+	make_link("../../../usr/lib", "up");
+	ASSERT_EQ(fstatat(etc_fd, "usr/lib", &want, 0), 0);
+	ASSERT_TRUE(strsprintf(outside, sizeof(outside), "%s/usr/lib",
+			       etc_dir) > 0);
+
+	fd = open_in_root(etc_fd, "/usr/lib", O_RDONLY);
+	ASSERT_TRUE(fd >= 0);
+	ASSERT_EQ(fstat(fd, &st), 0);
+	EXPECT_TRUE(st.st_dev == want.st_dev && st.st_ino == want.st_ino);
+	close(fd);
+	/* The host has a directory at /usr/lib, the tree a file. */
+	fd = open_in_root(etc_fd, "/abs", O_RDONLY);
+	ASSERT_TRUE(fd >= 0);
+	ASSERT_EQ(fstat(fd, &st), 0);
+	EXPECT_TRUE(st.st_dev == want.st_dev && st.st_ino == want.st_ino);
+	close(fd);
+	fd = open_in_root(etc_fd, "/up", O_RDONLY);
+	ASSERT_TRUE(fd >= 0);
+	ASSERT_EQ(fstat(fd, &st), 0);
+	EXPECT_TRUE(st.st_dev == want.st_dev && st.st_ino == want.st_ino);
+	close(fd);
+	EXPECT_EQ(open_in_root(etc_fd, outside, O_RDONLY), -ENOENT);
+	/*
+	 * QEMU user emulation, which CI runs riscv64 under, answers an open
+	 * of /proc/self/exe itself, with ELOOP under RESOLVE_NO_MAGICLINKS,
+	 * where the kernel resolves the path in the root and finds nothing.
+	 */
+	fd = open_in_root(etc_fd, "/proc/self/exe", O_RDONLY);
+	EXPECT_TRUE(fd == -ENOENT || fd == -ELOOP);
+	EXPECT_EQ(open_in_root(etc_fd, "usr/lib", O_RDONLY), -EINVAL);
+
+	fd = open_in_root(-1, outside, O_RDONLY);
+	ASSERT_TRUE(fd >= 0);
+	ASSERT_EQ(fstat(fd, &st), 0);
+	EXPECT_TRUE(st.st_dev == want.st_dev && st.st_ino == want.st_ino);
+	close(fd);
+	remove_etc();
+}
+
+static void create_beneath_same_mount_makes_one_new_file(void)
+{
+	struct stat st;
+	int fd;
+
+	make_etc_in("/tmp");
+	fd = create_beneath_same_mount(etc_fd, "new", O_WRONLY, 0600);
+	ASSERT_TRUE(fd >= 0);
+	ASSERT_EQ(fstat(fd, &st), 0);
+	EXPECT_EQ(st.st_mode & 07777, 0600);
+	close(fd);
+	EXPECT_EQ(create_beneath_same_mount(etc_fd, "new", O_WRONLY, 0600),
+		  -EEXIST);
+	EXPECT_EQ(create_beneath_same_mount(etc_fd, "../new", O_WRONLY, 0600),
+		  -EXDEV);
+	/* A link under the name is in the way, and its target is not made. */
+	ASSERT_EQ(symlinkat("missing", etc_fd, "link"), 0);
+	EXPECT_EQ(create_beneath_same_mount(etc_fd, "link", O_WRONLY, 0600),
+		  -EEXIST);
+	EXPECT_EQ(faccessat(etc_fd, "missing", F_OK, 0), -1);
+	remove_etc();
+}
+
 /* The same, the directory linked to on a file system of its own. */
 static void check_trusted_follows_its_prefix_onto_another_mount(void)
 {
@@ -826,7 +934,74 @@ static void read_file_takes_a_file_renamed_over_or_refuses_it(void)
 	remove_etc();
 }
 
+/* Writes n bytes of c into a pipe from a child and returns its read end. */
+static int pipe_of(size_t n, char c)
+{
+	char buf[4096];
+	int fds[2];
+	pid_t pid;
+
+	ASSERT_EQ(pipe(fds), 0);
+	pid = fork();
+	ASSERT_TRUE(pid >= 0);
+	if (!pid) {
+		close(fds[0]);
+		memset(buf, c, sizeof(buf));
+		while (n) {
+			size_t chunk = min(n, sizeof(buf));
+
+			if (write_complete(fds[1], buf, chunk))
+				_exit(1);
+			n -= chunk;
+		}
+		_exit(0);
+	}
+	close(fds[1]);
+	return fds[0];
+}
+
+/*
+ * A pipe read to its end, across the buffer's growth, up to max and no
+ * further: a byte past max is -EFBIG, and the input is NUL-terminated.
+ */
+static void read_stream_takes_a_pipe_up_to_max(void)
+{
+	static const size_t sizes[] = { 0, 1, 4095, 4096, 10000, 65536 };
+	size_t i, j, len;
+	char *body;
+	int fd;
+
+	for (i = 0; i < ARRAY_SIZE(sizes); i++) {
+		fd = pipe_of(sizes[i], 'x');
+		ASSERT_EQ(read_stream(fd, 65536, &body, &len), 0);
+		close(fd);
+		EXPECT_EQ(len, sizes[i]);
+		EXPECT_EQ(body[len], '\0');
+		for (j = 0; j < len; j++)
+			if (body[j] != 'x')
+				break;
+		EXPECT_EQ(j, len);
+		xfree(body, len + 1);
+		while (waitpid(-1, NULL, 0) > 0)
+			;
+	}
+	fd = pipe_of(65537, 'x');
+	EXPECT_EQ(read_stream(fd, 65536, &body, &len), -EFBIG);
+	close(fd);
+	while (waitpid(-1, NULL, 0) > 0)
+		;
+	fd = pipe_of(1, 'x');
+	EXPECT_EQ(read_stream(fd, 0, &body, &len), -EFBIG);
+	close(fd);
+	while (waitpid(-1, NULL, 0) > 0)
+		;
+}
+
 static const struct unit_case cases[] = {
+	UNIT_CASE(open_beneath_same_mount_stops_at_proc),
+	UNIT_CASE(open_beneath_same_mount_refuses_a_bind),
+	UNIT_CASE(open_in_root_resolves_as_the_root_would),
+	UNIT_CASE(create_beneath_same_mount_makes_one_new_file),
 	UNIT_CASE(lines_len_ends_at_the_last_newline),
 	UNIT_CASE(append_line_adds_one_record),
 	UNIT_CASE(append_line_drops_what_did_not_finish),
@@ -852,6 +1027,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(check_trusted_lets_a_user_follow_its_own_links),
 	UNIT_CASE(check_trusted_refuses_a_link_another_user_owns),
 	UNIT_CASE(read_file_takes_a_file_renamed_over_or_refuses_it),
+	UNIT_CASE(read_stream_takes_a_pipe_up_to_max),
 	{}
 };
 

@@ -1,2 +1,5 @@
 /badDecoder.jar
 target/
+/pqcTlsProbe.jar
+/pqcTlsServer.jar
+/javaShields.jar

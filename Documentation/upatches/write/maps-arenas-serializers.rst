@@ -56,6 +56,9 @@ with an MMU and a BPF JIT that supports arenas: x86-64, arm64, and
 riscv64 on CPUs with the Zacas extension. :doc:`/contribute/arch-support`
 lists the conditions.
 
+Allocate arena pages from the BPF program. The signed loader cannot
+initialize global ``__arena`` variables, so the builder rejects them.
+
 obs_table.h template
 --------------------
 
@@ -63,7 +66,23 @@ obs_table.h template
 source defines the table's name, key and value types, capacity, bucket
 count, record size and record encoder, and includes the file once per
 table. Each inclusion produces a hash table in the arena and a serializer
-for it.
+for it. It also defines ``<table>_init()``, which the test-run program
+calls to allocate the table's two buffers, and ``<table>_touch()``,
+which a hook calls with a key to get the entry it updates.
+:src:`upatches/kernel-obs/obs_exec.bpf.c` defines one table, which its
+``lsm.s/bprm_check_security`` program fills.
+
+The operator package does not install ``obs_table.h``. ``shirudo build``
+and ``bpm build`` put libbpf's headers and ``misc.h``, ``serializer.h``,
+``policy.h``, ``xattr.h`` and ``decoder.h`` on the include path, from
+``bpf/lib/`` in a checkout or from ``/usr/share/shirudo/bpf/include``.
+``obs_table.h`` also needs :src:`upatches/kernel-obs/obs_common.h`,
+which defines the arena map ``obs_i_arena``, the ``shirudo_ser`` map, the
+page header and the helpers the table calls. A upatch outside the tree
+copies both files into its package directory beside its source, because
+clang looks for a header included in quotes first in the directory of the
+file that includes it. The arena's size, ``OBS_ARENA_PAGES`` in
+``obs_common.h``, has to hold two buffers of every table.
 
 The table is double-buffered, as Figure 1 shows. Hooks insert into the
 active buffer. A probe chain of bounded length finds an existing key, and
@@ -90,7 +109,7 @@ carries the interval's start, the number of records, the ``overflow`` and
 which a decoder uses to turn record timestamps into wall-clock time.
 
 A serializer is named after a map, and the builder requires that map to
-exist. When all tables live in one arena, a table has no map of its own,
+exist. When all tables live in one arena, a table has no map,
 so ``kernel-obs`` declares a one-entry array map per table, ``exec``,
 ``net`` and the others, to carry the name the serializer, the decoder and
 the operator use.
@@ -156,21 +175,43 @@ The cursor's meaning belongs to the serializer: an index into a table, a
 position in a tree walk, anything that lets the next run continue where
 the last one stopped.
 
+The serializer of ``java-watch``, in
+:src:`upatches/java-watch/java-watch.bpf.c`, renders its table of JVMs
+into one chunk per page. Its cursor is the next slot of the table, and a
+read frees no slot, with or without the peek flag:
+
+.. literalinclude:: ../../../upatches/java-watch/java-watch.bpf.c
+   :language: c
+   :prepend: SEC("syscall")
+   :start-at: int shirudo_serialize__jvms(
+   :end-before: /* 1 with the libjvm.so
+
+``jw_emit_cb()`` writes one record per JVM after the page's first record
+and stops when the chunk is full. ``jw_emit_header()`` writes that first
+record, which holds the table's capacity, its overflow count and the time
+of the read. ``jw_chunk_meta()`` fills the chunk's header for a page of
+one chunk, with the page index, cursor and invocation id from ``ctx`` and
+the next slot as ``next_cursor``. ``jw_serial_error()`` puts a negative
+``status`` in the chunk, which fails the read.
+
 Draining and peeking
 --------------------
 
-Whether a read consumes the data is the serializer's decision. shirudo
-passes one flag, ``SERIAL_CTX_F_PEEK``, and nothing else. The
-convention every shipped serializer follows: without the flag, the read
-drains. It hands over the interval collected since the previous export
-and resets it, as ``obs_table.h`` does with its swap and clear. With the
-flag, it reads the interval that is still being collected and changes
-nothing, and ``obs_table.h`` marks such a page header as a peek.
+Whether a read consumes the data is the serializer's decision. The only
+flag shirudo passes is ``SERIAL_CTX_F_PEEK``. The convention every
+shipped serializer follows: without the flag, the read drains. It hands
+over the interval collected since the previous export and resets it, as
+``obs_table.h`` does with its swap and clear. With the flag, it reads
+the interval that is still being collected and leaves it unchanged, and
+``obs_table.h`` marks such a page header as a peek.
 
 On a target, ``shirudo-map-export.timer`` runs ``shirudo upatch map
---all`` five seconds after each previous run, and every such run drains.
-A manual ``shirudo upatch map <upatch> <map>`` drains too and takes the
-records away from the exporter. Add ``--peek`` to look without taking.
+--all`` 60 seconds after each previous run, and every such run drains.
+A manual ``shirudo upatch map <upatch> <map>`` that prints to standard
+output peeks, so the records stay for the export timer. A run with
+``--json=<path>``, ``--otel`` or ``--all`` exports and drains like the
+timer's run, and takes the records away from it unless you add
+``--peek``.
 
 What the export reads
 ---------------------

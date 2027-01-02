@@ -1,0 +1,128 @@
+% SPDX-License-Identifier: BSD-2-Clause
+% Copyright (c) 2026 Authors of shirudo
+%
+% The checks main() and image_enter() run before a command acts, in
+% order, and what each refusal prints
+% (operate/troubleshoot/troubleshooting.rst).
+\documentclass[tikz,dvisvgm]{standalone}
+\usepackage{shirudo-figure}
+
+\begin{document}
+\begin{tikzpicture}
+  \useasboundingbox (0,0) rectangle (840,900);
+
+  \begin{scope}[every node/.append style={anchor=base west}]
+  \node[small, note, font=\figsmall\bfseries] at (136,22) {Check, in order};
+  \node[small, note, font=\figsmall\bfseries] at (376,22) {What a refusal prints};
+  \node[small, note, font=\figsmall\bfseries, anchor=base east] at (116,22) {Skips the rest};
+  \draw[box, rounded corners=3bp] (136,34) rectangle (356,78);
+  \node[anchor=base] at (246,52) {harden the process};
+  \node[small, note, anchor=base] at (246,68) {personality, limits, timers, mlockall};
+  \draw[flow, fig-accent] (356,56) -- (368,56);
+  \node[mono] at (376,53) {hardening: cannot lock process memory: \textless{}error\textgreater{}};
+  \node[small, note] at (376,66) {or a message of an earlier hardening step};
+  \draw[box, rounded corners=3bp] (136,92) rectangle (356,136);
+  \node[anchor=base] at (246,110) {find the command};
+  \node[small, note, anchor=base] at (246,126) {in the dispatch table};
+  \draw[flow, fig-accent] (356,114) -- (368,114);
+  \node[mono] at (376,111) {shirudo: \textquotesingle{}\textless{}name\textgreater{}\textquotesingle{} is not a command};
+  \node[small, note] at (376,124) {or is ambiguous, with the names it matches; exit 2};
+  \draw[box, rounded corners=3bp] (136,156) rectangle (356,200);
+  \node[anchor=base] at (246,174) {a gated command?};
+  \node[small, note, anchor=base] at (246,190) {all but the seven at the left};
+  \draw[link] (136,178) -- (124,178);
+  \node[small, note, anchor=base east] at (116,162) {init, genkey, build,};
+  \node[small, note, anchor=base east] at (116,175) {help, version,};
+  \node[small, note, anchor=base east] at (116,188) {image build and};
+  \node[small, note, anchor=base east] at (116,201) {image verify};
+  \draw[box, rounded corners=3bp] (136,235.5) rectangle (356,279.5);
+  \node[anchor=base] at (246,253.5) {enforcement and identity pin};
+  \node[small, note, anchor=base] at (246,269.5) {prctl, /run/shirudo/bpffs/identity};
+  \draw[flow, fig-accent] (356,257.5) -- (368,257.5);
+  \node[mono] at (376,232) {\textless{}command\textgreater{}: image state: Permission denied};
+  \node[small, note] at (376,245) {enforcing, and the LSM refuses the pin to a binary};
+  \node[small, note] at (376,258) {that is not the runtime binary};
+  \node[mono] at (376,277) {\textless{}command\textgreater{}: image state: Protocol error};
+  \node[small, note] at (376,290) {the pin, but no enforcement};
+  \draw[link] (136,257.5) -- (124,257.5);
+  \node[small, note, anchor=base east] at (116,241.5) {no enforcement and};
+  \node[small, note, anchor=base east] at (116,254.5) {no identity pin: an};
+  \node[small, note, anchor=base east] at (116,267.5) {operator host, or a};
+  \node[small, note, anchor=base east] at (116,280.5) {target before init};
+  \draw[box, rounded corners=3bp] (136,324.5) rectangle (356,368.5);
+  \node[anchor=base] at (246,342.5) {guard links, runtime image};
+  \node[small, note, anchor=base] at (246,358.5) {as init attached and recorded them};
+  \draw[flow, fig-accent] (356,346.5) -- (368,346.5);
+  \node[mono] at (376,321) {image: missing or invalid guard \textless{}pin\textgreater{}: \textless{}error\textgreater{}};
+  \node[mono] at (376,334) {\textless{}command\textgreater{}: image state: \textless{}error\textgreater{}};
+  \node[small, note] at (376,347) {a guard link is not pinned, or not on its hook and maps};
+  \node[mono] at (376,366) {\textless{}command\textgreater{}: image state: \textless{}error\textgreater{}};
+  \node[small, note] at (376,379) {the runtime mount is not the recorded device and entry};
+  \draw[box, rounded corners=3bp] (136,398) rectangle (356,442);
+  \node[anchor=base] at (246,416) {environment variables};
+  \node[small, note, anchor=base] at (246,432) {nine that a target refuses};
+  \draw[flow, fig-accent] (356,420) -- (368,420);
+  \node[mono] at (376,417) {bootstrap override \textless{}name\textgreater{} is forbidden};
+  \node[mono] at (376,430) {\textless{}command\textgreater{}: image state: Operation not permitted};
+  \draw[box, rounded corners=3bp] (136,456) rectangle (356,500);
+  \node[anchor=base] at (246,474) {operator options};
+  \node[small, note, anchor=base] at (246,490) {-{}-keys-dir, -{}-cert, -{}-tcti};
+  \draw[flow, fig-accent] (356,478) -- (368,478);
+  \node[mono] at (376,475) {\textless{}command\textgreater{}: \textless{}option\textgreater{} is refused on a target, which takes};
+  \node[mono] at (376,488) {keys and TPM settings only from its authenticated images};
+  \draw[box, rounded corners=3bp] (136,514) rectangle (356,558);
+  \node[anchor=base] at (246,532) {the TPM};
+  \node[small, note, anchor=base] at (246,548) {the session key name init froze};
+  \draw[flow, fig-accent] (356,536) -- (368,536);
+  \node[mono] at (376,533) {tpm: not the TPM init bound (session key name differs)};
+  \node[mono] at (376,546) {\textless{}command\textgreater{}: image state: Permission denied};
+  \draw[box, rounded corners=3bp] (136,607) rectangle (356,651);
+  \node[anchor=base] at (246,625) {config operation lock};
+  \node[small, note, anchor=base] at (246,641) {/var/lib/shirudo/config-update/lock};
+  \draw[flow, fig-accent] (356,629) -- (368,629);
+  \node[small, note] at (376,584) {after 1 s, while it waits};
+  \node[mono] at (376,597) {\textless{}command\textgreater{}: waiting for another shirudo command to};
+  \node[mono] at (376,610) {release the config operation lock};
+  \node[small, note] at (376,629) {after 30 s};
+  \node[mono] at (376,642) {\textless{}command\textgreater{}: another shirudo command still holds the config};
+  \node[mono] at (376,655) {operation lock /var/lib/shirudo/config-update/lock};
+  \node[mono] at (376,668) {after 30 seconds};
+  \node[mono] at (376,681) {\textless{}command\textgreater{}: image state: Resource temporarily unavailable};
+  \draw[link] (136,629) -- (124,629);
+  \node[small, note, anchor=base east] at (116,613) {image update, stage};
+  \node[small, note, anchor=base east] at (116,626) {and status; update};
+  \node[small, note, anchor=base east] at (116,639) {and stage check the};
+  \node[small, note, anchor=base east] at (116,652) {config themselves};
+  \draw[box, rounded corners=3bp] (136,741) rectangle (356,785);
+  \node[anchor=base] at (246,759) {config activation};
+  \node[small, note, anchor=base] at (246,775) {complete, replayed, mounted};
+  \draw[flow, fig-accent] (356,763) -- (368,763);
+  \node[mono] at (376,712) {\textless{}command\textgreater{}: image state: Operation now in progress};
+  \node[small, note] at (376,725) {pending until the next boot};
+  \node[mono] at (376,744) {\textless{}command\textgreater{}: image state: Structure needs cleaning};
+  \node[small, note] at (376,757) {the config PCR, the records and the mount disagree};
+  \node[mono] at (376,776) {\textless{}command\textgreater{}: image state: Stale file handle};
+  \node[small, note] at (376,789) {the record is of another TPM boot};
+  \node[mono] at (376,808) {\textless{}command\textgreater{}: image state: Key was rejected by service};
+  \node[small, note] at (376,821) {the mounted config is not the selected one};
+  \draw[link] (136,763) -- (124,763);
+  \node[small, note, anchor=base east] at (116,760) {status, which};
+  \node[small, note, anchor=base east] at (116,773) {reports the state};
+  \draw[box, rounded corners=3bp] (136,844) rectangle (356,888);
+  \node[anchor=base] at (246,862) {the command runs};
+  \node[small, note, anchor=base] at (246,878) {holding the lock if it took it};
+  \draw[link] (124,178) -- (124,866);
+  \draw[flow] (124,866) -- (134,866);
+  \draw[flow] (246,78) -- (246,90);
+  \draw[flow] (246,136) -- (246,154);
+  \draw[flow] (246,200) -- (246,233.5);
+  \draw[flow] (246,279.5) -- (246,322.5);
+  \draw[flow] (246,368.5) -- (246,396);
+  \draw[flow] (246,442) -- (246,454);
+  \draw[flow] (246,500) -- (246,512);
+  \draw[flow] (246,558) -- (246,605);
+  \draw[flow] (246,651) -- (246,739);
+  \draw[flow] (246,785) -- (246,842);
+  \end{scope}
+\end{tikzpicture}
+\end{document}

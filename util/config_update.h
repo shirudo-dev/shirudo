@@ -57,6 +57,8 @@ struct config_update_ops {
 			  enum config_update_checkpoint checkpoint);
 	/* How long to wait for another command's operation lock; 0 fails at once. */
 	__u32 lock_wait_ms;
+	/* The command that waits, to prefix the message; NULL for "image". */
+	const char *(*command)(void *ctx);
 };
 
 typedef int (*shirudo_config_cb)(const struct config_update_record *r,
@@ -85,6 +87,10 @@ int config_update_stage(struct config_update *update,
 			const struct config_update_target *target);
 int config_update_stage_read(struct config_update *update,
 			     struct config_update_record *out);
+/* As for config_update_staged(), before checking the next TPM reset. */
+int config_update_next_boot(struct config_update *update,
+			    const struct config_update_record *previous,
+			    struct config_update_target *target);
 /* 1 selects an eligible staged target, 0 leaves the current selection. */
 int config_update_staged(struct config_update *update,
 			 const struct config_update_record *previous,

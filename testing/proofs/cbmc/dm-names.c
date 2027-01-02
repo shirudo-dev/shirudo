@@ -42,6 +42,21 @@ static bool decimal(const char *s, size_t n)
 	return n;
 }
 
+static void number(const char *s, size_t len)
+{
+	__u64 value, previous = value, expected = 0;
+	bool valid = decimal(s, len);
+	size_t i;
+	int ret;
+
+	for (i = 0; valid && i < len; i++)
+		expected = expected * 10 + (__u64)(s[i] - '0');
+	ret = dm_number(s, len, &value);
+	__CPROVER_assert(valid ? !ret && value == expected :
+			 ret == -EINVAL && value == previous,
+			 "decimal number exact or output unchanged");
+}
+
 #define DM_NAME_LEN	127
 
 static bool name_valid(const char *name, size_t n)
@@ -84,6 +99,7 @@ void harness(void)
 	long_name(DM_NAME_LEN + 1);
 	__CPROVER_assume(len <= LEN_MAX);
 	token = (struct dm_token){ any_input(len, LEN_MAX), len };
+	number(token.s, len);
 	if (dm_device(&token, &dev))
 		return;
 	colon = (size_t)((const char *)memchr(token.s, ':', len) - token.s);

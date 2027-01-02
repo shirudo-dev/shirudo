@@ -38,6 +38,7 @@
 #include "util/identity.h"
 #include "util/io.h"
 #include "util/image_keys.h"
+#include "util/jar.h"
 #include "util/json.h"
 #include "util/keyring.h"
 #include "util/keys.h"
@@ -55,7 +56,7 @@ static X509 *read_cert_der(const char *path)
 	X509 *c;
 
 	if (fd < 0) {
-		pr_err("open %s: %s", path, strerror(-fd));
+		pr_err("keys: open %s: %s", path, strerror(-fd));
 		return NULL;
 	}
 	bio = BIO_new_fd(fd, BIO_CLOSE);
@@ -79,7 +80,7 @@ static EVP_PKEY *read_priv_pem(const char *path)
 
 	fd = open(path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0) {
-		pr_err("open %s: %s", path, strerror(errno));
+		pr_err("keys: open %s: %s", path, strerror(errno));
 		return NULL;
 	}
 	/* Unbuffered, where a FILE would keep the key in memory freed unscrubbed. */
@@ -96,24 +97,37 @@ static EVP_PKEY *read_priv_pem(const char *path)
 	return k;
 }
 
+/* "CN=shirudo, O=example", as cert_subject() writes it for status. */
 static void name_to_str(const X509_NAME *name, char *out, size_t out_sz)
 {
-	if (!X509_NAME_oneline(name, out, (int)out_sz) &&
-	    strscpy(out, "(parse error)", out_sz) < 0)
-		out[0] = '\0';
+	char *text;
+	BIO *bio;
+	long len;
+
+	if (strscpy(out, "?", out_sz) < 0)
+		return;
+	bio = BIO_new(BIO_s_mem());
+	if (!bio)
+		return;
+	if (X509_NAME_print_ex(bio, name, 0,
+			       XN_FLAG_ONELINE & ~XN_FLAG_SPC_EQ) >= 0) {
+		len = BIO_get_mem_data(bio, &text);
+		if (len >= 0 && (size_t)len < out_sz) {
+			memcpy(out, text, (size_t)len);
+			out[len] = '\0';
+		}
+	}
+	BIO_free(bio);
 }
 
-static void asn1_time_to_iso(const ASN1_TIME *t, char *out, size_t out_sz)
+/* UTC to the second, as cert_not_before() writes it for status. */
+static void asn1_time_to_utc(const ASN1_TIME *t, char *out, size_t out_sz)
 {
 	struct tm tm;
 
-	if (!ASN1_TIME_to_tm(t, &tm)) {
-		if (strscpy(out, "(unparseable)", out_sz) < 0)
-			out[0] = '\0';
-		return;
-	}
-	if (!strftime(out, out_sz, "%Y-%m-%dT%H:%M:%SZ", &tm) &&
-	    strscpy(out, "(format error)", out_sz) < 0)
+	if ((!ASN1_TIME_to_tm(t, &tm) ||
+	     !strftime(out, out_sz, "%Y-%m-%dT%H:%M:%SZ", &tm)) &&
+	    strscpy(out, "?", out_sz) < 0)
 		out[0] = '\0';
 }
 
@@ -158,10 +172,10 @@ static struct json_emit *keys_json;
 
 static void print_fpr(const char *label, const __u8 *fpr)
 {
-	printf("  %-22s SHA256:", label);
-	for (int i = 0; i < SHA256_DIGEST_LENGTH; i++)
-		printf("%02x", fpr[i]);
-	printf("\n");
+	char hex[2 * SHA256_DIGEST_LENGTH + 1];
+
+	hex_encode(fpr, SHA256_DIGEST_LENGTH, hex);
+	printf("  %-22s %s\n", label, hex);
 }
 
 /*
@@ -197,7 +211,7 @@ static int dump_operator_cert(X509 *cert, const char *cert_path,
 
 	name_to_str(subj, subj_s, sizeof(subj_s));
 	name_to_str(iss, iss_s, sizeof(iss_s));
-	asn1_time_to_iso(nb, nb_s, sizeof(nb_s));
+	asn1_time_to_utc(nb, nb_s, sizeof(nb_s));
 	if (pub && format_pkey_algorithm(pub, alg_s, sizeof(alg_s)))
 		strscpy_literal(alg_s, "?");
 	self_signed = (X509_NAME_cmp(subj, iss) == 0);
@@ -214,28 +228,25 @@ static int dump_operator_cert(X509 *cert, const char *cert_path,
 			json_kv_string(keys_json, "algorithm", alg_s);
 		else
 			json_kv_null(keys_json, "algorithm");
+		hex_encode(cert_spki_fpr, SHA256_DIGEST_LENGTH, hex);
+		json_kv_string(keys_json, "fingerprint", hex);
 		if (compute_cert_fpr(cert, fpr) == 0) {
 			hex_encode(fpr, SHA256_DIGEST_LENGTH, hex);
-			json_kv_string(keys_json, "fingerprint", hex);
+			json_kv_string(keys_json, "cert_sha256", hex);
 		} else {
-			json_kv_null(keys_json, "fingerprint");
+			json_kv_null(keys_json, "cert_sha256");
 		}
-		hex_encode(cert_spki_fpr, SHA256_DIGEST_LENGTH, hex);
-		json_kv_string(keys_json, "spki_fingerprint", hex);
 		json_kv_string(keys_json, "not_before", nb_s);
 		json_obj_close(keys_json);
 		return 0;
 	}
 	printf("Certificate (%s):\n", cert_path);
 	printf("  %-22s %s\n", "Subject:", subj_s);
-	printf("  %-22s %s%s\n", "Issuer:", iss_s,
-	       self_signed ? "  (self-signed)" : "");
-	if (pub)
-		printf("  %-22s %s\n", "Public key:", alg_s);
-	if (compute_cert_fpr(cert, fpr) == 0)
-		print_fpr("Fingerprint:", fpr);
-	print_fpr("SPKI fingerprint:", cert_spki_fpr);
-	printf("  %-22s %s\n", "Issued:", nb_s);
+	printf("  %-22s %s\n", "Issuer:", iss_s);
+	printf("  %-22s %s\n", "Self-signed:", self_signed ? "yes" : "no");
+	printf("  %-22s %s\n", "Algorithm:", pub ? alg_s : "?");
+	print_fpr("Fingerprint:", cert_spki_fpr);
+	printf("  %-22s %s\n", "Not before:", nb_s);
 	return 0;
 }
 
@@ -263,8 +274,11 @@ static int dump_signing_key(const char *pkey_path,
 	}
 
 	priv = read_priv_pem(pkey_path);
-	if (!priv)
+	if (!priv) {
+		if (keys_json)
+			json_kv_null(keys_json, "signing_key");
 		return -1;
+	}
 	if (format_pkey_algorithm(priv, alg_s, sizeof(alg_s)))
 		strscpy_literal(alg_s, "?");
 	if (keys_json) {
@@ -284,15 +298,15 @@ static int dump_signing_key(const char *pkey_path,
 	matches = memcmp(fpr_priv, cert_spki_fpr, SHA256_DIGEST_LENGTH) == 0;
 	if (keys_json) {
 		hex_encode(fpr_priv, SHA256_DIGEST_LENGTH, hex);
-		json_kv_string(keys_json, "spki_fingerprint", hex);
+		json_kv_string(keys_json, "fingerprint", hex);
 		json_kv_bool(keys_json, "matches_cert", matches);
 	} else {
-		print_fpr("SPKI fingerprint:", fpr_priv);
+		print_fpr("Fingerprint:", fpr_priv);
 		printf("  %-22s %s\n", "Matches cert:", matches ? "yes" :
 		       "no, the private key is not the certificate's");
 	}
 	if (!matches) {
-		pr_warn("keys: private key and cert have different public keys");
+		pr_warn("keys: the signing key and the certificate hold different public keys");
 		ret = -1;
 	}
 out:
@@ -311,16 +325,14 @@ static int keys_dump_disk_material(const char *cert_path,
 	int ret;
 
 	cert = read_cert_der(cert_path);
-	if (!cert)
-		return 1;
-
-	pub = X509_get0_pubkey(cert);
-	if (!pub) {
+	pub = cert ? X509_get0_pubkey(cert) : NULL;
+	if (!pub || compute_spki_fpr(pub, cert_spki_fpr) != 0) {
 		X509_free(cert);
-		return 1;
-	}
-	if (compute_spki_fpr(pub, cert_spki_fpr) != 0) {
-		X509_free(cert);
+		/* The document keeps its keys; the error says why. */
+		if (keys_json) {
+			json_kv_null(keys_json, "cert");
+			json_kv_null(keys_json, "signing_key");
+		}
 		return 1;
 	}
 
@@ -366,10 +378,14 @@ static int keys_list_keyring(key_serial_t ring, const struct keys_anchor *a,
 		json_kv_string(keys_json, "name", a->label);
 		json_kv_bool(keys_json, "present", true);
 		json_kv_int(keys_json, "serial", ring);
-		if (frozen)
+		if (frozen) {
 			json_kv_int(keys_json, "frozen_serial", a->frozen);
-		else
+			json_kv_bool(keys_json, "serial_matches",
+				     a->frozen == ring);
+		} else {
 			json_kv_null(keys_json, "frozen_serial");
+			json_kv_null(keys_json, "serial_matches");
+		}
 		ret = keyring_links(ring, &links, &n);
 		json_arr_open(keys_json, "members");
 		for (i = 0; !ret && i < n; i++) {
@@ -395,7 +411,7 @@ static int keys_list_keyring(key_serial_t ring, const struct keys_anchor *a,
 		json_arr_close(keys_json);
 		json_obj_close(keys_json);
 		if (ret) {
-			pr_err("keyring list: %s", strerror(-ret));
+			pr_err("keys: list the keyring: %s", strerror(-ret));
 			return 1;
 		}
 		xfree(links, n * sizeof(*links));
@@ -407,10 +423,10 @@ static int keys_list_keyring(key_serial_t ring, const struct keys_anchor *a,
 		printf("  %-22s %d  (%s)\n", "Frozen serial:", (int)a->frozen,
 		       a->frozen == ring ? "matches" : "swapped");
 		if (a->frozen != ring)
-			pr_warn("%s keyring serial %d is not the frozen %d: swapped",
+			pr_warn("keys: %s keyring %d is not the frozen %d: swapped",
 				a->label, (int)ring, (int)a->frozen);
 	} else if (!id_rc || id_rc == -ENOENT) {
-		printf("  %-22s %s\n", "Frozen serial:", "(none this boot)");
+		printf("  %-22s %s\n", "Frozen serial:", "none this boot");
 	} else {
 		printf("  %-22s unreadable: %s\n", "Frozen serial:",
 		       strerror(-id_rc));
@@ -418,24 +434,26 @@ static int keys_list_keyring(key_serial_t ring, const struct keys_anchor *a,
 
 	ret = keyring_links(ring, &links, &n);
 	if (ret) {
-		pr_err("keyring list: %s", strerror(-ret));
+		pr_err("keys: list the keyring: %s", strerror(-ret));
 		return 1;
 	}
 	printf("  Members (%zu):\n", n);
 	if (!n)
-		printf("    (empty)\n");
+		printf("    none\n");
+	else
+		printf("    %-10s  %-10s  %-6s  %s\n", "SERIAL", "TYPE",
+		       "FROZEN", "DESCRIPTION");
 	for (i = 0; i < n; i++) {
 		const struct keyring_link *l = &links[i];
 
-		printf("    serial=%-10d  type=%-10s  ", (int)l->serial,
-		       l->err ? "?" : l->type);
+		printf("    %-10d  %-10s  %-6s  ", (int)l->serial,
+		       l->err ? "?" : l->type,
+		       !frozen ? "-" :
+		       keys_anchor_holds(a, l->serial) ? "yes" : "no");
 		if (l->err)
-			printf("(cannot describe: %s)", strerror(-l->err));
+			printf("? (cannot describe: %s)", strerror(-l->err));
 		else
 			fputs_sanitized(l->description, stdout);
-		if (frozen)
-			printf("  (%s)", keys_anchor_holds(a, l->serial) ?
-			       "frozen" : "not frozen");
 		printf("\n");
 	}
 	xfree(links, n * sizeof(*links));
@@ -472,17 +490,31 @@ static void keyring_absent(const struct keys_anchor *a, key_serial_t ret,
 			json_kv_int(keys_json, "frozen_serial", a->frozen);
 		else
 			json_kv_null(keys_json, "frozen_serial");
+		json_kv_null(keys_json, "serial_matches");
 		json_kv_string(keys_json, "reason", reason);
 		json_obj_close(keys_json);
 		return;
 	}
+	/* The lines status prints for its keyring sections. */
 	printf("Keyring (%s):\n", a->label);
-	printf("  %-22s no, %s\n", "Present:", reason);
+	if (ret != (key_serial_t)-ENOKEY)
+		printf("  %-22s %s\n", "Serial:", reason);
+	else
+		printf("  %-22s %s\n", "Serial:", id_rc == -ENOENT ?
+		       "absent before init" : "absent");
+	if (id_rc == -ENOENT || (!id_rc && a->frozen <= 0))
+		printf("  %-22s %s\n", "Frozen serial:", "none this boot");
+	else if (id_rc)
+		printf("  %-22s unreadable: %s\n", "Frozen serial:",
+		       strerror(-id_rc));
+	else
+		printf("  %-22s %d  (gone)\n", "Frozen serial:",
+		       (int)a->frozen);
 }
 
 static const struct help_item keys_subcmds[] = {
-	{ "add", "trust a certificate an enrolled key vouched for (target)" },
-	{ "revoke", "stop trusting a certificate now and for good (target)" },
+	{ "add", "add a vouched certificate to a keys directory (operator)" },
+	{ "revoke", "refused: a signed config image revokes a signer" },
 	{ "vouch", "sign a vouch for a certificate (operator)" },
 };
 
@@ -493,9 +525,10 @@ enum keys_opt {
 
 static const struct opt_spec keys_opts[] = {
 	[KEYS_KEYS_DIR] = { "--keys-dir", 0, 0, "<dir>",
-		"read signing_key.pem and cert.der from <dir>" },
+		"read signing_key.pem and cert.der from <dir>, by default "
+		"$" KEYS_DIR_ENV " or " KEYS_DIR },
 	[KEYS_JSON] = { "--json", 0, 0, NULL,
-		"print the key material as JSON" },
+		"print the key material as one JSON document" },
 };
 
 static const struct help_section keys_help_sections[] = {
@@ -505,20 +538,21 @@ static const struct help_section keys_help_sections[] = {
 
 static const struct help keys_help = {
 	.usage   = "shirudo keys [--keys-dir <dir>] [--json]\n"
-		   "       shirudo keys add <cert.der> --vouch <file>\n"
-		   "       shirudo keys revoke\n"
-		   "       shirudo keys vouch <cert.der> [-o <file>]",
-	.summary = "Inspect the shirudo key material this host holds: the "
-		   "on-disk cert and\nsigning key (if present), the trusted "
-		   "set a target enrols, and the kernel\nkeyring holding it "
-		   "(if init'd). Local-only on either side.",
+		   "       shirudo keys add <cert.der> --vouch <file> "
+		   "[--keys-dir <dir>]\n"
+		   "       shirudo keys revoke [<fingerprint>]\n"
+		   "       shirudo keys vouch <cert.der> [-o <file>] "
+		   "[--keys-dir <dir>]",
+	.summary = "Show the key material this host holds: the certificate "
+		   "and signing key of\nthe keys directory, the trusted set "
+		   "a target enrolls, and the .bpf and\n.dm-verity keyrings "
+		   "init froze. Showing them writes no file and changes no\n"
+		   "keyring, on an operator host or a target.",
 	.sections   = keys_help_sections,
 	.n_sections = ARRAY_SIZE(keys_help_sections),
-	.footer  = "Default paths:\n"
-		   "  " CERT_PATH "\n"
-		   "  " SIGNING_KEY_PATH "\n\n"
-		   "Or set the " KEYS_DIR_ENV
-		   " environment variable.",
+	.footer  = "Examples:\n"
+		   "  shirudo keys\n"
+		   "  shirudo keys --keys-dir ~/shirudo-keys --json",
 };
 
 enum keys_add_opt {
@@ -530,7 +564,8 @@ static const struct opt_spec keys_add_opts[] = {
 	[KEYS_ADD_VOUCH] = { "--vouch", 0, 0, "<file>",
 		"the vouch an enrolled key signed for the certificate" },
 	[KEYS_ADD_KEYS_DIR] = { "--keys-dir", 0, 0, "<dir>",
-		"the keys directory (default " KEYS_DIR ")" },
+		"the keys directory, by default $" KEYS_DIR_ENV " or "
+		KEYS_DIR },
 };
 
 static const struct help_section keys_add_sections[] = {
@@ -539,36 +574,18 @@ static const struct help_section keys_add_sections[] = {
 
 static const struct help keys_add_help = {
 	.usage   = "shirudo keys add <cert.der> --vouch <file> [--keys-dir <dir>]",
-	.summary = "Add a certificate to the trusted set this target enrols at "
-		   "its next boot.\nThe vouch must verify under a certificate "
-		   "already in the set; regenerate\nthe initrd afterwards "
-		   "(shirudo-gen-initrd). Prints the fingerprint.",
+	.summary = "Add a certificate to the trusted set of a keys "
+		   "directory, which init enrolls\nonce the initrd is built "
+		   "again with it (shirudo-gen-initrd). The vouch must\n"
+		   "verify under a certificate already in the set. Refused on "
+		   "a target with a\nconfig image. Prints the fingerprint.",
 	.sections   = keys_add_sections,
 	.n_sections = ARRAY_SIZE(keys_add_sections),
+	.footer  = "Examples:\n"
+		   "  shirudo keys add second-operator.der "
+		   "--vouch second-operator.der.vouch \\\n"
+		   "      --keys-dir ~/shirudo-keys",
 };
-
-/* The public key must be one the kernel verifies loaders with. */
-static int check_cert_algorithm(const __u8 *der, size_t der_sz,
-				const char *what)
-{
-	struct cert cert = {};
-	char name[64] = {};
-	int ret;
-
-	ret = cert_read_der(der, der_sz, &cert);
-	if (ret) {
-		pr_err("keys add: %s is not a certificate", what);
-		return ret;
-	}
-	ret = cert_key_algorithm(&cert, name, sizeof(name));
-	cert_free(&cert);
-	if (ret || strcmp(name, "ML-DSA-87")) {
-		pr_err("keys add: %s is %s; shirudo accepts only ML-DSA-87",
-		       what, ret ? "of an unknown algorithm" : name);
-		return -EKEYREJECTED;
-	}
-	return 0;
-}
 
 /*
  * The vouching certificate must be one the kernel verifies against
@@ -646,14 +663,13 @@ static int keys_add(int argc, const char **argv)
 		return EXIT_USAGE;
 	}
 	if (image_config_active()) {
-		pr_err("target: add vouched BPF signers to the signed "
-		       "config selected for boot and reboot to enroll them");
+		pr_err("keys add: a target enrolls signers only from the signed config image selected for boot; add the vouched certificate there and reboot");
 		return 1;
 	}
 	keys_dir = keys_dir_resolve(keys_dir_arg);
 	if (strsprintf(revoked, sizeof(revoked), "%s/revoked", keys_dir) < 0) {
 		pr_err("keys add: keys directory path too long");
-		return 2;
+		return 1;
 	}
 
 	ret = keys_read_der(cert, &der, &der_sz);
@@ -663,18 +679,23 @@ static int keys_add(int argc, const char **argv)
 	}
 	ret = keys_digest_der(der, der_sz, sha256, fp);
 	if (ret) {
-		pr_err("keys add: %s is not a certificate", cert);
+		pr_err("keys add: %s is not a DER certificate", cert);
 		goto out;
 	}
-	ret = check_cert_algorithm(der, der_sz, cert);
+	ret = keys_require_mldsa87(der, der_sz, cert);
 	if (ret)
 		goto out;
 	hex_encode(fp, 32, fp_hex);
 
 	ret = keys_load(keys_dir, NULL, true, &set);
+	if (ret == -ENOENT) {
+		pr_err("keys add: no trusted set under %s: %s (install the primary certificate first)",
+		       keys_dir, strerror(-ret));
+		goto out;
+	}
 	if (ret) {
-		pr_err("keys add: no trusted set under %s: %s (install the "
-		       "primary certificate first)", keys_dir, strerror(-ret));
+		pr_err("keys add: load the trusted set under %s: %s",
+		       keys_dir, strerror(-ret));
 		goto out;
 	}
 	if (keys_is_revoked(revoked, fp)) {
@@ -689,18 +710,16 @@ static int keys_add(int argc, const char **argv)
 	}
 	ret = keys_verify_vouch(&set, der, der_sz, sig, sig_sz, by);
 	if (ret) {
-		pr_err("keys add: %s does not vouch for %s under any of the "
-		       "%zu trusted certificate%s", vouch_path, fp_hex, set.n,
-		       set.n == 1 ? "" : "s");
+		pr_err("keys add: %s does not vouch for %s under any of the %zu trusted certificate%s",
+		       vouch_path, fp_hex, set.n, set.n == 1 ? "" : "s");
 		goto out;
 	}
 	hex_encode(by, 32, by_hex);
 	if (!strcmp(keys_dir, KEYS_DIR)) {
 		ret = check_voucher_live(&set, by);
 		if (ret) {
-			pr_err("keys add: the vouching certificate %s is not "
-			       "in the bpf keyring this boot%s%s", by_hex,
-			       ret == -ENOKEY ? "" : ": ",
+			pr_err("keys add: the vouching certificate %s is not in the bpf keyring this boot%s%s",
+			       by_hex, ret == -ENOKEY ? "" : ": ",
 			       ret == -ENOKEY ? "" : strerror(-ret));
 			goto out;
 		}
@@ -715,8 +734,8 @@ static int keys_add(int argc, const char **argv)
 	}
 	/* A set past the limit would fail to load at all, init included. */
 	if (set.n >= KEYS_MAX) {
-		pr_err("keys add: the trusted set holds %d certificates, the "
-		       "most a target enrols", KEYS_MAX);
+		pr_err("keys add: the trusted set holds %d certificates, the most a target enrolls",
+		       KEYS_MAX);
 		ret = -E2BIG;
 		goto out;
 	}
@@ -727,10 +746,10 @@ static int keys_add(int argc, const char **argv)
 		       strerror(-ret));
 		goto out;
 	}
-	pr_audit("keys add: fingerprint=%s vouched_by=%s path=%s", fp_hex,
-		 by_hex, out);
-	pr_info("keys add: %s joins the set at the next boot; regenerate "
-		"the initrd (shirudo-gen-initrd)", fp_hex);
+	pr_audit("keys add: %s installed as %s, vouched by %s", fp_hex, out,
+		 by_hex);
+	pr_info("keys add: %s joins the set at the next boot; regenerate the initrd (shirudo-gen-initrd)",
+		fp_hex);
 	printf("%s\n", fp_hex);
 out:
 	xfree(sig, sig_sz);
@@ -739,9 +758,13 @@ out:
 }
 
 static const struct help keys_revoke_help = {
-	.usage = "shirudo keys revoke",
-	.summary = "Local revocation is disabled. Publish revocation records "
-		   "in a signed config image and activate it with image update.",
+	.usage = "shirudo keys revoke [<fingerprint>]",
+	.summary = "Refuse, and say how a signer is revoked: put its certificate "
+		   "under\nkeys/revoked/ in a signed config image and activate "
+		   "it with\n`shirudo image update`. A target changes no key on its "
+		   "own.",
+	.footer = "Examples:\n"
+		  "  shirudo image update https://config.example/shirudo/config",
 };
 
 static int format_key_event(const char *type, const char *fp_hex,
@@ -759,7 +782,7 @@ static int format_key_event(const char *type, const char *fp_hex,
 	json_obj_close(&e);
 	json_obj_close(&e);
 	if (e.err)
-		pr_err("eventlog: %s entry encode failed: %s", type,
+		pr_err("keys revoke: encode the %s eventlog entry: %s", type,
 		       strerror(-e.err));
 	return e.err;
 }
@@ -779,7 +802,7 @@ static int measure_revoke_locked(const struct trusted_cert *c,
 
 	ret = chain_key_event("shirudo-key-revoke", c->sha256, event);
 	if (ret) {
-		pr_err("keys revoke: cannot hash the revocation event: %s; the key is revoked but the revocation is NOT measured; operator must reconcile",
+		pr_err("keys revoke: cannot hash the revocation event: %s; the key is revoked and the revocation is not measured",
 		       strerror(-ret));
 		return ret;
 	}
@@ -791,28 +814,27 @@ static int measure_revoke_locked(const struct trusted_cert *c,
 	ret = format_key_event("key_revoke", fp_hex, c->sha256, event, record,
 			       sizeof(record));
 	if (ret) {
-		pr_err("keys revoke: cannot write the record of the revocation; the key is revoked but the revocation is NOT measured; operator must reconcile");
+		pr_err("keys revoke: cannot write the record of the revocation; the key is revoked and the revocation is not measured");
 		return ret;
 	}
 	ret = chain_extend(event, chain);
+	if (ret == -EACCES) {
+		pr_err("keys revoke: the register is not the one init bound (category: tampered); the key is revoked and the revocation is not measured");
+		return ret;
+	}
 	if (ret) {
-		pr_err("keys revoke: register %s (category: %s); the key is "
-		       "revoked but the revocation is NOT measured; operator "
-		       "must reconcile",
-		       ret == -ENODEV ? "unavailable" :
-		       ret == -EACCES ? "is not the one init bound" :
-		       "extend failed",
-		       ret == -EACCES ? "tampered" : "tpm_error");
+		pr_err("keys revoke: register %s (category: tpm_error); the key is revoked and the revocation is not measured",
+		       ret == -ENODEV ? "unavailable" : "extend failed");
 		return ret;
 	}
 	ret = eventlog_append(record);
 	if (ret) {
-		pr_err("keys revoke: eventlog append failed after the extend: "
-		       "register and log disagree; the operator must reconcile");
+		pr_err("keys revoke: eventlog append failed after the extend, so the register is ahead of the log");
 		return ret;
 	}
+	chain_event_logged();
 	hex_encode(chain, 32, chain_hex);
-	pr_audit("key revoke measured: fingerprint=%s chain=%s", fp_hex,
+	pr_audit("keys revoke: %s revocation measured, register %s", fp_hex,
 		 chain_hex);
 	return 0;
 }
@@ -824,12 +846,111 @@ static int measure_revoke(const struct trusted_cert *c,
 
 	lock = eventlog_lock();
 	if (lock < 0) {
-		pr_err("keys revoke: cannot take the register lock: %s; the "
-		       "revocation is NOT measured", strerror(-lock));
+		pr_err("keys revoke: cannot take the register lock: %s; the revocation is not measured",
+		       strerror(-lock));
 		return lock;
 	}
 	ret = measure_revoke_locked(c, fp_hex);
 	eventlog_unlock(lock);
+	return ret;
+}
+
+/* The upatch name an archive is filed under; scandir selected the suffix. */
+static int archive_upatch_name(const char *file, char name[UPATCH_NAME_MAX + 1])
+{
+	size_t len = strlen(file) - strlen(".upatch");
+
+	if (span_to_str(name, UPATCH_NAME_MAX + 1, file, len) ||
+	    !upatch_name_valid(name))
+		return -EINVAL;
+	return 0;
+}
+
+/*
+ * A revocation purges what its key signed, and cannot say what that is
+ * while one archive names no signer. Unlinking a key and measuring it
+ * are not undone, so every archive is checked before the first of them.
+ */
+int keys_revoke_check(void)
+{
+	struct dirent **names = NULL;
+	int n, i, ret = 0;
+
+	n = scandir(UPATCHES_DIR, &names, upatch_select, alphasort);
+	if (n < 0)
+		return errno == ENOENT ? 0 : -errno;
+	for (i = 0; i < n; i++) {
+		char name[UPATCH_NAME_MAX + 1];
+		int err;
+
+		err = archive_upatch_name(names[i]->d_name, name);
+		if (err) {
+			pr_err("keys revoke: invalid archive filename");
+		} else {
+			/* An unload since the scan left nothing to attribute. */
+			err = upatch_purge_check(name);
+			if (err == UPATCH_PURGE_NO_ARCHIVE)
+				err = 0;
+			if (err)
+				pr_err("keys revoke: %s.upatch names no signer: %s; nothing revoked",
+				       name, strerror(-err));
+		}
+		if (err && !ret)
+			ret = err;
+		libc_free(names[i]);
+	}
+	libc_free(names);
+	return ret;
+}
+
+/* 0 also for an archive that this pass leaves to stay. */
+static int purge_archive(const char *file, const struct cert *cert, bool boot,
+			 bool agent)
+{
+	char name[UPATCH_NAME_MAX + 1];
+	int prc;
+
+	if (archive_upatch_name(file, name)) {
+		pr_err("keys revoke: invalid archive filename");
+		return -EINVAL;
+	}
+	if (!strcmp(name, JAVA_AGENT_NAME) != agent)
+		return 0;
+	/*
+	 * Attribute the open archive under the lock, even if its
+	 * previous contents were replaced. One an unload took since
+	 * the scan has nothing left to purge.
+	 */
+	prc = upatch_purge(name, cert, "key_revoke");
+	if (prc == UPATCH_PURGE_OTHER_SIGNER || prc == UPATCH_PURGE_NO_ARCHIVE)
+		return 0;
+	if (prc == UPATCH_PURGE_NO_SIGNER && boot) {
+		pr_warn("keys revoke: %s.upatch is left for boot-restore to ignore",
+			name);
+		return 0;
+	}
+	if (prc == UPATCH_PURGE_NO_SIGNER)
+		prc = -EBADMSG;
+	if (prc < 0) {
+		pr_err("keys revoke: purge %s: %s", name, strerror(-prc));
+		return prc;
+	}
+	pr_info("keys revoke: %s %s", name,
+		prc ? "unloaded and purged" : "purged from the archive");
+	return 0;
+}
+
+/* Each archive in turn, whatever failed before it: 0 or the last error. */
+static int purge_archives(struct dirent **names, int n, const struct cert *cert,
+			  bool boot, bool agent)
+{
+	int i, err, ret = 0;
+
+	for (i = 0; i < n; i++) {
+		err = purge_archive(names[i]->d_name, cert, boot, agent);
+		if (err)
+			ret = err;
+	}
 	return ret;
 }
 
@@ -838,62 +959,44 @@ static int measure_revoke(const struct trusted_cert *c,
  * would refuse to restore it at the next boot, and keeping it loaded
  * would keep running what a key nobody trusts any more authorised. The
  * rest are still tried when one fails.
+ *
+ * A boot enrolls no revoked key, so the kernel loads nothing one signed
+ * and boot-restore is left to ignore an archive that names no signer.
+ * Refusing it would fail every boot, with no command to remove the file.
+ * Live, the key was trusted until now and such an archive fails the
+ * revocation, as keys_revoke_check() says before anything changed.
+ *
+ * @agent: purge java-agent alone, or everything but java-agent. A JVM is
+ * told that a shield went only while java-agent is loaded, so java-agent
+ * goes after the shields of every revoked key, not of this one alone.
  */
-static int purge_signed_by(const __u8 *der, size_t der_sz,
-			   size_t *unloaded)
+static int purge_signed_by(const __u8 *der, size_t der_sz, bool boot,
+			   bool agent)
 {
 	struct cert cert = {};
 	struct dirent **names = NULL;
-	int n, i, ret = 0, purged = 0;
+	int n, i, ret;
 
-	*unloaded = 0;
 	if (cert_read_der(der, der_sz, &cert))
 		return -EINVAL;
-	n = scandir(UPATCHES_DIR, &names, upatch_select,
-		    alphasort);
+	n = scandir(UPATCHES_DIR, &names, upatch_select, alphasort);
 	if (n < 0) {
+		ret = errno == ENOENT ? 0 : -errno;
 		cert_free(&cert);
-		return errno == ENOENT ? 0 : -errno;
+		return ret;
 	}
-	for (i = 0; i < n; i++) {
-		char name[UPATCH_NAME_MAX + 1];
-		struct upatch u;
-		char path[PATH_MAX];
-		int signed_by, prc;
-
-		if (strsprintf(path, sizeof(path), "%s/%s", UPATCHES_DIR,
-			       names[i]->d_name) < 0)
-			continue;
-		if (upatch_open(path, &u))
-			continue;
-		signed_by = cms_signed_by(upatch_signature(&u),
-					  u.hdr.signature_len, &cert);
-		upatch_header_name(&u, name);
-		upatch_close(&u);
-		if (signed_by != 1)
-			continue;
-		prc = upatch_purge(name, &cert, "key_revoke");
-		if (prc == -ESTALE) {
-			pr_info("keys revoke: %s was replaced by an upatch the key did not sign; left alone",
-				name);
-			continue;
-		}
-		if (prc < 0) {
-			pr_err("keys revoke: purge %s: %s", name,
-			       strerror(-prc));
-			ret = prc;
-			continue;
-		}
-		pr_info("keys revoke: %s %s", name, prc ? "unloaded and purged" :
-			"purged from the archive");
-		purged++;
-		*unloaded += prc;
-	}
+	/*
+	 * Configs leave their base's slots before the base goes: a purge
+	 * refuses a base that still holds a loaded config.
+	 */
+	ret = upatch_order_configs(UPATCHES_DIR, names, n, true, seal_open_read);
+	if (!ret)
+		ret = purge_archives(names, n, &cert, boot, agent);
 	for (i = 0; i < n; i++)
 		libc_free(names[i]);
 	libc_free(names);
 	cert_free(&cert);
-	return ret ? ret : purged;
+	return ret;
 }
 
 int keys_revoke_image(const __u8 *der, size_t size, bool boot)
@@ -901,7 +1004,6 @@ int keys_revoke_image(const __u8 *der, size_t size, bool boot)
 	struct trusted_cert cert = {};
 	key_serial_t ring, key;
 	char fingerprint[65];
-	size_t unloaded;
 	int ret;
 
 	ring = keyring_bpf_serial();
@@ -925,18 +1027,51 @@ int keys_revoke_image(const __u8 *der, size_t size, bool boot)
 				return ret;
 		}
 	}
-	ret = purge_signed_by(der, size, &unloaded);
-	return min(ret, 0);
+	return purge_signed_by(der, size, boot, false);
+}
+
+int keys_revoke_agent(const __u8 *der, size_t size, bool boot)
+{
+	return purge_signed_by(der, size, boot, true);
+}
+
+void keys_revoke_defer(void)
+{
+	upatch_java_defer();
+}
+
+void keys_revoke_ask(bool boot)
+{
+	if (boot)
+		upatch_java_drop();
+	else
+		upatch_java_flush("keys revoke");
 }
 
 static int keys_revoke(int argc, const char **argv)
 {
-	if (argc == 2 && is_help(argv[1])) {
-		print_help(&keys_revoke_help);
-		return 0;
+	const char *fingerprint = NULL;
+	struct opt_parser p;
+	int opt;
+
+	opt_init(&p, "keys revoke", NULL, 0, &keys_revoke_help, argc, argv, 1);
+	for (opt = opt_next(&p); opt != OPT_END; opt = opt_next(&p)) {
+		switch (opt) {
+		case OPT_ARG:
+			if (fingerprint) {
+				opt_usage(&p, "unexpected argument '%s'",
+					  p.value);
+				return EXIT_USAGE;
+			}
+			fingerprint = p.value;
+			break;
+		case OPT_DONE:
+			return 0;
+		default:
+			return EXIT_USAGE;
+		}
 	}
-	pr_err("keys revoke: put revocation records in a signed config image, "
-	       "then run `shirudo image update`");
+	pr_err("keys revoke: put revocation records in a signed config image, then run `shirudo image update`");
 	return 1;
 }
 
@@ -963,10 +1098,10 @@ int cmd_keys(int argc, const char **argv)
 	}
 	if (argc < 2 || argv[1][0] == '-')
 		return keys_show(argc, argv);
-	sub = resolve_subcommand("shirudo keys", argv[1], keys_subcmds,
+	sub = resolve_subcommand("keys", argv[1], keys_subcmds,
 				 ARRAY_SIZE(keys_subcmds));
 	if (!sub)
-		return 2;
+		return EXIT_USAGE;
 	if (!strcmp(sub, "add"))
 		return keys_add(argc - 1, argv + 1);
 	if (!strcmp(sub, "revoke"))
@@ -1012,7 +1147,7 @@ static int keys_show(int argc, const char **argv)
 	ret = key_paths(keys_dir, pkey_path, sizeof(pkey_path),
 			cert_path, sizeof(cert_path));
 	if (ret) {
-		pr_err("keys: invalid keys dir %s: %s",
+		pr_err("keys: unusable keys directory %s: %s",
 		       keys_dir, strerror(-ret));
 		return 2;
 	}
@@ -1043,15 +1178,14 @@ static int keys_show(int argc, const char **argv)
 	have_set = keys_load(keys_dir, NULL, true, &set) == 0;
 	if (json)
 		json_arr_open(&je, "trusted_set");
-	if (have_set && (json || set.n > 1 || set.n_revoked ||
-			 set.n_unvouched)) {
+	if (have_set) {
 		size_t i;
 
 		if (!json)
-			printf("%sTrusted set (%zu member%s, %zu revoked, "
-			       "%zu unvouched):\n", shown ? "\n" : "", set.n,
-			       set.n == 1 ? "" : "s", set.n_revoked,
-			       set.n_unvouched);
+			printf("%sTrusted set (%zu member%s, %zu revoked, %zu unvouched):\n  %-64s  %s\n",
+			       shown ? "\n" : "", set.n, set.n == 1 ? "" : "s",
+			       set.n_revoked, set.n_unvouched, "FINGERPRINT",
+			       "ROLE");
 		for (i = 0; i < set.n; i++) {
 			char fp[65], sha[65], voucher[65];
 
@@ -1061,7 +1195,7 @@ static int keys_show(int argc, const char **argv)
 			if (json) {
 				json_obj_open(&je);
 				json_kv_string(&je, "fingerprint", fp);
-				json_kv_string(&je, "sha256", sha);
+				json_kv_string(&je, "cert_sha256", sha);
 				json_kv_bool(&je, "primary",
 					     set.certs[i].primary);
 				if (set.certs[i].primary)
@@ -1071,16 +1205,26 @@ static int keys_show(int argc, const char **argv)
 				json_obj_close(&je);
 				continue;
 			}
-			printf("  %s%s\n    sha256 %s\n", fp,
-			       set.certs[i].primary ? "  (primary)" : "", sha);
-			if (!set.certs[i].primary)
-				printf("    vouched by %s\n", voucher);
+			if (set.certs[i].primary)
+				printf("  %s  primary\n", fp);
+			else
+				printf("  %s  vouched by %.16s..\n", fp,
+				       voucher);
 		}
 		if (!json)
 			shown = true;
 	}
-	if (json)
+	if (json) {
 		json_arr_close(&je);
+		if (have_set) {
+			json_kv_int(&je, "certs_revoked", (__s64)set.n_revoked);
+			json_kv_int(&je, "certs_unvouched",
+				    (__s64)set.n_unvouched);
+		} else {
+			json_kv_null(&je, "certs_revoked");
+			json_kv_null(&je, "certs_unvouched");
+		}
+	}
 
 	id_rc = identity_read(&id);
 	{
@@ -1125,7 +1269,6 @@ static int keys_show(int argc, const char **argv)
 	}
 	if (json) {
 		json_obj_close(&je);
-		keys_json = NULL;
 		if (je.err) {
 			pr_err("keys: json encode failed");
 			ret = 1;
@@ -1134,10 +1277,9 @@ static int keys_show(int argc, const char **argv)
 		}
 		xfree(je.buf, je.cap);
 	}
+	keys_json = NULL;
 	if (!shown) {
-		pr_err("no shirudo key material on this host: no %s and no "
-		       "%s kernel keyring; run shirudo genkey on an operator "
-		       "or shirudo init on a target",
+		pr_err("keys: no shirudo key material on this host: no %s and no %s kernel keyring; run shirudo genkey on an operator or shirudo init on a target",
 		       cert_path, ".bpf");
 		ret = 1;
 	}

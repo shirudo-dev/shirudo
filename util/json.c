@@ -268,6 +268,41 @@ void json_kv_u64(struct json_emit *e, const char *key, __u64 val)
 	json_u64_value(e, val);
 }
 
+static bool utf8_lead_above_surrogates(__u8 c)
+{
+	return c == 0xee || c == 0xef;
+}
+
+static bool utf8_lead_supplementary(__u8 c)
+{
+	return c >= 0xf0;
+}
+
+/*
+ * UTF-8 bytes sort as their code points, and UTF-16 code units do too
+ * but for U+E000 to U+FFFF against a code point from U+10000: its
+ * surrogates, from 0xD800, sort below them.
+ */
+int json_key_compare(const char *a, const char *b)
+{
+	size_t i = 0, start;
+	__u8 x, y;
+
+	while (a[i] && a[i] == b[i])
+		i++;
+	x = (__u8)a[i];
+	y = (__u8)b[i];
+	for (start = i; start && ((__u8)a[start] & 0xc0) == 0x80; start--)
+		;
+	if (start == i && utf8_lead_supplementary(x) &&
+	    utf8_lead_above_surrogates(y))
+		return -1;
+	if (start == i && utf8_lead_above_surrogates(x) &&
+	    utf8_lead_supplementary(y))
+		return 1;
+	return (int)x - (int)y;
+}
+
 void json_kv_bool(struct json_emit *e, const char *key, int val)
 {
 	sep(e);

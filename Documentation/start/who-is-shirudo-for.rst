@@ -30,9 +30,10 @@ without waiting for the next reboot cycle:
 
 shirudo complements kernel live patching, which carries the fix itself,
 by blocking the vulnerable path in a shorter time until a live patch or
-a fixed kernel is in place. Targets pull signed packages from an OCI
-registry on a timer, and nothing on a target listens for connections.
-There is no agent to keep running and no control plane to operate.
+a fixed kernel is in place. Targets pull signed packages from an Open
+Container Initiative (OCI) registry on a timer, and nothing on a target
+listens for connections. There is no agent to keep running and no
+control plane to operate.
 
 Start with :doc:`/operate/plan/system-requirements` and
 :doc:`/operate/deploy/deployment-checklist`.
@@ -119,9 +120,10 @@ When shirudo is not a fit yet
 - shirudo has no release. ``main`` is the development branch, and no
   format carries a compatibility promise yet.
 - A target needs a bpf-next kernel with the signed-loader interface and
-  the patches in the shirudo kernel build, a TPM 2.0, and a unified kernel image
-  booted through ``systemd-stub`` with a systemd initrd built by dracut.
-  There is no fallback for an older kernel.
+  the patches in the shirudo kernel build, a Trusted Platform Module
+  (TPM) 2.0, and a unified kernel image booted through ``systemd-stub``
+  with a systemd initrd built by dracut. There is no fallback for an
+  older kernel.
 - On an enforcing target, only signed upatches run BPF. BPF-based
   agents, network plugins and tracing tools such as bcc and bpftrace stay
   off those targets, or what they do ships as upatches.

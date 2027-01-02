@@ -19,17 +19,18 @@ Usage
 
 .. code-block:: none
 
-   shirudo attest verify --evidence=<evidence> --nonce=<nonce>
-                         [--ak-name=<name>] [--ek-name=<name>]
-                         [--expect-credential=<credential>]
-                         [--cert=<certificate>]... [--upatch=<file>]...
-                         [--expect=[java:]<name>=<digest>]... [--tree-root=<digest>]
-                         [--expect-chain=<register>] [--allow-runtime-events]
-                         [--expect-config-root=<root>
-                          (--expect-config-pcr=<pcr> | --expect-config-nvpcr=<name>)]
-                         [--expect-pcr=<pcr>=<value>]...
-                         [--expect-bind-pcr=<pcr>=<value>]...
-                         [--strict-anchor] [--require-initrd] [--json]
+   shirudo attest verify --evidence <evidence> --nonce <nonce>
+                         [--ak-name <name>] [--ek-name <name>]
+                         [--expect-credential <credential>]
+                         [--cert <cert.der>]... [--upatch <file.upatch>]...
+                         [--expect [java:]<name>=<digest>]... [--tree-root <digest>]
+                         [--expect-chain <register>] [--allow-runtime-events]
+                         [--expect-config-root <root>
+                          (--expect-config-pcr <pcr> | --expect-config-nvpcr <name>)]
+                         [--expect-pcr <pcr>=<value>]...
+                         [--expect-bind-pcr <pcr>=<value>]...
+                         [--strict-anchor] [--require-initrd]
+                         [--require-p384-ek] [--json]
 
 Every option takes its value after ``=`` or as the next argument. On a
 host where enforcement is up the image gate refuses ``--cert``. Run
@@ -39,18 +40,24 @@ Description
 -----------
 
 ``verify`` prints one line per check, ``OK`` or ``FAIL``, and one per
-note, ``NOTE``, followed by ``verdict: ok`` or ``verdict: fail``. It
-checks:
+note, ``NOTE``, followed by ``Verdict: OK`` or ``Verdict: FAIL``. It
+checks the following:
 
-- the nonce, in the document, the quote and the register certification
-- the attestation key: restricted, fixed to its TPM, its name matching its
-  public area and, with ``--ak-name``, the pinned name
-- the endorsement key: its name and the TCG default template, and with
-  ``--ek-name`` the pinned name. With ``--expect-credential``, the
-  credential the target recovered
+- the request nonce in the opening certifications, the opening signatures
+  bound into the PCR quote, and the quote signature bound into each closing
+  certification
+- the attestation key: an ECDSA key on NIST P-384 that signs with
+  SHA-384, restricted, fixed to its TPM, its name matching its public
+  area and, with ``--ak-name``, the pinned name
+- the endorsement key: its name and the TCG template of its type, and
+  with ``--ek-name`` the pinned name. A key on RSA-2048 gets a note,
+  and with ``--require-p384-ek`` it fails, as does evidence without an
+  endorsement key. With ``--expect-credential``, the credential the
+  target recovered
 - the quote and the register certification: signed by the attestation key
   as an endorsement primary, covering the listed PCRs and index, of one
-  TPM boot: the same reset and restart counts
+  TPM boot with the same reset and restart counts, with each register
+  retaining its certified value across the quote
 - the config root history against the quoted config PCR, and with
   ``--expect-config-root`` the approved root
 - the register's public area against the recorded PCR 9 and 11 binding,
@@ -61,12 +68,24 @@ checks:
   unless ``--allow-runtime-events``. With ``--expect-chain``, the register
   value
 
-Without ``--ak-name``, ``verify`` warns that the signer is not pinned, and
+Without ``--ak-name``, the report notes that the key is not pinned, and
 a document from any TPM passes the key checks. Without ``--cert`` or
 ``--expect-chain``, it compares no state and prints the register value as
-a note. A ``verdict: ok`` then says only that the document is consistent
+a note. A ``Verdict: OK`` then says only that the document is consistent
 in itself. Pin the keys at enrollment (:doc:`attest-challenge`) and always
 give the expected state.
+
+Figure 1 shows the four comparisons that tie what the target wrote about
+itself to what the TPM signed or the operator computed.
+
+.. figure:: /images/internals-attest-verify.svg
+   :alt: The eventlog replay must equal the certified register value; the
+         name computed from the init record must equal the certified name;
+         pcr_before extended by the anchor digest must equal the quoted PCR
+         9; the init event must equal the one attest predict computes.
+
+   Figure 1. What ``verify`` compares. Once the replay matches, the
+   ``init`` record's fields are the ones the TPM measured.
 
 :doc:`quote-check` checks a keepalive quote's signature and signer
 with the same functions as ``verify``, and fewer fields of the
@@ -83,8 +102,10 @@ Options
      - Argument
      - Description
    * - ``--evidence``
-     - ``<evidence>``, a file
-     - Required. The document ``shirudo attest`` wrote.
+     - ``<evidence>``, a file, or ``-``
+     - Required. The document ``shirudo attest`` wrote; ``-`` reads it
+       from standard input, before the command waits for the config
+       operation lock, so ``shirudo attest`` can write it on a target.
    * - ``--nonce``
      - ``<nonce>``, hexadecimal, up to 64 bytes
      - Required. The nonce the evidence was requested with.
@@ -92,17 +113,17 @@ Options
      - ``<name>``, 68 hex characters
      - The attestation key name pinned at enrollment.
    * - ``--ek-name``
-     - ``<name>``, 68 hex characters
+     - ``<name>``, 100 hex characters, 68 for an RSA endorsement key
      - The endorsement key name pinned at enrollment.
    * - ``--expect-credential``
      - ``<credential>``, 64 hex characters
      - The credential of the challenge given to the target. Needs
        ``--ak-name``.
    * - ``--cert``
-     - ``<certificate>``, DER
+     - ``<cert.der>``, DER
      - A certificate the target enrolls. Repeat for each, up to 16.
    * - ``--upatch``
-     - ``<file>``
+     - ``<file.upatch>``
      - An artifact archived on the target at boot. Repeatable, each
        upatch name once across ``--upatch`` and ``--expect``. Needs
        ``--cert``.
@@ -144,11 +165,15 @@ Options
    * - ``--json``
      - none
      - Print one JSON object: ``schema`` (1), ``verdict`` (``ok`` or
-       ``fail``) and ``checks``, a list of ``result`` (``ok``, ``fail``
-       or ``note``) and ``text``.
+       ``fail``), ``passed``, ``failed`` and ``checks``, a list of
+       ``result`` (``ok``, ``fail`` or ``note``) and ``text``. A
+       ``note`` counts as passed.
    * - ``--require-initrd``
      - none
      - Fail unless ``init`` bound the register from the initrd.
+   * - ``--require-p384-ek``
+     - none
+     - Fail unless the endorsement key is on P-384.
 
 Exit status
 -----------
@@ -160,9 +185,9 @@ Exit status
    * - Status
      - Meaning
    * - 0
-     - ``verdict: ok``.
+     - ``Verdict: OK``.
    * - 1
-     - ``verdict: fail``.
+     - ``Verdict: FAIL``.
    * - 2
      - A usage error: an unknown option, an option given twice, the same
        PCR twice to ``--expect-pcr`` or ``--expect-bind-pcr``, a value
@@ -185,7 +210,8 @@ attestation key pinned:
      OK    attestation key: name matches its public area
      OK    attestation key: the pinned key
      OK    endorsement key: name matches its public area
-     OK    endorsement key: TCG default template under the endorsement policy
+     OK    endorsement key: TCG high-range P-384 template under the endorsement policy
+     OK    endorsement key: on P-384
      OK    quote: ECDSA signature by the attestation key
      OK    quote: signed by the key as an endorsement primary
      OK    quote: carries the nonce
@@ -199,7 +225,7 @@ attestation key pinned:
      OK    quote and certification are of one TPM boot
      OK    config: config root history matches the quoted PCR
      NOTE  config root has no operator approval; use --expect-config-root with --expect-config-pcr
-     NOTE  config records a selection; direct TPM writer protection is deferred
+     NOTE  config records a selection; operation completion depends on trusted runtime guards
      OK    eventlog: this boot has an init record
      OK    register: the document names index 0x01818E00 and PCRs 9 and 11
      OK    register: public area is bound to PCRs 9 and 11 as recorded
@@ -211,11 +237,11 @@ attestation key pinned:
      OK    anchor: PCR 9 equals the recorded value extended by the anchor
      OK    state: register equals the expected value
      NOTE  event after boot: upatch_load basic
-   verdict: ok
+   Verdict:               OK
 
 ``$NONCE`` holds the nonce given to ``shirudo attest``, ``<ak-name>`` the
 name pinned at enrollment and ``<register>`` the
-``register_after_events`` line of :doc:`attest-predict`.
+``Register after events:`` line of :doc:`attest-predict`.
 
 Verify against the enrolled certificates and require an initrd binding.
 Events after boot fail the check without ``--allow-runtime-events``:
@@ -239,7 +265,7 @@ after boot:
      FAIL  state: 2 events after boot change the register
      NOTE  event after boot: upatch_load shirudo-test-basic
      NOTE  event after boot: upatch_unload shirudo-test-basic
-   verdict: fail
+   Verdict:               FAIL
 
 The first ``FAIL`` line says that the target enrolls a certificate set
 other than the one given: that target enrolls two certificates and the
@@ -254,3 +280,4 @@ Related
 - :doc:`quote-check`
 - :doc:`/operate/run/attest`
 - :doc:`/security/threat-model`
+- :doc:`/reference/json-output`

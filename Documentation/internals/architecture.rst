@@ -17,7 +17,7 @@ Problem
 -------
 
 A target runs BPF that its operator ships as signed upatches, and root on
-the target must not be able to run BPF of its own, remove what the
+the target must not be able to run any other BPF, remove what the
 operator installed without a record, or rewrite the record. Root can issue
 every system call, so none of these properties can rest on a userspace
 process that root could stop, trace or bypass. We put each decision into
@@ -25,11 +25,12 @@ the kernel, on the call that changes state, and keep the userspace part
 small, short-lived and verified at boot. A Java upatch is the one
 exception: a JVM, not the kernel, loads its jar, so its signature is
 checked in userspace, and it is a mitigation in the JVMs it reaches, not
-a boundary against root (:doc:`/security/threat-model`, R24).
+a boundary against root (:doc:`/security/threat-model`,
+:ref:`R24 <tm-r24>`).
 
 The operator side has the opposite problem. It holds the only secret, the
 ML-DSA-87 signing key, and it must not need any state about the targets,
-so that losing or rebuilding an operator host loses nothing but the key.
+so that losing or rebuilding an operator host loses only the key.
 
 Operator and target
 -------------------
@@ -41,8 +42,8 @@ kernel keyrings, the private bpffs and the TPM register that ``shirudo
 init`` set up this boot.
 
 The operator commands, ``shirudo build``, ``shirudo bpm build``,
-``shirudo bpm push``, ``shirudo bpm tree append``, ``shirudo bpm tree
-show``, ``shirudo bpm config update``, ``shirudo image build``,
+``shirudo bpm push``, ``shirudo bpm tree create``, ``shirudo bpm tree
+append``, ``shirudo bpm tree show``, ``shirudo bpm config update``, ``shirudo image build``,
 ``shirudo image verify`` and ``shirudo keys vouch``, execute the separate
 ``shirudo-build`` helper. Only that helper
 links the CMS signer (:src:`util/sign.c`) and the package builder and
@@ -86,7 +87,7 @@ with ``.incbin`` in :src:`util/loader.c`:
     guards, the keyring and TPM command guards, the kexec and lockdown
     refusals, the secure-exec of runtime files and the refusal of a
     traced one, the ``PR_SET_MM`` refusal, the device-mapper, perf and
-    XFS attribute ioctl guards and the dm-verity device records.
+    XFS attribute ioctl guards, and the dm-verity device records.
 
 ``seal``
     Task marks and policy bits (``bprm_creds_for_exec``,
@@ -131,14 +132,14 @@ Per-boot state lives under ``/run/shirudo``, a private tmpfs mount that
 systemd carries from the initrd into the root file system. The private
 bpffs at ``/run/shirudo/bpffs`` holds the pins that keep every
 enforcement link and every upatch link attached, the frozen identity
-map, the task, device and config-root maps and the tamper counters.
+map, the task, device and config-root maps, and the tamper counters.
 ``/run/shirudo/eventlog.pending`` carries the record of the initrd run to
 the root file system.
 
 The systemd units run the commands. ``shirudo-initrd.service`` runs
 ``shirudo init`` in the initrd. ``shirudo.service`` runs it again in the
-root file system through a drop-in that starts the binary from the
-runtime image. Timers start ``shirudo bpm repo update`` and ``shirudo bpm
+root file system from ``/run/shirudo/runtime/usr/bin/shirudo``. Timers start
+``shirudo bpm repo update`` and ``shirudo bpm
 upgrade``, ``shirudo bpm tree sync``, the status keepalive and the map
 export. A udev rule for every new network device, and a timer after
 boot, start ``shirudo upatch reconcile``, which attaches XDP upatches to
@@ -146,8 +147,9 @@ the devices that match.
 
 The TPM holds the measurement register, an NV extend index anchored in
 PCR 9, the config PCR the bootstrap settings select, and the attestation
-key that signs evidence. The ECC EK salts the authenticated TPM
-session; init freezes EK's name in the identity map.
+key that signs evidence. The session key, a P-384 endorsement
+primary, salts the authenticated TPM sessions; init freezes its name in
+the identity map.
 
 How the parts depend on each other
 ----------------------------------
@@ -197,3 +199,31 @@ Where to read more
 - :doc:`design-decisions` gives the reasons behind the design.
 - :doc:`/security/threat-model` states what the design defends against
   and where it stops.
+
+Authenticated runtime entry
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Runtime services start ``/run/shirudo/runtime/usr/bin/shirudo`` directly.
+``make runtime`` links it as a separate static-PIE ELF, and
+``shirudo-gen-runtime`` stages those exact bytes, validated by
+``shirudo-runtime-elf``. A static target needs no interpreter or host
+library lookup. A dynamic extra binary needs the fixed runtime interpreter
+and its complete library closure from the same image.
+
+Fresh full authority is granted only on exec of an executable the
+bootstrap bound from the image's ``usr/bin``; the loader started directly
+from the image gets none. A runtime started through its dynamic loader
+has the loader as its executable, and the guard cannot tell it from the
+loader started on any other binary of the image. Authority granted there
+would give that binary the full shirudo role.
+
+The bootstrap binds the entry after it creates the final runtime mapping:
+the mapping's device number, its disk sequence and the inodes of the
+regular executables of its ``usr/bin``, ``usr/bin/shirudo`` first, go into
+``shirudo_rt_ent``, a versioned one-slot map. At most 16 executables are
+bound; a symlink, a directory or a non-executable file is not.
+The map is read-only to BPF programs. Only the bootstrap may open it
+writable, and it freezes the map after the one installation. An empty,
+malformed or mismatched binding grants no role. Executable mappings of a
+trusted task must come from the bound runtime, and the boot completion
+and runtime configuration paths check the binding again.

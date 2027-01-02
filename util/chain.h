@@ -3,7 +3,8 @@
  * Copyright (c) 2026 Authors of shirudo
  *
  * The measurement register: a per-boot NV extend index anchored in a
- * PCR, plus the digest helpers every measuring path shares.
+ * PCR, or a BPF map where a target runs without a TPM, plus the digest
+ * helpers every measuring path shares.
  */
 
 #ifndef SHIRUDO_CHAIN_H
@@ -45,7 +46,7 @@ struct measured_upatch {
 };
 
 /*
- * The domain tag of an upatch event, by payload type and direction:
+ * The domain tag of a upatch event, by payload type and direction:
  * "shirudo-upatch" and "shirudo-unload" for BPF, "shirudo-java" and
  * "shirudo-java-unload" for Java. NULL for a type with none.
  */
@@ -67,6 +68,15 @@ int chain_upatch_event(const char *tag, const char *name,
 		       const __u8 payload[32], __u8 event[32]) __must_check;
 int chain_tree_event(__s64 seq, const __u8 operation_digest[32],
 		     __u8 event[32]) __must_check;
+/*
+ * SHA256("shirudo-tree-leave" || NUL || last_seq || projection_root ||
+ * tree_id): a node leaves the tree tree_id at that cursor and root. The
+ * sequence number is big-endian, the ID cut at CHAIN_TREE_ID_MAX bytes.
+ */
+#define CHAIN_TREE_ID_MAX 127
+int chain_tree_leave_event(const char *tree_id, __s64 last_seq,
+			   const __u8 projection_root[32],
+			   __u8 event[32]) __must_check;
 int chain_fold(__u8 chain[32], const __u8 event[32]) __must_check;
 /* A step for every operation, whatever its outcome here; out may be prev. */
 int chain_history_step(const __u8 prev[32], const __u8 operation_digest[32],
@@ -84,6 +94,8 @@ int chain_anchor(const __u8 name[TPM_NAME_LEN],
 		 char *out, size_t cap) __must_check;
 
 struct chain_init_info {
+	bool		in_map;		/* no TPM: only epoch, reused, initrd, value */
+	__u8		epoch[CHAIN_DIGEST_LEN];
 	__u8		writer_public[TPM_NV_RSA_BYTES];
 	bool		reused;		/* written and on record */
 	bool		initrd;		/* bound while the initrd ran */
@@ -101,11 +113,13 @@ struct chain_init_info {
  * Bind the register to this boot and write the init event. A register
  * written this boot and on record is reused; a record whose index is
  * gone, unwritten or renamed is -EEXIST, since binding again would
- * restart the history it vouches for. -ENODEV without a TPM, -EACCES
- * when the owner hierarchy refuses, -EPROTO when the TPM's name is not
- * the computed one.
+ * restart the history it vouches for. So is a register written this
+ * boot without a record, except with bootstrap, in the run that brings
+ * enforcement up, which binds over what a process before it left.
+ * -ENODEV without a TPM, -EACCES when the owner hierarchy refuses,
+ * -EPROTO when the TPM's name is not the computed one.
  */
-int chain_init(const __u8 event[CHAIN_DIGEST_LEN],
+int chain_init(const __u8 event[CHAIN_DIGEST_LEN], bool bootstrap,
 	       struct chain_init_info *info);
 
 /*
@@ -117,11 +131,20 @@ int chain_init(const __u8 event[CHAIN_DIGEST_LEN],
 int chain_extend(const __u8 event[CHAIN_DIGEST_LEN],
 		 __u8 out_chain[CHAIN_DIGEST_LEN]);
 
+/*
+ * The record of the event chain_extend() last took is in the eventlog.
+ * Without a TPM, an event this never followed is taken back by the next
+ * command that finds no record of it.
+ */
+void chain_event_logged(void);
+
 /* The live value; -ENODEV when no register is written this boot. */
 int chain_read(__u8 out[CHAIN_DIGEST_LEN]);
 
 /* The register as the TPM reports it, over the session init pinned. */
 struct chain_live {
+	bool		in_map;		/* no TPM: epoch, not name and count */
+	__u8		epoch[CHAIN_DIGEST_LEN];
 	__u8		name[TPM_NAME_LEN];
 	__u32		reset_count;
 	__u8		value[CHAIN_DIGEST_LEN];
@@ -138,6 +161,9 @@ int chain_live(struct chain_live *out);
 bool chain_bound(void);
 
 struct chain_status {
+	bool		in_map;		/* tpm.mode = none */
+	bool		rollback;	/* the target booted with a TPM before */
+	__u8		epoch[CHAIN_DIGEST_LEN];
 	bool		tpm;		/* a TPM answered */
 	bool		defined;
 	bool		written;

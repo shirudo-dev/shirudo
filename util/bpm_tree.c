@@ -34,12 +34,13 @@ int tree_selector_kv_add(struct tree_selector_kv **kvs, int *n, int max,
 	return 0;
 }
 
-static int tree_kvs_copy(struct tree_selector_kv **dst,
-			 const struct tree_selector_kv *src, int n)
+static int tree_selector_values_copy(char (**dst)[TREE_STRING_MAX],
+				     const char (*src)[TREE_STRING_MAX], int n)
 {
-	*dst = NULL;
 	if (!n)
 		return 0;
+	if (n < 0 || n > TREE_MAX_SELECTOR_VALUES)
+		return -E2BIG;
 	*dst = xcalloc((size_t)n, sizeof(**dst));
 	if (!*dst)
 		return -ENOMEM;
@@ -47,28 +48,79 @@ static int tree_kvs_copy(struct tree_selector_kv **dst,
 	return 0;
 }
 
+static int tree_kvs_copy(struct tree_selector_kv **dst,
+			 const struct tree_selector_kv *src, int n)
+{
+	int ret = 0;
+
+	if (!n)
+		return 0;
+	*dst = xcalloc((size_t)n, sizeof(**dst));
+	if (!*dst)
+		return -ENOMEM;
+	for (int i = 0; !ret && i < n; i++) {
+		struct tree_selector_kv *kv = &(*dst)[i];
+
+		memcpy(kv->key, src[i].key, sizeof(kv->key));
+		kv->n_values = src[i].n_values;
+		ret = tree_selector_values_copy(&kv->values, src[i].values,
+						kv->n_values);
+	}
+	return ret;
+}
+
 int tree_selector_copy(struct tree_selector *dst,
 		       const struct tree_selector *src)
 {
-	*dst = *src;
-	if (tree_kvs_copy(&dst->kconfig, src->kconfig, src->n_kconfig) ||
-	    tree_kvs_copy(&dst->labels, src->labels, src->n_labels)) {
+	int ret;
+
+	*dst = (struct tree_selector){
+		.n_kernel_release_prefix = src->n_kernel_release_prefix,
+		.n_kernel_build_id = src->n_kernel_build_id,
+		.n_architecture = src->n_architecture,
+		.n_kconfig = src->n_kconfig, .n_labels = src->n_labels,
+	};
+	ret = tree_selector_values_copy(&dst->kernel_release_prefix,
+					src->kernel_release_prefix,
+					src->n_kernel_release_prefix);
+	if (!ret)
+		ret = tree_selector_values_copy(&dst->kernel_build_id,
+						src->kernel_build_id,
+						src->n_kernel_build_id);
+	if (!ret)
+		ret = tree_selector_values_copy(&dst->architecture,
+						src->architecture,
+						src->n_architecture);
+	if (!ret)
+		ret = tree_kvs_copy(&dst->kconfig, src->kconfig, src->n_kconfig);
+	if (!ret)
+		ret = tree_kvs_copy(&dst->labels, src->labels, src->n_labels);
+	if (ret)
 		tree_selector_free(dst);
-		return -ENOMEM;
-	}
-	return 0;
+	return ret;
+}
+
+static void tree_kvs_free(struct tree_selector_kv *kvs, int n)
+{
+	for (int i = 0; kvs && i < n; i++)
+		xfree(kvs[i].values,
+		      (size_t)kvs[i].n_values * sizeof(*kvs[i].values));
+	xfree(kvs, (size_t)n * sizeof(*kvs));
 }
 
 void tree_selector_free(struct tree_selector *s)
 {
 	if (!s)
 		return;
-	xfree(s->kconfig, (size_t)s->n_kconfig * sizeof(*s->kconfig));
-	xfree(s->labels, (size_t)s->n_labels * sizeof(*s->labels));
-	s->kconfig = NULL;
-	s->labels = NULL;
-	s->n_kconfig = 0;
-	s->n_labels = 0;
+	xfree(s->kernel_release_prefix,
+	      (size_t)s->n_kernel_release_prefix * sizeof(*s->kernel_release_prefix));
+	xfree(s->kernel_build_id,
+	      (size_t)s->n_kernel_build_id * sizeof(*s->kernel_build_id));
+	xfree(s->architecture,
+	      (size_t)s->n_architecture * sizeof(*s->architecture));
+	tree_kvs_free(s->kconfig, s->n_kconfig);
+	tree_kvs_free(s->labels, s->n_labels);
+	*s = (struct tree_selector){};
 }
 
 void tree_publication_free(struct tree_publication *pub)
@@ -83,18 +135,19 @@ void tree_publication_free(struct tree_publication *pub)
 	*pub = (struct tree_publication){};
 }
 
-static int tree_operations_reserve(struct tree_publication *pub)
+/* Room for one more operation, of max at most. */
+static int tree_operations_reserve(struct tree_publication *pub, int max)
 {
 	struct tree_operation *operations;
 	int old_capacity = pub->operations_capacity;
 	int new_capacity = old_capacity ? old_capacity * 2 : 16;
 
-	if (pub->n_operations >= TREE_MAX_OPS)
+	if (pub->n_operations >= max)
 		return -E2BIG;
 	if (pub->n_operations < old_capacity)
 		return 0;
-	if (new_capacity > TREE_MAX_OPS)
-		new_capacity = TREE_MAX_OPS;
+	if (new_capacity > max)
+		new_capacity = max;
 	operations = xreallocarray(pub->operations, (size_t)old_capacity,
 				   (size_t)new_capacity, sizeof(*operations));
 	if (!operations)
@@ -104,14 +157,14 @@ static int tree_operations_reserve(struct tree_publication *pub)
 	return 0;
 }
 
-int tree_publication_append(struct tree_publication *pub,
-			    const struct tree_operation *op)
+static int tree_operations_append(struct tree_publication *pub,
+				  const struct tree_operation *op, int max)
 {
 	int ret;
 
 	if (!pub || !op)
 		return -EINVAL;
-	ret = tree_operations_reserve(pub);
+	ret = tree_operations_reserve(pub, max);
 	if (ret)
 		return ret;
 	pub->operations[pub->n_operations] = *op;
@@ -126,12 +179,28 @@ int tree_publication_append(struct tree_publication *pub,
 	return 0;
 }
 
-/* The operation the parse fills before tree_parse() keeps it. */
+int tree_publication_append(struct tree_publication *pub,
+			    const struct tree_operation *op)
+{
+	return tree_operations_append(pub, op, TREE_MAX_OPS);
+}
+
+int tree_snapshot_append(struct tree_publication *snap,
+			 const struct tree_operation *op)
+{
+	return tree_operations_append(snap, op, TREE_MAX_LIVE_OPS);
+}
+
+/* The operation the parse fills before tree_read() keeps it. */
 struct tree_reader {
 	struct tree_publication	*pub;
+	int			max_operations;
 	struct tree_operation	op;
 	struct json_field	*lists;		/* the selector's three lists */
 	char			value[TREE_STRING_MAX];
+	char			release[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
+	char			build_id[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
+	char			arch[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
 	char			pair[TREE_MAX_SELECTOR_VALUES][TREE_STRING_MAX];
 	int			n_pair;
 };
@@ -170,6 +239,8 @@ static int tree_map_pair(void *ctx, const char *key)
 	struct tree_map *m = ctx;
 	struct tree_reader *r = m->r;
 	struct tree_selector_kv *kv;
+	char (*values)[TREE_STRING_MAX] = NULL;
+	size_t key_len = strlen(key);
 	int ret;
 
 	if (!r->n_pair)
@@ -177,12 +248,18 @@ static int tree_map_pair(void *ctx, const char *key)
 	for (int i = 0; i < *m->n; i++)
 		if (!strcmp((*m->kvs)[i].key, key))
 			return -EINVAL;
-	ret = tree_selector_kv_add(m->kvs, m->n, m->max, &kv);
+	if (*m->n >= m->max || key_len >= TREE_STRING_MAX)
+		return -E2BIG;
+	ret = tree_selector_values_copy(&values, r->pair, r->n_pair);
 	if (ret)
 		return ret;
-	if (strscpy(kv->key, key, sizeof(kv->key)) < 0)
-		return -E2BIG;
-	memcpy(kv->values, r->pair, sizeof(kv->values));
+	ret = tree_selector_kv_add(m->kvs, m->n, m->max, &kv);
+	if (ret) {
+		xfree(values, (size_t)r->n_pair * sizeof(*values));
+		return ret;
+	}
+	memcpy(kv->key, key, key_len + 1);
+	kv->values = values;
 	kv->n_values = r->n_pair;
 	r->n_pair = 0;
 	return 0;
@@ -192,7 +269,7 @@ static int tree_take_operation(void *ctx)
 {
 	struct tree_reader *r = ctx;
 	struct tree_operation *o = &r->op;
-	const struct tree_selector *s = &o->selector;
+	struct tree_selector *s = &o->selector;
 	const int counts[] = {
 		s->n_kernel_release_prefix, s->n_kernel_build_id,
 		s->n_architecture,
@@ -209,7 +286,16 @@ static int tree_take_operation(void *ctx)
 	for (size_t i = 0; i < ARRAY_SIZE(counts); i++)
 		if (r->lists[i].seen && !counts[i])
 			return -EINVAL;
-	ret = tree_operations_reserve(r->pub);
+	ret = tree_selector_values_copy(&s->kernel_release_prefix, r->release,
+					s->n_kernel_release_prefix);
+	if (!ret)
+		ret = tree_selector_values_copy(&s->kernel_build_id, r->build_id,
+						s->n_kernel_build_id);
+	if (!ret)
+		ret = tree_selector_values_copy(&s->architecture, r->arch,
+						s->n_architecture);
+	if (!ret)
+		ret = tree_operations_reserve(r->pub, r->max_operations);
 	if (ret)
 		return ret;
 	/* The publication takes over the operation's pairs. */
@@ -218,33 +304,42 @@ static int tree_take_operation(void *ctx)
 	return 0;
 }
 
-int tree_parse(const char *body, size_t len,
-	       struct tree_publication *out)
+/*
+ * Reads a publication, or a snapshot as the publication that holds it,
+ * with the keys either needs and schema 1: 0, -EINVAL, -E2BIG or -ENOMEM.
+ * What it read of a document it refuses stays in out for the caller to
+ * free.
+ */
+static int tree_read(const char *body, size_t len,
+		     struct tree_publication *out, bool snapshot)
 {
 	struct tree_reader *r;
 	struct tree_operation *o;
 	__s64 schema = 0;
 	int ret;
 
-	if (!body || !out || len > JSON_MAX_BYTES)
+	if (!out)
 		return -EINVAL;
 	*out = (struct tree_publication){};
+	if (!body || len > JSON_MAX_BYTES)
+		return -EINVAL;
 	r = xcalloc(1, sizeof(*r));
 	if (!r)
 		return -ENOMEM;
 	r->pub = out;
+	r->max_operations = snapshot ? TREE_MAX_LIVE_OPS : TREE_MAX_OPS;
 	o = &r->op;
 	{
 		struct tree_list release = {
-			r, o->selector.kernel_release_prefix,
+			r, r->release,
 			&o->selector.n_kernel_release_prefix,
 		};
 		struct tree_list build_id = {
-			r, o->selector.kernel_build_id,
+			r, r->build_id,
 			&o->selector.n_kernel_build_id,
 		};
 		struct tree_list arch = {
-			r, o->selector.architecture, &o->selector.n_architecture,
+			r, r->arch, &o->selector.n_architecture,
 		};
 		struct tree_list pair = { r, r->pair, &r->n_pair };
 		struct tree_map kconfig = {
@@ -261,6 +356,8 @@ int tree_parse(const char *body, size_t len,
 		struct json_array pair_sink = { tree_list_value, &pair };
 		struct json_map kconfig_map = { tree_map_pair, &kconfig };
 		struct json_map labels_map = { tree_map_pair, &labels };
+		struct tree_list accepts = { r, out->accepts, &out->n_accepts };
+		struct json_array accepts_sink = { tree_list_value, &accepts };
 		struct json_array operations = { tree_take_operation, r };
 		struct json_field value[] = {
 			{ "", JSON_T_STRING, r->value, sizeof(r->value), 0, NULL,
@@ -307,6 +404,13 @@ int tree_parse(const char *body, size_t len,
 			{ "operation_digest", JSON_T_STRING, o->operation_digest,
 			  sizeof(o->operation_digest), 0, NULL, 0 },
 		};
+		struct json_field link[] = {
+			{ "manifest_digest", JSON_T_STRING,
+			  out->snapshot_manifest_digest,
+			  sizeof(out->snapshot_manifest_digest), 0, NULL, 0 },
+			{ "operations", JSON_T_INT, &out->snapshot_operations, 0,
+			  0, NULL, 0 },
+		};
 		struct json_field base[] = {
 			{ "seq", JSON_T_INT, &out->base_seq, 0, 0, NULL, 0 },
 			{ "segment_manifest_digest", JSON_T_STRING,
@@ -314,6 +418,8 @@ int tree_parse(const char *body, size_t len,
 			  sizeof(out->segment_manifest_digest), 0, NULL, 0 },
 			{ "history_root", JSON_T_STRING, out->history_root,
 			  sizeof(out->history_root), 0, NULL, 0 },
+			{ "snapshot", JSON_T_OBJECT, NULL, 0, 0, link,
+			  ARRAY_SIZE(link) },
 		};
 		struct json_field head[] = {
 			{ "seq", JSON_T_INT, &out->head_seq, 0, 0, NULL, 0 },
@@ -333,32 +439,83 @@ int tree_parse(const char *body, size_t len,
 			  operation, ARRAY_SIZE(operation) },
 			{ "head", JSON_T_OBJECT, NULL, 0, 0, head,
 			  ARRAY_SIZE(head) },
+			{ "accepts", JSON_T_ARRAY, &accepts_sink, 0, 0, value,
+			  ARRAY_SIZE(value) },
+		};
+		struct json_field snapshot_root[] = {
+			{ "schema", JSON_T_INT, &schema, 0, 0, NULL, 0 },
+			{ "tree_id", JSON_T_STRING, out->tree_id,
+			  sizeof(out->tree_id), 0, NULL, 0 },
+			{ "seq", JSON_T_INT, &out->base_seq, 0, 0, NULL, 0 },
+			{ "history_root", JSON_T_STRING, out->history_root,
+			  sizeof(out->history_root), 0, NULL, 0 },
+			{ "operations", JSON_T_ARRAY, &operations, 0, 0,
+			  operation, ARRAY_SIZE(operation) },
 		};
 
 		r->lists = selector;
-		ret = json_parse(body, len, root, ARRAY_SIZE(root));
-		if (!ret && (!root[0].seen || !root[2].seen || !root[4].seen ||
-			     !base[0].seen || !root[5].seen || !root[6].seen ||
-			     !head[0].seen))
-			ret = -EINVAL;
+		if (snapshot) {
+			ret = json_parse(body, len, snapshot_root,
+					 ARRAY_SIZE(snapshot_root));
+			for (size_t i = 0; i < ARRAY_SIZE(snapshot_root); i++)
+				if (!ret && !snapshot_root[i].seen)
+					ret = -EINVAL;
+		} else {
+			ret = json_parse(body, len, root, ARRAY_SIZE(root));
+			if (!ret && (!root[0].seen || !root[2].seen ||
+				     !root[4].seen || !base[0].seen ||
+				     !root[5].seen || !root[6].seen ||
+				     !head[0].seen))
+				ret = -EINVAL;
+			/* A snapshot is named whole, and never by "". */
+			if (!ret && base[3].seen &&
+			    (!link[0].seen || !link[1].seen ||
+			     !out->snapshot_manifest_digest[0]))
+				ret = -EINVAL;
+		}
 	}
 	if (ret && ret != -E2BIG && ret != -ENOMEM)
 		ret = -EINVAL;
-	if (!ret && (schema != 1 || !out->tree_id[0] ||
-		     out->generation < 0 || out->generation == INT64_MAX ||
+	if (!ret && (schema != 1 || !out->tree_id[0]))
+		ret = -EINVAL;
+	out->schema = (int)schema;
+	tree_selector_free(&r->op.selector);
+	xfree(r, sizeof(*r));
+	return ret;
+}
+
+int tree_parse(const char *body, size_t len,
+	       struct tree_publication *out)
+{
+	int ret;
+
+	ret = tree_read(body, len, out, false);
+	if (!ret && (out->generation < 0 || out->generation == INT64_MAX ||
 		     out->base_seq < 0 || out->head_seq < out->base_seq ||
 		     out->head_seq == INT64_MAX))
 		ret = -EINVAL;
-	out->schema = (int)schema;
 	/* Every operation's seq is positive, so seq - 1 cannot overflow. */
 	for (int i = 0; !ret && i < out->n_operations; i++) {
 		if (i && out->operations[i].seq - 1 != out->operations[i - 1].seq)
 			ret = -EINVAL;
 	}
-	tree_selector_free(&r->op.selector);
-	xfree(r, sizeof(*r));
 	if (ret)
 		tree_publication_free(out);
+	return ret;
+}
+
+int tree_snapshot_parse(const char *body, size_t len,
+			struct tree_publication *out)
+{
+	int ret;
+
+	ret = tree_read(body, len, out, true);
+	if (!ret && (out->base_seq <= 0 || out->base_seq == INT64_MAX))
+		ret = -EINVAL;
+	if (ret)
+		tree_publication_free(out);
+	if (!ret)
+		out->head_seq = out->base_seq;
 	return ret;
 }
 
@@ -368,14 +525,9 @@ static int tree_selector_kv_compare(const void *left, const void *right)
 		*(const struct tree_selector_kv * const *)left;
 	const struct tree_selector_kv *b =
 		*(const struct tree_selector_kv * const *)right;
-	return strcmp(a->key, b->key);
+	return json_key_compare(a->key, b->key);
 }
 
-/*
- * Canonical selector object: keys in lexicographic order, each list in
- * the publisher's order. Targets recompute operation digests from this
- * form, so publisher and consumer share one emitter.
- */
 /*
  * A tree string holds no control character: the node cannot compute the
  * digest of an operation with one and refuses it, so a publication that
@@ -487,28 +639,34 @@ static void tree_emit_artifact(struct json_emit *e,
 			       const struct tree_artifact *a)
 {
 	json_obj_open_key(e, "artifact");
-	json_kv_string(e, "repository", a->repository);
-	json_kv_string(e, "manifest_digest", a->manifest_digest);
 	json_kv_string(e, "layer_digest", a->layer_digest);
+	json_kv_string(e, "manifest_digest", a->manifest_digest);
 	json_kv_string(e, "payload_sha256", a->payload_sha256);
+	json_kv_string(e, "repository", a->repository);
 	json_obj_close(e);
 }
 
-/* The five keys the operation digest covers, into an open object. */
+/*
+ * The five keys the operation digest covers, into an open object, in the
+ * form of RFC 8785: every object's keys in its order and seq a number a
+ * double holds. Targets recompute the digest from this form, so publisher
+ * and consumer share one emitter, and a backend recomputes it with any
+ * implementation of the RFC.
+ */
 static int tree_emit_operation_keys(struct json_emit *e,
 				    const struct tree_operation *op)
 {
 	int ret;
 
-	if (!tree_operation_text(op))
+	if (!tree_operation_text(op) || op->seq > JSON_MAX_SAFE_INTEGER)
 		return -EINVAL;
-	json_kv_int(e, "seq", op->seq);
-	json_kv_string(e, "op", op->op);
+	tree_emit_artifact(e, &op->artifact);
 	json_kv_string(e, "id", op->id);
+	json_kv_string(e, "op", op->op);
 	ret = tree_emit_selector(e, &op->selector);
 	if (ret)
 		return ret;
-	tree_emit_artifact(e, &op->artifact);
+	json_kv_int(e, "seq", op->seq);
 	return 0;
 }
 
@@ -528,36 +686,6 @@ static int tree_emit_operation(struct json_emit *e,
 	json_kv_string(e, "operation_digest", op->operation_digest);
 	json_obj_close(e);
 	return e->err;
-}
-
-/*
- * The operation digest covers the canonical operation without the digest
- * field itself: seq, op, id, selector and artifact.
- */
-int tree_operation_digest(const struct tree_operation *op,
-			  char out[72])
-{
-	size_t body_cap = 1024u * 1024u;
-	struct json_emit e;
-	__u8 digest[32];
-	char *body;
-	int ret;
-
-	body = xmalloc(body_cap);
-	if (!body)
-		return -ENOMEM;
-	e = (struct json_emit){ .buf = body, .cap = body_cap };
-	json_obj_open(&e);
-	ret = tree_emit_operation_keys(&e, op);
-	json_obj_close(&e);
-	if (!ret)
-		ret = e.err;
-	if (!ret && sha256_buffer(body, e.len, digest))
-		ret = -EIO;
-	if (!ret)
-		sha256_digest_encode(digest, out);
-	xfree(body, body_cap);
-	return ret;
 }
 
 static size_t tree_json_bound(const char *s)
@@ -599,9 +727,80 @@ static size_t tree_operation_bound(const struct tree_operation *op)
 }
 
 /*
+ * The operation digest covers the canonical operation without the digest
+ * field itself: artifact, id, op, selector and seq.
+ */
+int tree_operation_digest(const struct tree_operation *op,
+			  char out[72])
+{
+	size_t body_cap = tree_operation_bound(op);
+	struct json_emit e;
+	__u8 digest[32];
+	char *body;
+	int ret;
+
+	body = xmalloc(body_cap);
+	if (!body)
+		return -ENOMEM;
+	e = (struct json_emit){ .buf = body, .cap = body_cap };
+	json_obj_open(&e);
+	ret = tree_emit_operation_keys(&e, op);
+	json_obj_close(&e);
+	if (!ret)
+		ret = e.err;
+	if (!ret && sha256_buffer(body, e.len, digest))
+		ret = -EIO;
+	if (!ret)
+		sha256_digest_encode(digest, out);
+	xfree(body, body_cap);
+	return ret;
+}
+
+/* An emitter with room for pub's operations and extra bytes more. */
+static int tree_emit_start(struct json_emit *e,
+			   const struct tree_publication *pub, size_t extra)
+{
+	size_t cap = 4096 + extra;
+	char *body;
+
+	for (int i = 0; i < pub->n_operations; i++)
+		cap += tree_operation_bound(&pub->operations[i]);
+	body = xmalloc(cap);
+	if (!body)
+		return -ENOMEM;
+	*e = (struct json_emit){
+		.buf = body, .cap = cap, .max = JSON_MAX_BYTES + 1,
+	};
+	return 0;
+}
+
+/*
+ * Hands the document over, or frees it on ret or a failed emit. The
+ * readers, tree_parse() and tree_snapshot_parse(), take JSON_MAX_BYTES
+ * at most.
+ */
+static int tree_emit_finish(struct json_emit *e, int ret, char **out,
+			    size_t *out_len)
+{
+	if (!ret)
+		ret = e->err;
+	if (!ret && e->len > JSON_MAX_BYTES)
+		ret = -E2BIG;
+	if (ret) {
+		xfree(e->buf, e->cap);
+		return ret;
+	}
+	*out = e->buf;
+	*out_len = e->len;
+	return 0;
+}
+
+/*
  * Serialise a publication in the field order every publisher has used:
- * schema, tree_id, generation, parent_manifest_digest (when any), base
- * with its segment keys (when any), operations, head. The bound covers
+ * schema, tree_id, generation, parent_manifest_digest (when any), accepts
+ * (when any), base with its segment keys and snapshot (when any),
+ * operations, head.
+ * The bound covers
  * the published form; the emitter grows past it only for keys extra adds.
  */
 int tree_emit_publication(const struct tree_publication *pub,
@@ -609,18 +808,13 @@ int tree_emit_publication(const struct tree_publication *pub,
 			  char **out, size_t *out_len)
 {
 	struct json_emit e;
-	size_t cap = 4096;
-	char *body;
-	int ret = 0;
+	int ret;
 
-	for (int i = 0; i < pub->n_operations; i++)
-		cap += tree_operation_bound(&pub->operations[i]);
-	body = xmalloc(cap);
-	if (!body)
-		return -ENOMEM;
-	e = (struct json_emit){
-		.buf = body, .cap = cap, .max = JSON_MAX_BYTES + 1,
-	};
+	/* A tree ID needs no escape: its bytes, two quotes and a comma. */
+	ret = tree_emit_start(&e, pub,
+			      (size_t)pub->n_accepts * (TREE_STRING_MAX + 3));
+	if (ret)
+		return ret;
 	json_obj_open(&e);
 	json_kv_int(&e, "schema", pub->schema);
 	json_kv_string(&e, "tree_id", pub->tree_id);
@@ -628,6 +822,14 @@ int tree_emit_publication(const struct tree_publication *pub,
 	if (pub->parent_manifest_digest[0])
 		json_kv_string(&e, "parent_manifest_digest",
 			       pub->parent_manifest_digest);
+	if (pub->n_accepts) {
+		json_arr_open(&e, "accepts");
+		for (int i = 0; i < pub->n_accepts; i++)
+			json_str_value(&e, pub->accepts[i]);
+		json_arr_close(&e);
+	}
+	if (extra && extra->publication)
+		ret = extra->publication(&e, extra->ctx);
 	json_obj_open_key(&e, "base");
 	json_kv_int(&e, "seq", pub->base_seq);
 	if (pub->segment_manifest_digest[0])
@@ -635,6 +837,13 @@ int tree_emit_publication(const struct tree_publication *pub,
 			       pub->segment_manifest_digest);
 	if (pub->history_root[0])
 		json_kv_string(&e, "history_root", pub->history_root);
+	if (pub->snapshot_manifest_digest[0]) {
+		json_obj_open_key(&e, "snapshot");
+		json_kv_string(&e, "manifest_digest",
+			       pub->snapshot_manifest_digest);
+		json_kv_int(&e, "operations", pub->snapshot_operations);
+		json_obj_close(&e);
+	}
 	json_obj_close(&e);
 	json_arr_open(&e, "operations");
 	for (int i = 0; !ret && i < pub->n_operations; i++)
@@ -644,18 +853,30 @@ int tree_emit_publication(const struct tree_publication *pub,
 	json_kv_int(&e, "seq", pub->head_seq);
 	json_obj_close(&e);
 	json_obj_close(&e);
-	if (!ret)
-		ret = e.err;
-	/* tree_parse() takes JSON_MAX_BYTES at most. */
-	if (!ret && e.len > JSON_MAX_BYTES)
-		ret = -E2BIG;
-	if (ret) {
-		xfree(e.buf, e.cap);
+	return tree_emit_finish(&e, ret, out, out_len);
+}
+
+int tree_snapshot_emit(const struct tree_publication *snap,
+		       const struct tree_emit_extra *extra,
+		       char **out, size_t *out_len)
+{
+	struct json_emit e;
+	int ret;
+
+	ret = tree_emit_start(&e, snap, 0);
+	if (ret)
 		return ret;
-	}
-	*out = e.buf;
-	*out_len = e.len;
-	return 0;
+	json_obj_open(&e);
+	json_kv_int(&e, "schema", 1);
+	json_kv_string(&e, "tree_id", snap->tree_id);
+	json_kv_int(&e, "seq", snap->base_seq);
+	json_kv_string(&e, "history_root", snap->history_root);
+	json_arr_open(&e, "operations");
+	for (int i = 0; !ret && i < snap->n_operations; i++)
+		ret = tree_emit_operation(&e, snap, i, extra);
+	json_arr_close(&e);
+	json_obj_close(&e);
+	return tree_emit_finish(&e, ret, out, out_len);
 }
 
 int tree_operation_validate(const struct tree_operation *op)
@@ -682,12 +903,70 @@ static bool tree_base_valid(const struct tree_publication *pub)
 
 	if (pub->base_seq < 0)
 		return false;
+	if (!pub->snapshot_manifest_digest[0]) {
+		if (pub->snapshot_operations)
+			return false;
+	} else if (!pub->base_seq ||
+		   sha256_digest_decode(pub->snapshot_manifest_digest, digest) ||
+		   pub->snapshot_operations < 0 ||
+		   pub->snapshot_operations > TREE_MAX_LIVE_OPS) {
+		return false;
+	}
 	if (!pub->base_seq)
 		return !pub->segment_manifest_digest[0] &&
 		       !pub->history_root[0];
-	return pub->n_operations > 0 &&
-	       !sha256_digest_decode(pub->segment_manifest_digest, digest) &&
+	return !sha256_digest_decode(pub->segment_manifest_digest, digest) &&
 	       !hex_decode(pub->history_root, digest, sizeof(digest));
+}
+
+/* Each tree pub accepts nodes from is a tree ID, another one, named once. */
+static bool tree_accepts_valid(const struct tree_publication *pub)
+{
+	int i, j;
+
+	if (pub->n_accepts < 0 || pub->n_accepts > TREE_MAX_ACCEPTS)
+		return false;
+	for (i = 0; i < pub->n_accepts; i++) {
+		if (!bpm_package_name_ok(pub->accepts[i]) ||
+		    !strcmp(pub->accepts[i], pub->tree_id))
+			return false;
+		for (j = 0; j < i; j++) {
+			if (!strcmp(pub->accepts[i], pub->accepts[j]))
+				return false;
+		}
+	}
+	return true;
+}
+
+int tree_accepts_add(struct tree_publication *pub, const char *tree_id)
+{
+	int i;
+
+	if (!bpm_package_name_ok(tree_id) || !strcmp(tree_id, pub->tree_id))
+		return -EINVAL;
+	for (i = 0; i < pub->n_accepts; i++) {
+		if (!strcmp(pub->accepts[i], tree_id))
+			return 0;
+	}
+	if (pub->n_accepts >= TREE_MAX_ACCEPTS)
+		return -E2BIG;
+	if (strscpy(pub->accepts[pub->n_accepts], tree_id,
+		    sizeof(pub->accepts[0])) < 0)
+		return -EINVAL;
+	pub->n_accepts++;
+	return 0;
+}
+
+bool tree_publication_accepts(const struct tree_publication *pub,
+			      const char *tree_id)
+{
+	int i;
+
+	for (i = 0; i < pub->n_accepts && i < TREE_MAX_ACCEPTS; i++) {
+		if (!strcmp(pub->accepts[i], tree_id))
+			return true;
+	}
+	return false;
 }
 
 int tree_publication_check(const struct tree_publication *pub)
@@ -698,6 +977,8 @@ int tree_publication_check(const struct tree_publication *pub)
 	if (pub->parent_manifest_digest[0] &&
 	    sha256_digest_decode(pub->parent_manifest_digest, digest))
 		return -EINVAL;
+	if (!tree_accepts_valid(pub))
+		return -EINVAL;
 	if (!tree_base_valid(pub))
 		return -EINVAL;
 	if (n && (pub->operations[0].seq != pub->base_seq + 1 ||
@@ -705,6 +986,32 @@ int tree_publication_check(const struct tree_publication *pub)
 		return -EINVAL;
 	if (!n && pub->head_seq != pub->base_seq)
 		return -EINVAL;
+	return 0;
+}
+
+/*
+ * Each operation of pub passes tree_operation_validate(), in rising seq
+ * up to last: 0 or the first failure, with its index in *bad_op.
+ */
+static int tree_operations_validate(const struct tree_publication *pub,
+				    __s64 last, int *bad_op)
+{
+	__s64 before = 0;
+	int ret;
+
+	for (int i = 0; i < pub->n_operations; i++) {
+		const struct tree_operation *op = &pub->operations[i];
+
+		ret = tree_operation_validate(op);
+		if (!ret && (op->seq <= before || op->seq > last))
+			ret = -EINVAL;
+		if (ret) {
+			if (bad_op)
+				*bad_op = i;
+			return ret;
+		}
+		before = op->seq;
+	}
 	return 0;
 }
 
@@ -724,15 +1031,46 @@ int tree_publication_verify(const struct tree_publication *pub, int *bad_op)
 	ret = tree_publication_check(pub);
 	if (ret)
 		return ret;
-	for (int i = 0; i < pub->n_operations; i++) {
-		ret = tree_operation_validate(&pub->operations[i]);
-		if (ret) {
-			if (bad_op)
-				*bad_op = i;
-			return ret;
-		}
-	}
+	return tree_operations_validate(pub, pub->head_seq, bad_op);
+}
+
+int tree_snapshot_verify(const struct tree_publication *snap, int *bad_op)
+{
+	__u8 root[32];
+
+	if (bad_op)
+		*bad_op = -1;
+	if (!bpm_package_name_ok(snap->tree_id) || snap->base_seq <= 0 ||
+	    snap->n_operations < 0 || snap->n_operations > TREE_MAX_LIVE_OPS ||
+	    hex_decode(snap->history_root, root, sizeof(root)))
+		return -EINVAL;
+	return tree_operations_validate(snap, snap->base_seq, bad_op);
+}
+
+int tree_snapshot_at(const struct tree_publication *snap, const char *tree_id,
+		     __s64 seq, const char *history_root)
+{
+	__u8 expected[32], held[32];
+
+	if (strcmp(snap->tree_id, tree_id) || snap->base_seq != seq ||
+	    hex_decode(history_root, expected, sizeof(expected)) ||
+	    hex_decode(snap->history_root, held, sizeof(held)) ||
+	    memcmp(expected, held, sizeof(held)))
+		return -EKEYREJECTED;
 	return 0;
+}
+
+int tree_snapshot_of(const struct tree_publication *snap,
+		     const char *manifest_digest,
+		     const struct tree_publication *pub)
+{
+	if (!pub->snapshot_manifest_digest[0])
+		return -ENOENT;
+	if (strcmp(pub->snapshot_manifest_digest, manifest_digest) ||
+	    snap->n_operations != pub->snapshot_operations)
+		return -EKEYREJECTED;
+	return tree_snapshot_at(snap, pub->tree_id, pub->base_seq,
+				pub->history_root);
 }
 
 int tree_publication_follows(const struct tree_publication *pub,
@@ -761,6 +1099,18 @@ int tree_publication_follows(const struct tree_publication *pub,
 	return pub->base_seq > state->last_seq ? TREE_FOLLOWS_WALK : 0;
 }
 
+int tree_publication_expected(const struct tree_publication *pub,
+			      const char *tree_id)
+{
+	return tree_id[0] && strcmp(pub->tree_id, tree_id) ? -EINVAL : 0;
+}
+
+/*
+ * A predecessor that starts where succ starts holds no operation. The
+ * walk's limit counts seqs, so it would not stop a chain of those, and
+ * tree_publication_check() lets any publication past the first be empty:
+ * this check is what bounds the walk.
+ */
 int tree_segment_precedes(const struct tree_publication *pred,
 			  const char *pred_manifest_digest,
 			  const struct tree_publication *succ)
@@ -769,6 +1119,7 @@ int tree_segment_precedes(const struct tree_publication *pred,
 	    strcmp(succ->segment_manifest_digest, pred_manifest_digest) ||
 	    strcmp(pred->tree_id, succ->tree_id) ||
 	    pred->head_seq != succ->base_seq ||
+	    pred->base_seq >= succ->base_seq ||
 	    pred->generation >= succ->generation)
 		return -ERANGE;
 	return 0;

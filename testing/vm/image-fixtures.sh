@@ -11,6 +11,9 @@ keys_dir=
 boot_keys_dir=
 output=
 segments_port=
+java_jar=
+java_agent_jar=
+java_live_jar=
 builtin_key=${TEST_VM_BUILTIN_SIGNING_KEY:-}
 builtin_cert=${TEST_VM_BUILTIN_SIGNING_CERT:-}
 while [ $# -gt 0 ]; do
@@ -19,8 +22,11 @@ while [ $# -gt 0 ]; do
 	--keys-dir) keys_dir=${2:?}; shift 2 ;;
 	--output) output=${2:?}; shift 2 ;;
 	--segments-port) segments_port=${2:?}; shift 2 ;;
+	--java-jar) java_jar=${2:?}; shift 2 ;;
+	--java-agent-jar) java_agent_jar=${2:?}; shift 2 ;;
+	--java-live-jar) java_live_jar=${2:?}; shift 2 ;;
 	*)
-		printf 'usage: %s --keys-dir <operator-keys> [--boot-keys-dir <operator-keys>] [--segments-port <port>] --output <new-directory>\n' \
+		printf 'usage: %s --keys-dir <operator-keys> [--boot-keys-dir <operator-keys>] [--segments-port <port>] [--java-jar <jar>] [--java-agent-jar <jar>] [--java-live-jar <jar>] --output <new-directory>\n' \
 			"$0" >&2
 		exit 2
 		;;
@@ -66,29 +72,111 @@ live_fp=$(cat "$output/public/live.fingerprint")
 [ "$boot_fp" != "$live_fp" ]
 cp "$keys_dir/cert.der" "$output/public/primary.der"
 primary_fp=$("$operator" bpm key fingerprint "$keys_dir/cert.der")
+# A signer no target takes, as its key is not ML-DSA-87. shirudo-build
+# vouches for no such certificate, so openssl signs what keys vouch would
+# with the primary key: the prefix, its NUL and the DER.
+mkdir "$output/private/rsa"
+openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+	-subj '/CN=shirudo-test-rsa-signer' \
+	-keyout "$output/private/rsa/signing_key.pem" -outform DER \
+	-out "$output/public/rsa.der" 2>"$output/rsa-genkey.log"
+rsa_fp=$("$operator" bpm key fingerprint "$output/public/rsa.der")
+openssl x509 -inform DER -in "$keys_dir/cert.der" \
+	-out "$output/private/primary.pem"
+{ printf 'shirudo-key-vouch\0'; cat "$output/public/rsa.der"; } \
+	>"$output/private/rsa/vouch.payload"
+openssl cms -sign -binary -md sha512 -in "$output/private/rsa/vouch.payload" \
+	-signer "$output/private/primary.pem" \
+	-inkey "$keys_dir/signing_key.pem" -outform DER -nocerts -nosmimecap \
+	-keyid -out "$output/private/rsa/rsa.vouch" 2>"$output/rsa-vouch.log"
 for name in config-c config-d config-untrusted; do
 	"$operator" genkey --keys-dir "$output/private/$name" \
 		>"$output/$name-genkey.log" 2>&1
 	cp "$output/private/$name/cert.der" "$output/public/$name.der"
 done
 
-for name in config-boot-keys config-live-new-key config-live-revoke-a config-a config-b config-bad config-revoke \
+# The image of $root signed with the key and certificate given, without
+# the generator and its checks of the source.
+build_image()
+{
+	truncate -s 8M "$output/private/$name.img"
+	mkfs.ext4 -q -F -b 4096 -O '^has_journal' -E root_owner=0:0 \
+		-d "$root" "$output/private/$name.img"
+	"$builder" image build "$output/private/$name.img" \
+		-o "$output/public/$name" --key "$1" --cert "$2" \
+		>"$output/$name-build.log" 2>&1
+}
+
+# The TLS identity of the scripted enrollment service t4105 starts in the
+# guest. The config image is built before the test runs and names its
+# authority, so the authority is made here. Its server key goes to the
+# bundle, which the guests read: it protects nothing, the service enrolls
+# only the suite's own nodes.
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes \
+	-keyout "$output/private/enroll-ca.key" -out "$output/public/enroll-ca.pem" \
+	-days 3650 -subj /CN=shirudo-test-enroll-ca \
+	-addext 'basicConstraints=critical,CA:TRUE' \
+	-addext 'keyUsage=critical,keyCertSign,cRLSign' 2>/dev/null
+openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-384 -nodes \
+	-keyout "$output/public/enroll-server.key" \
+	-out "$output/private/enroll-server.csr" \
+	-subj /CN=shirudo-test-enroll 2>/dev/null
+printf 'subjectAltName=IP:127.0.0.1,IP:10.0.2.2\n' \
+	>"$output/private/enroll-server.ext"
+openssl x509 -req -in "$output/private/enroll-server.csr" \
+	-CA "$output/public/enroll-ca.pem" -CAkey "$output/private/enroll-ca.key" \
+	-CAcreateserial -out "$output/public/enroll-server.pem" -days 3650 \
+	-extfile "$output/private/enroll-server.ext" 2>/dev/null
+
+# The token of the tenant acme, which config-tree-service-down carries,
+# beside the digest the services' policies name it by. It is the suite's
+# own.
+openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' \
+	>"$output/public/tenant-token"
+sha256sum <"$output/public/tenant-token" | cut -d' ' -f1 \
+	>"$output/public/tenant-token.sha256"
+
+for name in config-boot-keys config-live-new-key config-live-revoke-a config-rsa-signer \
+	config-a config-b config-bad config-revoke config-revoke-two \
 	config-tree-stable config-tree-updated config-tree-deleted config-tree-restored \
 	config-tree-kconfig config-tree-reloaded config-tree-outcomes \
 	config-tree-stopped config-tree-fetched config-tree-fixes \
 	config-tree-keepalive config-tree-unmatched config-tree-java-added \
-	config-tree-java-deleted config-tree-segments config-tree-segments-other \
-	config-tree-segments-none \
+	config-tree-java-deleted config-tree-config-skipped \
+	config-tree-pinned config-tree-mispinned \
+	config-tree-nameless config-tree-migrate-a config-tree-migrate-a2 \
+	config-tree-migrate-b config-tree-migrate-b-any config-tree-java-tree \
+	config-tree-service-down config-tree-service-up \
+	config-tree-service-reference \
+	config-tree-service-outside config-tree-oci-ca \
+	config-tree-segments config-tree-segments-other \
+	config-tree-segments-none config-tree-segments-named \
+	config-tree-segments-otel \
+	config-tree-empty config-tree-limit \
+	config-tree-java-ops config-tree-java-seg config-tree-java-empty \
+	config-tree-java-late config-tree-java-stop \
 	config-otel config-jsonl config-jsonl-bad config-interrupted config-end2end \
-	config-edge config-core config-local-stack config-builtin config-untrusted; do
+	config-edge config-core config-assign \
+	config-enroll-local config-enroll-badtoken \
+	config-node-token config-assign-token \
+	config-local-stack \
+	config-builtin config-untrusted; do
 	[ "$name" != config-builtin ] || [ -n "$builtin_key" ] || continue
 	case $name in
-	config-tree-segments*) [ -n "$segments_port" ] || continue ;;
+	config-tree-segments*|config-tree-empty|config-tree-limit|\
+	config-tree-java-ops|config-tree-java-seg|config-tree-java-empty|\
+		config-tree-java-late|config-tree-java-stop)
+		[ -n "$segments_port" ] || continue ;;
 	esac
 	root="$output/source/$name"
 	mkdir -p "$root/etc/shirudo" "$root/keys/trusted" "$root/keys/revoked"
-	sed "s/@tenant@/$name/g" "$templates/config.conf.in" \
+	sed "s/@name@/$name/g" "$templates/config.conf.in" \
 		>"$root/etc/shirudo/shirudo.conf"
+	# t7108 sends the keepalive of a node on the segment tree to a
+	# collector: the segment image with the endpoint of config-otel.
+	[ "$name" != config-tree-segments-otel ] ||
+		grep '^map_export\.' "$templates/otel.conf" \
+			>>"$root/etc/shirudo/shirudo.conf"
 	case "$name" in
 	config-tree-*)
 		mkdir -p "$root/etc/shirudo/bpm"
@@ -108,15 +196,146 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-a c
 			esac >"$root/etc/shirudo/node.labels"
 			;;
 		esac
+		# These name the last publication of the fixture tree, and
+		# the tree a node takes: that one, one no fixture holds, and
+		# one that is no tree ID.
+		case $name in
+		config-tree-pinned) tree_id=shirudo-test-tree ;;
+		config-tree-mispinned) tree_id=shirudo-test-other ;;
+		config-tree-nameless) tree_id=not/a/name ;;
+		*) tree_id= ;;
+		esac
+		[ -z "$tree_id" ] || reference=java-deleted
+		# t7118 moves a node between the fixture tree, at two of
+		# its publications, and the second tree of the registry.
+		case $name in
+		config-tree-migrate-a) reference=stable tree_id=shirudo-test-tree ;;
+		config-tree-migrate-a2) reference=updated tree_id=shirudo-test-tree ;;
+		config-tree-migrate-b) reference=stable tree_id=shirudo-test-move ;;
+		config-tree-migrate-b-any) reference=stable ;;
+		# t7128 has a node join the tree of two Java shields.
+		config-tree-java-tree) reference=stable tree_id=shirudo-test-java-tree ;;
+		# t7120 follows the tree bpm tree create published beside
+		# the segment tree.
+		config-tree-empty) reference=empty tree_id=shirudo-test-empty ;;
+		# t7121 leaves that tree for the segment tree, which a
+		# subscription has to name for a node to leave its own.
+		config-tree-segments-named) tree_id=shirudo-test-segments ;;
+		# t7123 follows the tree that adds more upatches than a
+		# target holds, in the same registry.
+		config-tree-limit) reference=limit tree_id=shirudo-test-limit ;;
+		# The bpm-java family follows the trees of Java upatches in
+		# the same registry, each under a reference of its name.
+		config-tree-java-ops|config-tree-java-seg|config-tree-java-empty|\
+		config-tree-java-late|config-tree-java-stop)
+			reference=${name#config-tree-}
+			tree_id=shirudo-test-$reference ;;
+		esac
 		sed "s/@reference@/$reference/g" \
 			"$templates/upatch-tree.conf.in" \
 			>"$root/etc/shirudo/bpm/upatch-tree.conf"
+		# t7119: a tree service nothing listens at, the one
+		# tree-mock.py is there, and subscriptions that mix the keys
+		# of a service with those of a repository.
+		conf="$root/etc/shirudo/bpm/upatch-tree.conf"
+		case $name in
+		config-tree-service-down|config-tree-service-up)
+			# The node asks with its tenant's token, so it has
+			# one, whether or not a service answers.
+			printf 'endpoint = shirudo://127.0.0.1:9\n' >"$conf"
+			printf '%s\n' 'tenant.token_file = /etc/shirudo/tenant-token' \
+				>"$root/etc/shirudo/shirudo.conf"
+			install -m 0600 "$output/public/tenant-token" \
+				"$root/etc/shirudo/tenant-token"
+			# The mock serves under the certificate of the
+			# enrollment fixtures, which names 127.0.0.1.
+			[ "$name" != config-tree-service-up ] || {
+				printf 'endpoint = shirudo://127.0.0.1:15448\nca_file = /etc/shirudo/enroll-ca.pem\n' >"$conf"
+				install -m 0644 "$output/public/enroll-ca.pem" \
+					"$root/etc/shirudo/enroll-ca.pem"
+			} ;;
+		config-tree-service-reference)
+			printf 'endpoint = shirudo://127.0.0.1:9\nreference = stable\n' >"$conf" ;;
+		config-tree-service-outside)
+			printf 'endpoint = shirudo://127.0.0.1:9\nca_file = /etc/ssl/certs/ca-certificates.crt\n' >"$conf" ;;
+		config-tree-oci-ca)
+			printf 'ca_file = /etc/shirudo/ca.pem\n' >>"$conf" ;;
+		esac
+		[ "${name#config-tree-migrate-b}" = "$name" ] ||
+			sed -i "s|/shirudo/upatch-tree\$|/shirudo/upatch-tree-move|" \
+				"$root/etc/shirudo/bpm/upatch-tree.conf"
+		[ "$name" != config-tree-java-tree ] ||
+			sed -i "s|/shirudo/upatch-tree\$|/shirudo/upatch-tree-java|" \
+				"$root/etc/shirudo/bpm/upatch-tree.conf"
+		[ -z "$tree_id" ] ||
+			printf 'tree_id = %s\n' "$tree_id" \
+				>>"$root/etc/shirudo/bpm/upatch-tree.conf"
 		[ "$reference" != segments ] ||
 			sed -i "s|127.0.0.1:5443/shirudo/upatch-tree|127.0.0.1:$segments_port/shirudo/segments|" \
 				"$root/etc/shirudo/bpm/upatch-tree.conf"
+		[ "$name" != config-tree-empty ] ||
+			sed -i "s|127.0.0.1:5443/shirudo/upatch-tree|127.0.0.1:$segments_port/shirudo/empty|" \
+				"$root/etc/shirudo/bpm/upatch-tree.conf"
+		[ "$name" != config-tree-limit ] ||
+			sed -i "s|127.0.0.1:5443/shirudo/upatch-tree|127.0.0.1:$segments_port/shirudo/limit|" \
+				"$root/etc/shirudo/bpm/upatch-tree.conf"
+		case $name in
+		config-tree-java-ops|config-tree-java-seg|config-tree-java-empty|\
+		config-tree-java-late|config-tree-java-stop)
+			sed -i "s|127.0.0.1:5443/shirudo/upatch-tree|127.0.0.1:$segments_port/shirudo/$reference|" \
+				"$root/etc/shirudo/bpm/upatch-tree.conf" ;;
+		esac
+		# t7133 upgrades a Java package from the source jsrc of the
+		# segment registry, whose index the fixture key signs.
+		if [ "$name" = config-tree-java-seg ]; then
+			mkdir -p "$root/etc/shirudo/bpm/keys" \
+				"$root/etc/shirudo/bpm/registries.d" &&
+			cp "$keys_dir/cert.der" "$root/etc/shirudo/bpm/keys/jsrc.der" &&
+			printf '%s\n' "endpoint = oci://127.0.0.1:$segments_port" \
+				"key_file = /etc/shirudo/bpm/keys/jsrc.der" \
+				>"$root/etc/shirudo/bpm/registries.d/jsrc.conf" || exit 1
+		fi
 		;;
 	config-otel)
 		cp "$templates/otel.conf" "$root/etc/shirudo/shirudo.conf"
+		;;
+	config-enroll-local)
+		cp "$templates/enroll-local.conf" "$root/etc/shirudo/shirudo.conf"
+		cp "$output/public/enroll-ca.pem" "$root/etc/shirudo/enroll-ca.pem"
+		chmod 0644 "$root/etc/shirudo/enroll-ca.pem"
+		# A token of the image's own: enroll-mock.py takes any.
+		openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' \
+			>"$root/etc/shirudo/tenant-token"
+		chmod 0600 "$root/etc/shirudo/tenant-token"
+		;;
+	config-enroll-badtoken)
+		# A token one character short of the shortest one.
+		cp "$templates/enroll-local.conf" "$root/etc/shirudo/shirudo.conf"
+		cp "$output/public/enroll-ca.pem" "$root/etc/shirudo/enroll-ca.pem"
+		chmod 0644 "$root/etc/shirudo/enroll-ca.pem"
+		printf 'abcdefghijklmnopqrstu\n' >"$root/etc/shirudo/tenant-token"
+		chmod 0600 "$root/etc/shirudo/tenant-token"
+		;;
+	config-node-token|config-assign-token)
+		# t4106 on the target and t9132 on the host: one node-mock.py
+		# enrolls the node by its node key, assigns it a tree and
+		# takes its telemetry, each for the token it issued.
+		mkdir -p "$root/etc/shirudo/bpm"
+		host=127.0.0.1
+		[ "$name" = config-node-token ] || host=10.0.2.2
+		printf 'role=edge\n' >"$root/etc/shirudo/node.labels"
+		printf '%s\n' "endpoint = shirudo://$host:15447" \
+			'ca_file = /etc/shirudo/enroll-ca.pem' \
+			>"$root/etc/shirudo/bpm/upatch-tree.conf"
+		sed "s/@HOST@/$host/" "$templates/node-token.conf" \
+			>"$root/etc/shirudo/shirudo.conf"
+		printf '%s=%s\n' OTEL_EXPORTER_OTLP_CERTIFICATE \
+			/run/shirudo/config/etc/shirudo/enroll-ca.pem \
+			>"$root/etc/shirudo/map-export.env"
+		cp "$output/public/enroll-ca.pem" "$root/etc/shirudo/enroll-ca.pem"
+		chmod 0644 "$root/etc/shirudo/enroll-ca.pem"
+		install -m 0600 "$output/public/tenant-token" \
+			"$root/etc/shirudo/tenant-token"
 		;;
 	config-jsonl|config-jsonl-bad)
 		cp "$templates/${name#config-}.conf" "$root/etc/shirudo/shirudo.conf"
@@ -133,6 +352,8 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-a c
 		cp "$templates/end2end-tree.conf" \
 			"$root/etc/shirudo/bpm/upatch-tree.conf"
 		cp "$templates/end2end.conf" "$root/etc/shirudo/shirudo.conf"
+		printf 'OTEL_EXPORTER_OTLP_CERTIFICATE=/etc/shirudo/end2end-ca.pem\n' \
+			>"$root/etc/shirudo/map-export.env"
 		;;
 	config-edge|config-core)
 		mkdir -p "$root/etc/shirudo/bpm"
@@ -140,32 +361,71 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-a c
 		cp "$templates/pipeline-tree.conf" \
 			"$root/etc/shirudo/bpm/upatch-tree.conf"
 		cp "$templates/pipeline.conf" "$root/etc/shirudo/shirudo.conf"
+		printf 'OTEL_EXPORTER_OTLP_CERTIFICATE=/etc/shirudo/end2end-ca.pem\n' \
+			>"$root/etc/shirudo/map-export.env"
+		;;
+	config-assign)
+		# t9121: an edge node whose tree comes from the tree service
+		# the host runs, tree-mock.py under the certificate of the
+		# enrollment fixtures, which names 10.0.2.2. The node asks
+		# with the suite's token.
+		mkdir -p "$root/etc/shirudo/bpm"
+		printf 'role=edge\n' >"$root/etc/shirudo/node.labels"
+		printf '%s\n' 'endpoint = shirudo://10.0.2.2:15447' \
+			'ca_file = /etc/shirudo/enroll-ca.pem' \
+			>"$root/etc/shirudo/bpm/upatch-tree.conf"
+		cp "$templates/pipeline.conf" "$root/etc/shirudo/shirudo.conf"
+		printf '%s\n' 'tenant.token_file = /etc/shirudo/tenant-token' \
+			>>"$root/etc/shirudo/shirudo.conf"
+		cp "$output/public/enroll-ca.pem" "$root/etc/shirudo/enroll-ca.pem"
+		chmod 0644 "$root/etc/shirudo/enroll-ca.pem"
+		install -m 0600 "$output/public/tenant-token" \
+			"$root/etc/shirudo/tenant-token"
 		;;
 	esac
 	cp "$output/public/boot.der" "$root/keys/trusted/$boot_fp.der"
 	"$builder" keys vouch "$output/public/boot.der" \
 		-o "$root/keys/trusted/$boot_fp.vouch" --keys-dir "$keys_dir" \
 		>"$output/$name-boot-vouch.log" 2>&1
-	if [[ "$name" == config-live-new-key || "$name" == config-live-revoke-a ]]; then
+	if [[ "$name" == config-live-new-key || "$name" == config-live-revoke-a ||
+	      "$name" == config-revoke-two ]]; then
 		cp "$output/public/live.der" "$root/keys/trusted/$live_fp.der"
 		"$builder" keys vouch "$output/public/live.der" \
 			-o "$root/keys/trusted/$live_fp.vouch" \
 			--keys-dir "$output/private/boot" \
 			>"$output/$name-live-vouch.log" 2>&1
 	fi
+	if [ "$name" = config-rsa-signer ]; then
+		cp "$output/public/rsa.der" "$root/keys/trusted/$rsa_fp.der"
+		cp "$output/private/rsa/rsa.vouch" \
+			"$root/keys/trusted/$rsa_fp.vouch"
+	fi
 	if [ "$name" = config-live-revoke-a ]; then
 		cp "$output/public/primary.der" "$root/keys/revoked/$primary_fp.der"
 	elif [[ "$name" == config-revoke || "$name" == config-interrupted ]]; then
 		cp "$output/public/boot.der" "$root/keys/revoked/$boot_fp.der"
+	elif [ "$name" = config-revoke-two ]; then
+		# For a node that enrolled the live signer at boot, from
+		# config-live-new-key: t9130 revokes it with the boot signer.
+		cp "$output/public/boot.der" "$root/keys/revoked/$boot_fp.der"
+		cp "$output/public/live.der" "$root/keys/revoked/$live_fp.der"
 	elif [ "$name" = config-bad ]; then
 		printf 'invalid certificate\n' >"$root/keys/revoked/$boot_fp.der"
 	fi
-	if [ "$name" != config-bad ]; then
+	if [ "$name" = config-rsa-signer ]; then
+		if "$validator" "$keys_dir/cert.der" "$root" \
+			>"$output/$name-validation.log" 2>&1; then
+			printf 'Unexpected acceptance of an RSA signer\n' >&2
+			exit 1
+		fi
+		grep -q 'rc=-129 ' "$output/$name-validation.log"
+	elif [ "$name" != config-bad ]; then
 		"$validator" "$keys_dir/cert.der" "$root" >"$output/$name-validation.log"
 		expected=2
 		[[ "$name" != config-revoke && "$name" != config-interrupted ]] || expected=1
 		[ "$name" != config-live-new-key ] || expected=3
 		[ "$name" != config-live-revoke-a ] || expected=2
+		[ "$name" != config-revoke-two ] || expected=1
 		grep -q "signers=$expected" "$output/$name-validation.log"
 	fi
 	signing_keys="$output/private/config-c"
@@ -175,14 +435,13 @@ for name in config-boot-keys config-live-new-key config-live-revoke-a config-a c
 	esac
 	verify_cert="$signing_keys/cert.der"
 	if [ "$name" = config-builtin ]; then
-		truncate -s 8M "$output/private/builtin.img"
-		mkfs.ext4 -q -F -b 4096 -O '^has_journal' -E root_owner=0:0 \
-			-d "$root" "$output/private/builtin.img"
-		"$builder" image build "$output/private/builtin.img" \
-			-o "$output/public/$name" --key "$builtin_key" \
-			--cert "$builtin_cert" >"$output/$name-build.log" 2>&1
+		build_image "$builtin_key" "$builtin_cert"
 		verify_cert="$builtin_cert"
 		cp "$builtin_cert" "$output/public/builtin.der"
+	elif [ "$name" = config-rsa-signer ]; then
+		# shirudo-gen-image refuses a source with such a certificate.
+		build_image "$signing_keys/signing_key.pem" \
+			"$signing_keys/cert.der"
 	else
 		"$source_dir/tools/gen-image/shirudo-gen-image" --source "$root" \
 			--output "$output/public/$name" --keys-dir "$signing_keys" \
@@ -216,6 +475,30 @@ done
 	--extra-cflags "-I$source_dir/vendor/libbpf" \
 	--key "$output/private/boot/signing_key.pem" \
 	--cert "$output/public/boot.der"
+
+# t5104 and t5106 have a Java shield whose signer a config revokes: an
+# idle shield of fixtures/java-many, signed by boot. t5104 runs it under
+# java-agent signed by boot too, which the revocation purges last.
+if [ -n "$java_jar" ]; then
+	"$builder" "$java_jar" -o "$output/public/shirudo-test-revoked-java.upatch" \
+		--name shirudo-test-revoked-java \
+		--key "$output/private/boot/signing_key.pem" \
+		--cert "$output/public/boot.der"
+fi
+if [ -n "$java_agent_jar" ]; then
+	"$builder" "$java_agent_jar" -o "$output/public/java-agent-revoked.upatch" \
+		--name java-agent \
+		--key "$output/private/boot/signing_key.pem" \
+		--cert "$output/public/boot.der"
+fi
+
+# t9130 has a shield of the live signer beside those of the boot signer.
+if [ -n "$java_live_jar" ]; then
+	"$builder" "$java_live_jar" -o "$output/public/shirudo-test-live-java.upatch" \
+		--name shirudo-test-live-java \
+		--key "$output/private/live/signing_key.pem" \
+		--cert "$output/public/live.der"
+fi
 
 # These host checks validate the fixture graph before the real target test.
 mkdir "$output/check-live" "$output/check-boot"

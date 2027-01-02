@@ -2,14 +2,13 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# t8104 -- what the signed config sets for `upatch map --all` and what
-# overrides it: map_export.otel_endpoint and map_export.tenant_id win
-# over the OTEL_EXPORTER_OTLP_* variables, and --otel-endpoint and
-# --tenant-id over them. An export that fails, the collector down, fails
-# that run of the map-export service, the timer runs it again, and the
-# interval the failed run drained is not sent again: the next one holds
-# only what was collected since. The serialized-metric fixture counts 10
-# packets once after a load.
+# t8104 -- what the signed config sets for `upatch map --all`:
+# map_export.otel_endpoint wins over the OTEL_EXPORTER_OTLP_* variables,
+# and the command line cannot name another. An export that fails, the
+# collector down, fails that run of the map-export service, the timer
+# runs it again, and the interval the failed run drained is not sent
+# again: the next one holds only what was collected since. The
+# serialized-metric fixture counts 10 packets once after a load.
 
 cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
@@ -47,8 +46,7 @@ cleanup() {
 	systemctl reset-failed shirudo-map-export.service >/dev/null 2>&1 || true
 	stop_sinks
 	if [ -e "$PIN" ]; then
-		"$SHIRUDO_BIN" upatch unload "$UNLOAD" --no-precheck \
-			>/dev/null 2>&1 || true
+		"$SHIRUDO_BIN" upatch unload "$UNLOAD" >/dev/null 2>&1 || true
 	fi
 	if [ "$TIMER_WAS_ACTIVE" = 1 ]; then
 		systemctl start shirudo-map-export.timer >/dev/null 2>&1 || true
@@ -68,9 +66,7 @@ requests = []
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        requests.append({"path": self.path,
-                         "tenant": self.headers.get("X-Tenant-ID", ""),
-                         "body": body})
+        requests.append({"path": self.path, "body": body})
         out.write_text(json.dumps(requests))
         payload = b"{}"
         self.send_response(200)
@@ -97,7 +93,7 @@ sink() {
 	[ -s "$W/$2.port" ]
 }
 
-# The requests sink $1 recorded: their paths and tenants, and the packet
+# The requests sink $1 recorded: their paths and the packet
 # counts of the serialized metric they carry, one line per request.
 seen() {
 	python3 - "$W/$1.json" <<'PY'
@@ -111,43 +107,36 @@ for r in json.load(open(sys.argv[1])):
             for m in sm["metrics"]:
                 if m["name"] == "shirudo.serialized.packets":
                     packets = m["sum"]["dataPoints"][0]["asInt"]
-    print(r["path"], r["tenant"], packets)
+    print(r["path"], packets)
 PY
 }
 
-test_expect_success 'the config names the endpoint and tenant, over the environment' '
+test_expect_success 'the config names the endpoint, over the environment' '
 	sink "$CONFIG_PORT" config && sink 0 env &&
 	env_url="http://127.0.0.1:$(cat "$W/env.port")" &&
-	"$SHIRUDO_BIN" upatch load "$LOAD" --no-precheck >/dev/null 2>&1 &&
+	"$SHIRUDO_BIN" upatch load "$LOAD" >/dev/null 2>&1 &&
 	OTEL_EXPORTER_OTLP_ENDPOINT="$env_url" \
 	OTEL_EXPORTER_OTLP_LOGS_ENDPOINT="$env_url/v1/logs" \
 	OTEL_EXPORTER_OTLP_METRICS_ENDPOINT="$env_url/v1/metrics" \
-	OTEL_EXPORTER_OTLP_HEADERS=X-Tenant-ID=tenant-env-1111 \
 		"$SHIRUDO_BIN" upatch map --all >/dev/null &&
 	seen config >"$W/config.seen" && seen env >"$W/env.seen" &&
-	grep -qx "/v1/metrics tenant-config-0000 10" "$W/config.seen" &&
-	grep -q "^/v1/logs tenant-config-0000" "$W/config.seen" &&
-	[ "$(grep -vc " tenant-config-0000" "$W/config.seen")" = 0 ] &&
+	grep -qx "/v1/metrics 10" "$W/config.seen" &&
+	grep -q "^/v1/logs " "$W/config.seen" &&
 	[ ! -s "$W/env.seen" ]
 '
 
-test_expect_success 'the command line wins over the config' '
-	sink 0 cli &&
-	cli_url="http://127.0.0.1:$(cat "$W/cli.port")" &&
-	"$SHIRUDO_BIN" upatch map --all --otel-endpoint="$cli_url" \
-		--tenant-id=tenant-cli-2222 >/dev/null &&
-	seen cli >"$W/cli.seen" && seen config >"$W/config.seen2" &&
-	grep -qx "/v1/metrics tenant-cli-2222 0" "$W/cli.seen" &&
-	grep -q "^/v1/logs tenant-cli-2222" "$W/cli.seen" &&
-	[ "$(grep -vc " tenant-cli-2222" "$W/cli.seen")" = 0 ] &&
-	cmp -s "$W/config.seen" "$W/config.seen2"
+test_expect_success 'the command line cannot name another endpoint' '
+	rc=0 &&
+	"$SHIRUDO_BIN" upatch map --all --otel-endpoint=http://127.0.0.1:1 \
+		>/dev/null 2>&1 || rc=$?
+	[ "$rc" = 2 ]
 '
 
 stop_sinks
 
 test_expect_success 'with the collector down, a run of the service fails' '
-	"$SHIRUDO_BIN" upatch unload "$UNLOAD" --no-precheck >/dev/null 2>&1 &&
-	"$SHIRUDO_BIN" upatch load "$LOAD" --no-precheck >/dev/null 2>&1 &&
+	"$SHIRUDO_BIN" upatch unload "$UNLOAD" >/dev/null 2>&1 &&
+	"$SHIRUDO_BIN" upatch load "$LOAD" >/dev/null 2>&1 &&
 	! systemctl start shirudo-map-export.service 2>/dev/null &&
 	[ "$(systemctl show -p Result --value shirudo-map-export.service)" = exit-code ]
 '
@@ -163,7 +152,7 @@ test_expect_success 'the timer runs it again, without the interval the failed ru
 		seen timer >"$W/timer.seen"
 	done &&
 	systemctl stop shirudo-map-export.timer &&
-	grep -qx "/v1/metrics tenant-config-0000 0" "$W/timer.seen" || {
+	grep -qx "/v1/metrics 0" "$W/timer.seen" || {
 		cat "$W/timer.seen"
 		false
 	}

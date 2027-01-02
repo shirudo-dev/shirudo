@@ -2,8 +2,8 @@
 % Copyright (c) 2026 Authors of shirudo
 %
 % BPF time per operation of the base platform's guards and of kernel-obs,
-% from fork() and execve() at 3.2 + 4.1 µs down to mmap() at 0.04 + 0.08
-% µs (operate/plan/overhead.rst).
+% from fork() and execve() at 3200 + 4100 ns down to mmap() at 37 + 80 ns
+% (operate/plan/overhead.rst).
 \documentclass[tikz,dvisvgm]{standalone}
 \usepackage{shirudo-figure}
 
@@ -23,7 +23,7 @@
   \node[anchor=base west, note] at (273.8,14) {kernel-obs, one upatch};
 
   % One pixel is 20 ns.
-  \foreach \x/\t in {210/0, 310/2 µs, 410/4 µs, 510/6 µs, 610/8 µs} {
+  \foreach \x/\t in {210/0, 310/2000 ns, 410/4000 ns, 510/6000 ns, 610/8000 ns} {
     \draw[grid] (\x,30) -- (\x,232);
     \node[anchor=base, note, small] at (\x,248) {\t};
   }
@@ -34,26 +34,26 @@
 
   \fill[fig-s1] (210,44) rectangle ++(160,16);
   \barend{fig-s2}{372}{577}{44}
-  \node[anchor=base west, note] at (585,56) {3.2 + 4.1 µs};
+  \node[anchor=base west, note] at (585,56) {3200 + 4100 ns};
 
   \fill[fig-s1] (210,76) rectangle ++(32.5,16);
   \barend{fig-s2}{244.5}{251.5}{76}
-  \node[anchor=base west, note] at (259.5,88) {0.65 + 0.14 µs};
+  \node[anchor=base west, note] at (259.5,88) {650 + 140 ns};
 
   \fill[fig-s1] (210,108) rectangle ++(7.5,16);
   \barend{fig-s2}{219.5}{226.5}{108}
-  \node[anchor=base west, note] at (234.5,120) {0.15 + 0.14 µs};
+  \node[anchor=base west, note] at (234.5,120) {150 + 140 ns};
 
   \barend{fig-s1}{210}{224}{140}
-  \node[anchor=base west, note] at (232,152) {0.28 µs};
+  \node[anchor=base west, note] at (232,152) {280 ns};
 
   \fill[fig-s1] (210,172) rectangle ++(7.5,16);
   \barend{fig-s2}{219.5}{225.5}{172}
-  \node[anchor=base west, note] at (233.5,184) {0.15 + 0.12 µs};
+  \node[anchor=base west, note] at (233.5,184) {150 + 120 ns};
 
   \fill[fig-s1] (210,204) rectangle ++(1.8,16);
   \barend{fig-s2}{213.8}{218}{204}
-  \node[anchor=base west, note] at (226,216) {0.04 + 0.08 µs};
+  \node[anchor=base west, note] at (226,216) {37 + 80 ns};
 
   \draw[axis] (210,30) -- (210,232);
 \end{tikzpicture}

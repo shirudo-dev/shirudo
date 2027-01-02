@@ -4,18 +4,23 @@
 #
 # Boot an Ubuntu guest with a selected Linux kernel and an swtpm vTPM.
 # In test mode it runs the target tests of the family TEST_VM_SUITE names,
-# or the TPM register tests for "register"; in serve mode the guest only
-# prepares itself and the host runs the family's target tests in it over
-# SSH; in interactive mode it prepares the guest and leaves QEMU and swtpm
-# running. Node mode boots another node of the end2end suite, with the role
-# TEST_VM_NODE_ROLE names, core by default or edge: prepared like the
-# suite's VM, with no tests and no timers, and left running until
-# TEST_VM_TIMEOUT or a --stop.
+# the TPM register tests for "register", or for "signer-algorithm" the
+# check that init refuses a boot config that vouches for a signer whose
+# key is not ML-DSA-87; in serve mode the guest only prepares itself and
+# the host runs the family's target tests in it over SSH; in interactive
+# mode it prepares the guest and leaves QEMU and swtpm running. Node mode
+# boots another node of the end2end suite, with the role TEST_VM_NODE_ROLE
+# names, core by default or edge: prepared like the suite's VM, with no
+# tests and no timers, and left running until TEST_VM_TIMEOUT or a --stop.
+# With TEST_VM_TPM=0 the node has no TPM, so init refuses it and it is left
+# as it booted. With TEST_VM_TPM=none it has no TPM either, and boots the
+# images whose settings say so, tpm.mode = none. With TEST_VM_TPM=leave it
+# has a TPM and the usual images, and a test may have its next boot use those
+# with tpm.mode = none. A test may reboot a node of the last two kinds.
 #
 # VM_MODE=test|serve|interactive|node selects the mode. VM_NAME optionally
 # selects a stable state directory; if omitted, a unique name is allocated
-# atomically. VM_TENANT is used as the map-export tenant when OTEL export is
-# enabled. VM_VERBOSE=1 streams the QEMU output of a VM that runs tests to
+# atomically. VM_VERBOSE=1 streams the QEMU output of a VM that runs tests to
 # the terminal as well as the console log.
 #
 # TEST_VM_SERVE_COMMAND names a program a serve-mode VM runs on the host,
@@ -76,6 +81,12 @@ else
 	RUNTIME_CACHE_DIR="$REPO_ROOT/$RUNTIME_CACHE_INPUT"
 fi
 VMS_DIR="${VM_ROOT}/vms"
+# Where the shirudo of a coverage build writes its counters in a guest:
+# under /run, which the initrd hands to the root, and outside what
+# shirudo seals. COVERAGE_DIR keeps what each guest wrote for coverage.sh.
+GCOV_PREFIX_DIR=/run/shirudo-gcov
+GCOV_COLLECT="[ ! -d $GCOV_PREFIX_DIR ] || tar -C $GCOV_PREFIX_DIR -cf /mnt/shirudo-out/gcov.tar ."
+COVERAGE_DIR="${VM_ROOT}/coverage"
 LOGS_DIR="${VM_ROOT}/logs"
 DEFAULT_KERNEL="${REPO_ROOT}/artifacts/bpf-next-kernel-debs/${TEST_VM_ARCH_KIMAGE}"
 CPUS="${TEST_VM_CPUS:-4}"
@@ -89,6 +100,7 @@ OPERATOR_KEYS="${TEST_VM_OPERATOR_KEYS:-}"
 OPERATOR_DISK_SIZE=16G
 VM_SUITE="${TEST_VM_SUITE:-}"
 NODE_ROLE="${TEST_VM_NODE_ROLE:-core}"
+VM_TPM="${TEST_VM_TPM:-1}"
 TEST_MODE="${TEST_VM_MODE:-verity}"
 SKIP_SEAL="${TEST_VM_SKIP_SEAL:-0}"
 VM_INITRD="${TEST_VM_INITRD:-1}"
@@ -96,7 +108,6 @@ VM_INITRD_MODULES="${TEST_VM_INITRD_MODULES:-base systemd systemd-initrd dracut-
 INITRD=""
 VM_VERBOSE="${VM_VERBOSE:-0}"
 VM_NAME_REQUEST="${VM_NAME:-}"
-VM_TENANT="${VM_TENANT:-}"
 VM_SSH_COMMAND="${VM_SSH_COMMAND:-}"
 SSH_PORT_REQUEST="${TEST_VM_SSH_PORT:-}"
 PRIVATE_DIR="${TEST_VM_PRIVATE_DIR:-}"
@@ -110,7 +121,6 @@ else
 	KERNEL_ARTIFACT_DIR="$KERNEL_ARTIFACT_INPUT"
 fi
 MAP_EXPORT_ENDPOINT="${TEST_VM_MAP_EXPORT_ENDPOINT:-}"
-LEGACY_MAP_EXPORT_TENANT_ID="${TEST_VM_MAP_EXPORT_TENANT_ID:-}"
 MAP_EXPORT_INSECURE="${TEST_VM_MAP_EXPORT_INSECURE:-}"
 MAP_EXPORT_CA="${TEST_VM_MAP_EXPORT_CA:-}"
 OCI_CA="${TEST_VM_OCI_CA:-}"
@@ -121,7 +131,6 @@ BPM_OCI_INDEX_REPOSITORY="${TEST_VM_BPM_OCI_INDEX_REPOSITORY:-}"
 BPM_OCI_INDEX_CERT="${TEST_VM_BPM_OCI_INDEX_CERT:-}"
 BPM_OCI_SOURCE="default"
 BPM_OCI_ENDPOINT=""
-MAP_EXPORT_TENANT_ID=""
 MAP_EXPORT_ENABLED=0
 RUN_DIR=""
 SSH_DIR=""
@@ -225,12 +234,24 @@ validate_mode()
 		[[ "$VM_MODE" == test && "$VM_INITRD" == 0 && "$SKIP_SEAL" == 0 ]] ||
 			die "register suite requires test mode without a production initrd"
 		;;
+	signer-algorithm)
+		[[ "$VM_MODE" == test ]] ||
+			die "signer-algorithm suite requires test mode"
+		;;
 	end2end) ;;
 	*)
 		[[ "$VM_SUITE" =~ ^[a-z0-9-]+$ &&
 		   -d "$REPO_ROOT/testing/functional/$VM_SUITE" ]] ||
-			die "TEST_VM_SUITE must be register, end2end or a directory of testing/functional: $VM_SUITE"
+			die "TEST_VM_SUITE must be register, signer-algorithm, end2end or a directory of testing/functional: $VM_SUITE"
 		;;
+	esac
+	case "$VM_TPM" in
+	1) ;;
+	0 | none | leave)
+		[[ "$VM_MODE" == node ]] ||
+			die "TEST_VM_TPM=$VM_TPM requires node mode"
+		;;
+	*) die "TEST_VM_TPM must be '0', '1', 'none' or 'leave'" ;;
 	esac
 	case "$SKIP_SEAL" in
 	0|1) ;;
@@ -258,23 +279,12 @@ validate_map_export()
 {
 	local configured=0
 
-	if [[ -n "$VM_TENANT" && -n "$LEGACY_MAP_EXPORT_TENANT_ID" &&
-	      "$VM_TENANT" != "$LEGACY_MAP_EXPORT_TENANT_ID" ]]; then
-		die "VM_TENANT and TEST_VM_MAP_EXPORT_TENANT_ID conflict"
-	fi
-	if [[ -z "$VM_TENANT" ]]; then
-		VM_TENANT="$LEGACY_MAP_EXPORT_TENANT_ID"
-	fi
-	MAP_EXPORT_TENANT_ID="$VM_TENANT"
-
 	[[ -n "$MAP_EXPORT_ENDPOINT" ]] && configured=$((configured + 1))
 	[[ -n "$MAP_EXPORT_INSECURE" ]] && configured=$((configured + 1))
 	[[ -n "$MAP_EXPORT_CA" ]] && configured=$((configured + 1))
 	if (( configured == 0 )); then
 		return
 	fi
-	[[ -n "$MAP_EXPORT_TENANT_ID" ]] ||
-		die "TEST_VM_MAP_EXPORT_ENDPOINT and VM_TENANT must be set together"
 	[[ -n "$MAP_EXPORT_ENDPOINT" ]] ||
 		die "TEST_VM_MAP_EXPORT_CA and TEST_VM_MAP_EXPORT_INSECURE require TEST_VM_MAP_EXPORT_ENDPOINT"
 	if [[ -z "$MAP_EXPORT_INSECURE" ]]; then
@@ -304,8 +314,6 @@ validate_map_export()
 		die "TEST_VM_MAP_EXPORT_ENDPOINT is too long"
 	[[ "$MAP_EXPORT_ENDPOINT" != *[[:space:]]* ]] ||
 		die "TEST_VM_MAP_EXPORT_ENDPOINT must not contain whitespace"
-	[[ "$MAP_EXPORT_TENANT_ID" =~ ^[A-Za-z0-9._-]{1,128}$ ]] ||
-		die "VM_TENANT must contain 1..128 characters from A-Z, a-z, 0-9, '.', '_', '-'"
 	MAP_EXPORT_ENABLED=1
 }
 
@@ -417,6 +425,7 @@ print_dependency_install_command()
 	printf '  %s\n' "$(test_vm_install_cmd "$@")"
 }
 
+# check_host_dependencies COMMAND:DEB-PACKAGE:RPM-PACKAGE...
 check_host_dependencies()
 {
 	local command_name
@@ -428,7 +437,7 @@ check_host_dependencies()
 	local -a missing_packages=()
 	local -A package_seen=()
 
-	for requirement in "${HOST_DEPENDENCIES[@]}"; do
+	for requirement in "$@"; do
 		IFS=: read -r command_name deb_package rpm_package <<<"$requirement"
 		package="$(test_vm_pkg "$deb_package" "$rpm_package")"
 		if ! have_command "$command_name"; then
@@ -479,13 +488,20 @@ validate_kernel_artifact()
 
 validate_host_bundle()
 {
-	local runtime_key runtime_image policy_fixture
+	local runtime_key runtime_image policy_fixture name
 	[[ -x "$TEST_VM_HOST_BUNDLE/root/usr/local/bin/shirudo" ]] ||
 		die "host VM bundle is missing; run 'make -C testing test-vm-bundle' first: $TEST_VM_HOST_BUNDLE"
 	[[ -s "$TEST_VM_HOST_BUNDLE/fixtures/cert.der" ]] ||
 		die "host VM bundle has no target-test certificate: $TEST_VM_HOST_BUNDLE"
 	[[ -s "$TEST_VM_HOST_BUNDLE/fixtures/shirudo-test-basic.upatch" ]] ||
 		die "host VM bundle has no target-test fixtures: $TEST_VM_HOST_BUNDLE"
+	if [[ "$VM_SUITE" == upatch && -n "${TEST_VM_RUST_OBJECTS:-}" ]]; then
+		for name in af-alg rust-noatime rust-userns-unshare-counter rust-fentry-fexit; do
+			[[ -s "$TEST_VM_HOST_BUNDLE/fixtures/rust/$name.upatch" &&
+			   -s "$TEST_VM_HOST_BUNDLE/fixtures/rust/$name.unload.upatch" ]] ||
+				die "host VM bundle has no signed Rust fixture: $name"
+		done
+	fi
 	if [[ "$VM_SUITE" == end2end ]]; then
 		[[ -s "$TEST_VM_HOST_BUNDLE/fixtures/kernel-obs.upatch" ]] ||
 			die "host VM bundle has no kernel-obs fixture: $TEST_VM_HOST_BUNDLE"
@@ -506,11 +522,50 @@ validate_host_bundle()
 	runtime_image="$RUNTIME_CACHE_DIR/$runtime_key.qcow2"
 	[[ -s "$runtime_image" ]] ||
 		die "prepared runtime image is missing: $runtime_image; run 'make -C testing bundle'"
+	# The host runs shirudo for a VM with an initrd, where a failure would
+	# leave the VM's state behind.
+	[[ "$VM_INITRD" == 0 ]] ||
+		"$TEST_VM_HOST_BUNDLE/root/usr/local/bin/shirudo" version >/dev/null ||
+		die "the bundle's shirudo does not run here; if it cannot lock memory, raise the limit with: sudo prlimit --pid \$\$ --memlock=unlimited:unlimited"
+}
+
+# A node is stopped from outside, so its counters are asked for first. A
+# VM that does not answer at once has none worth the wait.
+collect_coverage()
+{
+	local dir="$1" key="$1/ssh/id_ed25519"
+
+	[[ -d "$TEST_VM_HOST_BUNDLE/coverage" && -s "$dir/ssh.port" ]] || return 0
+	[[ ! -s "$dir/ssh.key" ]] || key="$(<"$dir/ssh.key")"
+	[[ -r "$key" ]] || return 0
+	SSH_DIR="$dir/ssh"
+	SSH_KEY="$key"
+	SSH_PORT="$(<"$dir/ssh.port")"
+	ssh_options
+	timeout 30 ssh "${SSH_ARGS[@]}" -o BatchMode=yes root@127.0.0.1 \
+		"$GCOV_COLLECT" </dev/null >/dev/null 2>&1 || true
+}
+
+# The result directory goes with the next VM of the name.
+keep_coverage()
+{
+	local dir="$1"
+
+	[[ -s "$dir/result/gcov.tar" ]] || return 0
+	mkdir -p "$COVERAGE_DIR"
+	mv -- "$dir/result/gcov.tar" \
+		"$(mktemp --suffix=.tar "$COVERAGE_DIR/$(basename "$dir").XXXXXX")"
+}
+
+vm_has_tpm()
+{
+	[[ "$VM_TPM" == 1 || "$VM_TPM" == leave ]]
 }
 
 vm_has_builder()
 {
-	[[ "$VM_MODE" == node || "$VM_MODE" == interactive ]]
+	vm_has_tpm &&
+		[[ "$VM_MODE" == node || "$VM_MODE" == interactive ]]
 }
 
 # The bindings of every VM whose builder wrote an enroll.json, in one file
@@ -526,7 +581,7 @@ merge_enroll_files()
 import json, sys
 nodes = [n for path in sys.argv[2:] for n in json.load(open(path))["nodes"]]
 with open(sys.argv[1], "w") as f:
-    f.write('{"source": "test-vm", "nodes": [\n')
+    f.write('{"source": "test-vm", "tenant": "acme", "nodes": [\n')
     f.write(",\n".join(" " + json.dumps(n) for n in nodes))
     f.write("\n]}\n")
 PY
@@ -615,6 +670,7 @@ start_swtpm()
 {
 	local _
 
+	vm_has_tpm || return 0
 	chmod 0700 "$RUN_DIR/tpm"
 	# An end2end node's or an interactive VM's TPM comes from a builder the
 	# operator trusts, which records the names of its keys before the guest
@@ -777,14 +833,6 @@ stop_pid_file()
 	rm -f -- "$pidfile"
 }
 
-check_access_dependency()
-{
-	local command_name="$1"
-
-	command -v "$command_name" >/dev/null 2>&1 ||
-		die "missing host command: $command_name"
-}
-
 select_named_run_dir()
 {
 	[[ -n "$VM_NAME_REQUEST" ]] ||
@@ -847,7 +895,7 @@ require_running_vm()
 run_console()
 {
 	require_running_vm
-	check_access_dependency socat
+	check_host_dependencies socat:socat:socat
 	[[ -S "$RUN_DIR/console.sock" ]] ||
 		die "VM '$VM_NAME' has no serial console socket"
 	log "attaching to VM console: $VM_NAME (Ctrl-] detaches)"
@@ -955,7 +1003,7 @@ run_ssh()
 		VM_NAME_REQUEST="$VM_NAME"
 	fi
 	require_running_vm
-	check_access_dependency ssh
+	check_host_dependencies ssh:openssh-client:openssh-clients
 	SSH_DIR="${RUN_DIR}/ssh"
 	SSH_KEY="$SSH_DIR/id_ed25519"
 	[[ ! -s "$RUN_DIR/ssh.key" ]] || SSH_KEY="$(<"$RUN_DIR/ssh.key")"
@@ -969,6 +1017,13 @@ run_ssh()
 		die "SSH did not become ready for VM '$VM_NAME'"
 	if [[ -n "$VM_SSH_COMMAND" ]]; then
 		exec ssh "${SSH_ARGS[@]}" root@127.0.0.1 "$VM_SSH_COMMAND"
+	fi
+	# Only the runtime image's binary holds authority in the guest, so
+	# the shell a person types in names that one shirudo. A script on
+	# stdin gets the plain shell, where an alias would not expand.
+	if [[ -t 0 ]]; then
+		exec ssh -t "${SSH_ARGS[@]}" root@127.0.0.1 \
+			'exec bash --rcfile <(cat ~/.bashrc 2>/dev/null; echo "alias shirudo=shirudo-runtime")'
 	fi
 	exec ssh "${SSH_ARGS[@]}" root@127.0.0.1
 }
@@ -984,12 +1039,14 @@ stop_named_state()
 	vm_dir="${VMS_DIR}/${VM_NAME_REQUEST}"
 	[[ -d "$vm_dir" ]] ||
 		die "VM_NAME '$VM_NAME_REQUEST' has no state directory under $VMS_DIR"
+	collect_coverage "$vm_dir"
 	while IFS= read -r -d '' unit_file; do
 		stop_user_unit_file "$unit_file"
 	done < <(find "$vm_dir" -type f \( -name qemu.unit -o -name swtpm.unit \) -print0)
 	while IFS= read -r -d '' pidfile; do
 		stop_pid_file "$pidfile"
 	done < <(find "$vm_dir" -type f \( -name qemu.pid -o -name swtpm.pid \) -print0)
+	keep_coverage "$vm_dir"
 }
 
 stop_all_state()
@@ -1264,6 +1321,9 @@ cleanup()
 	if [[ "$FINAL_STATUS" -ne 0 ]]; then
 		save_failure_logs
 	fi
+	if [[ "$LEAVE_RUNNING" -eq 0 && -n "$RUN_DIR" ]]; then
+		keep_coverage "$RUN_DIR"
+	fi
 	if [[ ( "$VM_MODE" == test || "$VM_MODE" == serve ) &&
 	      -n "$RUN_DIR" && -d "$RUN_DIR" ]]; then
 		print_test_summary
@@ -1277,7 +1337,11 @@ cleanup()
 		fi
 	elif [[ -n "$RUN_DIR" && -d "$RUN_DIR" ]]; then
 		log "preserved VM state: $RUN_DIR"
-		log "warning: the guest overlay contains an ephemeral signing key"
+		# Only the operator VM sees the signing key; a target's overlay
+		# never holds one.
+		if [[ "$VM_ROLE" == operator ]]; then
+			log "warning: the guest overlay contains an ephemeral signing key"
+		fi
 	fi
 }
 trap cleanup EXIT
@@ -1310,6 +1374,10 @@ build_initrd()
 {
 	local kver gen unit seed trusted fp cert work_dir
 	local -a args
+	# A node boots from this config image of the bundle in place of
+	# config-boot-keys: the signers it enrolls are those it trusts.
+	local boot_config="${TEST_VM_BOOT_CONFIG:-}"
+	local bootstrap_conf=bootstrap.conf
 	work_dir="${RUN_DIR}"
 	if [[ -n "${INITRD_CACHE_BUILD_DIR:-}" ]]; then
 		work_dir="$INITRD_CACHE_BUILD_DIR"
@@ -1334,7 +1402,7 @@ build_initrd()
 	trusted="$work_dir/trusted"
 	mkdir -p "$trusted"
 	fp="$("$TEST_VM_HOST_BUNDLE/root/usr/local/bin/shirudo" bpm key fingerprint \
-		"$TEST_VM_HOST_BUNDLE/fixtures/own.der" 2>/dev/null)" ||
+		"$TEST_VM_HOST_BUNDLE/fixtures/own.der")" ||
 		die "cannot fingerprint the bundle's own certificate"
 	cp "$TEST_VM_HOST_BUNDLE/fixtures/own.der" "$trusted/$fp.der"
 	cp "$TEST_VM_HOST_BUNDLE/fixtures/own.vouch" "$trusted/$fp.vouch"
@@ -1345,7 +1413,33 @@ build_initrd()
 	mkdir -p "$seed/shirudo-test-images"
 	cp "$TEST_VM_HOST_BUNDLE/verity/"*.{img,verity,roothash,p7s} \
 		"$seed/shirudo-test-images/"
-	cp "$TEST_VM_HOST_BUNDLE/verity/bootstrap.conf" \
+	# The runtime image names its boot config, and nothing but the
+	# signature binds the config's content to that name.
+	if [[ "$VM_SUITE" == signer-algorithm ]]; then
+		boot_config=config-rsa-signer
+	fi
+	if [[ -n "$boot_config" ]]; then
+		[[ "$boot_config" =~ ^config-[a-z0-9-]+$ &&
+		   -s "$TEST_VM_HOST_BUNDLE/verity/$boot_config.img" ]] ||
+			die "TEST_VM_BOOT_CONFIG names no config image of the bundle: $boot_config"
+		for suffix in img verity roothash p7s; do
+			cp "$TEST_VM_HOST_BUNDLE/verity/$boot_config.$suffix" \
+				"$seed/shirudo-test-images/config-boot-keys.$suffix"
+		done
+	fi
+	if [[ "$VM_TPM" == none ]]; then
+		bootstrap_conf=bootstrap-no-tpm.conf
+		for suffix in img verity roothash p7s; do
+			mv "$seed/shirudo-test-images/runtime-no-tpm.$suffix" \
+				"$seed/shirudo-test-images/runtime.$suffix"
+		done
+	elif [[ "$VM_TPM" == leave ]]; then
+		cp "$TEST_VM_HOST_BUNDLE/verity/bootstrap-no-tpm.conf" \
+			"$seed/shirudo-test-images/"
+	else
+		rm -f "$seed/shirudo-test-images/runtime-no-tpm."*
+	fi
+	cp "$TEST_VM_HOST_BUNDLE/verity/$bootstrap_conf" \
 		"$seed/shirudo-test-images/bootstrap.conf"
 	cp "$REPO_ROOT/testing/vm/files/seed-images.sh" \
 		"$seed/shirudo-test-seed-images.sh"
@@ -1383,6 +1477,10 @@ initrd_cache_key()
 		die "cannot read the kernel release from $KERNEL"
 	{
 		printf '%s\n' "$kver" "$(dracut --version)"
+		[[ "$VM_SUITE" != signer-algorithm ]] || printf '%s\n' "$VM_SUITE"
+		[[ "$VM_TPM" != none ]] || printf '%s\n' "tpm.mode = none"
+		[[ "$VM_TPM" != leave ]] || printf '%s\n' "both tpm.mode"
+		[[ -z "${TEST_VM_BOOT_CONFIG:-}" ]] || printf '%s\n' "$TEST_VM_BOOT_CONFIG"
 		sha256sum "$KERNEL"
 		if [[ -n "$KERNEL_ARTIFACT_DIR" ]]; then
 			sha256sum "$KERNEL_ARTIFACT_DIR/${TEST_VM_ARCH_KIMAGE}.sha256sum"
@@ -1572,7 +1670,7 @@ allocate_run_dir()
 			die "VM_NAME must start with an alphanumeric and contain only A-Z, a-z, 0-9, '.', '_', or '-' (max 63 characters)"
 		RUN_DIR="${VMS_DIR}/${VM_NAME_REQUEST}"
 		[[ ! -e "$RUN_DIR" ]] ||
-			die "VM_NAME '$VM_NAME_REQUEST' already has state at $RUN_DIR"
+			die "VM_NAME '$VM_NAME_REQUEST' already has state at $RUN_DIR; remove it with: make -C testing vm-clean VM_NAME=$VM_NAME_REQUEST"
 		mkdir "$RUN_DIR" || die "could not create VM state directory $RUN_DIR"
 		VM_NAME="$VM_NAME_REQUEST"
 	else
@@ -1643,7 +1741,7 @@ if vm_has_builder; then
 	HOST_DEPENDENCIES+=("tpm2_createprimary:tpm2-tools:tpm2-tools"
 		"swtpm_ioctl:swtpm-tools:swtpm-tools" "openssl:openssl:openssl")
 fi
-check_host_dependencies
+check_host_dependencies "${HOST_DEPENDENCIES[@]}"
 # tpm2-tools load tpm2-tss's swtpm TCTI only when tpm-builder.sh runs. grep
 # reads all of ldconfig's output, which pipefail would otherwise fail on
 # SIGPIPE.
@@ -1654,7 +1752,7 @@ if vm_has_builder &&
 	log "Install it with:"
 	print_dependency_install_command \
 		"$(test_vm_pkg libtss2-tcti-swtpm0t64 tpm2-tss)" >&2
-	[[ "$TEST_VM_HOST_PKG" == dnf ]] ||
+	[[ "$TEST_VM_HOST_PKG" != apt ]] ||
 		log "Before Ubuntu 24.04 and Debian 13 the package is libtss2-tcti-swtpm0."
 	exit 1
 fi
@@ -1752,6 +1850,11 @@ ethernets:
     optional: false
 EOF
 
+# The image-reboot family runs its target tests over two boots of one VM:
+# the guest reboots between them, which keeps the disk and resets the TPM.
+VM_BOOTS=1
+[[ "$VM_MODE" != test || "$VM_SUITE" != image-reboot ]] || VM_BOOTS=2
+
 cat >"$USER_DATA" <<'EOF'
 #cloud-config
 growpart:
@@ -1765,6 +1868,12 @@ write_files:
     content: |
       #!/usr/bin/env bash
       set -uo pipefail
+      # A two-boot family runs this again on its second boot, from the
+      # unit guest.sh installs, and cloud-init may too, as the reboot cut
+      # its first run short: one of them runs, and the mark says which boot.
+      exec 9>/run/shirudo-test-vm-bootstrap.lock
+      flock -n 9 || exit 0
+      [ ! -e /etc/shirudo-test-vm-second-boot ] || export TEST_VM_BOOT=2
       mkdir -p /mnt/shirudo-src /mnt/shirudo-bundle /mnt/shirudo-out /mnt/shirudo-kernel /mnt/shirudo-package-cert /mnt/shirudo-bpm-tree
       if ! mount -t 9p -o trans=virtio,version=9p2000.L,msize=104857600 shirudo-out /mnt/shirudo-out; then
         echo "test-vm: could not mount result share" >/dev/console
@@ -1805,8 +1914,14 @@ printf '      export TEST_VM_LOCAL_STACK=%q\n' "${TEST_VM_LOCAL_STACK:-0}" >>"$U
 printf '      export VM_MODE=%q\n' "$VM_MODE" >>"$USER_DATA"
 printf '      export TEST_VM_MODE=%q\n' "$TEST_MODE" >>"$USER_DATA"
 printf '      export TEST_VM_SUITE=%q\n' "$VM_SUITE" >>"$USER_DATA"
+printf '      export TEST_VM_BOOTS=%q\n' "$VM_BOOTS" >>"$USER_DATA"
+if [[ "$VM_SUITE" == upatch && -n "${TEST_VM_RUST_OBJECTS:-}" ]]; then
+	printf '      export SHIRUDO_TEST_RUST_UPATCHES=1\n' >>"$USER_DATA"
+fi
 printf '      export TEST_FILTER=%q\n' "${TEST_FILTER:-}" >>"$USER_DATA"
+printf '      export TEST_JAVA_SHIELDS=%q\n' "${TEST_JAVA_SHIELDS:-}" >>"$USER_DATA"
 printf '      export TEST_VM_NODE_ROLE=%q\n' "$NODE_ROLE" >>"$USER_DATA"
+printf '      export TEST_VM_TPM=%q\n' "$VM_TPM" >>"$USER_DATA"
 printf '      export TEST_VM_SKIP_SEAL=%q\n' "$SKIP_SEAL" >>"$USER_DATA"
 printf '      export TEST_VM_INITRD=%q\n' "$VM_INITRD" >>"$USER_DATA"
 printf '      export TEST_VM_SSH_PUBLIC_KEY=%q\n' "$SSH_PUBLIC_KEY" >>"$USER_DATA"
@@ -1829,8 +1944,6 @@ if [[ "$MAP_EXPORT_ENABLED" -eq 1 ]]; then
 	{
 		printf '      export TEST_VM_MAP_EXPORT_ENDPOINT=%q\n' \
 			"$MAP_EXPORT_ENDPOINT"
-		printf '      export TEST_VM_MAP_EXPORT_TENANT_ID=%q\n' \
-			"$MAP_EXPORT_TENANT_ID"
 		printf '      export TEST_VM_MAP_EXPORT_INSECURE=%q\n' \
 			"$MAP_EXPORT_INSECURE"
 		if [[ -n "$OTEL_CA_DIR" ]]; then
@@ -1870,6 +1983,14 @@ cat >>"$USER_DATA" <<'EOF'
       if [ "$rc" -eq 0 ]; then
         bash /mnt/shirudo-src/testing/vm/guest.sh || rc=$?
       fi
+      if [ "$rc" -eq 75 ]; then
+        # guest.sh asks for the family's second boot, which publishes the
+        # status; a reboot that does not come fails the run.
+        sync
+        systemctl reboot
+        sleep 300
+        rc=1
+      fi
       printf '%s\n' "$rc" >/mnt/shirudo-out/status
       sync
       if { [ "${VM_MODE:-test}" = interactive ] ||
@@ -1879,6 +2000,9 @@ cat >>"$USER_DATA" <<'EOF'
       if [ "${VM_MODE:-test}" = serve ] && [ "$rc" -eq 0 ]; then
         while [ ! -e /mnt/shirudo-out/host-done ]; do sleep 1; done
       fi
+EOF
+printf '      %s || :\n      sync\n' "$GCOV_COLLECT" >>"$USER_DATA"
+cat >>"$USER_DATA" <<'EOF'
       poweroff
       sleep 10
       poweroff -f
@@ -1894,11 +2018,18 @@ cd "$RUN_DIR" || die "cannot enter $RUN_DIR"
 log "booting $(basename "$KERNEL") with ${CPUS} CPUs and ${MEMORY} memory"
 
 KERNEL_LSM_ARGS=""
+# systemd gives the variable to every unit, in the initrd and in the root.
+KERNEL_COVERAGE_ARGS=""
+[[ ! -d "$TEST_VM_HOST_BUNDLE/coverage" ]] ||
+	KERNEL_COVERAGE_ARGS="systemd.setenv=GCOV_PREFIX=$GCOV_PREFIX_DIR"
 if [[ "$VM_ROLE" == target ]]; then
-	# The bpf keyring is left open for init to enrol the certificate and
+	# The bpf keyring is left open for init to enroll the certificate and
 	# seal it, as a production initrd does.
 	KERNEL_LSM_ARGS="lsm=bpf bpf.keyring_unsealed=1"
 	KERNEL_LSM_ARGS+=" dm_verity.keyring_unsealed=1 initcall_debug ignore_loglevel"
+	if [[ "$VM_INITRD" == 1 && "$VM_SUITE" == tpm ]]; then
+		KERNEL_LSM_ARGS+=" trace_event=syscalls:sys_exit_pivot_root"
+	fi
 fi
 KERNEL_NET_DEVICE="virtio-net-pci,netdev=net0"
 
@@ -1932,7 +2063,7 @@ QEMU_ARGS=(
 	-m "$MEMORY" \
 	"${DISK_ARGS[@]}" \
 	-kernel "$KERNEL" \
-	-append "root=/dev/vda1 rootwait rw console=${TEST_VM_ARCH_CONSOLE},115200n8 loglevel=7 net.ifnames=0 ${KERNEL_LSM_ARGS}" \
+	-append "root=/dev/vda1 rootwait rw console=${TEST_VM_ARCH_CONSOLE},115200n8 loglevel=7 net.ifnames=0 ${KERNEL_LSM_ARGS} ${KERNEL_COVERAGE_ARGS}" \
 	-netdev "user,id=net0,hostfwd=tcp:127.0.0.1:${SSH_PORT}-:22" \
 	-device "$KERNEL_NET_DEVICE" \
 	-virtfs "local,id=shirudo-src,path=${REPO_ROOT},mount_tag=shirudo-src,security_model=none,readonly=on" \
@@ -1941,9 +2072,10 @@ QEMU_ARGS=(
 	-chardev "socket,id=console,path=console.sock,server=on,wait=off,logfile=${RUN_DIR}/console.log,logappend=on" \
 	-serial chardev:console \
 	-display none \
-	-monitor none \
-	-no-reboot
+	-monitor none
 )
+# Any reboot but the one a two-boot family asks for ends the run.
+[[ "$VM_BOOTS" == 2 || "$VM_TPM" == none || "$VM_TPM" == leave ]] || QEMU_ARGS+=(-no-reboot)
 
 if [[ -n "$KERNEL_ARTIFACT_DIR" ]]; then
 	QEMU_ARGS+=(
@@ -1952,7 +2084,7 @@ if [[ -n "$KERNEL_ARTIFACT_DIR" ]]; then
 fi
 
 if [[ "$VM_ROLE" == target ]]; then
-	QEMU_ARGS+=(
+	! vm_has_tpm || QEMU_ARGS+=(
 		-chardev "socket,id=chrtpm,path=tpm/swtpm-sock"
 		-tpmdev emulator,id=tpm0,chardev=chrtpm
 		-device "$TPM_DEVICE"
@@ -2004,8 +2136,11 @@ wait_for_guest_status()
 	while [[ ! -s "$RUN_DIR/result/status" ]]; do
 		kill -0 "$QEMU_PID" 2>/dev/null ||
 			die "QEMU exited before guest preparation completed"
-		(( elapsed < VM_TIMEOUT )) ||
-			die "VM timed out after ${VM_TIMEOUT}s"
+		if (( elapsed >= VM_TIMEOUT )); then
+			log "console log: $RUN_DIR/console.log"
+			log "qemu log: $RUN_DIR/qemu.log"
+			die "target readiness timed out after ${VM_TIMEOUT}s"
+		fi
 		sleep 1
 		elapsed=$((elapsed + 1))
 	done

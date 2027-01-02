@@ -10,22 +10,23 @@ OpenTelemetry and OTLP
 
 shirudo reports the state of a target and the observations of its
 upatches to the monitoring an operator already runs. It does so in
-OpenTelemetry's data model, over OpenTelemetry's wire protocol, OTLP.
-This page explains the parts of OpenTelemetry that shirudo uses, how a
-target exports, and what exported telemetry can and cannot tell you.
+OpenTelemetry's data model, over its wire protocol, the OpenTelemetry
+Protocol (OTLP). This page explains the parts of OpenTelemetry that
+shirudo uses, how a target exports, and what exported telemetry can and
+cannot tell you.
 
 Why a standard format
 ---------------------
 
-A fleet's telemetry has to land in whatever the operator uses: a log
-store, a time-series database, a SIEM. A format of shirudo's own would
-need a receiver written for each of them. A target that served its data
-on request would need a listening socket and a process that stays
-running, both of which the agentless target avoids.
+A fleet's telemetry goes to the store the operator already uses, such as
+a log store, a time-series database or a SIEM. A format that only
+shirudo used would need a receiver written for each of them. A target
+that served its data on request would need a listening socket and a
+process that stays running, both of which the agentless target avoids.
 
 OpenTelemetry is a vendor-neutral specification for telemetry data and
 for the protocol that carries it. Collectors and many backends accept
-OTLP directly, so a target that pushes OTLP needs nothing specific to the
+OTLP directly, so a target that pushes OTLP needs no exporter for the
 backend on the other end.
 
 Signals
@@ -56,7 +57,7 @@ Every record belongs to a resource, the entity that produced it,
 described by resource attributes such as ``service.name`` and
 ``host.name``. Within a resource, records are grouped by instrumentation
 scope, the name and version of the code that produced them. Each record
-then has attributes of its own.
+then has further attributes.
 
 The structure of a request follows that grouping. A logs request holds
 ``resourceLogs``, each with a ``resource`` and its ``scopeLogs``, each
@@ -115,9 +116,9 @@ Figure 1 shows the two paths from a target to a collector.
 
 ``shirudo-keepalive.timer`` runs ``shirudo status --otel``, and
 ``shirudo-map-export.timer`` runs ``shirudo upatch map --all``. Each
-timer starts its service five seconds after boot. The keepalive timer
-starts it again a minute after the previous run finished, the map-export
-timer five seconds after.
+timer starts its service 5 seconds after boot and again 60 seconds after
+the previous run finished, each time with a random delay of up to 15
+seconds more.
 
 shirudo speaks OTLP over HTTP with the JSON encoding only and refuses an
 ``OTEL_EXPORTER_OTLP_PROTOCOL`` other than ``http/json``. Every request
@@ -137,8 +138,8 @@ severity follows the verdict: ``INFO`` for ``ok``, ``WARN`` for
 ``degraded``, ``init-pending`` and ``reboot-pending``, and ``ERROR`` for
 every other verdict. ``shirudo status --otel`` sends the keepalive only
 when the signed config or the environment names an endpoint, never falls
-back to the default ``localhost`` endpoint, and sends nothing when the
-TPM does not quote.
+back to the default ``localhost`` endpoint, and does not send it when
+the TPM does not quote.
 
 A map snapshot goes through the decoder the upatch signed for that map,
 which declares whether the map becomes a log record or metrics. A log
@@ -158,12 +159,12 @@ uploads the snapshot and sends a log record with the event name
 ``shirudo.bpf.map.snapshot.reference`` that points to it.
 
 The destination, tenant, retries and size limits are ``map_export.*``
-settings in ``etc/shirudo/shirudo.conf`` of the signed config image. Both
-units also read ``/etc/shirudo/map-export.env``, which carries the
-``OTEL_EXPORTER_OTLP_*`` headers, CA certificate, client certificate and
-key, compression and timeout, and the ``AWS_*`` credentials for S3.
-:doc:`/reference/configuration` lists the settings, and
-:doc:`/reference/formats/otlp` the documents on the wire.
+settings in ``etc/shirudo/shirudo.conf`` of the signed config image.
+Both units also read ``etc/shirudo/map-export.env`` of the config image,
+which carries the ``OTEL_EXPORTER_OTLP_*`` headers, CA certificate,
+client certificate and key, compression and timeout, and the ``AWS_*``
+credentials for S3. :doc:`/reference/configuration` lists the settings,
+and :doc:`/reference/formats/otlp` the documents on the wire.
 
 The connection uses TLS 1.3 with a hybrid ML-KEM key exchange, the same
 policy as shirudo's other HTTPS connections. A collector that offers only
@@ -185,20 +186,21 @@ Limits
 
 Map snapshots carry no proof of origin: they are not signed and not
 bound to the TPM. The keepalive's quote shows that its body is unchanged
-since the attestation key signed it, and its clock orders the
-keepalives of one key. It does not show that the key lives in a genuine
-TPM, and the body is still what the target reports. The host name in a
-document is whatever the host reports. The credentials and the CA certificate for the collector come
-from ``/etc/shirudo/map-export.env``, a file root on the target can
-change, and ``map_export.otel_insecure`` turns off certificate
-verification.
+since the attestation key signed it, and its clock orders the keepalives
+of one key. It does not show that the key lives in a genuine TPM, and
+the body is still what the target reports. The host name in a document
+is the one the target reports, which root can set. The credentials and
+the CA certificate for the collector come from the config image's
+``map-export.env``, but root on the target can give the units other
+values with a drop-in, and ``map_export.otel_insecure`` turns off
+certificate verification.
 
 Root on the target can therefore stop the timers, drain a map by running
 ``shirudo upatch map`` itself, point the keepalive at another collector
-when the signed config names none, or have the TPM quote a body of its
-own that reports ``ok`` with no refusals. A missing keepalive, or one at
-``ERROR``, is worth acting on. A keepalive that reports ``ok`` proves
-nothing.
+when the signed config names none, or have the TPM quote a body it wrote
+that reports ``ok`` with no refusals. A missing keepalive, or one at
+``ERROR``, is worth acting on. A keepalive that reports ``ok`` does not
+show that the target is healthy.
 
 Telemetry is the target's own account of itself. The evidence of what a
 target runs is the TPM-signed record that ``shirudo attest`` produces and

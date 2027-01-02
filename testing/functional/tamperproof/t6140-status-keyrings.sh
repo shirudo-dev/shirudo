@@ -17,7 +17,7 @@ W=$(mktemp -d) || exit 1
 trap 'rm -rf "$W"' EXIT
 "$SHIRUDO_BIN" status --json >"$W/status.json" 2>/dev/null ||
 	test_skip_all "status --json failed"
-RING=$(report_field keyring_serial <"$W/status.json")
+RING=$(report_field bpf_keyring.serial <"$W/status.json")
 case "$RING" in
 	''|None|0|-*) test_skip_all "no anchor keyring frozen this boot" ;;
 esac
@@ -35,7 +35,7 @@ rings = (("bpf_keyring", int(sys.argv[2])),
 for key, serial in rings:
     k = d[key]
     assert k["present"] and k["serial_matches"], (key, k)
-    assert k["serial"] == serial == k["serial_pinned"], (key, k)
+    assert k["serial"] == serial == k["frozen_serial"], (key, k)
     assert k["other_links"] == [], (key, k["other_links"])
 sealed = [c for c in d["conditions"] if c["type"] == "KeyringSealed"][0]
 assert sealed["status"] == "OK", sealed
@@ -80,7 +80,7 @@ paths = [line.split("=", 1)[1].strip()
          for line in Path(sys.argv[2]).read_text().splitlines()
          if line.split("=", 1)[0].strip() == "config.verification_key"]
 expected = {hashlib.sha256(Path(path).read_bytes()).hexdigest() for path in paths}
-actual = {cert["sha256"] for cert in d["dm_verity_keyring"]["certs"]}
+actual = {cert["cert_sha256"] for cert in d["dm_verity_keyring"]["certs"]}
 assert expected and len(expected) == len(paths) and expected == actual, (expected, actual)
 PY
 '
@@ -93,7 +93,7 @@ test_expect_success 'the report shows each certificate with its frozen key' '
 	grep -Eqx "    [0-9a-f]{64}  \(config\)" "$W/status.txt" &&
 	grep -Eqx "    [0-9a-f]{64}  \(primary\)" "$W/status.txt" &&
 	grep -Eq "^      key [0-9]+  .*  \(frozen\)$" "$W/status.txt" &&
-	! grep -q "not frozen\|Other links:" "$W/status.txt"
+	! grep -q "not frozen\|Other links (" "$W/status.txt"
 '
 
 test_done

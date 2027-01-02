@@ -227,6 +227,205 @@ static void a_long_list_is_cut_not_dropped(void)
 	EXPECT_STREQ(row->detail + len - 3, "...");
 }
 
+static void an_uncovered_file_degrades(void)
+{
+	struct conditions_input in = {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.chain_seen = 1,
+		.binaries_uncovered = 1,
+		.binaries_uncovered_detail =
+			"tls on /usr/lib/libssl.so.3 (replaced by another build)",
+	};
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	row = condition_of(&in, c, "BinariesCovered");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "WARN");
+	EXPECT_STREQ(row->detail, "1 files run without their upatch: "
+		     "tls on /usr/lib/libssl.so.3 (replaced by another build)");
+	EXPECT_STREQ(status_verdict(&in), "degraded");
+	EXPECT_STREQ(status_reason(&in),
+		     "a file a upatch labels or probes runs without it");
+	in.xdp_uncovered = 1;
+	EXPECT_TRUE(str_contains(status_reason(&in), "XDP upatch selects"));
+}
+
+static void unchecked_file_coverage_warns_without_degrading(void)
+{
+	struct conditions_input in = {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.chain_seen = 1,
+		.binaries_coverage_rc = -EACCES,
+	};
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	row = condition_of(&in, c, "BinariesCovered");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "WARN");
+	EXPECT_TRUE(str_contains(row->detail, "file coverage not checked: "));
+	EXPECT_STREQ(status_verdict(&in), "ok");
+	in.binaries_coverage_rc = -ESTALE;
+	row = condition_of(&in, c, "BinariesCovered");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->detail, "file coverage not checked: "
+		     "an archive differs from the loaded payload");
+	in.binaries_coverage_rc = -ENODATA;
+	row = condition_of(&in, c, "BinariesCovered");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->detail, "file coverage not checked: "
+		     "a load left no record of the files it probes");
+}
+
+static void covered_files_are_ok(void)
+{
+	struct conditions_input in = {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.chain_seen = 1,
+	};
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	row = condition_of(&in, c, "BinariesCovered");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "OK");
+	EXPECT_STREQ(status_verdict(&in), "ok");
+	EXPECT_STREQ(status_reason(&in), "");
+}
+
+static void an_incomplete_tree_operation_degrades(void)
+{
+	struct conditions_input in = {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.chain_seen = 1,
+		.tree_configured = 1,
+		.tree_pending = 1,
+		.tree_pending_seq = 9,
+		.tree_pending_id = "tls-pqc-kex",
+	};
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	row = condition_of(&in, c, "TreeApplied");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "WARN");
+	EXPECT_STREQ(row->detail,
+		     "operation 9 for tls-pqc-kex did not complete");
+	EXPECT_STREQ(status_verdict(&in), "degraded");
+	EXPECT_STREQ(status_reason(&in), "a tree operation did not complete");
+	in.tree_pending_id = NULL;
+	in.tree_pending_rc = -EINVAL;
+	row = condition_of(&in, c, "TreeApplied");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->detail,
+		     "an operation did not complete, pending.json unreadable");
+	EXPECT_STREQ(status_verdict(&in), "degraded");
+	in.binaries_uncovered = 1;
+	EXPECT_STREQ(status_reason(&in),
+		     "a file a upatch labels or probes runs without it");
+}
+
+static void an_unchecked_tree_warns_without_degrading(void)
+{
+	struct conditions_input in = {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.chain_seen = 1,
+		.tree_configured = 1,
+		.tree_pending_rc = -EACCES,
+	};
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	row = condition_of(&in, c, "TreeApplied");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "WARN");
+	EXPECT_TRUE(str_contains(row->detail,
+				 "incomplete operations not checked: "));
+	EXPECT_STREQ(status_verdict(&in), "ok");
+}
+
+static void a_finished_or_absent_tree_is_ok(void)
+{
+	struct conditions_input in = {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.chain_seen = 1,
+	};
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	row = condition_of(&in, c, "TreeApplied");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "OK");
+	EXPECT_STREQ(row->detail, "no upatch tree configured");
+	in.tree_configured = 1;
+	row = condition_of(&in, c, "TreeApplied");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "OK");
+	EXPECT_STREQ(row->detail, "no operation left incomplete");
+	EXPECT_STREQ(status_verdict(&in), "ok");
+}
+
+static struct conditions_input without_tpm(void)
+{
+	return (struct conditions_input) {
+		.reachable = true,
+		.parsed = true,
+		.lsm_attached = 1,
+		.keyring_present = 1,
+		.no_tpm = 1,
+		.chain_seen = 1,
+		.cm_seen = 1,
+		.chain_matches = 1,
+	};
+}
+
+static void a_target_without_a_tpm_is_ok_and_says_so(void)
+{
+	struct conditions_input in = without_tpm();
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	row = condition_of(&in, c, "TpmMeasured");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "WARN");
+	EXPECT_TRUE(str_contains(row->detail, "tpm.mode is none"));
+	EXPECT_STREQ(status_verdict(&in), "ok");
+}
+
+static void a_target_that_lost_its_tpm_is_tampered(void)
+{
+	struct conditions_input in = without_tpm();
+	struct condition c[CONDITIONS_MAX];
+	const struct condition *row;
+
+	in.tpm_rollback = 1;
+	row = condition_of(&in, c, "TpmMeasured");
+	ASSERT_TRUE(row);
+	EXPECT_STREQ(row->status, "ALERT");
+	EXPECT_STREQ(status_verdict(&in), "tampered");
+	EXPECT_STREQ(status_reason(&in),
+		     "this target booted with a TPM before and runs without one");
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(changed_xdp_archive_is_tampered),
 	UNIT_CASE(a_changed_archive_outranks_a_pin_warning),
@@ -238,6 +437,14 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(unchecked_coverage_warns_without_degrading),
 	UNIT_CASE(covered_devices_are_ok),
 	UNIT_CASE(a_long_list_is_cut_not_dropped),
+	UNIT_CASE(an_uncovered_file_degrades),
+	UNIT_CASE(unchecked_file_coverage_warns_without_degrading),
+	UNIT_CASE(covered_files_are_ok),
+	UNIT_CASE(an_incomplete_tree_operation_degrades),
+	UNIT_CASE(an_unchecked_tree_warns_without_degrading),
+	UNIT_CASE(a_finished_or_absent_tree_is_ok),
+	UNIT_CASE(a_target_without_a_tpm_is_ok_and_says_so),
+	UNIT_CASE(a_target_that_lost_its_tpm_is_tampered),
 	{}
 };
 

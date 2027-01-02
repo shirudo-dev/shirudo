@@ -8,9 +8,11 @@
 Carried kernel patches
 ======================
 
-The kernel changes shirudo needs. :src:`testing/kernel/patches/` carries
-these changes for the test suite. A production kernel needs the same
-changes.
+The kernel changes shirudo needs. :src:`kernel/patches/` carries
+these changes for the test kernel and the production kernel, and a
+kernel built elsewhere needs the same changes. It also carries an LSM
+hook for cgroup migration that no program uses yet, which a kernel
+built elsewhere can leave out.
 
 Summary
 -------
@@ -23,6 +25,18 @@ Summary
      - Author
      - In bpf-next
      - Architectures
+   * - ``0001-cgroup-security-add-task_cgroup_attach-LSM-hook.patch``
+     - Daniel Borkmann
+     - No
+     - All
+   * - ``0002-kbuild-drop-a-.0-sublevel-and-the-rc-suffix-from-the.patch``
+     - Daniel Borkmann
+     - No
+     - All
+   * - ``0018-riscv-build-without-LLVM-s-GlobalMerge-pass.patch``
+     - Daniel Borkmann
+     - No
+     - riscv64
    * - ``0020-tpm-Let-LSMs-inspect-userspace-commands.patch``
      - KP Singh
      - No
@@ -45,8 +59,11 @@ Summary
      - All
 
 "In bpf-next" was checked against the bpf-next tree at commit
-``57fae4059380``: ``include/linux/lsm_hook_defs.h`` there has no
-``tpm_command`` hook, ``fs/bpf_fs_kfuncs.c`` checks the calling task's
+``57fae4059380``: the top-level ``Makefile`` there puts the sublevel and
+``EXTRAVERSION`` into ``KERNELVERSION`` whatever their value,
+``arch/riscv/Makefile`` leaves the GlobalMerge pass on,
+``include/linux/lsm_hook_defs.h`` has neither a
+``task_cgroup_attach`` nor a ``tpm_command`` hook, ``fs/bpf_fs_kfuncs.c`` checks the calling task's
 read permission before it returns a ``security.bpf.`` xattr to an LSM
 program, the sleepable hook set of ``kernel/bpf/bpf_lsm.c`` lacks
 ``inode_mkdir``, ``inode_link``, ``inode_set_acl``, ``inode_remove_acl``,
@@ -60,13 +77,111 @@ which bpf-next and the bpf fixes tree for 7.4 contain and which the
 tree does not carry; :doc:`/operate/plan/system-requirements` says
 why.
 
-How the test kernel includes them
+How the kernels include them
+----------------------------
+
+:src:`kernel/build-kernel.sh` applies the patches to the pinned
+bpf-next commit and builds the kernel package with the configuration in
+:src:`kernel/`: the test VM's profile by default, the production
+profile with ``--profile full``. Both profiles apply every patch on every
+architecture. CI checks the BTF ABI and LSM hooks of the test kernel
+before it stages the image for the test VM.
+:doc:`/operate/deploy/production-kernel` builds the production kernel
+and installs it on a target.
+
+Cgroup migration LSM hook
+-------------------------
+
+Subject
+    cgroup, security: add task_cgroup_attach LSM hook
+
+Files
+    ``include/linux/lsm_hook_defs.h``, ``include/linux/security.h``,
+    ``kernel/cgroup/cgroup.c``, ``security/security.c``.
+
+What it changes
+    ``cgroup_attach_task()``, which a write to ``cgroup.procs`` or
+    ``cgroup.threads`` reaches, and ``cgroup_can_fork()``, for a
+    ``clone3()`` with ``CLONE_INTO_CGROUP``, call a new hook,
+    ``security_task_cgroup_attach(task, dst_cgrp)``, before the task
+    joins the destination cgroup, and refuse the migration or the fork
+    when the hook does.
+
+Why shirudo carries it
+    No program in :src:`bpf/` or :src:`upatches/` attaches to the hook
+    yet. It is for a program that decides which cgroup a task may join.
+    Without the hook, such a program sees only the open of the
+    destination's ``cgroup.procs``, without the task, and misses a
+    ``clone3()`` with ``CLONE_INTO_CGROUP``, which opens no control
+    file.
+
+Without it
+    Nothing in the tree fails: the pre-flight check ``kernel_lsm_hooks``
+    asks only for the hooks of the programs shirudo embeds. A program
+    that attaches to ``lsm/task_cgroup_attach`` does not load.
+
+Kernel release without a zero sublevel and an rc suffix
+-------------------------------------------------------
+
+Subject
+    kbuild: drop a .0 sublevel and the -rc suffix from the kernel
+    release
+
+Files
+    ``Makefile``.
+
+What it changes
+    ``KERNELVERSION`` leaves out a sublevel of 0 and ``EXTRAVERSION``,
+    so a kernel built from ``7.4.0-rc7`` reports
+    ``7.4-<localversion>``. A sublevel that is not 0 stays, as in
+    ``7.4.5-<localversion>``. ``LINUX_VERSION_CODE`` does not change:
+    the kernel computes it from the version, patch level and sublevel,
+    not from ``KERNELVERSION``.
+
+Why shirudo needs it
+    The kernels of :src:`kernel/build-kernel.sh` are built from a
+    bpf-next commit, whose rc number moves with every pin. The release
+    names the packages and the module directory, which keep one name
+    for a base this way, and the commit in the package version and in
+    ``BUILD-INFO`` says what a kernel was built from.
+
+Without it
+    The kernels build and run. Their release carries ``.0`` and the rc
+    suffix of the pin, and the packages and ``/lib/modules/<release>``
+    change their names with every rc the pin moves to. With it,
+    libbpf's ``LINUX_KERNEL_VERSION`` extern reads 0 on these kernels,
+    since libbpf wants three numbers in the release, and an object that
+    uses it does not load.
+
+riscv64 build without GlobalMerge
 ---------------------------------
 
-:src:`testing/kernel/build-kernel.sh` applies the patches to the pinned
-bpf-next commit and builds the kernel package with the configuration in
-:src:`testing/kernel/`. CI checks the BTF ABI and LSM hooks before it
-stages the image for the test VM.
+Subject
+    riscv: build without LLVM's GlobalMerge pass
+
+Files
+    ``arch/riscv/Makefile``.
+
+What it changes
+    The riscv64 build passes ``-mllvm -riscv-enable-global-merge=false``
+    to a compiler that takes the option.
+
+Why shirudo needs it
+    LLVM 20 and later run the GlobalMerge pass on RISC-V by default. It
+    folds static globals that are used together into one object and
+    keeps their names as aliases into it, per-CPU variables included.
+    pahole then emits a variable for the alias and for the merged
+    object at one offset, the ``.data..percpu`` section of the vmlinux
+    BTF gets overlapping entries, and the kernel rejects its own BTF at
+    boot with ``BPF: Invalid offset``. :src:`kernel/build-kernel.sh`
+    builds with the newest complete LLVM install of the host.
+
+Without it
+    A riscv64 kernel built with LLVM 20 or later has no vmlinux BTF.
+    No ``lsm``, ``fentry``, ``fexit`` or ``fmod_ret`` program loads on
+    it, and the pre-flight checks that read the BTF fail, so ``init``
+    stops before it loads a BPF object. x86-64 and arm64 builds are not
+    affected.
 
 TPM command LSM hook
 --------------------

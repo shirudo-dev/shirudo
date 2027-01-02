@@ -70,11 +70,11 @@ one by a task that shares its ``fs_struct`` with another process
 filter, because a tracer, the other process or a filter installed
 before the exec would control the trusted process.
 
-Figure 1 shows the states of a task's mark and what moves a task
-between them. ``lsm.s/bprm_committed_creds`` commits the candidate when
-an exec succeeds, so that every successful exec replaces the mark: a
-runtime file gives a fresh one, any other file none. A failed exec
-never reaches that hook and changes nothing. ``lsm/task_alloc`` gives
+Figure 1 shows the states of a task's mark and what moves a task between
+them. ``lsm.s/bprm_committed_creds`` commits the candidate when an exec
+succeeds, so that every successful exec replaces the mark: a runtime
+file gives a fresh one, any other file none. A failed exec never reaches
+that hook and leaves the task's mark as it was. ``lsm/task_alloc`` gives
 every child its parent's state.
 
 .. figure:: /images/internals-task-authority.svg
@@ -135,7 +135,7 @@ errors refuse the exec.
 
 ``socket_post_create`` snapshots a task's committed bits into
 ``shirudo_sock_policy`` when it creates a socket. A socket with no policy
-uses no storage and reads as zero. If nonzero policy storage cannot be
+uses no storage and reads as zero. If non-zero policy storage cannot be
 allocated, socket creation fails. The map uses ``BPF_F_CLONE`` so an
 accepted socket inherits the listener's snapshot, even when the task
 calling ``accept()`` has since accumulated other bits.
@@ -155,42 +155,42 @@ Bootstrap seed
 ~~~~~~~~~~~~~~
 
 ``init`` in the initrd runs before any runtime image is recorded, so it
-cannot have earned a mark by exec. Before it freezes ``shirudo_tasks``,
-it writes a bootstrap mark for its own process through a pidfd. The
-bootstrap mark has the same authority as an exec mark. It is also exempt
-from the executable-memory checks of ``lsm/mmap_file`` and
-``lsm/file_mprotect``, because the initrd binary is not on the runtime
-image. The seed lives as long as that process and the children it forks;
-the root file system's ``init`` runs from the runtime image and earns its
-mark by exec.
+cannot have received a mark at exec. Before it freezes
+``shirudo_tasks``, it writes a bootstrap mark for its own process
+through a pidfd. The bootstrap mark has the same authority as an exec
+mark. It is also exempt from the executable-memory checks of
+``lsm/mmap_file`` and ``lsm/file_mprotect``, because the initrd binary
+is not on the runtime image. The seed lives as long as that process and
+the children it forks; the root file system's ``init`` runs from the
+runtime image and gets its mark at exec.
 
 Protecting marked tasks
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-A mark is only worth as much as the integrity of the process that holds
-it. ``lsm/ptrace_access_check`` refuses every ptrace access to a marked
-task. It counts one whose mode includes ``PTRACE_MODE_ATTACH``
-(``SealPtrace``), which covers attach, ``/proc/<pid>/mem``,
-``pidfd_getfd()`` and ``process_vm_readv()``, and refuses a read-mode
-one uncounted, because journald reads ``/proc/<pid>/exe`` of every
-process it logs for and a counted read would rise on an honest node.
-``lsm/mm_read_access``, a hook of carried patch 0024, refuses the
-read-only access ``mm_access()`` grants ``CAP_PERFMON`` after that
-refusal, to ``environ``, ``maps`` and the other memory files. ``lsm/perf_event_alloc``
-refuses a perf event bound to a marked task (``SealPerf``).
-``lsm/task_kill`` lets a signal to a marked task through, since root
-may end a command that hangs and systemd stops the runs its timers
-start, and counts one from a task without authority (``SealSignal``),
-so that a command stopped on purpose shows in the counters. The
-kernel's own signals pass no hook: those a file size or CPU time limit
-or an interval timer raise, the command forestalls by resetting its
-limits and disarming the timers it inherited when it starts, and
-``lsm/task_setrlimit`` refuses another task a change of its limits
-(``SealRlimit``). ``SIGKILL`` from ``cgroup.kill`` or the OOM killer,
-``SIGPIPE`` and the cgroup freezer stay uncounted.
+A task that could trace a marked task, write its memory or make it run
+other code could act with its authority. ``lsm/ptrace_access_check``
+refuses every ptrace access to a marked task. It counts one whose mode
+includes ``PTRACE_MODE_ATTACH`` (``SealPtrace``), which covers attach,
+``/proc/<pid>/mem``, ``pidfd_getfd()`` and ``process_vm_readv()``, and
+refuses a read-mode one uncounted, because journald reads
+``/proc/<pid>/exe`` of every process it logs for and a counted read
+would rise on an honest node. ``lsm/mm_read_access``, a hook of carried
+patch 0024, refuses the read-only access ``mm_access()`` grants
+``CAP_PERFMON`` after that refusal, to ``environ``, ``maps`` and the
+other memory files. ``lsm/perf_event_alloc`` refuses a perf event bound
+to a marked task (``SealPerf``). ``lsm/task_kill`` lets a signal to a
+marked task through, since root may end a command that hangs and systemd
+stops the runs its timers start, and counts one from a task without
+authority (``SealSignal``), so that a command stopped on purpose shows
+in the counters. The kernel's own signals pass no hook: those a file
+size or CPU time limit or an interval timer raise, the command
+forestalls by resetting its limits and disarming the timers it inherited
+when it starts, and ``lsm/task_setrlimit`` refuses another task a change
+of its limits (``SealRlimit``). ``SIGKILL`` from ``cgroup.kill`` or the
+OOM killer, ``SIGPIPE`` and the cgroup freezer stay uncounted.
 ``lsm/mmap_file`` and ``lsm/file_mprotect`` refuse a task with runtime
-authority executable memory that is writable or that does not come
-from the runtime image. ``bpf2`` makes every exec of a runtime file a
+authority executable memory that is writable or that does not come from
+the runtime image. ``bpf2`` makes every exec of a runtime file a
 secure-exec, so the dynamic loader ignores ``LD_PRELOAD`` and its kin,
 and refuses ``PR_SET_MM_EXE_FILE`` and ``PR_SET_MM_MAP`` to tasks
 without authority.
@@ -235,8 +235,8 @@ For a labeled inode, these operations need runtime authority:
 
 Setting or removing the attribute ``security.bpf.shirudo`` itself, or
 ``security.bpf.shirudo.policy``, needs runtime authority on every inode,
-labeled or not (``SealLabel``), so root cannot label an inode of its own
-as shirudo's.
+labeled or not (``SealLabel``), so root cannot label an inode it made as
+shirudo's.
 
 The directories above the state root are not labeled, since root makes
 entries in ``/var/lib`` freely, but renaming one would move the sealed
@@ -369,6 +369,26 @@ seal's counts as no label here.
 A read open by a task without authority, and the hooks that only decide,
 leave marks alone.
 
+Figure 2 follows a file created in a labeled directory. The entry hook
+decides on the label it reads and refreshes the directory's mark on the
+way, and ``lsm/inode_init_security`` labels the new inode from that mark
+in the same operation. The label decides; the mark carries it to the
+one hook that cannot read it.
+
+.. figure:: /images/internals-seal-create.svg
+   :alt: A task makes an entry in a labeled directory. lsm.s/inode_create,
+         or another entry hook, reads the directory's label, the
+         security.bpf.shirudo xattr on disk, and refuses the entry with
+         EACCES, counted as SealEntry, to a task without authority. It
+         sets the directory's mark in seal_dir_marks from that read.
+         lsm/inode_init_security, inside the file system's creation
+         transaction, reads the mark and passes its label to the file
+         system, which writes it with the new inode, and gives the new
+         inode a mark.
+
+   Figure 2. Creating a file in a labeled directory. The label on disk
+   decides; the mark in inode storage is a cache of it.
+
 shirudo's writers keep the mark in place. They open the parent directory
 and create files relative to that descriptor, which holds the inode in
 memory for the duration, and they set the label from userspace as well
@@ -420,8 +440,8 @@ Bind mounts
 
 Existing descriptors
     The seal checks operations when they start. A descriptor opened for
-    writing, or a writable mapping, that exists before a file is
-    labeled keeps working; the seal revokes nothing.
+    writing, or a writable mapping, that exists before a file is labeled
+    keeps working; the seal revokes no descriptor and no mapping.
 
 Below the file system
     The hooks see VFS operations. Writes to the block device under the

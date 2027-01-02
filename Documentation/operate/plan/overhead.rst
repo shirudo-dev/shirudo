@@ -11,7 +11,7 @@ Overhead
 What shirudo uses on a target: files, memory, CPU time, TPM commands,
 network traffic and disk writes. The base platform is what every target
 pays with no upatch loaded. Each upatch adds a fixed cost on top of it,
-and the cost of its own programs and maps, which depends on how the
+and the cost of its programs and maps, which depends on how the
 upatch is written.
 
 Sizes and limits come from the code and the build. Times and memory peaks
@@ -40,7 +40,7 @@ Measurement setup
      - A test VM: ``q35`` machine, 4 vCPUs (``-cpu host``), 4 GiB of
        memory, Ubuntu 26.04 with systemd 259.
    * - Kernel
-     - The pinned bpf-next artifact built from :src:`testing/kernel/`.
+     - The pinned bpf-next artifact built from :src:`kernel/`.
    * - TPM
      - swtpm 0.7.3, a software TPM, through ``/dev/tpmrm0``.
    * - Method
@@ -82,7 +82,7 @@ Files and images
      - 15 MiB by default, plus a 128 KiB hash tree
      - ``shirudo-gen-runtime --size``. It holds the stripped binary, its
        certificates and its settings, and leaves 1.3 MiB free with the
-       x86-64 binary.
+       x86-64 binary, as Figure 1 shows.
    * - Config image
      - 1 MiB by default, plus a 16 KiB hash tree
      - ``shirudo-gen-image --size``. The test VM's boot config leaves
@@ -114,8 +114,8 @@ Boot
 
 ``shirudo-initrd.service`` ran for 1.17 s in the test VM, nearly all of
 it in the three steps of Figure 2: mapping, reading and verifying the
-runtime and config images and sealing the keyrings, loading and
-attaching the guards, and defining and binding the measurement register
+runtime and config images and sealing the keyrings; loading and
+attaching the guards; and defining and binding the measurement register
 with its extension of PCR 9.
 
 .. figure:: /images/operate-initrd-init.svg
@@ -245,28 +245,28 @@ handling among it, comes on top and is not counted here:
 
    * - Operation
      - Hooks
-     - BPF time
+     - BPF time (ns)
    * - ``fork()`` and ``execve()`` of ``/bin/true`` from a shell
      - ``task_alloc``, ``bprm_check_security``, ``bprm_committed_creds``,
        and ``file_open``, ``mmap_file`` and ``file_mprotect`` for the
        files the new program maps
-     - 3.2 µs
+     - 3200
    * - Open, read and close an existing file
      - ``file_open``
-     - 0.15 µs
+     - 150
    * - Create, write, rename and unlink a file
      - ``file_open``, ``inode_create``, ``inode_init_security``,
        ``inode_rename``, ``inode_unlink``
-     - 0.65 µs
+     - 650
    * - ``mmap()``
      - ``mmap_file``
-     - 37 ns
+     - 37
    * - ``mprotect()``
      - ``file_mprotect``
-     - 0.15 µs
+     - 150
    * - ``ioctl()``
      - ``file_ioctl``
-     - 0.28 µs
+     - 280
 
 In the loops behind these numbers, the guards took 6.4 ms of 845 ms for
 2,000 forks and execs, 6.5 ms of 133 ms for 10,000 file cycles on
@@ -283,7 +283,7 @@ Timers
 The four timers start a new ``shirudo`` process each time. Every run of
 a target command other than ``init`` and ``version`` checks that all 48
 guards are attached, loading the kernel's BTF to do so, and creates the
-TPM attestation key, see `TPM commands`_.
+session key that salts its TPM sessions, see `TPM commands`_.
 
 .. list-table::
    :header-rows: 1
@@ -310,7 +310,7 @@ TPM attestation key, see `TPM commands`_.
      - 9.8 ms
      - 1
 
-Together they used 0.43 s of CPU time per minute in the test VM, 0.71 %
+Together they used 0.43 s of CPU time per minute in the test VM, 0.71%
 of one vCPU, in about 27 process starts, when the keepalive ran every
 5 seconds and sent no quote. Figure 3 shows that measurement, with the
 keepalive and map export timers taking most of it. The keepalive now
@@ -319,12 +319,12 @@ counts, plus the quote below, which the measurement does not include.
 
 .. figure:: /images/operate-timer-cpu.svg
    :alt: Per minute, keepalive uses 212 ms of CPU time, map export 172 ms,
-         package update and upgrade 32 ms and tree sync 10 ms.
+         package update and upgrade 32 ms, and tree sync 10 ms.
 
    Figure 3. CPU time of the four timers per minute, with no upatch
    loaded.
 
-To read the CPU time of a timer's last run on your own target:
+To read the CPU time of a timer's last run on a target:
 
 .. code-block:: console
 
@@ -341,20 +341,22 @@ TPM commands
    * - Operation
      - TPM work
    * - Every target command except ``init`` and ``version``
-     - Creates the ECC P-256 attestation key, reads the clock and the
-       config PCR.
+     - Creates the P-384 endorsement primary that salts its sessions,
+       reads the clock and the config PCR.
    * - ``status``
      - Adds reads of the measurement register's NV index.
    * - ``status --otel``
-     - Adds a second attestation key, created with
-       ``TPM2_CreatePrimary`` for the quote and flushed after it, and
-       ``TPM2_Quote`` of the keepalive body.
+     - Adds the attestation key, created with ``TPM2_CreatePrimary``
+       for the quote and flushed after it, and ``TPM2_Quote`` of the
+       keepalive body.
    * - ``upatch load``, ``upatch unload``
      - One register extension: about 20 commands, among them a new
-       RSA-3072 primary key (the NV writer key), a new attestation key, a
-       signature, a policy session and ``TPM2_NV_Extend``.
+       RSA-3072 primary key (the NV writer key), the session key of
+       another TPM connection, a signature, a policy session and
+       ``TPM2_NV_Extend``.
    * - ``init`` in the initrd
-     - Two RSA-3072 primary keys and two attestation keys,
+     - Two RSA-3072 primary keys, the session key of each TPM
+       connection,
        ``TPM2_NV_UndefineSpace`` and ``TPM2_NV_DefineSpace`` of the
        register, the first extension, and extensions of PCR 9 and the
        config PCR.
@@ -364,15 +366,16 @@ TPM commands
      - A quote over 14 PCRs by default, ``TPM2_NV_Certify`` of the
        register and the endorsement key.
 
-With the default timers an idle target creates its attestation key about
-17 times per minute, twice in each keepalive. The register is an orderly NV index, so an
-extension updates it in TPM RAM rather than writing NV memory each time.
-``init`` defines the index again at every boot. In the test VM, with
-swtpm, the extension took 0.44 s of a 0.50 s load, binding the register
-at boot 0.56 s and ``attest`` 0.46 s.
+With the default timers an idle target creates an ECC primary key about
+17 times per minute. Each command creates the session key, and a
+keepalive the attestation key as well. The register is an orderly NV
+index, so an extension updates it in TPM RAM rather than writing NV
+memory each time. ``init`` defines the index again at every boot. In the
+test VM, with swtpm, the extension took 0.44 s of a 0.50 s load, binding
+the register at boot 0.56 s and ``attest`` 0.46 s.
 :doc:`/concepts/background/tpm` explains the objects involved.
 
-The keepalive's ``TPM2_CreatePrimary`` derives the P-256 key from the
+The keepalive's ``TPM2_CreatePrimary`` derives the P-384 key from the
 endorsement seed at every run. A firmware or discrete TPM can take
 hundreds of milliseconds for it, which the keepalive spends once a
 minute. Keeping the key under a persistent handle would avoid it, at the
@@ -383,7 +386,7 @@ Network
 ~~~~~~~
 
 With no repository, tree or export endpoint configured, shirudo sends
-nothing.
+no request.
 
 .. list-table::
    :header-rows: 1
@@ -437,7 +440,7 @@ upatches
 --------
 
 A upatch costs the target in two ways: a fixed cost that shirudo adds
-for every upatch, whatever it does, and the cost of its own programs and
+for every upatch, whatever it does, and the cost of its programs and
 maps. shirudo limits neither how many programs and maps a upatch brings
 nor how often the kernel runs them. The verifier bounds a single program
 run, not the work a upatch does on a hook that fires for every open or
@@ -454,7 +457,7 @@ Per-upatch baseline
    * - Item
      - Cost
    * - Signed file
-     - 8.4 KiB for a upatch with one small program, 4,627 B of it the
+     - 8.4 KiB for a upatch with one small program, 4627 B of it the
        ML-DSA-87 signature. An unload directive is 9.1 KiB.
    * - Copies on disk
      - One in ``/var/lib/shirudo/upatches``. A upatch from a package also
@@ -514,7 +517,7 @@ measured in the same test VM:
        1 test program. 348,248 B of translated instructions, 184,460 B
        JIT-compiled.
    * - Maps
-     - 18. Its records live in one arena of up to 4,096 pages, 16 MiB with
+     - 18. Its records live in one arena of up to 4096 pages, 16 MiB with
        4 KiB pages, which it fills as it records.
    * - Load
      - 1.97 to 2.19 s, 1.42 to 1.47 s of it CPU time in the kernel.
@@ -522,24 +525,24 @@ measured in the same test VM:
    * - Unload
      - 0.50 s.
    * - Added hook time
-     - 4.1 µs per ``fork()`` and ``execve()``, 0.14 µs per open.
+     - 4100 ns per ``fork()`` and ``execve()``, 140 ns per open.
    * - Export
      - 72 ms and 20.4 MiB per ``upatch map --all`` run. With no export
        destination configured, its map output put about 550 KiB per
        minute into the journal. The amount follows what its maps hold.
 
 Figure 4 sets the hook time kernel-obs adds beside that of the guards.
-On ``fork()`` and ``execve()`` it more than doubles the BPF time: it runs
-a program of its own on each hook they pass, ``task_alloc``,
+On ``fork()`` and ``execve()`` it more than doubles the BPF time: it
+runs one more program on each hook they pass, ``task_alloc``,
 ``bprm_check_security``, ``file_open``, ``mmap_file`` and
 ``file_mprotect``.
 
 .. figure:: /images/operate-hook-time.svg
    :alt: BPF time per operation for the guards and for kernel-obs:
-         fork and exec 3.2 and 4.1 µs; create, write, rename and unlink
-         0.65 and 0.14 µs; open, read and close 0.15 and 0.14 µs; ioctl
-         0.28 µs and none; mprotect 0.15 and 0.12 µs; mmap 0.04 and
-         0.08 µs.
+         fork and exec 3200 and 4100 ns; create, write, rename and
+         unlink 650 and 140 ns; open, read and close 150 and 140 ns;
+         ioctl 280 ns and none; mprotect 150 and 120 ns; mmap 37 and
+         80 ns.
 
    Figure 4. BPF time per operation, the guards and kernel-obs on top of
    them.

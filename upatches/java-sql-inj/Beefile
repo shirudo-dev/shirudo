@@ -3,7 +3,7 @@
 
 [package]
 name = "java-sql-inj"
-description = "A Java agent that blocks JDBC statements carrying structural SQL injection"
+description = "A Java shield that blocks JDBC statements carrying structural SQL injection"
 license = "BSD-2-Clause"
 authors = ["Authors of shirudo"]
 

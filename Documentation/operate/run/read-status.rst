@@ -12,9 +12,9 @@ Read shirudo status
 ``.bpf`` keyring, its measurement register and its signed config. It is
 the first command to run on a target that misbehaves, and the keepalive
 timer sends the same data to your collector. It is the target's account
-of itself: anyone with root on the target can lie to a reader of this
-report, so it proves nothing to a third party. TPM-signed evidence does,
-see :doc:`/operate/run/attest`.
+of itself, and anyone with root on the target can make it say anything.
+A third party relies on the TPM-signed evidence that
+:doc:`/operate/run/attest` describes instead.
 
 This page walks through a healthy report section by section, then
 explains every verdict and what to do about it.
@@ -38,37 +38,44 @@ Print the report
       Host:                  docs
       Roles:                 target
       Status:                ok
-      Version ID:            d0d7aa800303439023907d1979d917d46a21bec21f816689c138728a28e84af9
+      Version ID:            f6bdf3bac00f389e530f79e9c13ecb59df583dd60b6c2e491fb641f7c3e9b7d3
+      Initialized:           2026-12-11T16:41:31Z, in the initrd
 
       Conditions:
         TYPE               STATUS  DETAIL
         LsmAttached        OK      lsm/bpf link present and pinned
-        KeyringSealed      OK      bpf serial 272801410, dm-verity serial 799624487, pins match
+        KeyringSealed      OK      bpf serial 225748000, dm-verity serial 1067510859, pins match
         ChainIntact        OK      live register equals the eventlog replay
         UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
         TpmMeasured        OK      NV index 0x01818E00 readable
-        ConfigActive       OK      config 6d5ed552f448.. is active
+        ConfigActive       OK      config 0bf6491fdc7b.. is active
         XdpCovered         OK      every device an XDP upatch selects runs it
+        BinariesCovered    OK      every labeled or probed file has its label or its probes
+        TreeApplied        OK      no upatch tree configured
 
       Tamper attempts (this boot):
+        COUNTER               COUNT  MEANING
         LoadNotLoader            15  program load that is not a signed loader
         MapCreate                 1  map creation by another executable
         BpfCommand                8  detach, update, delete or unclassified bpf() command
-        BpffsUmount               1  unmount of the private bpffs
-        SealWrite                 1  write open of a sealed file
-        SealEntry                 2  entry into a sealed directory, or a sealed inode linked
 
       Integrity attempts (this boot):
         none
 
       Loaded upatches (1):
-        NAME                      LOCATION                       MAPS  MISSED  STATUS                        AGE
-        shirudo-test-basic        fentry/do_nanosleep               0       0  success                       1s
+        NAME                      LOCATION                       MAPS  MISSED  AGE
+        shirudo-test-basic        fentry/do_nanosleep               0       0  2s
 
-      Folded: keyrings, TPM measurement, assets (--show-full)
+      Events (this boot, 2):
+        TIME                  TYPE           NAME                DIGEST
+        2026-12-11T16:41:31Z  init           -                   781f2bbe0f725a1d..
+        2026-12-11T16:41:48Z  upatch_load    shirudo-test-basic  e318631b0aa5c94e..
+
+      Folded: keyrings, TPM measurement, config, assets (--show-full)
 
 2. The report folds the sections whose condition is ``OK``: the
-   keyrings, the TPM measurement and the assets. To print them all, and
+   keyrings, the TPM measurement, the config, the upatch tree and the
+   assets. To print them all, and
    the system and eventlog sections with them:
 
    .. code-block:: console
@@ -83,9 +90,9 @@ Read the report
 
 This is the full report of a healthy production target with one upatch
 loaded, captured from the test VM with ``--show-full``. Without the
-option the report ends after the loaded upatches and names the folded
-sections, the keyrings, the TPM measurement and the assets, on its last
-line; a section unfolds on its own when its condition is not ``OK``.
+option the report ends after this boot's events and names the folded
+sections, the keyrings, the TPM measurement, the config and the assets,
+on its last line; a section unfolds on its own when its condition is not ``OK``.
 
 .. code-block:: console
 
@@ -93,57 +100,66 @@ line; a section unfolds on its own when its condition is not ``OK``.
    Host:                  docs
    Roles:                 target
    Status:                ok
-   Version ID:            d0d7aa800303439023907d1979d917d46a21bec21f816689c138728a28e84af9
+   Version ID:            f6bdf3bac00f389e530f79e9c13ecb59df583dd60b6c2e491fb641f7c3e9b7d3
+   Initialized:           2026-12-11T16:41:31Z, in the initrd
 
    Conditions:
      TYPE               STATUS  DETAIL
      LsmAttached        OK      lsm/bpf link present and pinned
-     KeyringSealed      OK      bpf serial 272801410, dm-verity serial 799624487, pins match
+     KeyringSealed      OK      bpf serial 225748000, dm-verity serial 1067510859, pins match
      ChainIntact        OK      live register equals the eventlog replay
      UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
      TpmMeasured        OK      NV index 0x01818E00 readable
-     ConfigActive       OK      config 6d5ed552f448.. is active
+     ConfigActive       OK      config 0bf6491fdc7b.. is active
      XdpCovered         OK      every device an XDP upatch selects runs it
+     BinariesCovered    OK      every labeled or probed file has its label or its probes
+     TreeApplied        OK      no upatch tree configured
 
    Tamper attempts (this boot):
+     COUNTER               COUNT  MEANING
      LoadNotLoader            15  program load that is not a signed loader
      MapCreate                 1  map creation by another executable
      BpfCommand                8  detach, update, delete or unclassified bpf() command
-     BpffsUmount               1  unmount of the private bpffs
-     SealWrite                 1  write open of a sealed file
-     SealEntry                 2  entry into a sealed directory, or a sealed inode linked
 
    Integrity attempts (this boot):
      none
 
    Loaded upatches (1):
-     NAME                      LOCATION                       MAPS  MISSED  STATUS                        AGE
-     shirudo-test-basic        fentry/do_nanosleep               0       0  success                       1s
+     NAME                      LOCATION                       MAPS  MISSED  AGE
+     shirudo-test-basic        fentry/do_nanosleep               0       0  2s
+
+   Eventlog (2):
+     TIME                  TYPE           NAME                DIGEST
+     2026-12-11T16:41:31Z  init           -                   781f2bbe0f725a1d..
+     2026-12-11T16:41:48Z  upatch_load    shirudo-test-basic  e318631b0aa5c94e..
 
    Keyring (.bpf):
-     Serial:                272801410
-     Frozen serial:         272801410  (matches)
+     Serial:                225748000
+     Frozen serial:         225748000  (matches)
      Certificates:          2 trusted, 0 revoked, 0 unvouched, 2 in the bpf keyring
-       a8be2bb837b0f052f7652f9edf446594a5465eed614d939964ddfcc96e61ba7f
-         CN=shirudo, ML-DSA-87, issued 2026-11-03
-         key 465853497  shirudo: 30dee65057025367c4c384928bcf1e4cd8fe0265  (frozen)
-       6bd6b1a28b631295a013102d358d371d52ab1c894587aedceaf02e472c88f858  (primary)
-         CN=shirudo, ML-DSA-87, issued 2026-11-03
-         key 91435879  shirudo: 7fa1d435249690766f8b1397122775d26f1ed92e  (frozen)
+       b05c204841940197307fef256b1171ef2bd88f1a86edabf70e6e5979e2aa6be8
+         CN=shirudo, ML-DSA-87, not before 2026-12-11
+         key 710010506  shirudo: ac503d1d4549af97f120b364345f9b44beece361  (frozen)
+       af822c422b1f76f693acb053239b5e857065273f56ba2b0fc5bfa15bbee4e158  (primary)
+         CN=shirudo, ML-DSA-87, not before 2026-12-11
+         key 674288312  shirudo: 7c9c3997362817b28db8da4de13994332a76e04d  (frozen)
 
    Keyring (.dm-verity):
-     Serial:                799624487
-     Frozen serial:         799624487  (matches)
-     Certificates:          1 trusted, 1 in the dm-verity keyring
-       6bd6b1a28b631295a013102d358d371d52ab1c894587aedceaf02e472c88f858  (config)
-         CN=shirudo, ML-DSA-87, issued 2026-11-03
-         key 403194297  shirudo: 7fa1d435249690766f8b1397122775d26f1ed92e  (frozen)
+     Serial:                1067510859
+     Frozen serial:         1067510859  (matches)
+     Certificates:          2 trusted, 2 in the dm-verity keyring
+       abd6a17e30cfc66ab6378a833634dc8aefef45740b40f2b95c3dd27bd0058a6f  (config)
+         CN=shirudo, ML-DSA-87, not before 2026-12-11
+         key 556735921  shirudo: f4a90d592af1fbfd6c09b28f9b18c7f6e7853551  (frozen)
+       3614ae1c56ee4a2649fcd3269404a9513d6cb0fc4af4dfcf7fd509569aa1c317  (config)
+         CN=shirudo, ML-DSA-87, not before 2026-12-11
+         key 925186133  shirudo: ad412363f8802bfc6a37e4cbbd1c0202fd4401f8  (frozen)
 
    TPM measurement:
      TPM:                   reachable (device:/dev/tpmrm0)
      NV index:              0x01818E00 (anchored in PCR 9)
-     Chain:                 7f63313a31ac8ddd3a6a16fce2038322c9c782d5787155d2dc18dfa582dff548
-     Register name:         000b21eb0d45ac9ee1bb0a87dbb069120e3b8cb251b3d40cc2a86a307ab73f728789
+     Chain:                 6f6a0b5cdcfe12ad13bb711286984c347952dee69a0c83a1979f60012dcd67b0
+     NV name:               000b724675a5fab9d764014241d56a29cbc2741c8904232bad1b6ee6917a8f11c5d6
      Anchored:              yes, name on record
      PCR before init:       0000000000000000000000000000000000000000000000000000000000000000
      Phase at init:         0000000000000000000000000000000000000000000000000000000000000000 (PCR 11)
@@ -151,30 +167,30 @@ line; a section unfolds on its own when its condition is not ``OK``.
      Chain vs eventlog:     matches
      Eventlog:              /var/lib/shirudo/eventlog  (2 entries, 2324 bytes)
 
-   Eventlog:
-     TIME                 TYPE          DIGEST        DETAIL
-     2026-11-03T14:53:17Z init          377ce174fb1f  set_digest=e3b0c44298fc..
-     2026-11-03T14:54:33Z upatch_load   d979b373d4e5  shirudo-test-basic payload=8aee7072a1a1..
+   Config:
+     Root hash:             0bf6491fdc7bf8035c6a2ab68f205e966fd6e930003968d76b68c7cd357ad1cc
+     Next boot root hash:   none
+     Activation pending:    no
 
    Assets (/var/lib/shirudo):
-     keys/cert.der          present
-     keys/signing_key.pem   absent
-     eventlog               present (2324 bytes)
-     upatches/              1 archived
-     bpffs/                 mounted
+     Certificate:           present  (keys/cert.der)
+     Signing key:           absent  (keys/signing_key.pem)
+     Eventlog:              present, 2324 bytes  (eventlog)
+     Archive:               1 upatch  (upatches/)
+     bpffs:                 mounted  (/run/shirudo/bpffs)
 
    System:
      OS:                    Ubuntu 26.04.1 LTS
-     Kernel:                7.3.0-bpf-next+
-     Kernel version:        #1 SMP PREEMPT Tue Nov  3 13:54:40 UTC 2026
-     Kernel build ID:       132d1451aab18a693c59d5b9519d25a06f2236bf
+     Kernel:                7.4-shirudo-ci-20261123
+     Kernel version:        #202611231625.g2bf3351c5f89 SMP PREEMPT Sat, 21 Nov 2026 23:32:3
+     Kernel build ID:       b411a49a038d5d4f0857d14e72c4ee67101c23c5
      Architecture:          x86_64
-     CPUs:                  4
-     Memory:                314M/3.85G
-     Disk:                  1.99G/6.61G
-     Uptime:                0d 0h 1m
-     Machine ID:            6bae4cfbc0ed04ed63cc4cf8cb0a1b6c
-     Boot ID:               82639935-1127-4dab-91b5-f818eabc7f13
+     CPUs:                  2
+     Memory:                308M/3.85G
+     Disk:                  2.24G/6.61G
+     Uptime:                0d 0h 0m
+     Machine ID:            991016883828272e86bcaaaf1c25b474
+     Boot ID:               fe726ff4-b0dc-456f-bbc8-3b084ca0b823
 
 The sections below explain each part.
 
@@ -201,10 +217,20 @@ Header
     The identifier of the shirudo build that runs. Compare it with the
     build you deployed, see :doc:`/operate/maintain/upgrade`.
 
+``Initialized``
+    On a target, the time of this boot's ``init`` event and whether
+    ``init`` bound the register in the initrd or the root file system;
+    ``not this boot`` when the eventlog holds no ``init`` event of this
+    boot.
+
+``Enrollment`` and ``AK name``
+    With ``enroll.url`` set, what the enrollment service answered and
+    the TPM name of the attestation key it enrolled.
+
 Conditions
 ~~~~~~~~~~
 
-Seven conditions, each ``OK``, ``WARN`` or ``ALERT`` with a detail. The
+Nine conditions, each ``OK``, ``WARN`` or ``ALERT`` with a detail. The
 verdict is derived from them.
 
 .. list-table::
@@ -236,6 +262,13 @@ verdict is derived from them.
    * - ``XdpCovered``
      - Every device the signed class mask of a loaded XDP upatch selects
        runs that upatch.
+   * - ``BinariesCovered``
+     - Every file a loaded upatch probes is the inode its load put the
+       probes in and still the build they were made for, and every file
+       it labels carries the policy label.
+   * - ``TreeApplied``
+     - No ``bpm tree sync`` left an operation of the upatch tree
+       unfinished: there is no ``pending.json``.
 
 The details other than ``OK`` are below, with what each means.
 :doc:`/reference/formats/status-json` lists every detail string.
@@ -314,12 +347,27 @@ The details other than ``OK`` are below, with what each means.
      - ``WARN``
      - ``pins not checked against the records: <error>`` or ``links or
        archives not checked: <error>``
-     - A check could not run, which says nothing either way.
+     - A check could not run, so its result is unknown.
    * - ``TpmMeasured``
      - ``WARN``
      - ``NV index 0x01818E00 not bound this boot`` or ``no TPM
        answered``
      - The register is not bound this boot, or no TPM is reachable.
+   * - ``TpmMeasured``
+     - ``WARN``
+     - ``tpm.mode is none: no TPM vouches for this target``
+     - The target is set up to run without a TPM
+       (:ref:`register-map`). The verdict can still be ``ok``.
+   * - ``TpmMeasured``
+     - ``ALERT``
+     - ``tpm.mode is none, but this target kept its register in a TPM``
+     - The target had a TPM and booted images with ``tpm.mode = none``:
+       its eventlog records a boot with a TPM, or its TPM holds the
+       register's index, and the journal of ``init`` says which. Its
+       upatches run, and every command but ``status`` and ``image
+       status`` refuses. Boot it with ``tpm.mode = required`` again, or
+       provision it as a new target, with the index removed from its TPM
+       (:ref:`register-map`).
    * - ``ConfigActive``
      - ``WARN``
      - ``the activation of config <root>.. is pending until the next
@@ -351,6 +399,55 @@ The details other than ``OK`` are below, with what each means.
      - The check could not run, and a device may be unfiltered. With
        ``not in the initial network namespace``, ``status`` ran in a
        container or another namespace: run it in the host's.
+   * - ``BinariesCovered``
+     - ``WARN``
+     - ``<n> files run without their upatch: <upatch> on <path>
+       (<why>)``
+     - Each file a loaded upatch no longer reaches, with what happened
+       to it. ``replaced by a copy of the same build`` and ``replaced by
+       another build`` are another inode at the path of a uprobe: a
+       package upgrade, a reinstall or an editor renamed a new file
+       over the probed one, and what starts from the path runs without
+       the probes. ``rewritten in place`` is the probed inode with
+       other bytes, where the probes sit at the offsets of the old
+       build. ``no policy label`` is a file a signed label names, or a
+       regular file its pattern matches, without the label's bit: the
+       label was never applied, the file came to the path after the
+       load, or it took the place of the labeled one. A replaced file
+       is listed once, for its probes. A path that names no file is not
+       listed. ``not restored at boot: missing`` and ``not restored at
+       boot: another build`` are a upatch this boot's restore left out
+       and unarchived, because the file its uprobe names was gone or
+       not the build it was made for: the upatch is not loaded. ``not
+       restored at boot: base not loaded`` is a config upatch left out
+       with its base, with the base's name in place of a path. See
+       :ref:`status-degraded`.
+   * - ``BinariesCovered``
+     - ``WARN``
+     - ``file coverage not checked: <error>``
+     - The check could not run for a loaded upatch, and a file may run
+       without it. With ``an archive differs from the loaded payload``,
+       the archive ``status`` reads the paths from is not the artifact
+       that was loaded, so its paths are not trusted. The verdict does
+       not change for this detail alone.
+   * - ``TreeApplied``
+     - ``WARN``
+     - ``operation <seq> for <upatch> did not complete``
+     - A ``bpm tree sync`` started the operation of the upatch tree and
+       stopped before it finished: the sync was killed, could not fetch
+       the artifact, or the load or unload failed. The upatch is not in
+       the state the tree gives it, and the operations after this one
+       wait. See :ref:`status-degraded`.
+   * - ``TreeApplied``
+     - ``WARN``
+     - ``an operation did not complete, pending.json unreadable``
+     - The same, with a ``pending.json`` that cannot be read or parsed,
+       so the operation cannot be named.
+   * - ``TreeApplied``
+     - ``WARN``
+     - ``incomplete operations not checked: <error>``
+     - ``status`` could not look for ``pending.json``. The verdict does
+       not change for this detail alone.
 
 Tamper attempts
 ~~~~~~~~~~~~~~~
@@ -409,11 +506,12 @@ roots, read the same way.
     config update added after the boot; ``not in the keyring (MISSING)``
     under ``.dm-verity`` means the config key is gone.
 
-``Other links``
+``Other links (<n>)``
     Shown only when the keyring holds a link that is no certificate's
-    key. Each line names the kind of link, ``key`` for a public key or
-    the kernel's type such as ``keyring``, its serial and description,
-    and ``(not frozen)`` when ``init`` did not record it. The kernel
+    key. A table as ``shirudo keys`` prints its members: ``SERIAL``,
+    ``TYPE``, the kernel's type such as ``asymmetric`` or ``keyring``,
+    ``FROZEN``, ``no`` when ``init`` did not record it, and
+    ``DESCRIPTION``. The kernel
     trusts every key such a link reaches, so ``KeyringSealed`` is
     ``ALERT`` and the verdict ``tampered``.
 
@@ -422,15 +520,44 @@ Loaded upatches
 
 One row per upatch pinned in the private bpffs: its name, the attach
 location resolved from kernel BTF, its number of maps, the runs of its
-programs the kernel skipped, ``success`` and the time since it was
-loaded. ``MISSED`` is ``-`` for an upatch of no attach kind the kernel
-counts skipped runs of, such as ``lsm``, ``xdp`` or a uprobe, and ``?``
-when they cannot be read. A count that grows means the upatch misses
+programs the kernel skipped and the time since it was loaded. The
+location is ``?`` when it cannot be resolved. ``MISSED`` is ``none``
+for a upatch of no attach kind the kernel counts skipped runs of, such
+as ``lsm``, ``xdp`` or a uprobe, and ``?`` when they cannot be read. A count that grows means the upatch misses
 events it is meant to see; :ref:`runs-the-kernel-skips` says when that
 happens, and ``shirudo upatch get`` splits the count by program. A
 loaded Java agent follows them with the location ``java``, no maps and
-``-`` for ``MISSED``. ``Loaded upatches (0):`` followed by
+``none`` for ``MISSED``. ``Loaded upatches (0):`` followed by
 ``none`` means nothing is loaded.
+
+Java shields
+~~~~~~~~~~~~
+
+Shown while a Java upatch is loaded.
+
+``Agent loaded``
+    ``yes`` when the ``java-agent`` upatch is loaded. JVMs run Java
+    shields only through it, so with ``no`` the shields are loaded and
+    sealed but no JVM runs them until ``java-agent`` is loaded.
+
+``Shields``
+    The Java shields loaded, ``none`` when ``java-agent`` is the only
+    Java upatch.
+
+``Held back``
+    The shields loaded with ``--no-java-attach``. A JVM that started
+    before the load of such a shield does not run it until the JVM
+    restarts, or until the shield is unloaded and loaded again without
+    the option. Shown only when there is one.
+
+``Index sha256``
+    The SHA-256 of ``/run/shirudo-java/index``, the list of shields the
+    agent runs. A JVM that runs every shield of it, but those whose
+    ``Shirudo-Shield-Affects`` leaves its Java version out and those held
+    back from it, reports the
+    same value in its ``shirudo.agent`` system property, which
+    ``jcmd <pid> VM.system_properties`` prints. ``none`` while
+    ``java-agent`` is not loaded.
 
 TPM measurement
 ~~~~~~~~~~~~~~~
@@ -446,7 +573,7 @@ TPM measurement
     The register's value. It moves with every measured load, unload,
     revocation and tree operation.
 
-``Register name``
+``NV name``
     The TPM name of the NV index, which binds its attributes and policy.
 
 ``Anchored``
@@ -479,45 +606,86 @@ TPM measurement
     The path of the eventlog, its number of entries over all boots and
     its size.
 
+Config
+~~~~~~
+
+On a target with config activation state, folded while
+``ConfigActive`` is ``OK``.
+
+``Root hash``
+    The root hash of the active config image, or of the pending one.
+
+``Next boot root hash``
+    The root a staged config selects at the next boot, ``none`` without
+    one.
+
+``Activation pending``
+    ``yes, until the next reboot`` while an activation waits for it.
+
+``Error``
+    Shown only when the active config fails its check, with the reason
+    ``ConfigActive`` reports.
+
+upatch tree
+~~~~~~~~~~~
+
+Shown when a tree is configured, its state exists or the node is
+leaving a tree, folded while ``TreeApplied`` is ``OK``: ``Configured``,
+then ``Tree ID``, ``Generation``, ``Last seq`` and ``Projection root``
+of the tree state, or ``State: none`` without one, and ``Pending``,
+``yes`` while a tree operation waits to finish. ``Leaving`` names the
+tree a leave in progress leaves, the sequence number it left it at and
+the tree it leaves it for, as ``<tree-id> at seq <n>, for <tree-id>``,
+and is ``none`` without a leave.
+
 Assets
 ~~~~~~
 
-``keys/cert.der``
-    Whether the primary certificate is present. On a production target
-    this is the runtime image's ``keys/cert.der``.
+Each line names the file or directory it reports in parentheses,
+under ``/var/lib/shirudo`` but for the bpffs.
 
-``keys/signing_key.pem``
+``Certificate``
+    Whether the primary certificate ``keys/cert.der`` is present. On a
+    production target this is the runtime image's ``keys/cert.der``.
+
+``Signing key``
     ``absent`` on every target. ``present`` means a private signing key
     is on the target.
 
-``eventlog``
+``Eventlog``
     Whether ``/var/lib/shirudo/eventlog`` exists, and its size.
 
-``upatches/``
-    The number of archived upatches that ``init`` restores at the next
-    boot.
+``Archive``
+    The number of upatches archived in ``upatches/`` that ``init``
+    restores at the next boot.
 
-``bpffs/``
-    Whether the private bpffs is mounted.
+``bpffs``
+    Whether the private bpffs ``/run/shirudo/bpffs`` is mounted.
 
-Eventlog
-~~~~~~~~
+Events
+~~~~~~
 
-With ``--include-eventlog`` the report adds an ``Eventlog`` section with
-every record of the eventlog, of all boots, after the loaded upatches,
-or between the ``TPM measurement`` and ``Assets`` sections when those
-are printed. This target recorded its boot, then one load and one
-unload:
+After the loaded upatches, ``Events (this boot, <n>):`` lists the
+records this boot appended to the eventlog, the last 10 of them when
+there are more, with ``, last 10 shown`` in the heading. ``NAME`` is the
+upatch, the tree entry or the first 16 digits of a revoked key's
+fingerprint, ``-`` for ``init``, and ``DIGEST`` the first 16 digits of
+the record's digest. A host without an eventlog, an operator or a
+target before ``init``, prints no such section.
+
+With ``--include-eventlog`` the section is ``Eventlog (<n>):`` and lists
+every record of every boot. This target recorded its boot, then one
+load and one unload:
 
 .. code-block:: console
 
    target# shirudo status --include-eventlog
    ...
-   Eventlog:
-     TIME                 TYPE          DIGEST        DETAIL
-     2026-11-03T14:53:17Z init          377ce174fb1f  set_digest=e3b0c44298fc..
-     2026-11-03T14:54:33Z upatch_load   d979b373d4e5  shirudo-test-basic payload=8aee7072a1a1..
-     2026-11-03T14:54:35Z upatch_unload 26dae981e9bb  shirudo-test-basic payload=8aee7072a1a1..
+   Eventlog (3):
+     TIME                  TYPE           NAME                DIGEST
+     2026-12-11T16:41:31Z  init           -                   781f2bbe0f725a1d..
+     2026-12-11T16:41:48Z  upatch_load    shirudo-test-basic  e318631b0aa5c94e..
+     2026-12-11T16:41:56Z  upatch_unload  shirudo-test-basic  0c4aa8c914e97b02..
    ...
 
 The ``init`` record comes from the initrd run. Every later record is a
@@ -548,11 +716,12 @@ precedence: ``tampered``, ``lsm-off``, ``init-pending``,
    * - ``ok``
      - Enforcement is up, the keyring is the sealed one, the register
        replays from the eventlog and the config is active.
-     - Nothing. Verify with the TPM regularly, see
+     - No fix is needed. Verify with the TPM regularly, see
        :doc:`/operate/run/attest`.
    * - ``degraded``
-     - Enforcement is up, but this report has no register to check, or
-       a device an XDP upatch selects runs without it.
+     - Enforcement is up, but this report has no register to check, a
+       device an XDP upatch selects runs without it, a file a upatch
+       labels or probes does, or a tree operation did not complete.
      - Read the reason. See :ref:`status-degraded`.
    * - ``reboot-pending``
      - A config activation is pending until the next reboot. Every
@@ -639,8 +808,12 @@ order ``status`` checks them.
    * - ``a keyring holds a link init did not freeze``
      - ``KeyringSealed``
      - The kernel trusts that link for signatures from then on. The
-       keyring section lists it under ``Other links`` with ``(not
-       frozen)``.
+       keyring section lists it under ``Other links`` with ``FROZEN``
+       ``no``.
+   * - ``this target booted with a TPM before and runs without one``
+     - ``TpmMeasured``
+     - The images it booted say ``tpm.mode = none``, and its eventlog
+       records a boot with a TPM or its TPM holds the register's index.
    * - ``the config key init froze is gone``
      - ``KeyringSealed``
      - The config key is gone from ``.dm-verity``.
@@ -668,7 +841,7 @@ The detail of ``ConfigActive`` names the cause:
   records select.
 
 In each of the config states every command except ``status`` and
-``image status`` refuses with ``shirudo: image state:`` and the error,
+``image status`` refuses with ``<command>: image state:`` and the error,
 see :doc:`/operate/troubleshoot/troubleshooting`.
 
 For every reason, do not retry anything and do not reboot first: the
@@ -719,7 +892,7 @@ pending selection, and when ``init`` fails after it recorded this boot's
 config measurement, while restoring the archived upatches or binding the
 register. In the second case ``ChainIntact`` and ``TpmMeasured`` also
 show ``WARN``. Every command except ``status`` and ``image status``
-refuses with ``shirudo: image state: Operation now in progress`` until
+refuses with ``<command>: image state: Operation now in progress`` until
 the next boot.
 A re-run of ``init`` refuses too. shirudo never reboots the target on
 its own.
@@ -792,10 +965,60 @@ with its unload directive, ``bpm uninstall``, or retracting it from the
 upatch tree) and loading one signed with a class mask that leaves the
 device out.
 
+The reason ``a file a upatch labels or probes runs without it`` comes
+with a ``BinariesCovered`` warning that names each file and why. The
+upatch is still loaded and measured, and the evidence is what it was:
+the register records the load, not the files. What runs from a listed
+path is neither probed nor labeled until the upatch is loaded again.
+For ``replaced by a copy of the same build`` and ``no policy label``,
+unload the upatch and load it again; the load probes and labels the
+file the path names then. For ``replaced by another build`` and
+``rewritten in place``, the upatch was built for a binary that is no
+longer there: unload it, and load one built for the new binary, or put
+the old binary back and load it again. A process started before the
+file was replaced keeps the old inode and its probes until it exits. A
+labeled file that was replaced had its label on the old inode, so a
+task that runs the new one takes no policy bit from it.
+
+A reboot in that state does not stop on the upatch. With the file gone
+or another build, the boot's restore leaves the upatch out, removes its
+archive and writes ``boot-restore: <name> is not restored and its
+archive is removed, its uprobe target <path> is another build``, or
+``is missing``, to the journal. ``status`` lists it as ``not restored
+at boot`` from then on: the upatch is not loaded, the ``Loaded
+upatches`` section and the evidence are without it, and ``attest
+verify`` fails when you name the upatch among the artifacts you expect
+(``--upatch``). Load a upatch built for the binary that is there, which
+takes the entry away, or run ``upatch unload`` with the unload
+directive of the old one to say that it is to stay unloaded. The entry
+lasts for the boot at most: after the next reboot ``status`` reads
+``ok`` without the upatch, and only the loaded set says that it is
+missing.
+
+``status`` looks at the paths as its own mount namespace has them. Run
+in a container or a chroot with another file at a path, it reports that
+file.
+
+The reason ``a tree operation did not complete`` comes with a
+``TreeApplied`` warning that names the operation and its upatch. A
+``bpm tree sync`` writes ``pending.json`` before it loads or unloads
+anything and removes it once the operation is recorded, and ``status``
+waits for a running sync to finish, so the file is an operation a sync
+did not finish. The journal of ``shirudo-bpm-tree-sync.service`` has
+the sync's ``bpm tree sync: <phase> failed at seq <seq>, operation
+<id>`` line, see :doc:`/reference/failure-categories`, after the error
+of the load or unload. The timer runs the sync again every 60 seconds, and the sync
+starts with that operation. A sync that was killed, or could not fetch
+the artifact, finishes it then. A load the target refuses fails again
+at every run, and the operations after it wait. With ``uprobe target
+verification failed (binary_mismatch)``, the upatch was built for a
+binary that is no longer at its path, as for ``replaced by another
+build`` above: the sync loads it once that binary is back.
+
 The reason ``no TPM answered`` means the TPM stopped answering while
 ``status`` ran. On a production target every command first checks that
 the TPM is the one ``init`` bound, so a TPM that does not answer at all
-makes ``status`` itself fail with ``shirudo: image state:``.
+makes ``status`` itself fail with ``status: image state:``.
 
 .. _status-tamper-counters:
 
@@ -806,7 +1029,7 @@ Each counter counts the attempts at one guard point this boot, refused
 there except ``SealSignal``. A refusal worked, so a counter alone does
 not change any condition or the verdict. It tells you that something on
 the host tried. A ``SealSignal`` tells you that a shirudo command was
-signalled from outside; a load stopped that way shows under
+signaled from outside; a load stopped that way shows under
 ``UpatchesMeasured`` until the next upatch load or unload undoes it.
 
 These four attempts, made as root without shirudo's runtime authority,
@@ -832,9 +1055,10 @@ LSM returns. The report afterwards lists one more count under
    target# shirudo status
    ...
    Tamper attempts (this boot):
-     LoadNotLoader            39  program load that is not a signed loader
+     COUNTER               COUNT  MEANING
+     LoadNotLoader            15  program load that is not a signed loader
      MapCreate                 1  map creation by another executable
-     BpfCommand               16  detach, update, delete or unclassified bpf() command
+     BpfCommand                8  detach, update, delete or unclassified bpf() command
      PinUnlink                 1  unlink of a pin in the private bpffs
      BpffsUmount               1  unmount of the private bpffs
      SealWrite                 1  write open of a sealed file
@@ -880,6 +1104,7 @@ tamper attempts:
    target# shirudo status
    ...
    Integrity attempts (this boot):
+     COUNTER               COUNT  MEANING
      ModuleSignature           1  module load without a valid signature
      DevMem                    1  /dev/mem or /dev/port
      Kcore                     1  /proc/kcore, the kernel's memory
@@ -903,9 +1128,9 @@ see :doc:`/operate/run/telemetry`.
    ``shirudo status`` exits 0 whatever the verdict, ``tampered``
    included, unless you pass ``--check``, which exits 1 on ``tampered``
    and 0 on every other verdict. It exits 1 also when it cannot load its
-   configuration, runs out of memory, or cannot quote or send a
-   keepalive, and 2
-   on a usage error or an invalid ``map_export`` setting. Alert on the
+   configuration or finds its ``map_export`` setting invalid, runs out
+   of memory, or cannot quote or send a keepalive, and 2 on a usage
+   error. Alert on the
    ``status`` field of the JSON document, not on the exit code.
 
 Read the verdict:
@@ -937,8 +1162,6 @@ The fields that matter for monitoring:
      - It is not ``null``. It carries the error of an unverifiable
        config: ``Structure needs cleaning``, ``Stale file handle`` or
        ``Key was rejected by service``.
-   * - ``keyring_serial_matches``
-     - It is ``false``.
    * - ``bpf_keyring.serial_matches`` and
        ``dm_verity_keyring.serial_matches``
      - Either is ``false``.
@@ -952,7 +1175,7 @@ The fields that matter for monitoring:
      - It is ``true``.
    * - ``tpm.bound_in``
      - It is not ``initrd``.
-   * - ``signing_key_present``
+   * - ``assets.signing_key``
      - It is ``true`` on a target.
    * - ``version_id``
      - It differs from the build you deployed.
@@ -996,12 +1219,12 @@ Check a copy outside the runtime image
 --------------------------------------
 
 Only the runtime image's binary has runtime authority. Any other copy of
-the binary is refused before it reads anything:
+the binary is refused at its first read of shirudo's state:
 
 .. code-block:: console
 
    target# /usr/local/bin/shirudo status
-   shirudo: image state: Permission denied
+   status: image state: Permission denied
 
 It exits 1. The refusal also shows as one more ``ObjGet`` count, because
 the copy tried to open the identity pin. A monitoring agent that reports

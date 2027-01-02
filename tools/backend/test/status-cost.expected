@@ -12,6 +12,7 @@ shirudo.rejected
 shirudo.settings
 shirudo.tree_ops
 shirudo.tree_pubs
+shirudo.tree_snapshots
 reads shirudo.keepalive	0	1
 shirudo.node_ops_mv	1
 shirudo.node_status_mv	1

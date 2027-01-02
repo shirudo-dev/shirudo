@@ -15,6 +15,8 @@
 #include <stddef.h>
 #include <sys/stat.h>
 
+#include "usdt.h"
+
 /* The largest container the parser accepts. */
 #define UPATCH_FILE_MAX		(16u * 1024u * 1024u)
 
@@ -29,8 +31,8 @@ struct upatch_host_header {
 	__u32		loader_insns_len;
 	__u32		signature_off;
 	__u32		signature_len;
-	__u32		metadata_off;
-	__u32		metadata_len;
+	__u32		reserved2;
+	__u32		reserved3;
 	__u32		data_off;
 	__u32		data_len;
 	__u32		log_buf_sz;
@@ -48,7 +50,6 @@ struct upatch {
 	bool				owned;
 	bool				rodata_offset_in_header;
 	const struct upatch_decoder_blob *decoder_blob;
-	__u32				decoder_blob_len;
 	__u32				nr_decoders;
 	const char			*signed_name;	/* UPATCH_NAME_MAX */
 	const __u8			*signed_attach;
@@ -61,6 +62,15 @@ struct upatch {
 	const __u8			*signed_type;	/* __le32 */
 	const __u8			*signed_jar;
 	__u32				signed_jar_len;
+	const __u8			*signed_config;	/* binding */
+};
+
+/* A struct upatch_config_binding in host order. */
+struct upatch_config {
+	__u32		map_idx;
+	__u32		key;
+	char		base[UPATCH_NAME_MAX];
+	char		map[UPATCH_CONFIG_MAP_MAX];
 };
 
 struct upatch_decoder_view {
@@ -78,12 +88,24 @@ struct upatch_decoder_view {
 
 /*
  * Returns 0 on success, -errno on failure. Logs nothing -- caller
- * decides whether to emit user-facing diagnostics.
+ * decides whether to emit user-facing diagnostics. An unsigned BPF
+ * object, which no command reads, is -ENOEXEC.
  */
 int  upatch_open(const char *path, struct upatch *out);
 int  upatch_open_fd(int fd, struct upatch *out);
 int  upatch_open_memory(const void *data, size_t size,
 			struct upatch *out);
+
+/*
+ * The header of the .upatch open at fd, checked as upatch_open_fd()
+ * checks it, without reading what follows it: the bounds of the sections
+ * and the signed type the header must match go unchecked, so only a file
+ * whose writer is vouched for, as sealed state is, may be read this way.
+ * 0; -EINVAL for a file shorter than the header or a header the parser
+ * refuses; or the errno of a read that failed, which says nothing of the
+ * file.
+ */
+int  upatch_read_header(int fd, struct upatch_host_header *out) __must_check;
 void upatch_close(struct upatch *u);
 
 /*
@@ -92,7 +114,6 @@ void upatch_close(struct upatch *u);
  */
 const void *upatch_loader(const struct upatch *u);
 const void *upatch_signature(const struct upatch *u);
-const void *upatch_metadata(const struct upatch *u);
 const void *upatch_data(const struct upatch *u);
 
 bool upatch_is_unload(const struct upatch *u);
@@ -138,15 +159,22 @@ const __u8 *upatch_signed_unload_payload(const struct upatch *u);
 const void *upatch_signed_policy_labels(const struct upatch *u,
 					__u32 *len);
 /*
- * The payload type the signed sections carry, UPATCH_TYPE_BPF where they
- * carry none. A file opens only when it equals the header's type.
+ * The payload type the signed sections carry, or UPATCH_TYPE_SIGNED_BPF
+ * when there is no type section. It must match the header's type.
  */
 __u32 upatch_signed_type(const struct upatch *u);
 /* The agent .jar of a Java load, NULL where there is none. */
 const void *upatch_signed_jar(const struct upatch *u, __u32 *len);
+/* Whether u is a config upatch, with its binding in out when it is. */
+bool upatch_signed_config(const struct upatch *u, struct upatch_config *out);
+/*
+ * Decode a struct upatch_config_binding of len bytes: false unless it
+ * names a valid upatch and a map a upatch pins by its name.
+ */
+bool upatch_config_parse(const void *p, size_t len, struct upatch_config *out);
 
 /*
- * An upatch name: [A-Za-z0-9._-]+ not starting with '.', so nothing that
+ * A upatch name: [A-Za-z0-9._-]+ not starting with '.', so nothing that
  * leaves the bpffs or the archive directory, and short enough for its pin
  * directory, which spells each '.' in two bytes, to fit NAME_MAX.
  */
@@ -154,6 +182,18 @@ bool upatch_name_valid(const char *name);
 
 /* A scandir() filter for the archived .upatch files. */
 int upatch_select(const struct dirent *e);
+/*
+ * Reorder the n entries of the directory dir that upatch_select() took
+ * so that the config upatches come last, for loads to find their base,
+ * or first with configs_first, for unloads to free it; each group keeps
+ * the order it had. open_read opens an entry, as the reader of the
+ * archives does, without following a link or waiting on a FIFO; an
+ * entry it refuses or that is no regular upatch file counts as no
+ * config, for that reader to refuse. 0 or -ENOMEM.
+ */
+int upatch_order_configs(const char *dir, struct dirent **names, int n,
+			 bool configs_first,
+			 int (*open_read)(const char *path));
 
 struct prog_spec {
 	__u32 role;
@@ -163,7 +203,6 @@ struct prog_spec {
 	char target[UPATCH_ATTACH_TARGET_MAX];
 	char map[UPATCH_PROG_MAP_MAX];
 	char *uprobe_path;
-	__u32 uprobe_path_len;
 	__u8 build_id[UPATCH_BUILD_ID_MAX];
 	__u32 build_id_len;
 	__u64 *uprobe_offsets;
@@ -172,6 +211,13 @@ struct prog_spec {
 	size_t kprobe_sym_buf_len;
 	const char **kprobe_syms;
 	__u32 nr_kprobe_syms;
+	/* The UPUS block, which every usdt program holds a copy of. */
+	__u16 usdt_machine;
+	struct usdt_spec *usdt_specs;
+	__u32 nr_usdt_specs;
+	/* By site, one for each of uprobe_offsets. */
+	__u32 *usdt_spec_ids;
+	__u64 *usdt_ref_ctr_offsets;
 	int target_fd;
 	struct stat target_stat;
 };
@@ -186,10 +232,15 @@ static inline bool kind_is_uprobe_single(__u32 kind)
 	return kind == UPATCH_ATTACH_UPROBE || kind == UPATCH_ATTACH_URETPROBE;
 }
 
+static inline bool kind_is_usdt(__u32 kind)
+{
+	return kind == UPATCH_ATTACH_USDT;
+}
+
 /* The kinds that attach to a userspace binary named in the UPUT block. */
 static inline bool kind_has_uprobe_target(__u32 kind)
 {
-	return kind_is_uprobe_multi(kind) || kind_is_uprobe_single(kind);
+	return kind_is_uprobe_multi(kind) || kind_is_uprobe_single(kind) || kind_is_usdt(kind);
 }
 
 static inline bool kind_is_kprobe_multi(__u32 kind)
@@ -229,25 +280,96 @@ void prog_specs_free(struct prog_spec *specs, __u32 nr_progs);
 __u32 prog_specs_xdp_classes(const struct prog_spec *specs, __u32 nr_progs);
 
 /*
- * The target's upatch lifecycle, which builtin-upatch.c implements for
- * init, bpm and keys: boot restore, install, unload.
+ * The uprobe target whose check stopped a load before it loaded
+ * anything: err is the errno of the check, 0 when no target stopped it.
  */
-int upatch_restore(const char *path);
+struct upatch_target_err {
+	int	err;
+	char	path[UPATCH_UPROBE_PATH_MAX];
+};
+
+/*
+ * The target's upatch lifecycle, which builtin-upatch.c implements for
+ * init, bpm and keys: boot restore, install, unload. A restore takes
+ * the directory open_in_root() resolves the upatch's uprobe targets and
+ * policy label paths in, -1 for the caller's root, and says in *target,
+ * where that is not NULL, whether a uprobe target stopped it.
+ */
+int upatch_restore(const char *path, int root_fd,
+		   struct upatch_target_err *target);
 int upatch_install(const char *path);
 int upatch_remove(const char *path);
+/*
+ * The same from a file the caller holds open: fd is read, and path only
+ * names it in messages and reports.
+ */
+int upatch_install_fd(const char *path, int fd);
+int upatch_remove_fd(const char *path, int fd);
+/*
+ * From upatch_java_defer() to upatch_java_flush(), a Java load or unload
+ * leaves the running JVMs alone. The flush then asks them once for the
+ * index of shields as it stands, if any of those loads or unloads
+ * changed it, or if a command stopped between its first such change and
+ * its flush; op names the command in its messages.
+ */
+void upatch_java_defer(void);
+void upatch_java_flush(const char *op);
+/*
+ * Ask the running JVMs now, between upatch_java_defer() and
+ * upatch_java_flush(), for the loads and unloads pending, or with always
+ * for the index as it stands though none is: a caller that is about to
+ * remove java-agent asks them while its agent can still be told. What
+ * follows stays deferred. upatch_java_drop() ends the deferral and asks
+ * nothing, for a caller that runs before any JVM, as at boot.
+ */
+void upatch_java_ask(const char *op, bool always);
+void upatch_java_drop(void);
 
 /* A missing optional kprobe module permits tree projection advancement. */
 #define UPATCH_INSTALL_TARGET_MISSING	2
+/* A config upatch whose base is not loaded, which a tree skips with it. */
+#define UPATCH_INSTALL_BASE_MISSING	3
 
 struct cert;
 
 /*
  * Detach, unpin and unarchive without a directive, because the key
  * that signed the upatch was revoked: 1 when the unload was measured,
- * 0 when only the archive went, -ESTALE when the archive under the name
- * is no longer one signer signed and stays, -errno otherwise.
+ * 0 when only the archive went, UPATCH_PURGE_OTHER_SIGNER when the archive
+ * stays because another key signed it, UPATCH_PURGE_NO_ARCHIVE when the
+ * name has none, UPATCH_PURGE_NO_SIGNER when it stays because no signer
+ * can be read from it and nothing runs under its name, -errno on
+ * failure. An -ENOENT is a failure like any other: the register lock or
+ * a pin was not there. A Java upatch it unloads leaves the running JVMs
+ * as after an unload, or at upatch_java_flush().
  */
+#define UPATCH_PURGE_OTHER_SIGNER	2
+#define UPATCH_PURGE_NO_ARCHIVE		3
+#define UPATCH_PURGE_NO_SIGNER		4
 int upatch_purge(const char *name, const struct cert *signer,
 		 const char *reason);
+
+/*
+ * Whether upatch_purge() could tell who signed the archive of name: 0,
+ * UPATCH_PURGE_NO_ARCHIVE without an archive, -errno for one that does
+ * not parse, is filed under another name than it signs or has no
+ * signer, and when the register lock cannot be taken.
+ */
+int upatch_purge_check(const char *name);
+
+/*
+ * Detach, unpin and unarchive the upatch name of this type and payload
+ * without a directive, because the node leaves the upatch tree that
+ * loaded it: 1 when the unload was measured, 0 when the name holds
+ * another payload or none, which the tree did not load, or only an
+ * archive of this payload, which goes without an unload, -errno on
+ * failure, as when what the name holds cannot be read. What this boot's
+ * records do not cover is undone first, as a load and an unload do it,
+ * so that a leave stopped between an unload's event and its detach does
+ * not measure that unload twice. A Java upatch it unloads leaves the
+ * running JVMs as after an unload, or at upatch_java_flush().
+ */
+int upatch_leave(const char *name, __u32 type,
+		 const __u8 payload[UPATCH_PAYLOAD_HASH_LEN]);
 
 #endif /* SHIRUDO_UTIL_UPATCH_H */

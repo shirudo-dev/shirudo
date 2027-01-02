@@ -12,14 +12,12 @@
     <packaging>pom</packaging>
 
     <modules>
-        <module>agent</module>
         <module>app</module>
     </modules>
 
     <properties>
         <maven.compiler.release>11</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-        <byte-buddy.version>1.18.12</byte-buddy.version>
         <h2.version>2.3.232</h2.version>
     </properties>
 </project>

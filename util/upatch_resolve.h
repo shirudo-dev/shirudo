@@ -16,10 +16,10 @@
 struct bpf_link_info;
 struct btf;
 
-#define UPATCH_LOCATION_MAX	160
+#define UPATCH_LOCATION_MAX	320
 
 /*
- * Open the first pinned link for an upatch. Single-program upatches use
+ * Open the first pinned link for a upatch. Single-program upatches use
  * "link"; multi-program upatches use "link_0", "link_1", ...
  * Returns a link fd on success, negative errno on failure.
  */
@@ -45,13 +45,23 @@ int upatch_resolve_location(struct btf *vbtf, const char *name,
 			    char *out, size_t cap);
 
 /*
- * The runs the kernel skipped of one program of an upatch: the program's
- * recursion_misses and what its kprobe or kprobe multi link counts itself.
+ * One link of a upatch and the runs the kernel skipped of its program:
+ * the program's recursion_misses and what a kprobe or kprobe multi link
+ * counts itself. counted is false for a link of a kind that counts none,
+ * whose missed is 0.
  */
 struct upatch_link_misses {
 	char	location[UPATCH_LOCATION_MAX];	/* "" when it cannot be named */
+	__u32	prog_id;
+	bool	counted;
 	__u64	missed;
 };
+
+/*
+ * The kind of the program behind a tracing link as a location names it:
+ * "fentry", "fexit", "fmod_ret" or "lsm". NULL for a link of another type.
+ */
+const char *upatch_tracing_link_kind(const struct bpf_link_info *info);
 
 /*
  * Whether the runs the kernel skips of the program behind this link are
@@ -76,11 +86,12 @@ int upatch_each_link_misses(struct btf *vbtf, const char *name,
 
 /*
  * The sum over upatch_each_link_misses(), with the number of links it
- * counted: 0 for an upatch of no kind the kernel counts, whose missed is
+ * counted: 0 for a upatch of no kind the kernel counts, whose missed is
  * then 0 without meaning that nothing was skipped.
  */
 int upatch_missed_runs(const char *name, __u32 *nr_counted, __u64 *missed);
 
+/* On failure, a pin directory that cannot be read included, out is empty. */
 void upatch_loaded_at(const char *name, char *out, size_t cap);
 
 /* Empty on any failure. */

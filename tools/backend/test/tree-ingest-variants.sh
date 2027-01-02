@@ -28,6 +28,7 @@ sed -e 's/"tree_id":"fleet-base"/"tree_id":"mixed-fixes"/' \
 "$job" --input - 2>&1 <<'END'
 
 {
+  "schema": 1,
   "manifest_digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
   "document": {
     "schema": 1,

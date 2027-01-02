@@ -50,8 +50,8 @@ Set up Loki and Prometheus
    Loki 3 enables structured metadata by default; an older configuration
    may turn it off. A keepalive is about a kilobyte, but a map snapshot
    can exceed Loki's default limit of 256 KB; Loki then refuses it and
-   the collector drops it. 4 MB is the largest request a target sends,
-   ``map_export.otlp_max_bytes`` by default, so every record fits.
+   the collector drops it. The largest request a target sends is 4 MiB,
+   the default of ``map_export.otlp_max_bytes``, so every record fits.
    Without the label, every target writes to the one stream
    ``{service_name="shirudo"}`` and shares its rate limit.
 
@@ -112,7 +112,9 @@ Check the data
    keepalive's body is a string, the JSON object the target's TPM
    quoted, and becomes the log line: the line filter keeps the
    keepalives and ``json`` takes keys out of them.
-   :doc:`/reference/cli/status` lists the keys.
+   :doc:`/reference/cli/status` lists the keys. Root on the target can
+   have its TPM quote a body it wrote, so each key shows what the target
+   reported (:ref:`R17 <tm-r17>` in :doc:`/security/threat-model`).
 
 #. List the keepalives of one target:
 
@@ -167,14 +169,14 @@ on.
                 ) > 1
 
    ``ShirudoTargetSilent`` fires for a target that sent keepalives in
-   the last day but none in the last ten minutes, which covers several
+   the last day but none in the last 10 minutes, which covers several
    keepalive intervals and a tree sync of a few minutes, which holds the
    config operation lock that a keepalive waits for; a target whose tree
    syncs run for longer needs a longer window. A target silent for longer than a day drops out of
    the rule. ``ShirudoTargetNotOk`` fires for a verdict other than
-   ``ok`` in the last five minutes. ``ShirudoTamperAttempts`` counts the
+   ``ok`` in the last 5 minutes. ``ShirudoTamperAttempts`` counts the
    different lists of counters, ``tamper``, in the keepalives of one
-   boot in ten minutes. The counters only grow within a boot and start
+   boot in 10 minutes. The counters only grow within a boot and start
    at zero at the next, so more than one list means a counter rose, and
    a reboot in the window gives no alert. ``integrity`` lists the
    integrity counters the same way; the rule with ``integrity`` in place

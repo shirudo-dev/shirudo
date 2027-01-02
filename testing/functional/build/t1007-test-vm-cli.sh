@@ -60,6 +60,15 @@ test_expect_success 'node mode boots only a core or edge node of the end2end sui
 		vm/guest.sh
 '
 
+test_expect_success 'test-vm boots only a node without a TPM' '
+	! TEST_VM_SUITE=tpm VM_MODE=test TEST_VM_TPM=0 \
+		"$RUNNER" >"$WORK/no-tpm.out" 2>&1 &&
+	grep -q "TEST_VM_TPM=0 requires node mode" "$WORK/no-tpm.out" &&
+	! TEST_VM_SUITE=end2end VM_MODE=node TEST_VM_TPM=no \
+		"$RUNNER" >"$WORK/bad-tpm.out" 2>&1 &&
+	grep -q "TEST_VM_TPM must be .0., .1., .none. or .leave." "$WORK/bad-tpm.out"
+'
+
 test_expect_success 'test-vm requires a SHA-256 for a remote kernel' '
 	! TEST_VM_WORK_DIR="$WORK/no-sha" \
 		TEST_VM_KERNEL_URL=https://example.invalid/bzImage "$RUNNER" \
@@ -132,6 +141,22 @@ test_expect_success 'test-vm prints dnf package names on a Fedora or RHEL host' 
 	grep -q "qemu-system-aarch64-core" "$WORK/missing-arm-qemu-dnf.out"
 '
 
+test_expect_success 'test-vm prints pacman package names on an Arch host' '
+	! PATH="$WORK/arm-bin" TEST_VM_ARCH=aarch64 TEST_VM_HOST_PKG=pacman \
+		TEST_VM_WORK_DIR="$WORK/missing-pacman" \
+		TEST_VM_KERNEL="$WORK/Image" "$RUNNER" \
+		>"$WORK/missing-pacman.out" 2>&1 &&
+	grep -q "sudo pacman -S --needed qemu-system-aarch64 libisoburn util-linux openssh iproute2" \
+		"$WORK/missing-pacman.out"
+'
+
+test_expect_success 'a kernel fetch without dpkg-deb stops before the download' '
+	! VM=1 PATH="$WORK/fake-bin" TEST_VM_ARCH=x86_64 TEST_VM_HOST_PKG=pacman /bin/sh \
+		vm/kernel-artifact.sh fetch >"$WORK/fetch.out" 2>&1 &&
+	grep -q "dpkg-deb is required; install it with: sudo pacman -S --needed dpkg" \
+		"$WORK/fetch.out"
+'
+
 test_expect_success 'TEST_VM_QEMU names another emulator' '
 	mkdir "$WORK/kvm-bin" &&
 	ln -s /bin/bash "$WORK/kvm-bin/bash" &&
@@ -188,6 +213,31 @@ test_expect_success 'an ISO writer stands in for cloud-localds' '
 	grep -q "host VM bundle is missing" "$WORK/iso-seed.out"
 '
 
+test_expect_success 'a bundle whose shirudo does not run, or a name in use, stops before the boot' '
+	bundle="$WORK/run-bundle" && vms="$WORK/run-vm/vms" &&
+	key="rootfs-$(printf "%064d" 0)-packages-$(printf "%064d" 0)-v1" &&
+	mkdir -p "$bundle/root/usr/local/bin" "$bundle/fixtures" "$WORK/run-cache" &&
+	printf x >"$bundle/fixtures/cert.der" &&
+	printf x >"$bundle/fixtures/shirudo-test-basic.upatch" &&
+	printf x >"$WORK/run-cache/$key.qcow2" &&
+	printf "%s\n" "$key" >"$bundle/runtime-image-key" &&
+	run_named() {
+		printf "%s\n" "#!/bin/sh" "$1" >"$bundle/root/usr/local/bin/shirudo" &&
+		chmod +x "$bundle/root/usr/local/bin/shirudo" &&
+		! PATH="$WORK/kvm-bin:$PATH" TEST_VM_QEMU=qemu-kvm VM_NAME=one \
+			TEST_VM_WORK_DIR="$WORK/run-vm" TEST_VM_HOST_BUNDLE="$bundle" \
+			TEST_VM_RUNTIME_CACHE_DIR="$WORK/run-cache" \
+			TEST_VM_KERNEL="$WORK/bzImage" "$RUNNER" >"$WORK/run.out" 2>&1
+	} &&
+	run_named "echo cannot lock process memory >&2; exit 1" &&
+	grep -q "cannot lock process memory" "$WORK/run.out" &&
+	grep -q "prlimit --pid \$\$ --memlock=unlimited:unlimited" "$WORK/run.out" &&
+	! test -e "$vms/one" &&
+	mkdir -p "$vms/one" &&
+	run_named "exit 0" &&
+	grep -q "already has state.*make -C testing vm-clean VM_NAME=one" "$WORK/run.out"
+'
+
 test_expect_success 'the host package manager is detected from os-release' '
 	sed "s|/etc/os-release|$WORK/os-release|g" vm/arch.sh \
 		>"$WORK/arch-os.sh" &&
@@ -200,6 +250,8 @@ test_expect_success 'the host package manager is detected from os-release' '
 	test "$(host_pkg ID=rocky "ID_LIKE=\"rhel centos fedora\"")" = dnf &&
 	test "$(host_pkg ID=ubuntu ID_LIKE=debian)" = apt &&
 	test "$(host_pkg ID=debian)" = apt &&
+	test "$(host_pkg ID=arch)" = pacman &&
+	test "$(host_pkg ID=endeavouros ID_LIKE=arch)" = pacman &&
 	(
 		TEST_VM_HOST_PKG=dnf &&
 		. vm/arch.sh &&
@@ -233,7 +285,7 @@ test_expect_success 'the bundle and runtime scripts print hints for the host pac
 		"$WORK/runtime-dnf.out"
 '
 
-test_expect_success 'the bundle wants a DHCP client for the appliance on a Debian host' '
+test_expect_success 'the bundle wants a DHCP client for the appliance on a Debian or Arch host' '
 	mkdir "$WORK/dhcp-bin" &&
 	ln -s /usr/bin/dirname "$WORK/dhcp-bin/dirname" &&
 	ln -s /usr/bin/id "$WORK/dhcp-bin/id" &&
@@ -247,7 +299,12 @@ test_expect_success 'the bundle wants a DHCP client for the appliance on a Debia
 		TEST_VM_WORK_DIR="$WORK/bundle-dhcp" /bin/bash \
 		vm/build-bundle.sh >"$WORK/bundle-dhcp.out" 2>&1 &&
 	grep -q "missing host command: dhclient (install with: sudo apt-get install -y --no-install-recommends isc-dhcp-client)" \
-		"$WORK/bundle-dhcp.out"
+		"$WORK/bundle-dhcp.out" &&
+	! PATH="$WORK/dhcp-bin" TEST_VM_HOST_PKG=pacman \
+		TEST_VM_WORK_DIR="$WORK/bundle-dhcp-pacman" /bin/bash \
+		vm/build-bundle.sh >"$WORK/bundle-dhcp-pacman.out" 2>&1 &&
+	grep -q "missing host command: dhcpcd (install with: sudo pacman -S --needed dhcpcd)" \
+		"$WORK/bundle-dhcp-pacman.out"
 '
 
 test_expect_success 'the runtime image is built with the direct libguestfs backend and the VM emulator' '
@@ -287,7 +344,7 @@ mkdir -p "$WORK/dns-bin" "$WORK/dns-cache"
 printf "%s\n" "#!/bin/sh" \
 	"printf \"%s\\n\" \"\$@\" >\"\$GF_ARGS\"" \
 	"for a in \"\$@\"; do case \$a in" \
-	"*:/root/shirudo-nameservers) cp \"\${a%%:/root/shirudo-nameservers}\" \"\$GF_NS\" ;;" \
+	"*:/root) cp -R \"\${a%:/root}\" \"\$GF_INPUTS\" ;;" \
 	"esac; done" >"$WORK/dns-bin/virt-customize"
 printf "%s\n" "#!/bin/sh" \
 	"if [ \"\$1\" = create ]; then for a in \"\$@\"; do last=\$a; done; : >\"\$last\"; fi" \
@@ -305,10 +362,11 @@ run_dns() {
 	resolv=$1
 	shift
 	rm -f "$WORK/dns-cache/img/dns-test.qcow2" &&
+	rm -rf "$WORK/dns-inputs" &&
 	env -u http_proxy -u HTTP_PROXY -u https_proxy -u HTTPS_PROXY \
 		-u TEST_VM_APT_PROXY "$@" \
 		PATH="$WORK/dns-bin:$PATH" TEST_VM_ARCH=x86_64 TMPDIR="$WORK" \
-		GF_ARGS="$WORK/dns-args" GF_NS="$WORK/dns-ns" \
+		GF_ARGS="$WORK/dns-args" GF_INPUTS="$WORK/dns-inputs" \
 		LIBGUESTFS_CACHEDIR="$WORK/dns-cache" \
 		TEST_VM_RESOLV_CONF="$resolv" \
 		vm/prepare-runtime.sh \
@@ -318,33 +376,36 @@ run_dns() {
 		>"$WORK/dns-run.out" 2>&1
 }
 
-test_expect_success 'the runtime image gives the appliance the host resolvers in the apt command' '
+test_expect_success 'the image customizer receives the host resolvers, packages and time' '
 	run_dns "$WORK/dns-resolv.conf" &&
 	printf "%s\n" "nameserver 2001:db8::53" "nameserver 192.0.2.53" \
 		>"$WORK/dns-expect" &&
-	cmp "$WORK/dns-expect" "$WORK/dns-ns" &&
-	! grep -qx -- "--install" "$WORK/dns-args" &&
-	grep -q "cat /root/shirudo-nameservers >>/etc/resolv.conf" "$WORK/dns-args" &&
-	grep -q "apt-get \$apt_opts update" "$WORK/dns-args" &&
-	grep -q "apt-get \$apt_opts install ca-certificates default-jre-headless e2fsprogs keyutils" "$WORK/dns-args" &&
-	grep -q "ripgrep rsync" "$WORK/dns-args" &&
+	cmp "$WORK/dns-expect" "$WORK/dns-inputs/nameservers" &&
+	cmp vm/runtime-packages "$WORK/dns-inputs/packages" &&
+	test "$(cat "$WORK/dns-inputs/time")" -gt 0 &&
+	grep -x -A1 -- "--run" "$WORK/dns-args" >"$WORK/dns-run-args" &&
+	grep -qx "vm/files/customize-runtime.sh" "$WORK/dns-run-args" &&
 	run_dns "$WORK/no-such-resolv.conf" &&
-	! test -s "$WORK/dns-ns" &&
-	! grep -q "Acquire::http::Proxy" "$WORK/dns-args"
+	! test -s "$WORK/dns-inputs/nameservers" &&
+	printf "\n\n" >"$WORK/proxy-expect" &&
+	cmp "$WORK/proxy-expect" "$WORK/dns-inputs/proxies"
 '
 
-test_expect_success 'the runtime image passes the caller proxy to apt in the appliance' '
+test_expect_success 'the image customizer receives the caller proxy settings' '
 	run_dns "$WORK/dns-resolv.conf" http_proxy=http://proxy.example:8080 &&
-	grep -q "Acquire::http::Proxy=http://proxy.example:8080" "$WORK/dns-args" &&
-	grep -q "Acquire::https::Proxy=http://proxy.example:8080" "$WORK/dns-args" &&
+	printf "%s\n" http://proxy.example:8080 http://proxy.example:8080 \
+		>"$WORK/proxy-expect" &&
+	cmp "$WORK/proxy-expect" "$WORK/dns-inputs/proxies" &&
 	run_dns "$WORK/dns-resolv.conf" http_proxy=http://a.example:1 \
-		https_proxy=http://b.example:2 &&
-	grep -q "Acquire::http::Proxy=http://a.example:1" "$WORK/dns-args" &&
-	grep -q "Acquire::https::Proxy=http://b.example:2" "$WORK/dns-args" &&
+		https_proxy=https://b.example:2 &&
+	printf "%s\n" http://a.example:1 https://b.example:2 >"$WORK/proxy-expect" &&
+	cmp "$WORK/proxy-expect" "$WORK/dns-inputs/proxies" &&
 	run_dns "$WORK/dns-resolv.conf" http_proxy=http://a.example:1 \
-		TEST_VM_APT_PROXY=http://override.example:3 &&
-	grep -q "Acquire::http::Proxy=http://override.example:3" "$WORK/dns-args" &&
-	! grep -q "a.example" "$WORK/dns-args" &&
+		"TEST_VM_APT_PROXY=http://override.example:3" &&
+	printf "%s\n" http://override.example:3 http://override.example:3 \
+		>"$WORK/proxy-expect" &&
+	cmp "$WORK/proxy-expect" "$WORK/dns-inputs/proxies" &&
+	! grep -q "override.example" "$WORK/dns-args" &&
 	! run_dns "$WORK/dns-resolv.conf" "http_proxy=http://x;touch /tmp/pwned" &&
 	! run_dns "$WORK/dns-resolv.conf" "TEST_VM_APT_PROXY=ftp://x.example" &&
 	grep -q "plain http" "$WORK/dns-run.out"
@@ -398,6 +459,7 @@ test_expect_success 'the kernel package format follows the host package manager'
 	} &&
 	test "$(TEST_VM_HOST_PKG=dnf format)" = rpm &&
 	test "$(TEST_VM_HOST_PKG=apt format)" = deb &&
+	test "$(TEST_VM_HOST_PKG=pacman format)" = deb &&
 	test "$(TEST_VM_HOST_PKG=dnf format PACKAGE_FORMAT=deb)" = deb
 '
 
@@ -555,7 +617,6 @@ test_expect_success 'make -C testing vm and test-vm share named mode support' '
 	grep -Fq "VMS_DIR=\"\${VM_ROOT}/vms\"" vm/run.sh &&
 	grep -Fq "mktemp -d \"\${VMS_DIR}/\${VM_MODE}\${VM_SUITE:+-\$VM_SUITE}-XXXXXX\"" \
 		vm/run.sh &&
-	grep -q "VM_TENANT" vm/run.sh &&
 	grep -q "while :; do sleep 3600; done" vm/run.sh
 '
 
@@ -629,7 +690,7 @@ test_expect_success 'an operator VM serves without a TPM and alone gets the key'
 	grep -q "bindeb-pkg PKG_ROLES=operator" vm/guest.sh
 '
 test_expect_success 'test VMs require a CI kernel artifact' '
-	grep -q "testing/kernel" ../testing/Makefile &&
+	grep -q "built from kernel/" ../testing/Makefile &&
 	grep -q "^require-vm-kernel:" ../testing/Makefile &&
 	! grep -q "build-kernel.sh\|KERNEL_CONFIG\|KERNEL_PATCHES" ../testing/Makefile &&
 	grep -q "KERNEL_CI_ARTIFACT_DIR" ../.github/scripts/tests.sh &&
@@ -650,6 +711,8 @@ test_expect_success 'named VM console and SSH access helpers are wired up' '
 	grep -q "^vm-ssh:" ../testing/Makefile &&
 	grep -q "testing/vm/run.sh --console" ../testing/Makefile &&
 	grep -q "testing/vm/run.sh --ssh" ../testing/Makefile &&
+	grep -q "check_host_dependencies socat:socat:socat" vm/run.sh &&
+	grep -q "check_host_dependencies ssh:openssh-client:openssh-clients" vm/run.sh &&
 	grep -q "VM_SSH_COMMAND" vm/run.sh &&
 	grep -q "TEST_VM_SSH_PORT" vm/run.sh &&
 	grep -q "hostfwd=tcp:127.0.0.1" vm/run.sh &&
@@ -704,6 +767,8 @@ test_expect_success 'VM bundle installs target units and interactive mode activa
 	grep -q "shirudo-bpm-tree-sync.timer" vm/guest.sh &&
 	grep -q "OnUnitActiveSec=60s" ../systemd/shirudo-bpm-tree-sync.timer &&
 	grep -q "Persistent=true" ../systemd/shirudo-bpm-tree-sync.timer &&
+	grep -q "^RandomizedDelaySec=15s$" \
+		../systemd/shirudo-bpm-tree-sync.timer &&
 	grep -q "systemctl enable shirudo.service" vm/guest.sh &&
 	grep -q "systemctl enable --now shirudo-map-export.timer" \
 		vm/guest.sh &&
@@ -781,25 +846,23 @@ test_expect_success 'test-vm supports secure and explicit insecure map-export mo
 	grep -q "map_export.otel_endpoint = \$endpoint" vm/guest.sh &&
 	grep -q "map_export.otel_insecure = \$insecure" vm/guest.sh &&
 	grep -q "OTEL_EXPORTER_OTLP_CERTIFICATE=/etc/shirudo/otel/ca.pem" \
-		vm/guest.sh &&
-	grep -q "map_export.tenant_id = \$tenant_id" vm/guest.sh
+		vm/guest.sh
 '
 
 test_expect_success 'test-vm rejects incomplete map-export bridge settings' '
 	printf kernel >"$WORK/map-export-kernel" &&
 	! TEST_VM_WORK_DIR="$WORK/incomplete-map-export" \
 		TEST_VM_KERNEL="$WORK/map-export-kernel" \
-		TEST_VM_MAP_EXPORT_ENDPOINT=http://otel.test:4318 \
 		TEST_VM_MAP_EXPORT_INSECURE=true "$RUNNER" \
 		>"$WORK/incomplete-map-export.out" 2>&1 &&
-	grep -q "must be set together" "$WORK/incomplete-map-export.out"
+	grep -q "require TEST_VM_MAP_EXPORT_ENDPOINT" \
+		"$WORK/incomplete-map-export.out"
 '
 
 test_expect_success 'test-vm accepts secure HTTPS export without insecure setting' '
 	! TEST_VM_WORK_DIR="$WORK/secure-map-export" \
 		TEST_VM_KERNEL="$WORK/map-export-kernel" \
-		TEST_VM_MAP_EXPORT_ENDPOINT=https://otel.test:4318 \
-		TEST_VM_MAP_EXPORT_TENANT_ID=tenant-test "$RUNNER" \
+		TEST_VM_MAP_EXPORT_ENDPOINT=https://otel.test:4318 "$RUNNER" \
 		>"$WORK/secure-map-export.out" 2>&1 &&
 	! grep -q "must be exactly true" "$WORK/secure-map-export.out" &&
 	! grep -q "must be true or false" "$WORK/secure-map-export.out"
@@ -808,8 +871,7 @@ test_expect_success 'test-vm accepts secure HTTPS export without insecure settin
 test_expect_success 'test-vm rejects cleartext export without explicit insecure setting' '
 	! TEST_VM_WORK_DIR="$WORK/cleartext-map-export" \
 		TEST_VM_KERNEL="$WORK/map-export-kernel" \
-		TEST_VM_MAP_EXPORT_ENDPOINT=http://otel.test:4318 \
-		TEST_VM_MAP_EXPORT_TENANT_ID=tenant-test "$RUNNER" \
+		TEST_VM_MAP_EXPORT_ENDPOINT=http://otel.test:4318 "$RUNNER" \
 		>"$WORK/cleartext-map-export.out" 2>&1 &&
 	grep -q "HTTP map-export endpoints require TEST_VM_MAP_EXPORT_INSECURE=true" \
 		"$WORK/cleartext-map-export.out"
@@ -819,7 +881,6 @@ test_expect_success 'test-vm validates a custom OTEL CA file before boot' '
 	! TEST_VM_WORK_DIR="$WORK/missing-map-export-ca" \
 		TEST_VM_KERNEL="$WORK/map-export-kernel" \
 		TEST_VM_MAP_EXPORT_ENDPOINT=https://otel.test:4318 \
-		TEST_VM_MAP_EXPORT_TENANT_ID=tenant-test \
 		TEST_VM_MAP_EXPORT_CA="$WORK/no-ca.pem" "$RUNNER" \
 		>"$WORK/missing-map-export-ca.out" 2>&1 &&
 	grep -q "TEST_VM_MAP_EXPORT_CA is not a readable regular file" \
@@ -952,7 +1013,7 @@ test_expect_success 'the runners split the tests by number' '
 	! grep -q "/t[0-9]1[0-9][0-9]-" "$WORK/operator-tests" &&
 	families=$(make -s -C .. -f testing/Makefile help |
 		sed -n "s/.*families: //p") &&
-	[ "$families" = "build signing upatch tpm image labels tamperproof bpm bpm-pending bpm-segments otel" ] &&
+	[ "$families" = "build signing upatch upatch-java-many upatch-many tpm image image-reboot labels tamperproof bpm bpm-java bpm-limit bpm-migrate bpm-pending bpm-segments otel" ] &&
 	for d in functional/*/; do
 		f=${d#functional/}
 		case " $families " in *" ${f%/} "*) ;; *) return 1 ;; esac
@@ -965,6 +1026,21 @@ test_expect_success 'the runners split the tests by number' '
 	test -e end2end/t9112-activation.sh &&
 	test -e end2end/t9113-shield-rollout.sh &&
 	test -e end2end/t9114-app-sandbox.sh &&
+	test -e end2end/t9115-tls-pqc-kex.sh &&
+	test -e end2end/t9121-tree-service-retry.sh &&
+	test -e end2end/t9122-tree-snapshots.sh &&
+	test -e end2end/t9123-tree-merge.sh &&
+	test -e end2end/t9124-tree-merge-update.sh &&
+	test -e end2end/t9125-tree-head-segments.sh &&
+	test -e end2end/t9126-peer-join-classes.sh &&
+	test -e end2end/t9127-java-shields.sh &&
+	test -e end2end/t9128-java-full.sh &&
+	test -e end2end/t9129-java-revocation.sh &&
+	test -e end2end/t9130-java-revocation-two.sh &&
+	test -e end2end/t9131-no-tpm.sh &&
+	test -e end2end/t9132-node-token.sh &&
+	test -e end2end/t9134-tpm-mode-none.sh &&
+	test -e end2end/t9135-tpm-left.sh &&
 	grep -Fqx "	end2end/t9109-pipeline.sh | end2end/t9110-keepalive-history.sh) continue ;;" \
 		run-target-tests.sh &&
 	grep -Fqx "	end2end/t9111-pipeline-segments.sh | end2end/t9112-activation.sh) continue ;;" \
@@ -976,7 +1052,41 @@ test_expect_success 'the runners split the tests by number' '
 	grep -Fqx "host_test t9111-pipeline-segments" end2end/host.sh &&
 	grep -Fqx "host_test t9112-activation" end2end/host.sh &&
 	grep -Fqx "	host_test t9113-shield-rollout" end2end/host.sh &&
-	grep -Fqx "host_test t9114-app-sandbox" end2end/host.sh
+	grep -Fqx "host_test t9114-app-sandbox" end2end/host.sh &&
+	grep -Fqx "	end2end/t9115-tls-pqc-kex.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "	host_test t9115-tls-pqc-kex" end2end/host.sh &&
+	grep -Fqx "	end2end/t9121-tree-service-retry.sh) continue ;;" \
+		run-target-tests.sh &&
+	grep -Fqx "host_test t9121-tree-service-retry" end2end/host.sh &&
+	grep -Fqx "	end2end/t9122-tree-snapshots.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "	host_test t9122-tree-snapshots" end2end/host.sh &&
+	grep -Fqx "	end2end/t9123-tree-merge.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "	host_test t9123-tree-merge" end2end/host.sh &&
+	grep -Fqx "	end2end/t9124-tree-merge-update.sh) continue ;;" \
+		run-target-tests.sh &&
+	grep -Fqx "	host_test t9124-tree-merge-update" end2end/host.sh &&
+	grep -Fqx "	end2end/t9125-tree-head-segments.sh) continue ;;" \
+		run-target-tests.sh &&
+	grep -Fqx "	host_test t9125-tree-head-segments" end2end/host.sh &&
+	grep -Fqx "	end2end/t9126-peer-join-classes.sh) continue ;;" \
+		run-target-tests.sh &&
+	grep -Fqx "host_test t9126-peer-join-classes" end2end/host.sh &&
+	grep -Fqx "	end2end/t9127-java-shields.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "	host_test t9127-java-shields" end2end/host.sh &&
+	grep -Fqx "	end2end/t9128-java-full.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "	host_test t9128-java-full" end2end/host.sh &&
+	grep -Fqx "	end2end/t9129-java-revocation.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "	host_test t9129-java-revocation" end2end/host.sh &&
+	grep -Fqx "	end2end/t9130-java-revocation-two.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "	host_test t9130-java-revocation-two" end2end/host.sh &&
+	grep -Fqx "	end2end/t9131-no-tpm.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "host_test t9131-no-tpm" end2end/host.sh &&
+	grep -Fqx "	end2end/t9132-node-token.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "host_test t9132-node-token" end2end/host.sh &&
+	grep -Fqx "	end2end/t9134-tpm-mode-none.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "host_test t9134-tpm-mode-none" end2end/host.sh &&
+	grep -Fqx "	end2end/t9135-tpm-left.sh) continue ;;" run-target-tests.sh &&
+	grep -Fqx "host_test t9135-tpm-left" end2end/host.sh
 '
 
 test_expect_success 'test-vm rejects unknown policy modes before boot' '
@@ -996,8 +1106,11 @@ test_expect_success 'image VM requires initrd enrollment and complete guards' '
 test_expect_success 'test VM takes register or a test family' '
 	! TEST_VM_MODE=verity TEST_VM_INITRD=1 TEST_VM_SUITE=all "$RUNNER" \
 		>"$WORK/image-suite.out" 2>&1 &&
-	grep -q "TEST_VM_SUITE must be register, end2end or a directory" \
+	grep -q "TEST_VM_SUITE must be register, signer-algorithm, end2end or a directory" \
 		"$WORK/image-suite.out" &&
+	! TEST_VM_MODE=verity TEST_VM_INITRD=1 TEST_VM_SUITE=signer-algorithm \
+		VM_MODE=interactive "$RUNNER" >"$WORK/image-suite.out" 2>&1 &&
+	grep -q "signer-algorithm suite requires test mode" "$WORK/image-suite.out" &&
 	! TEST_VM_MODE=verity TEST_VM_INITRD=1 TEST_VM_SUITE= "$RUNNER" \
 		>"$WORK/image-suite.out" 2>&1 &&
 	grep -q "test mode requires TEST_VM_SUITE" "$WORK/image-suite.out"

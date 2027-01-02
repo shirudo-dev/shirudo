@@ -10,7 +10,6 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <ftw.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -34,18 +33,25 @@
 #include <shirudo/string.h>
 
 #include "builtin.h"
+#include "util/bpm_cleanup.h"
+#include "util/bpm_install.h"
 #include "util/bpm_oci.h"
 #include "util/bpm_package.h"
 #include "util/bpm_state.h"
 #include "util/bpm_tree.h"
 #include "util/bpm_source_config.h"
 #include "util/chain.h"
+#include "util/config.h"
 #include "util/crypto.h"
 #include "util/eventlog.h"
+#include "util/format.h"
 #include "util/help.h"
 #include "util/hex.h"
+#include "util/http.h"
 #include "util/io.h"
+#include "util/identity.h"
 #include "util/initrd.h"
+#include "util/jar.h"
 #include "util/java_agent.h"
 #include "util/image_config.h"
 #include "util/image_keys.h"
@@ -54,11 +60,18 @@
 #include "util/log.h"
 #include "util/options.h"
 #include "util/malloc.h"
+#include "util/measured.h"
+#include "util/node_session.h"
 #include "util/paths.h"
+#include "util/register_map.h"
 #include "util/seal.h"
+#include "util/tenant.h"
+#include "util/tpm.h"
+#include "util/tree_service.h"
 #include "util/upatch.h"
 #include "util/upatch_pins.h"
 #include "util/upatch_rodata.h"
+#include "util/upatch_verify.h"
 
 struct bpm_source {
 	char name[BPM_MAX_NAME];
@@ -67,9 +80,26 @@ struct bpm_source {
 	char key_file[BPM_MAX_KEY];
 };
 
-static int sha256_file_hex(const char *path, char *hex, size_t hex_sz);
 static int sha256_fd_hex(int fd, char *hex, size_t hex_sz);
-static int remove_tree(const char *path);
+/*
+ * -ENODEV, not -ENOENT, without the identity init pins: callers take
+ * -ENOENT for a package or a version that is not there.
+ */
+static int package_store_open(void)
+{
+	int state, bpm, packages;
+
+	state = state_root_open();
+	if (state < 0)
+		return state == -ENOENT ? -ENODEV : state;
+	bpm = seal_open_child(state, "bpm", O_RDONLY | O_DIRECTORY);
+	close(state);
+	if (bpm < 0)
+		return bpm;
+	packages = seal_open_child(bpm, "packages", O_RDONLY | O_DIRECTORY);
+	close(bpm);
+	return packages;
+}
 
 static int prepare_direct_install(const char *raw, struct bpm_source *source,
 				  struct bpm_index_entry *entry)
@@ -170,14 +200,25 @@ static int pull_filename(const char *repository, const char *tag,
 	return 0;
 }
 
+/* Set once a command has said why it fails; bpm_fail() then adds nothing. */
+static bool bpm_said;
+
+/*
+ * An expression, not a do-while block: CBMC takes each such block for a
+ * loop, and those on the tree sync path put its proofs past their object
+ * limit.
+ */
+#define bpm_err(...)	(pr_err(__VA_ARGS__), bpm_said = true)
+
 /*
  * Download the package raw names into fd, or with fd -1 into a file of
  * the working directory, and check what was written there, read back
  * from the descriptor that wrote it.
  */
-static int download_package(const char *raw, int fd)
+static int download_package(const char *cmd, const char *raw, int fd)
 {
 	struct bpm_oci_client c __cleanup(bpm_oci_client_clear) = {};
+	struct seal_output staged;
 	struct bpm_descriptor layers[8];
 	struct bpm_buffer manifest = {};
 	char repository[BPM_MAX_ENDPOINT], tag[BPM_MAX_NAME];
@@ -187,8 +228,11 @@ static int download_package(const char *raw, int fd)
 
 	ret = bpm_oci_parse_pull_ref(raw, &c, repository, sizeof(repository),
 				     tag, sizeof(tag));
-	if (ret)
+	if (ret) {
+		bpm_err("%s: %s is not a package reference such as oci://quay.io/namespace/package:tag",
+			cmd, raw);
 		return ret;
+	}
 	ret = bpm_oci_url(&c, repository, "manifests", tag, url, sizeof(url));
 	if (ret)
 		return ret;
@@ -218,13 +262,10 @@ static int download_package(const char *raw, int fd)
 					    filename, sizeof(filename));
 			if (ret)
 				goto out;
-			out = seal_output_open(filename,
-					       O_RDWR | O_CREAT | O_EXCL,
-					       0644);
-			if (out < 0) {
-				ret = out;
+			ret = seal_output_stage(&staged, filename, 0644);
+			if (ret)
 				goto out;
-			}
+			out = staged.fd;
 		}
 		ret = bpm_oci_get_file(&c, url, BPM_PACKAGE_MEDIA, out,
 				       layers[i].size);
@@ -237,12 +278,23 @@ static int download_package(const char *raw, int fd)
 			if (fstat(out, &st) || st.st_size != layers[i].size)
 				ret = -EKEYREJECTED;
 		}
-		if (fd < 0)
-			close(out);
-		if (ret && fd < 0)
-			unlink(filename);
+		if (ret == -EKEYREJECTED)
+			bpm_err("%s: the package %s does not match the digest or size its manifest gives",
+				cmd, raw);
+		if (fd < 0) {
+			if (!ret) {
+				int active = enforcement_active();
+
+				ret = active < 0 ? active :
+				      seal_output_publish(&staged, !active);
+			}
+			seal_output_close(&staged);
+			if (!ret)
+				puts(filename);
+		}
 		goto out;
 	}
+	bpm_err("%s: the manifest of %s has no package layer", cmd, raw);
 	ret = -EINVAL;
 out:
 	bpm_buffer_free(&manifest);
@@ -251,51 +303,7 @@ out:
 
 static int pull_package(const char *raw)
 {
-	return download_package(raw, -1);
-}
-
-static int copy_file_ex(const char *src, const char *dst, mode_t mode,
-			bool exclusive)
-{
-	struct stat in_st, out_st;
-	int in, out, ret = 0;
-	__u8 buf[65536];
-	ssize_t n;
-
-	in = open(src, O_RDONLY | O_CLOEXEC);
-	if (in < 0)
-		return -errno;
-	/* O_TRUNC on a destination that is the source would empty both. */
-	if (!fstat(in, &in_st) && !stat(dst, &out_st) &&
-	    in_st.st_dev == out_st.st_dev && in_st.st_ino == out_st.st_ino) {
-		close(in);
-		return exclusive ? -EEXIST : 0;
-	}
-	out = seal_open(dst, O_WRONLY | O_CREAT |
-			(exclusive ? O_EXCL : O_TRUNC), mode);
-	if (out < 0) {
-		close(in);
-		return out;
-	}
-	while ((n = read(in, buf, sizeof(buf))) > 0) {
-		ret = write_complete(out, buf, (size_t)n);
-		if (ret)
-			break;
-	}
-	if (n < 0 && !ret)
-		ret = -errno;
-	if (fsync(out) && !ret)
-		ret = -errno;
-	close(in);
-	close(out);
-	if (ret)
-		unlink(dst);
-	return ret;
-}
-
-static int copy_file(const char *src, const char *dst, mode_t mode)
-{
-	return copy_file_ex(src, dst, mode, false);
+	return download_package("bpm pull", raw, -1);
 }
 
 static int source_path(const char *name, char *out, size_t out_sz)
@@ -453,14 +461,34 @@ static int save_source(const struct bpm_source *s)
 
 static int with_bpm_lock(void)
 {
-	int ret;
+	int fd, ret;
 
-	ret = seal_mkdir_p(LOCKS_DIR, 0700);
-	return ret ? ret : seal_lock(BPM_LOCK_PATH);
+	ret = enforcement_active();
+	if (ret < 0)
+		return ret;
+	if (!ret) {
+		ret = seal_mkdir_p(LOCKS_DIR, 0700);
+		return ret ? ret : seal_lock(BPM_LOCK_PATH);
+	}
+	fd = state_root_open();
+	if (fd < 0)
+		return fd;
+	ret = lock_exclusive(fd);
+	if (ret) {
+		close(fd);
+		return ret;
+	}
+	return fd;
 }
 
+/*
+ * The exit status 1 of a failed command, with the error as its message
+ * where the command has not said why it failed.
+ */
 static int bpm_fail(const char *action, int ret)
 {
+	if (bpm_said)
+		return 1;
 	if (ret < 0)
 		pr_err("bpm %s: %s", action, strerror(-ret));
 	else
@@ -503,35 +531,28 @@ done:
 	return ret;
 }
 
-static int sha256_file_hex(const char *path, char *hex, size_t hex_sz)
-{
-	int fd, ret;
-
-	fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0)
-		return -errno;
-	ret = sha256_fd_hex(fd, hex, hex_sz);
-	close(fd);
-	return ret;
-}
-
 /*
  * A package the operator names, open for reading: the local file, or
  * the download in memory. Never a file of /tmp, which root can bind to a
  * sealed directory for shirudo to create a labeled file in.
  */
-static int package_source_open(const char *source)
+static int package_source_open(const char *cmd, const char *source)
 {
 	int fd, ret;
 
 	if (!str_has_prefix(source, "oci://")) {
 		fd = open(source, O_RDONLY | O_CLOEXEC);
-		return fd < 0 ? -errno : fd;
+		if (fd < 0) {
+			ret = -errno;
+			bpm_err("%s: %s: %s", cmd, source, strerror(-ret));
+			return ret;
+		}
+		return fd;
 	}
 	fd = memfd_create("shirudo-bpm-package", MFD_CLOEXEC);
 	if (fd < 0)
 		return -errno;
-	ret = download_package(source, fd);
+	ret = download_package(cmd, source, fd);
 	if (ret) {
 		close(fd);
 		return ret;
@@ -546,7 +567,7 @@ static int print_package_readme(const char *source)
 	char package_dir[101];
 	int fd, ret;
 
-	fd = package_source_open(source);
+	fd = package_source_open("bpm info", source);
 	if (fd < 0)
 		return fd;
 	ret = bpm_pkg_read_member_fd(fd, "Beefile", NULL, package_dir,
@@ -554,14 +575,14 @@ static int print_package_readme(const char *source)
 				     4u * 1024u * 1024u);
 	if (ret) {
 		if (ret == -ENOENT)
-			pr_err("bpm info: package %s does not include Beefile", source);
+			bpm_err("bpm info: package %s does not include Beefile", source);
 		goto out;
 	}
 	ret = bpm_pkg_read_member_fd(fd, "README.md", package_dir, NULL, 0,
 				     &readme, &readme_len, 4u * 1024u * 1024u);
 	if (ret) {
 		if (ret == -ENOENT)
-			pr_err("bpm info: package %s does not include README.md", source);
+			bpm_err("bpm info: package %s does not include README.md", source);
 		goto out;
 	}
 	text_sanitize((char *)readme, readme_len, true);
@@ -631,7 +652,7 @@ static int print_package_upatches(const char *source, bool all)
 	char package_dir[101];
 	int fd, ret;
 
-	fd = package_source_open(source);
+	fd = package_source_open("bpm info upatches", source);
 	if (fd < 0)
 		return fd;
 	ret = bpm_pkg_read_member_fd(fd, "Beefile", NULL, package_dir,
@@ -643,8 +664,8 @@ static int print_package_upatches(const char *source, bool all)
 	if (!ret && ctx.len)
 		ret = write_complete(STDOUT_FILENO, ctx.list, ctx.len);
 	if (ret == -ENOENT)
-		pr_err("bpm info upatches: package %s does not include Beefile",
-		       source);
+		bpm_err("bpm info upatches: package %s does not include Beefile",
+			source);
 	xfree(beefile, beefile_len + 1);
 	xfree(ctx.list, ctx.cap);
 	close(fd);
@@ -663,9 +684,12 @@ static int print_package_upatch_data(const char *source, const char *member,
 
 	if (!bpm_archive_rel_ok(member) ||
 	    !str_skip_prefix(&base, "upatches/") || strchr(base, '/') ||
-	    bpm_upatch_member(base, strlen(base)) == BPM_UPATCH_OTHER)
+	    bpm_upatch_member(base, strlen(base)) == BPM_UPATCH_OTHER) {
+		bpm_err("bpm info data: %s is not a member upatches/<name>.upatch",
+			member);
 		return -EINVAL;
-	fd = package_source_open(source);
+	}
+	fd = package_source_open("bpm info data", source);
 	if (fd < 0)
 		return fd;
 	ret = bpm_pkg_read_member_fd(fd, "Beefile", NULL, package_dir,
@@ -673,8 +697,8 @@ static int print_package_upatch_data(const char *source, const char *member,
 				     4u * 1024u * 1024u);
 	if (ret) {
 		if (ret == -ENOENT)
-			pr_err("bpm info data: package %s does not include Beefile",
-			       source);
+			bpm_err("bpm info data: package %s does not include Beefile",
+				source);
 		goto out;
 	}
 	ret = bpm_pkg_read_member_fd(fd, member, package_dir, NULL, 0,
@@ -682,27 +706,27 @@ static int print_package_upatch_data(const char *source, const char *member,
 				     UPATCH_FILE_MAX);
 	if (ret) {
 		if (ret == -ENOENT)
-			pr_err("bpm info data: package %s has no member %s",
-			       source, member);
+			bpm_err("bpm info data: package %s has no member %s",
+				source, member);
 		goto out;
 	}
 	ret = upatch_open_memory(bytes, upatch_len, &u);
 	if (ret) {
-		pr_err("bpm info data: %s is not a valid upatch", member);
+		bpm_err("bpm info data: %s is not a valid upatch", member);
 		goto out;
 	}
 	if (upatch_is_unload(&u)) {
-		pr_err("bpm info data: %s is an unload directive", member);
+		bpm_err("bpm info data: %s is an unload directive", member);
 		ret = -EINVAL;
 		goto out;
 	}
 	ret = upatch_rodata_print(&u, member, json);
 	if (ret == -ENODATA)
-		pr_err("bpm info data: %s has no loader .rodata map data", member);
+		bpm_err("bpm info data: %s has no loader .rodata map data", member);
 	else if (ret == -ENOENT || ret == -EOPNOTSUPP)
-		pr_err("bpm info data: %s has no supported BTF .rodata data", member);
+		bpm_err("bpm info data: %s has no supported BTF .rodata data", member);
 	else if (ret == -EINVAL)
-		pr_err("bpm info data: cannot decode .rodata in %s", member);
+		bpm_err("bpm info data: cannot decode .rodata in %s", member);
 out:
 	upatch_close(&u);
 	xfree(beefile, beefile_len + 1);
@@ -726,20 +750,6 @@ static int cert_matches_active(const __u8 *der, size_t len)
 		ret = 0;
 	cert_free(&a);
 	cert_free(&b);
-	return ret;
-}
-
-static int cert_file_matches_active(const char *path)
-{
-	size_t len = 0;
-	__u8 *der;
-	int ret;
-
-	ret = keys_read_der(path, &der, &len);
-	if (ret)
-		return ret;
-	ret = cert_matches_active(der, len);
-	xfree(der, len);
 	return ret;
 }
 
@@ -847,8 +857,8 @@ undo:
  * installed is the one fingerprinted: the file named, or the cert.der of
  * a package, a download read in memory. *cap is what xfree() takes.
  */
-static int key_source_read(const char *source, __u8 **der, size_t *len,
-			   size_t *cap)
+static int key_source_read(const char *cmd, const char *source, __u8 **der,
+			   size_t *len, size_t *cap)
 {
 	size_t n = strlen(source);
 	int fd, ret;
@@ -859,7 +869,7 @@ static int key_source_read(const char *source, __u8 **der, size_t *len,
 		*cap = *len;
 		return ret;
 	}
-	fd = package_source_open(source);
+	fd = package_source_open(cmd, source);
 	if (fd < 0)
 		return fd;
 	ret = bpm_pkg_read_member_fd(fd, "cert.der", NULL, NULL, 0, der, len,
@@ -869,9 +879,37 @@ static int key_source_read(const char *source, __u8 **der, size_t *len,
 	return ret;
 }
 
-static int key_fingerprint_compare(const void *a, const void *b)
+static int string_compare(const void *a, const void *b)
 {
 	return strcmp(*(char * const *)a, *(char * const *)b);
+}
+
+static void strings_free(char **strings, size_t count, size_t cap)
+{
+	for (size_t i = 0; i < count; i++)
+		xstrfree(strings[i]);
+	xfree(strings, cap * sizeof(*strings));
+}
+
+/* Appends a copy of s to *strings, which holds *count of *cap. */
+static int strings_add(char ***strings, size_t *count, size_t *cap,
+		       const char *s)
+{
+	char **next;
+
+	if (*count == *cap) {
+		next = xreallocarray(*strings, *cap, *cap * 2 + 8,
+				     sizeof(*next));
+		if (!next)
+			return -ENOMEM;
+		*strings = next;
+		*cap = *cap * 2 + 8;
+	}
+	(*strings)[*count] = xstrdup(s);
+	if (!(*strings)[*count])
+		return -ENOMEM;
+	(*count)++;
+	return 0;
 }
 
 static int list_keys(bool json)
@@ -886,7 +924,7 @@ static int list_keys(bool json)
 	if (!dir && errno != ENOENT)
 		return -errno;
 	while (dir) {
-		char path[PATH_MAX], hex[65], **next;
+		char path[PATH_MAX], hex[65];
 		struct stat st;
 		bool valid = true;
 
@@ -910,51 +948,41 @@ static int list_keys(bool json)
 		    key_file_fingerprint(path, hex) ||
 		    !str_after_prefix_nocase(entry->d_name, hex))
 			continue;
-		next = xreallocarray(fingerprints, cap, count + 1,
-				     sizeof(*next));
-		if (!next) {
-			ret = -ENOMEM;
+		ret = strings_add(&fingerprints, &count, &cap, hex);
+		if (ret)
 			break;
-		}
-		fingerprints = next;
-		cap = count + 1;
-		fingerprints[count] = xstrdup(hex);
-		if (!fingerprints[count]) {
-			ret = -ENOMEM;
-			break;
-		}
-		count++;
 	}
 	if (dir)
 		closedir(dir);
 	if (!ret && count)
 		qsort(fingerprints, count, sizeof(*fingerprints),
-		      key_fingerprint_compare);
+		      string_compare);
 	if (!ret && json) {
-		char buf[8192];
-		struct json_emit e = { .buf = buf, .cap = sizeof(buf) };
+		struct json_emit e = { .max = JSON_MAX_BYTES };
 
 		json_obj_open(&e);
 		json_kv_int(&e, "schema", 1);
-		json_arr_open(&e, "fingerprints");
-		for (size_t i = 0; i < count; i++)
-			json_str(&e, fingerprints[i]);
+		json_arr_open(&e, "certificates");
+		for (size_t i = 0; i < count; i++) {
+			json_obj_open(&e);
+			json_kv_string(&e, "fingerprint", fingerprints[i]);
+			json_obj_close(&e);
+		}
 		json_arr_close(&e);
 		json_obj_close(&e);
 		if (e.err)
 			ret = e.err;
 		else
-			puts(buf);
+			puts(e.buf);
+		xfree(e.buf, e.cap);
 	} else if (!ret) {
-		printf("Package certificates:\n");
+		printf("Package certificates (%zu):\n", count);
 		if (!count)
 			printf("  none\n");
 		for (size_t i = 0; i < count; i++)
 			printf("  %s\n", fingerprints[i]);
 	}
-	for (size_t i = 0; i < count; i++)
-		xstrfree(fingerprints[i]);
-	xfree(fingerprints, cap * sizeof(*fingerprints));
+	strings_free(fingerprints, count, cap);
 	return ret;
 }
 
@@ -987,6 +1015,8 @@ static int repo_update_one(const char *name)
 	int ret = 0;
 
 	ret = load_source(name, &s);
+	if (ret == -ENOENT || ret == -EINVAL)
+		bpm_err("bpm repo update: %s is not a registered source", name);
 	if (ret)
 		return ret;
 	ret = bpm_oci_parse_endpoint(s.endpoint, &c);
@@ -1106,57 +1136,76 @@ static int find_entry(const struct bpm_index_entry *e, int n, const char *name,
 	return 0;
 }
 
-static int path_compare(const void *left, const void *right)
+/* 0 when the certificate the extracted version ships is the active one. */
+static int install_cert_matches_active(const struct bpm_install *in)
 {
-	return strcmp(left, right);
+	size_t len = 0;
+	__u8 *der;
+	int fd, ret;
+
+	fd = bpm_install_member(in, "cert.der");
+	if (fd < 0)
+		return fd;
+	ret = keys_read_der_fd(fd, &der, &len);
+	close(fd);
+	if (ret)
+		return ret;
+	ret = cert_matches_active(der, len);
+	xfree(der, len + 1);
+	return ret;
 }
 
 /*
- * The old version's unload directives in reverse name order, as
- * uninstall runs them, each kept beside the load it undoes.
+ * One package layer: staged, checked against its digest, extracted,
+ * loaded and kept, through directories opened once below the state root
+ * init recorded. The digest is of the bytes the extraction then reads,
+ * taken from the descriptor that wrote them.
  */
-static void sort_old_pairs(char (*unloads)[PATH_MAX], char (*loads)[PATH_MAX],
-			   int n)
+static int install_layer(struct bpm_oci_client *c, const char *url,
+			 const struct bpm_descriptor *layer,
+			 const struct bpm_state_entry *entry)
 {
-	char tmp[PATH_MAX];
+	struct bpm_install in;
+	char digest[65];
+	int root, ret;
 
-	for (int i = 1; i < n; i++) {
-		for (int j = i; j > 0 && strcmp(unloads[j - 1], unloads[j]) < 0;
-		     j--) {
-			memcpy(tmp, unloads[j], PATH_MAX);
-			memcpy(unloads[j], unloads[j - 1], PATH_MAX);
-			memcpy(unloads[j - 1], tmp, PATH_MAX);
-			memcpy(tmp, loads[j], PATH_MAX);
-			memcpy(loads[j], loads[j - 1], PATH_MAX);
-			memcpy(loads[j - 1], tmp, PATH_MAX);
-		}
-	}
+	root = state_root_open();
+	if (root < 0)
+		return root == -ENOENT ? -ENODEV : root;
+	ret = bpm_install_open(&in, root, entry->name, entry->version);
+	close(root);
+	if (!ret)
+		ret = bpm_install_version_absent(&in);
+	if (!ret)
+		ret = bpm_pending_write(entry, BPM_PENDING_PREPARE);
+	if (!ret)
+		ret = bpm_oci_get_file(c, url, BPM_PACKAGE_MEDIA, in.archive,
+				       layer->size);
+	if (!ret && (sha256_fd_hex(in.archive, digest, sizeof(digest)) ||
+		     !bpm_digest_matches(layer->digest, digest)))
+		ret = -EKEYREJECTED;
+	if (!ret)
+		ret = bpm_install_extract(&in);
+	if (!ret && install_cert_matches_active(&in))
+		ret = -EKEYREJECTED;
+	if (!ret)
+		ret = bpm_install_publish(&in);
+	if (!ret)
+		ret = bpm_pending_advance(BPM_PENDING_PREPARE, BPM_PENDING_UNLOAD);
+	/* The pending record keeps the files if the phase change was ambiguous. */
+	in.extracted = false;
+	return bpm_install_close(&in, ret);
 }
 
-#define INSTALL_PATHS_MAX	128
-
 static int package_install(const struct bpm_source *s, const struct bpm_index_entry *entry,
-			   const char *old_path, const char *old_version)
+			   const struct bpm_state_entry *next)
 {
 	struct bpm_oci_client c __cleanup(bpm_oci_client_clear) = {};
 	struct bpm_descriptor layers[8];
-	int nl = 0;
 	struct bpm_buffer manifest = {};
-	char url[PATH_MAX], archive[PATH_MAX] = {}, dir[PATH_MAX], package_dir[PATH_MAX];
-	char digest[65];
-	int fd, ret;
-	DIR *d;
-	struct dirent *de;
-	bool found_package = false, extracted = false;
-	char (*loaded)[PATH_MAX], (*old_loads)[PATH_MAX], (*old_unloads)[PATH_MAX];
-	int nloaded = 0, nactive = 0, nold = 0, nold_removed = 0;
+	char url[PATH_MAX];
+	int nl = 0, ret;
 
-	/* 1.5 MiB of paths, which a stack frame should not carry. */
-	loaded = xcalloc(3 * INSTALL_PATHS_MAX, PATH_MAX);
-	if (!loaded)
-		return -ENOMEM;
-	old_loads = loaded + INSTALL_PATHS_MAX;
-	old_unloads = old_loads + INSTALL_PATHS_MAX;
 	ret = bpm_oci_parse_endpoint(s->endpoint, &c);
 	if (ret)
 		goto out;
@@ -1188,7 +1237,6 @@ static int package_install(const struct bpm_source *s, const struct bpm_index_en
 	for (int i = 0; i < nl; i++) {
 		if (strcmp(layers[i].media, BPM_PACKAGE_MEDIA))
 			continue;
-		found_package = true;
 		if (entry->package_digest[0] && strcmp(entry->package_digest, layers[i].digest)) {
 			ret = -EKEYREJECTED;
 			goto out;
@@ -1199,209 +1247,13 @@ static int package_install(const struct bpm_source *s, const struct bpm_index_en
 		}
 		ret = bpm_oci_url(&c, entry->repository[0] ? entry->repository : entry->name,
 				  "blobs", layers[i].digest, url, sizeof(url));
-		if (ret)
-			goto out;
-		if (strsprintf(dir, sizeof(dir), "%s/%s", BPM_PACKAGES_DIR,
-			       entry->name) < 0) {
-			ret = -ENAMETOOLONG;
-			goto out;
-		}
-		ret = seal_mkdir_p(dir, 0700);
-		if (ret)
-			goto out;
-		if (strsprintf(package_dir, sizeof(package_dir), "%s/%s", dir,
-			       entry->version) < 0) {
-			ret = -ENAMETOOLONG;
-			goto out;
-		}
-		ret = seal_mkdir_p(BPM_STAGING_DIR, 0700);
-		if (ret)
-			goto out;
-		if (strsprintf(archive, sizeof(archive), "%s/%s-%s.bee",
-			       BPM_STAGING_DIR, entry->name,
-			       entry->version) < 0) {
-			ret = -ENAMETOOLONG;
-			goto out;
-		}
-		fd = seal_open(archive, O_WRONLY | O_CREAT | O_TRUNC |
-			       O_NOFOLLOW, 0600);
-		if (fd < 0) {
-			ret = fd;
-			goto out;
-		}
-		ret = bpm_oci_get_file(&c, url, BPM_PACKAGE_MEDIA, fd,
-				       layers[i].size);
-		close(fd);
-		if (ret) {
-			unlink(archive);
-			goto out;
-		}
-		if (sha256_file_hex(archive, digest, sizeof(digest)) ||
-		    !bpm_digest_matches(layers[i].digest, digest)) {
-			ret = -EKEYREJECTED;
-			goto out;
-		}
-		if (access(package_dir, F_OK) == 0) {
-			ret = -EEXIST;
-			goto out;
-		}
-		extracted = true;
-		ret = bpm_pkg_extract(archive, package_dir);
-		if (ret)
-			goto out;
-		{
-			char cert[PATH_MAX];
-
-			if (strsprintf(cert, sizeof(cert), "%s/cert.der",
-				       package_dir) < 0) {
-				ret = -ENAMETOOLONG;
-				goto out;
-			}
-			if (cert_file_matches_active(cert)) {
-				ret = -EKEYREJECTED;
-				goto out;
-			}
-		}
-		{
-			char updir[PATH_MAX];
-
-			if (strsprintf(updir, sizeof(updir), "%s/upatches",
-				       package_dir) < 0) {
-				ret = -ENAMETOOLONG;
-				goto out;
-			}
-			d = opendir(updir);
-			if (!d) {
-				ret = -errno;
-				goto out;
-			}
-		}
-		while ((de = readdir(d))) {
-			char up[PATH_MAX];
-			struct stat st;
-
-			if (bpm_upatch_member(de->d_name, strlen(de->d_name)) !=
-			    BPM_UPATCH_LOAD)
-				continue;
-			if (strsprintf(up, sizeof(up), "%s/upatches/%s", package_dir,
-				       de->d_name) < 0) {
-				ret = -ENAMETOOLONG;
-				break;
-			}
-			if (stat(up, &st) || !S_ISREG(st.st_mode))
-				continue;
-			if (nloaded >= INSTALL_PATHS_MAX) {
-				ret = -E2BIG;
-				break;
-			}
-			if (strscpy(loaded[nloaded], up,
-				    sizeof(loaded[nloaded])) < 0) {
-				ret = -ENAMETOOLONG;
-				break;
-			}
-			nloaded++;
-		}
-		closedir(d);
-		if (ret || !nloaded) {
-			if (!ret)
-				ret = -EINVAL;
-			goto out;
-		}
-		/* Measured in name order, not in the file system's. */
-		qsort(loaded, (size_t)nloaded, sizeof(loaded[0]), path_compare);
-		if (old_path && old_path[0]) {
-			char olddir[PATH_MAX];
-
-			if (strsprintf(olddir, sizeof(olddir), "%s/upatches",
-				       old_path) < 0) {
-				ret = -ENAMETOOLONG;
-				goto out;
-			}
-			d = opendir(olddir);
-			if (d) {
-				while ((de = readdir(d))) {
-					size_t len = strlen(de->d_name);
-					char load[NAME_MAX + 1];
-
-					if (bpm_upatch_member(de->d_name, len) !=
-					    BPM_UPATCH_UNLOAD || nold >= INSTALL_PATHS_MAX)
-						continue;
-					if (bpm_upatch_pair(de->d_name, len, load,
-							    sizeof(load)) ||
-					    strsprintf(old_unloads[nold],
-						       sizeof(old_unloads[nold]), "%s/%s",
-						       olddir, de->d_name) < 0 ||
-					    strsprintf(old_loads[nold],
-						       sizeof(old_loads[nold]), "%s/%s",
-						       olddir, load) < 0) {
-						ret = -ENAMETOOLONG;
-						break;
-					}
-					nold++;
-				}
-				closedir(d);
-			}
-			if (ret)
-				goto out;
-			sort_old_pairs(old_unloads, old_loads, nold);
-			for (int old_i = 0; old_i < nold; old_i++) {
-				if (upatch_remove(old_unloads[old_i])) {
-					ret = -EIO;
-					for (int restore_i = nold_removed - 1;
-					     restore_i >= 0; restore_i--)
-						upatch_install(old_loads[restore_i]);
-					goto out;
-				}
-				nold_removed++;
-			}
-		}
-		for (int loaded_i = 0; loaded_i < nloaded; loaded_i++) {
-			if (upatch_install(loaded[loaded_i])) {
-				ret = -EIO;
-				goto rollback;
-			}
-			nactive++;
-		}
-		{
-			char saved[PATH_MAX];
-
-			if (strsprintf(saved, sizeof(saved), "%s/%s-%s.bee", dir,
-				       entry->name, entry->version) < 0 ||
-			    rename(archive, saved)) {
-				pr_warn("bpm: cannot keep %s; dropping it",
-					archive);
-				unlink(archive);
-			}
-		}
-		break;
+		if (!ret)
+			ret = install_layer(&c, url, &layers[i], next);
+		goto out;
 	}
-	if (!ret && !found_package)
-		ret = -EINVAL;
-	goto out;
-rollback:
-	for (int active_i = nactive - 1; active_i >= 0; active_i--) {
-		const char *base = strrchr(loaded[active_i], '/');
-		char unload[PATH_MAX], name[NAME_MAX + 1];
-
-		if (!base ||
-		    bpm_upatch_pair(base + 1, strlen(base + 1), name,
-				    sizeof(name)) ||
-		    strsprintf(unload, sizeof(unload), "%.*s/%s",
-			       (int)(base - loaded[active_i]), loaded[active_i],
-			       name) < 0)
-			continue;
-		upatch_remove(unload);
-	}
-	for (int restore_i = nold - 1; restore_i >= 0; restore_i--)
-		upatch_install(old_loads[restore_i]);
+	ret = -EINVAL;
 out:
 	bpm_buffer_free(&manifest);
-	if (ret && archive[0])
-		unlink(archive);
-	/* What failed to install must not block the next attempt. */
-	if (ret && extracted)
-		remove_tree(package_dir);
-	xfree(loaded, 3 * INSTALL_PATHS_MAX * PATH_MAX);
 	return ret;
 }
 
@@ -1482,7 +1334,7 @@ enum bpm_register_add_opt {
 };
 
 static const struct opt_spec bpm_register_add_opts[] = {
-	[REGISTER_ADD_CERT] = { "--cert", 0, 0, "<certificate>",
+	[REGISTER_ADD_CERT] = { "--cert", 0, 0, "<cert.der>",
 		"the certificate the source's index and packages are signed for" },
 	[REGISTER_ADD_INDEX_REPOSITORY] = { "--index-repository", 0, 0,
 		"<repository>", "the repository of the signed index "
@@ -1495,68 +1347,152 @@ enum bpm_register_list_opt {
 
 static const struct opt_spec bpm_register_list_opts[] = {
 	[REGISTER_LIST_JSON] = { "--json", 0, 0, NULL,
-		"print the registered sources as JSON" },
+		"print one JSON document" },
 };
 
 static const struct help_item bpm_config_subcmds[] = {
-	{ "register", "register, list and remove OCI repositories" },
+	{ "register", "add, list and remove OCI repositories (target)" },
 	{ "update", "build a config update package (operator)" },
+};
+
+/* What a host without the helper lists, as bpm_target_subcmds. */
+static const struct help_item bpm_config_target_subcmds[] = {
+	{ "register", "add, list and remove OCI repositories" },
+};
+
+static const struct help bpm_config_help = {
+	.usage	    = "shirudo bpm config <subcommand> [<args>...]",
+	.summary    = "Register the OCI repositories packages come from, or "
+		      "build the next\nversion of a config package.",
+	.sections   = (const struct help_section[]) {
+		HELP_ITEMS("subcommands:", bpm_config_subcmds),
+	},
+	.n_sections = 1,
+	.footer	    = "Examples:\n"
+		      "  shirudo bpm config register list\n"
+		      "  shirudo bpm config update --version 1.0.1 \\\n"
+		      "      --base-package ./site-config-1.0.0.bee",
+};
+
+static const struct help bpm_config_target_help = {
+	.usage	    = "shirudo bpm config <subcommand> [<args>...]",
+	.summary    = "Register the OCI repositories packages come from.",
+	.sections   = (const struct help_section[]) {
+		HELP_ITEMS("subcommands:", bpm_config_target_subcmds),
+	},
+	.n_sections = 1,
+	.footer	    = "Examples:\n"
+		      "  shirudo bpm config register list",
 };
 
 static const struct help_item bpm_register_actions[] = {
 	{ "add", "register a source and its certificate" },
 	{ "list", "list the registered sources" },
-	{ "remove", "remove a source and its certificate" },
+	{ "remove", "remove a source and its certificate; rm for short" },
 };
 
-static const struct help_section bpm_config_sections[] = {
-	HELP_ITEMS("subcommands:", bpm_config_subcmds),
-	HELP_ITEMS("register actions:", bpm_register_actions),
-	HELP_OPTIONS("register add options:", bpm_register_add_opts),
-	HELP_OPTIONS("register list options:", bpm_register_list_opts),
+static const struct help bpm_register_help = {
+	.usage	    = "shirudo bpm config register <action> [<args>...]",
+	.summary    = "Add, list and remove the OCI repositories packages "
+		      "come from. A target\nwith a config image takes them "
+		      "from the image, and refuses add and\nremove.",
+	.sections   = (const struct help_section[]) {
+		HELP_ITEMS("actions:", bpm_register_actions),
+	},
+	.n_sections = 1,
+	.footer	    = "Examples:\n"
+		      "  shirudo bpm config register add upstream oci://quay.io "
+		      "--cert upstream.der\n"
+		      "  shirudo bpm config register list",
 };
 
-static const struct help bpm_config_help = {
-	.usage	    = "shirudo bpm config register add <source> oci://<registry> "
-		      "--cert <certificate>\n"
-		      "           [--index-repository <repository>]\n"
-		      "       shirudo bpm config register list [--json]\n"
-		      "       shirudo bpm config register remove <source>\n"
-		      "       shirudo bpm config update --base-package "
-		      "<package.bee|oci://host/repo:tag> --version <version> "
-		      "[--file <name>.bee] [options]",
-	.summary    = "Register the OCI repositories packages come from, or "
-		      "build a config\nupdate package (operator).",
-	.sections   = bpm_config_sections,
-	.n_sections = ARRAY_SIZE(bpm_config_sections),
+static const struct help bpm_register_add_help = {
+	.usage	    = "shirudo bpm config register add <source> oci://<registry>\n"
+		      "           --cert <cert.der> "
+		      "[--index-repository <repository>]",
+	.summary    = "Register a source: the registry its packages come from "
+		      "and the\ncertificate its signed index and packages "
+		      "verify under. Runs on a target.",
+	.sections   = (const struct help_section[]) {
+		HELP_OPTIONS("options:", bpm_register_add_opts),
+	},
+	.n_sections = 1,
+	.footer	    = "Examples:\n"
+		      "  shirudo bpm config register add upstream oci://quay.io "
+		      "--cert upstream.der",
 };
+
+static const struct help bpm_register_list_help = {
+	.usage	    = "shirudo bpm config register list [--json]",
+	.summary    = "List the registered sources.",
+	.sections   = (const struct help_section[]) {
+		HELP_OPTIONS("options:", bpm_register_list_opts),
+	},
+	.n_sections = 1,
+	.footer	    = "Examples:\n"
+		      "  shirudo bpm config register list\n"
+		      "  shirudo bpm config register list --json",
+};
+
+static const struct help bpm_register_remove_help = {
+	.usage	    = "shirudo bpm config register remove <source>",
+	.summary    = "Remove a source and its certificate. rm is the same "
+		      "action. Runs on a\ntarget.",
+	.footer	    = "Examples:\n"
+		      "  shirudo bpm config register remove upstream",
+};
+
+/* A source whose file does not load shows ? in text and null in JSON. */
+static void register_list_source(struct json_emit *je, const char *name,
+				 size_t width)
+{
+	char cert[PATH_MAX + 1];
+	struct bpm_source s;
+	bool ok = !load_source(name, &s);
+
+	/* load_source() names a config image's file from the image's root. */
+	if (ok && strsprintf(cert, sizeof(cert), "%s%s",
+			     s.key_file[0] == '/' ? "" : "/", s.key_file) < 0)
+		ok = false;
+	if (!je) {
+		printf("  %-*s  %-24s  %s\n", (int)width, name,
+		       ok ? s.endpoint : "?", ok ? s.index_repository : "?");
+		return;
+	}
+	json_obj_open(je);
+	json_kv_string(je, "name", name);
+	if (ok) {
+		json_kv_string(je, "registry", s.endpoint);
+		json_kv_string(je, "index_repository", s.index_repository);
+		json_kv_string(je, "certificate", cert);
+	} else {
+		json_kv_null(je, "registry");
+		json_kv_null(je, "index_repository");
+		json_kv_null(je, "certificate");
+	}
+	json_obj_close(je);
+}
 
 static int bpm_register_list(int argc, const char **argv)
 {
-	char buf[8192];
-	struct json_emit je = { .buf = buf, .cap = sizeof(buf) };
+	struct json_emit je = { .max = JSON_MAX_BYTES };
+	size_t count = 0, cap = 0, width = NAME_COLUMN_MIN, n;
+	char **names = NULL;
 	struct opt_parser p;
 	struct dirent *e;
-	size_t count = 0, n;
 	bool json;
 	DIR *d;
 	int ret;
 
 	OPT_INIT(&p, "bpm config register list", bpm_register_list_opts,
-		 &bpm_config_help, argc, argv, 3);
+		 &bpm_register_list_help, argc, argv, 3);
 	ret = bpm_args(&p, NULL, NULL, 0, 0, NULL, &n);
 	if (ret != OPT_END)
 		return bpm_exit(ret);
 	json = opt_given(&p, REGISTER_LIST_JSON);
 	d = registries_opendir();
-	if (json) {
-		json_obj_open(&je);
-		json_kv_int(&je, "schema", 1);
-		json_arr_open(&je, "sources");
-	} else {
-		printf("Registered sources:\n");
-	}
-	while (d && (e = readdir(d))) {
+	ret = 0;
+	while (!ret && d && (e = readdir(d))) {
 		size_t len = strlen(e->d_name);
 		char name[NAME_MAX + 1];
 
@@ -1564,24 +1500,41 @@ static int bpm_register_list(int argc, const char **argv)
 		    strsprintf(name, sizeof(name), "%.*s",
 			       (int)(len - 5), e->d_name) < 0)
 			continue;
-		if (json)
-			json_str(&je, name);
-		else
-			printf("  %s\n", name);
-		count++;
+		ret = strings_add(&names, &count, &cap, name);
+		width = max(width, strlen(name));
 	}
 	if (d)
 		closedir(d);
-	if (json) {
-		json_arr_close(&je);
-		json_obj_close(&je);
-		if (je.err)
-			return 1;
-		puts(buf);
-	} else if (!count) {
-		printf("  none\n");
+	if (ret) {
+		strings_free(names, count, cap);
+		return bpm_fail("config register list", ret);
 	}
-	return 0;
+	if (count)
+		qsort(names, count, sizeof(*names), string_compare);
+	if (json) {
+		json_obj_open(&je);
+		json_kv_int(&je, "schema", 1);
+		json_arr_open(&je, "sources");
+	} else {
+		printf("Registered sources (%zu):\n", count);
+		if (count)
+			printf("  %-*s  %-24s  %s\n", (int)width, "NAME",
+			       "REGISTRY", "INDEX");
+		else
+			printf("  none\n");
+	}
+	for (size_t i = 0; i < count; i++)
+		register_list_source(json ? &je : NULL, names[i], width);
+	strings_free(names, count, cap);
+	if (!json)
+		return 0;
+	json_arr_close(&je);
+	json_obj_close(&je);
+	if (!je.err)
+		puts(je.buf);
+	ret = je.err;
+	xfree(je.buf, je.cap);
+	return ret ? bpm_fail("config register list", ret) : 0;
 }
 
 static int bpm_register_remove(int argc, const char **argv,
@@ -1594,24 +1547,57 @@ static int bpm_register_remove(int argc, const char **argv,
 	size_t n;
 	int ret;
 
-	opt_init(&p, command, NULL, 0, &bpm_config_help, argc, argv, 3);
+	opt_init(&p, command, NULL, 0, &bpm_register_remove_help, argc, argv,
+		 3);
 	ret = bpm_args(&p, NULL, &name, 1, 1, "<source>", &n);
 	if (ret != OPT_END)
 		return bpm_exit(ret);
 	if (image_config_active()) {
-		pr_err("image mode: change repository definitions and keys in "
-		       "a signed config image, then run `shirudo image update`");
+		bpm_err("%s: in image mode the sources come from the signed config image; change them there, then run `shirudo image update`",
+			command);
 		return 1;
 	}
-	if (source_path(name, p_conf, sizeof(p_conf)))
+	if (source_path(name, p_conf, sizeof(p_conf))) {
+		bpm_err("%s: %s is not a source name", command, name);
 		return EXIT_USAGE;
+	}
 	if (load_source(name, &s) == 0 && s.key_file[0])
 		unlink(s.key_file);
-	if (unlink(p_conf) && errno != ENOENT)
+	if (unlink(p_conf)) {
+		if (errno == ENOENT)
+			bpm_err("%s: %s is not a registered source", command,
+				name);
+		else
+			bpm_err("%s: remove %s: %s", command, p_conf,
+				strerror(errno));
 		return 1;
+	}
 	if (strsprintf(key, sizeof(key), "%s/%s.der", BPM_KEYS_DIR, name) >= 0)
 		unlink(key);
+	pr_audit("%s: source %s removed", command, name);
 	return 0;
+}
+
+/* The certificate under the source's name, then the file that names it. */
+static int source_install(struct bpm_source *s, const __u8 *der, size_t len)
+{
+	char managed[PATH_MAX];
+	int ret;
+
+	ret = seal_mkdir_p(BPM_REGISTRIES_DIR, 0700);
+	if (!ret)
+		ret = seal_mkdir_p(BPM_KEYS_DIR, 0700);
+	if (ret)
+		return ret;
+	if (strsprintf(managed, sizeof(managed), "%s/%s.der", BPM_KEYS_DIR,
+		       s->name) < 0 ||
+	    strlen(managed) >= sizeof(s->key_file))
+		return -ENAMETOOLONG;
+	ret = seal_write_file(managed, der, len, 0644);
+	if (ret)
+		return ret;
+	bpm_copy_string(s->key_file, sizeof(s->key_file), managed);
+	return save_source(s);
 }
 
 static int bpm_register_add(int argc, const char **argv)
@@ -1620,21 +1606,19 @@ static int bpm_register_add(int argc, const char **argv)
 	const char *values[ARRAY_SIZE(bpm_register_add_opts)] = {};
 	struct bpm_source s = {};
 	const char *args[2], *key;
-	char managed[PATH_MAX];
-	struct cert cert = {};
 	struct opt_parser p;
-	size_t n;
+	size_t len = 0, n;
+	__u8 *der = NULL;
 	int ret;
 
 	OPT_INIT(&p, "bpm config register add", bpm_register_add_opts,
-		 &bpm_config_help, argc, argv, 3);
+		 &bpm_register_add_help, argc, argv, 3);
 	ret = bpm_args(&p, values, args, 2, 2, "<source> and oci://<registry>",
 		       &n);
 	if (ret != OPT_END)
 		return bpm_exit(ret);
 	if (image_config_active()) {
-		pr_err("image mode: change repository definitions and keys in "
-		       "a signed config image, then run `shirudo image update`");
+		bpm_err("bpm config register add: in image mode the sources come from the signed config image; change them there, then run `shirudo image update`");
 		return 1;
 	}
 	key = values[REGISTER_ADD_CERT];
@@ -1656,27 +1640,31 @@ static int bpm_register_add(int argc, const char **argv)
 			      "%s/%s", s.name, BPM_INDEX_REPOSITORY_NAME) < 0) {
 		return EXIT_USAGE;
 	}
-	if (cert_read_file(key, &cert) ||
-	    !bpm_name_ok(s.name) ||
+	if (!bpm_name_ok(s.name) ||
 	    bpm_oci_parse_endpoint(s.endpoint, &probe) ||
-	    source_index_repository_valid(s.endpoint, s.index_repository)) {
-		cert_free(&cert);
-		pr_err("bpm: register add requires a valid endpoint, index repository and --cert certificate");
+	    source_index_repository_valid(s.endpoint, s.index_repository) ||
+	    keys_read_der(key, &der, &len)) {
+		bpm_err("bpm config register add: takes a source name, an oci:// endpoint with an index repository, and a --cert certificate that reads");
 		return EXIT_USAGE;
 	}
-	cert_free(&cert);
-	if (seal_mkdir_p(BPM_REGISTRIES_DIR, 0700) ||
-	    seal_mkdir_p(BPM_KEYS_DIR, 0700))
+	/*
+	 * Read once, so the bytes installed are the ones checked. A config
+	 * image's reader takes DER alone, and an index verifies under an
+	 * ML-DSA-87 key alone.
+	 */
+	ret = keys_require_mldsa87(der, len, key);
+	if (!ret) {
+		ret = source_install(&s, der, len);
+		if (ret)
+			bpm_err("bpm config register add: install source %s: %s",
+				s.name, strerror(-ret));
+	}
+	xfree(der, len);
+	if (ret)
 		return 1;
-	if (strsprintf(managed, sizeof(managed), "%s/%s.der",
-		       BPM_KEYS_DIR, s.name) < 0)
-		return 1;
-	if (copy_file(key, managed, 0644))
-		return 1;
-	if (strlen(managed) >= sizeof(s.key_file))
-		return 1;
-	bpm_copy_string(s.key_file, sizeof(s.key_file), managed);
-	return save_source(&s) ? 1 : 0;
+	pr_audit("bpm config register add: source %s registered, %s %s, certificate %s",
+		 s.name, s.endpoint, s.index_repository, key);
+	return 0;
 }
 
 static int cmd_bpm_config(int argc, const char **argv)
@@ -1684,20 +1672,27 @@ static int cmd_bpm_config(int argc, const char **argv)
 	const char *action = argc > 2 ? argv[2] : NULL;
 
 	if (argc < 2 || is_help(argv[1])) {
-		print_help(&bpm_config_help);
+		print_help(build_available() ? &bpm_config_help :
+			   &bpm_config_target_help);
 		return argc < 2 ? EXIT_USAGE : 0;
 	}
 	if (is_list_cmds(argv[1])) {
-		print_subcmd_list(bpm_config_subcmds,
-				  ARRAY_SIZE(bpm_config_subcmds));
+		if (build_available())
+			print_subcmd_list(bpm_config_subcmds,
+					  ARRAY_SIZE(bpm_config_subcmds));
+		else
+			print_subcmd_list(bpm_config_target_subcmds,
+					  ARRAY_SIZE(bpm_config_target_subcmds));
 		return 0;
 	}
-	if (strcmp(argv[1], "register")) {
-		pr_err("bpm config: '%s' is not a subcommand", argv[1]);
+	if (is_list_opts(argv[1]))
+		return 0;
+	if (strcmp(argv[1], "register") &&
+	    !resolve_subcommand("bpm config", argv[1], bpm_config_subcmds,
+				ARRAY_SIZE(bpm_config_subcmds)))
 		return EXIT_USAGE;
-	}
 	if (!action || is_help(action)) {
-		print_help(&bpm_config_help);
+		print_help(&bpm_register_help);
 		return action ? 0 : EXIT_USAGE;
 	}
 	if (is_list_cmds(action)) {
@@ -1705,25 +1700,77 @@ static int cmd_bpm_config(int argc, const char **argv)
 				  ARRAY_SIZE(bpm_register_actions));
 		return 0;
 	}
+	if (is_list_opts(action))
+		return 0;
+	action = resolve_subcommand("bpm config register", action,
+				    bpm_register_actions,
+				    ARRAY_SIZE(bpm_register_actions));
+	if (!action)
+		return EXIT_USAGE;
 	if (!strcmp(action, "list"))
 		return bpm_register_list(argc, argv);
 	if (!strcmp(action, "add"))
 		return bpm_register_add(argc, argv);
-	if (!strcmp(action, "remove") || !strcmp(action, "rm"))
-		return bpm_register_remove(argc, argv, !strcmp(action, "rm") ?
-					   "bpm config register rm" :
-					   "bpm config register remove");
-	pr_err("bpm config register: '%s' is not an action", action);
-	return EXIT_USAGE;
+	return bpm_register_remove(argc, argv, "bpm config register remove");
 }
+
+/* What the tree service of a subscription answered. */
+enum tree_answer {
+	/* The subscription names a repository, or nothing asked yet. */
+	TREE_NOT_ASKED,
+	TREE_UNASSIGNED,
+	TREE_ASSIGNED,
+};
 
 struct bpm_tree_config {
 	char endpoint[BPM_MAX_ENDPOINT];
 	char reference[BPM_MAX_DIGEST];
+	/* The one tree the node takes publications of, or "" for any. */
+	char tree_id[BPM_MAX_NAME];
+	/* The authority of the tree service an endpoint names, or "". */
+	char ca_file[PATH_MAX];
+	/*
+	 * A tree service that assigned the tree named it where the signed
+	 * config did not: the node leaves its tree for it only if that
+	 * tree accepts it.
+	 */
+	enum tree_answer answer;
 };
+
+/*
+ * A subscription names a repository, a reference and maybe the tree, or
+ * a tree service, which names all three, and maybe its authority.
+ */
+static int tree_config_check(const struct bpm_tree_config *cfg)
+{
+	char url[TREE_SERVICE_URL_MAX];
+	const char *ca = cfg->ca_file;
+
+	if (!tree_service_named(cfg->endpoint)) {
+		if (!cfg->endpoint[0] || !cfg->reference[0] || ca[0])
+			return -EINVAL;
+		if (cfg->tree_id[0] && !bpm_package_name_ok(cfg->tree_id))
+			return -EINVAL;
+		return 0;
+	}
+	if (cfg->reference[0] || cfg->tree_id[0] ||
+	    tree_service_url(cfg->endpoint, url, sizeof(url)))
+		return -EINVAL;
+	if (ca[0] && ca[0] != '/') {
+		bpm_err("bpm tree sync: ca_file %s is not an absolute path", ca);
+		return -EINVAL;
+	}
+	return 0;
+}
 
 static int load_tree_config(struct bpm_tree_config *cfg)
 {
+	const struct bpm_conf_key keys[] = {
+		{ "endpoint", cfg->endpoint, sizeof(cfg->endpoint) },
+		{ "reference", cfg->reference, sizeof(cfg->reference) },
+		{ "tree_id", cfg->tree_id, sizeof(cfg->tree_id) },
+		{ "ca_file", cfg->ca_file, sizeof(cfg->ca_file) },
+	};
 	size_t capacity = 0;
 	char *line = NULL;
 	int got, ret = 0;
@@ -1736,19 +1783,14 @@ static int load_tree_config(struct bpm_tree_config *cfg)
 	while (!ret && (got = read_text_line(fp, &line, &capacity,
 					     PATH_MAX - 1)) != 0) {
 		if (got < 0 ||
-		    bpm_parse_tree_line(line, cfg->endpoint,
-					sizeof(cfg->endpoint),
-					cfg->reference,
-					sizeof(cfg->reference)))
+		    bpm_parse_tree_line(line, keys, ARRAY_SIZE(keys)))
 			ret = -EINVAL;
 	}
 	libc_free(line);
 	fclose(fp);
 	if (ret)
 		return ret;
-	if (!cfg->endpoint[0] || !cfg->reference[0])
-		return -EINVAL;
-	return 0;
+	return tree_config_check(cfg);
 }
 
 static bool tree_digest_valid(const char *digest)
@@ -1772,13 +1814,12 @@ static void tree_source_clear(struct tree_source *src)
 }
 
 /* The signing set is loaded once, for every segment a walk fetches. */
-static int tree_source_open(const struct bpm_tree_config *cfg,
-			    struct tree_source *src)
+static int tree_source_open(const char *endpoint, struct tree_source *src)
 {
 	int ret;
 
-	ret = bpm_oci_parse_tree_repo(cfg->endpoint, &src->c,
-				      src->repository, sizeof(src->repository));
+	ret = bpm_oci_parse_tree_repo(endpoint, &src->c, src->repository,
+				      sizeof(src->repository));
 	if (ret || !image_config_active())
 		return ret;
 	src->trusted = xcalloc(1, sizeof(*src->trusted));
@@ -1813,38 +1854,71 @@ static int tree_verify_upatch(const char *path, const char *expected,
 	return ret;
 }
 
-static int tree_pull_artifact(const struct tree_operation *op,
-			      char *path, size_t path_sz)
+/*
+ * Whether the cache holds at path the artifact whose layer digest is hex,
+ * as it was fetched. One that cannot be read, or is no longer the bytes
+ * its name addresses, is no artifact to load and is fetched again: the
+ * registry's copy is held to the same digest, and the write replaces the
+ * file.
+ */
+static bool tree_artifact_cached(const char *path, const char *hex)
+{
+	char actual[65];
+	bool intact;
+	size_t len;
+	__u8 *blob;
+	int ret;
+
+	ret = read_file(path, BPM_MAX_PACKAGE_BYTES, &blob, &len);
+	if (ret == -ENOENT)
+		return false;
+	intact = !ret && !bpm_sha256_hex(blob, len, actual, sizeof(actual)) &&
+		 !strcmp(actual, hex);
+	if (!ret)
+		xfree(blob, len + 1);
+	if (!intact)
+		pr_warn("bpm tree sync: cached artifact %s is not what was fetched under its name; fetching it again",
+			path);
+	return intact;
+}
+
+/*
+ * Where the cache holds the artifact a names. The cache holds the blob
+ * exactly as fetched, so its content address names it. The payload digest
+ * would not: equally built upatches published under different names share
+ * it.
+ */
+static int tree_artifact_path(const struct tree_artifact *a, char *path,
+			      size_t path_sz, const char **layer)
+{
+	if (!tree_digest_valid(a->layer_digest))
+		return -EINVAL;
+	*layer = a->layer_digest + strlen("sha256:");
+	if (strsprintf(path, path_sz, "%s/%s.upatch", BPM_TREE_ARTIFACTS_DIR,
+		       *layer) < 0)
+		return -ENAMETOOLONG;
+	return 0;
+}
+
+/*
+ * Fetch the artifact a names from its repository into the cache, as the
+ * bytes its layer digest addresses, over what the cache holds at path.
+ */
+static int tree_artifact_fetch(const struct tree_artifact *a, const char *path)
 {
 	struct bpm_oci_client c __cleanup(bpm_oci_client_clear) = {};
-	char repository[BPM_MAX_ENDPOINT], url[PATH_MAX], cache[PATH_MAX];
+	char repository[BPM_MAX_ENDPOINT], url[PATH_MAX];
 	struct bpm_buffer manifest = {}, blob = {};
 	struct bpm_descriptor *layers = NULL;
 	char hex[65];
 	int nl = 0, ret;
 
-	if (!tree_digest_valid(op->artifact.layer_digest))
-		return -EINVAL;
-	/*
-	 * The cache holds the blob exactly as fetched, so its content
-	 * address names it. The payload digest would not: equally built
-	 * upatches published under different names share it.
-	 */
-	if (strsprintf(cache, sizeof(cache), "%s/%s.upatch",
-		       BPM_TREE_ARTIFACTS_DIR,
-		       op->artifact.layer_digest + strlen("sha256:")) < 0)
-		return -ENAMETOOLONG;
-	if (!access(cache, R_OK)) {
-		bpm_copy_string(path, path_sz, cache);
-		return tree_verify_upatch(path, op->artifact.payload_sha256, op->id,
-					  !strcmp(op->op, "delete"));
-	}
-	ret = bpm_oci_parse_tree_repo(op->artifact.repository, &c, repository,
+	ret = bpm_oci_parse_tree_repo(a->repository, &c, repository,
 				      sizeof(repository));
 	if (ret)
 		return ret;
-	ret = bpm_oci_url(&c, repository, "manifests",
-			  op->artifact.manifest_digest, url, sizeof(url));
+	ret = bpm_oci_url(&c, repository, "manifests", a->manifest_digest, url,
+			  sizeof(url));
 	if (ret)
 		return ret;
 	ret = bpm_oci_get_memory(&c, url,
@@ -1852,7 +1926,7 @@ static int tree_pull_artifact(const struct tree_operation *op,
 	if (ret)
 		goto out;
 	if (bpm_sha256_hex(manifest.data, manifest.len, hex, sizeof(hex)) ||
-	    !bpm_digest_matches(op->artifact.manifest_digest, hex)) {
+	    !bpm_digest_matches(a->manifest_digest, hex)) {
 		ret = -EKEYREJECTED;
 		goto out;
 	}
@@ -1866,7 +1940,7 @@ static int tree_pull_artifact(const struct tree_operation *op,
 	if (ret)
 		goto out;
 	for (int i = 0; i < nl; i++) {
-		if (strcmp(layers[i].digest, op->artifact.layer_digest) ||
+		if (strcmp(layers[i].digest, a->layer_digest) ||
 		    strcmp(layers[i].media, BPM_UPATCH_MEDIA))
 			continue;
 		ret = bpm_oci_url(&c, repository, "blobs", layers[i].digest,
@@ -1885,12 +1959,7 @@ static int tree_pull_artifact(const struct tree_operation *op,
 		ret = seal_mkdir_p(BPM_TREE_ARTIFACTS_DIR, 0700);
 		if (ret)
 			goto out;
-		ret = seal_write_file(cache, blob.data, blob.len, 0600);
-		if (ret)
-			goto out;
-		bpm_copy_string(path, path_sz, cache);
-		ret = tree_verify_upatch(path, op->artifact.payload_sha256, op->id,
-					 !strcmp(op->op, "delete"));
+		ret = seal_write_file(path, blob.data, blob.len, 0600);
 		goto out;
 	}
 	ret = -ENOENT;
@@ -1901,40 +1970,21 @@ out:
 	return ret;
 }
 
-static int tree_write_report(const char *path, const struct tree_state *s,
-			     int selected, int skipped, int applied,
-			     int module_skipped, int dry_run,
-			     int tpm_available)
+static int tree_pull_artifact(const struct tree_operation *op,
+			      char *path, size_t path_sz)
 {
-	char buf[4096];
-	struct json_emit e = { .buf = buf, .cap = sizeof(buf) };
+	char cache[PATH_MAX];
+	const char *layer;
+	int ret;
 
-	json_obj_open(&e);
-	json_kv_int(&e, "schema", 1);
-	json_kv_bool(&e, "dry_run", dry_run);
-	json_kv_int(&e, "selected", selected);
-	json_kv_int(&e, "skipped", skipped);
-	json_kv_int(&e, "applied", applied);
-	json_kv_int(&e, "module_skipped", module_skipped);
-	json_kv_bool(&e, "tpm_available", tpm_available);
-	json_kv_int(&e, "last_seq", s->last_seq);
-	if (tpm_available)
-		json_kv_string(&e, "projection_root_tpm",
-			       s->projection_root_tpm);
-	else
-		json_kv_null(&e, "projection_root_tpm");
-	json_obj_close(&e);
-	if (e.err)
-		return e.err;
-	if (path) {
-		struct seal_output out;
-		int ret;
-
-		ret = seal_output_create(&out, path, 0600);
-		return ret ? ret : seal_output_commit(&out, buf, e.len);
-	}
-	printf("%s\n", buf);
-	return 0;
+	ret = tree_artifact_path(&op->artifact, cache, sizeof(cache), &layer);
+	if (!ret && !tree_artifact_cached(cache, layer))
+		ret = tree_artifact_fetch(&op->artifact, cache);
+	if (ret)
+		return ret;
+	bpm_copy_string(path, path_sz, cache);
+	return tree_verify_upatch(path, op->artifact.payload_sha256, op->id,
+				  !strcmp(op->op, "delete"));
 }
 
 static int tree_status_write(const char *id, const char *status)
@@ -1953,24 +2003,75 @@ static int tree_status_write(const char *id, const char *status)
 	return seal_write_file(path, status, strlen(status), 0600);
 }
 
-static void tree_status_clear(const char *id)
+static int tree_status_clear(const char *id)
 {
 	char path[PATH_MAX];
 
 	if (!id || !upatch_name_valid(id) ||
 	    strsprintf(path, sizeof(path), "%s/%s",
 		       BPM_TREE_STATUS_DIR, id) < 0)
-		return;
-	unlink(path);
+		return -EINVAL;
+	return unlink(path) && errno != ENOENT ? -errno : 0;
 }
 
-static int tree_status_update(const char *id, bool module_absent)
+/* Why the tree left upatch id not loaded, or NULL to clear it. */
+static int tree_status_update(const char *id, const char *skipped)
 {
-	if (!module_absent) {
-		tree_status_clear(id);
+	if (!skipped)
+		return tree_status_clear(id);
+	return tree_status_write(id, skipped);
+}
+
+/*
+ * Whether the config upatch of artifact names a base that this node
+ * skipped, which a tree status file records under the base's tree id,
+ * its upatch name.
+ */
+static int tree_base_skipped(const char *artifact)
+{
+	struct upatch_config config;
+	char path[PATH_MAX];
+	struct upatch u;
+	bool config_ok;
+	int fd, ret;
+
+	fd = seal_open_read(artifact);
+	if (fd < 0)
+		return fd;
+	ret = upatch_open_fd(fd, &u);
+	close(fd);
+	if (ret)
+		return ret;
+	config_ok = upatch_signed_config(&u, &config);
+	upatch_close(&u);
+	if (!config_ok)
 		return 0;
-	}
-	return tree_status_write(id, "skipped: module not loaded");
+	if (strsprintf(path, sizeof(path), "%s/%s", BPM_TREE_STATUS_DIR,
+		       config.base) < 0)
+		return -ENAMETOOLONG;
+	fd = seal_open_read(path);
+	if (fd < 0)
+		return fd == -ENOENT ? 0 : fd;
+	close(fd);
+	return 1;
+}
+
+/* Why the add of op went past as skipped, its base or its module. */
+static int tree_skip_reason(const struct tree_operation *op,
+			    const char **reason)
+{
+	char cache[PATH_MAX];
+	const char *layer;
+	int ret;
+
+	ret = tree_artifact_path(&op->artifact, cache, sizeof(cache), &layer);
+	if (ret)
+		return ret;
+	ret = tree_base_skipped(cache);
+	if (ret < 0)
+		return ret;
+	*reason = ret ? "skipped: base not loaded" : "skipped: module not loaded";
+	return 0;
 }
 
 /*
@@ -2003,33 +2104,47 @@ static int tree_record_close(struct json_emit e, const __u8 chain[32])
 	return e.err;
 }
 
+/*
+ * Extend the register with event and append the record e holds, open at
+ * its end, to the eventlog. The record is written out before the extend,
+ * which nothing takes back, though it ends in the value the extend gives:
+ * ended here with a value of the same length, it ends with the real one
+ * the same way. A record that could fail after the extend would leave the
+ * register ahead of the log.
+ */
+static int tree_record_measure(const struct json_emit *e,
+			       const __u8 event[32])
+{
+	__u8 chain[32] = {};
+	int ret;
+
+	ret = tree_record_close(*e, chain);
+	if (!ret)
+		ret = chain_extend(event, chain);
+	if (ret)
+		return ret;
+	ret = tree_record_close(*e, chain);
+	if (!ret)
+		ret = eventlog_append(e->buf);
+	if (!ret)
+		chain_event_logged();
+	return ret;
+}
+
 static int tree_measure_locked(const struct tree_operation *op,
 			       const __u8 operation_digest[32])
 {
-	__u8 event[32], chain[32] = {};
 	struct json_emit e;
 	char line[4096];
+	__u8 event[32];
 	int ret;
 
 	ret = chain_tree_event(op->seq, operation_digest, event);
 	if (ret)
 		return ret;
-	/*
-	 * The record is written out before the extend, which nothing takes
-	 * back, though it ends in the value the extend gives: ended here
-	 * with a value of the same length, it ends with the real one the
-	 * same way. A record that could fail after the extend would leave
-	 * the register ahead of the log.
-	 */
 	e = (struct json_emit){ .buf = line, .cap = sizeof(line) };
 	tree_record_open(&e, op, event);
-	ret = tree_record_close(e, chain);
-	if (!ret)
-		ret = chain_extend(event, chain);
-	if (ret)
-		return ret;
-	ret = tree_record_close(e, chain);
-	return ret ? ret : eventlog_append(line);
+	return tree_record_measure(&e, event);
 }
 
 static int tree_measure_operation(const struct tree_operation *op,
@@ -2045,13 +2160,21 @@ static int tree_measure_operation(const struct tree_operation *op,
 	return ret;
 }
 
+/*
+ * With joining, the operation is one of the snapshot the node joins
+ * through: it is no step of the node's history, which starts where the
+ * snapshot ends, and its line has no history root.
+ */
 static int tree_outcome_record(__s64 seq, const __u8 operation_digest[32],
 			       enum tree_outcome outcome,
 			       const __u8 projection_root[32],
-			       __u8 history_root[32])
+			       __u8 history_root[32], bool joining)
 {
 	int ret;
 
+	if (joining)
+		return tree_outcome_append_snapshot(seq, outcome,
+						    projection_root);
 	ret = chain_history_step(history_root, operation_digest, history_root);
 	if (ret)
 		return ret;
@@ -2060,14 +2183,14 @@ static int tree_outcome_record(__s64 seq, const __u8 operation_digest[32],
 
 static int tree_outcome_unmatched(const struct tree_operation *op,
 				  const __u8 projection_root[32],
-				  __u8 history_root[32])
+				  __u8 history_root[32], bool joining)
 {
 	__u8 digest[32];
 
 	if (sha256_digest_decode(op->operation_digest, digest))
 		return -EINVAL;
 	return tree_outcome_record(op->seq, digest, TREE_OUTCOME_UNMATCHED,
-				   projection_root, history_root);
+				   projection_root, history_root, joining);
 }
 
 /*
@@ -2076,9 +2199,9 @@ static int tree_outcome_unmatched(const struct tree_operation *op,
  * had.
  */
 static int tree_outcomes_passed(const struct tree_publication *pub,
-				__s64 last_seq, __s64 pending_seq,
+				__s64 cursor, __s64 pending_seq,
 				const __u8 projection_root[32],
-				__u8 history_root[32])
+				__u8 history_root[32], bool joining)
 {
 	int ret;
 
@@ -2087,13 +2210,20 @@ static int tree_outcomes_passed(const struct tree_publication *pub,
 
 		if (op->seq >= pending_seq)
 			break;
-		if (op->seq <= last_seq)
+		if (op->seq <= cursor)
 			continue;
-		ret = tree_outcome_unmatched(op, projection_root, history_root);
+		ret = tree_outcome_unmatched(op, projection_root, history_root,
+					     joining);
 		if (ret)
 			return ret;
 	}
 	return 0;
+}
+
+/* Whether st records a join through a snapshot that is not finished. */
+static bool tree_state_joining(const struct tree_state *st)
+{
+	return st->join_seq && st->last_seq < st->join_seq;
 }
 
 /*
@@ -2103,15 +2233,20 @@ static int tree_outcomes_passed(const struct tree_publication *pub,
  * register with it a second time this boot. The install's answer went
  * with the process, so an add whose upatch is not loaded is one whose
  * module was absent.
+ *
+ * With joining, pub is the snapshot the node joins through: the cursor
+ * is the one within it, and the lines are those of its operations.
  */
 static int tree_recover_pending(const struct tree_publication *pub,
 				struct tree_state *state,
-				__u8 history_root[32])
+				__u8 history_root[32], bool joining)
 {
+	__s64 *cursor = joining ? &state->join_cursor : &state->last_seq;
 	struct tree_pending pending;
 	const struct tree_operation *op = NULL;
 	__u8 digest[32], previous[32], next[32], replay[32];
-	bool applied = false, event_present = false, absent;
+	bool applied = false, event_present = false;
+	const char *skipped = NULL;
 	int ret;
 
 	ret = tree_pending_read(&pending);
@@ -2124,7 +2259,7 @@ static int tree_recover_pending(const struct tree_publication *pub,
 	 * publication may since have moved on to a segment that no longer
 	 * holds it.
 	 */
-	if (pending.seq <= state->last_seq) {
+	if (pending.seq <= *cursor) {
 		unlink(BPM_TREE_PENDING_PATH);
 		return 0;
 	}
@@ -2171,76 +2306,148 @@ static int tree_recover_pending(const struct tree_publication *pub,
 		if (ret)
 			return ret;
 	}
-	ret = tree_outcomes_passed(pub, state->last_seq, op->seq, previous,
-				   history_root);
+	ret = tree_outcomes_passed(pub, *cursor, op->seq, previous,
+				   history_root, joining);
 	if (ret)
 		return ret;
-	absent = !strcmp(op->op, "add") && !upatch_loaded_pins(op->id) &&
-		 !java_agent_loaded(op->id);
+	if (!strcmp(op->op, "add")) {
+		ret = upatch_loaded_pins(op->id);
+		if (ret < 0)
+			return ret;
+		if (!ret && !java_agent_loaded(op->id)) {
+			ret = tree_skip_reason(op, &skipped);
+			if (ret)
+				return ret;
+		}
+	}
 	ret = tree_outcome_record(op->seq, digest,
-				  absent ? TREE_OUTCOME_MODULE_ABSENT :
-					   TREE_OUTCOME_APPLIED,
-				  next, history_root);
+				  skipped ? TREE_OUTCOME_MODULE_ABSENT :
+					    TREE_OUTCOME_APPLIED,
+				  next, history_root, joining);
 	if (ret)
 		return ret;
 	hex_encode(next, sizeof(next), state->projection_root);
 	hex_encode(next, sizeof(next), state->projection_root_tpm);
-	state->last_seq = op->seq;
-	ret = tree_state_write(state);
+	*cursor = op->seq;
+	ret = tree_status_update(op->id, skipped);
 	if (!ret)
-		ret = tree_status_update(op->id, absent);
+		ret = tree_state_write(state);
 	if (ret)
 		return ret;
 	unlink(BPM_TREE_PENDING_PATH);
 	return 0;
 }
 
+/* Where a sync failed, for its message and its report. */
+static struct tree_failure_rec {
+	const char *phase;
+	bool have_op;
+	__s64 seq;
+	char id[TREE_STRING_MAX];
+	/* An errno, or the exit status of the upatch command. */
+	int err;
+	bool status;
+} tree_failure;
+
+/*
+ * Records where the sync failed; cmd_bpm_tree_sync() says it once, as
+ * every failure ends the sync, in the words the report carries.
+ */
 static void tree_sync_report_error(const char *phase,
 				   const struct tree_operation *op, int ret)
 {
-	int err;
-
-	if (ret > 0) {
-		if (op)
-			pr_err("bpm tree sync: phase=%s seq=%lld id=%s rc=%d "
-			       "(command status)", phase, (__s64)op->seq,
-			       op->id, ret);
-		else
-			pr_err("bpm tree sync: phase=%s rc=%d (command status)",
-			       phase, ret);
-		return;
+	tree_failure.phase = phase;
+	tree_failure.have_op = op;
+	tree_failure.status = ret > 0;
+	tree_failure.err = ret < 0 ? -ret : ret;
+	if (op) {
+		tree_failure.seq = op->seq;
+		bpm_copy_string(tree_failure.id, sizeof(tree_failure.id),
+				op->id);
 	}
-	err = ret < 0 ? -ret : 0;
-
-	if (op)
-		pr_err("bpm tree sync: phase=%s seq=%lld id=%s rc=%d (%s)",
-		       phase, (__s64)op->seq, op->id, ret,
-		       err ? strerror(err) : "success");
-	else
-		pr_err("bpm tree sync: phase=%s rc=%d (%s)", phase, ret,
-		       err ? strerror(err) : "success");
 }
 
-/*
- * The publication reference names, a tag or a manifest digest, signed and
- * with what tree sync checks before it applies anything.
- */
-static int tree_fetch_checked(struct tree_source *src, const char *reference,
-			      struct tree_publication *pub,
-			      char *manifest_digest, size_t digest_sz)
+/* In the words tree_failure_message() writes to the report. */
+static void tree_sync_log_failure(void)
+{
+	const struct tree_failure_rec *f = &tree_failure;
+
+	if (f->have_op && f->status)
+		bpm_err("bpm tree sync: %s failed at seq %lld, operation %s: the upatch command exited with status %d",
+			f->phase, (__s64)f->seq, f->id, f->err);
+	else if (f->have_op)
+		bpm_err("bpm tree sync: %s failed at seq %lld, operation %s: %s",
+			f->phase, (__s64)f->seq, f->id, strerror(f->err));
+	else if (f->status)
+		bpm_err("bpm tree sync: %s failed: the upatch command exited with status %d",
+			f->phase, f->err);
+	else
+		bpm_err("bpm tree sync: %s failed: %s", f->phase,
+			strerror(f->err));
+}
+
+/* The failure tree_sync_report_error() logged, for the report. */
+static void tree_failure_message(char *buf, size_t size)
+{
+	char at[TREE_STRING_MAX + 48] = "";
+	char why[64];
+
+	if (tree_failure.have_op &&
+	    strsprintf(at, sizeof(at), " at seq %lld, operation %s",
+		       (__s64)tree_failure.seq, tree_failure.id) < 0)
+		at[0] = '\0';
+	if (!tree_failure.status)
+		bpm_copy_string(why, sizeof(why), strerror(tree_failure.err));
+	else if (strsprintf(why, sizeof(why),
+			    "the upatch command exited with status %d",
+			    tree_failure.err) < 0)
+		why[0] = '\0';
+	if (strsprintf(buf, size, "%s failed%s: %s", tree_failure.phase, at,
+		       why) < 0)
+		bpm_copy_string(buf, size, tree_failure.phase);
+}
+
+static int tree_publication_checked(struct tree_publication *pub)
 {
 	int bad_op, ret;
 
-	ret = bpm_tree_fetch_publication(&src->c, src->repository, reference,
-					 get_cert_path(), src->trusted, pub,
-					 manifest_digest, digest_sz);
-	if (ret)
-		return ret;
 	ret = tree_publication_verify(pub, &bad_op);
 	if (ret && bad_op >= 0)
 		tree_sync_report_error("operation_validate",
 				       &pub->operations[bad_op], ret);
 	return ret;
+}
+
+/*
+ * The publication at reference, where a chain of publications starts: the
+ * one whose signature the node checks, with what tree sync checks before
+ * it applies anything.
+ */
+static int tree_fetch_signed(struct tree_source *src, const char *reference,
+			     struct tree_publication *pub,
+			     char *manifest_digest, size_t digest_sz)
+{
+	int ret;
+
+	ret = bpm_tree_fetch_publication(&src->c, src->repository, reference,
+					 get_cert_path(), src->trusted, pub,
+					 manifest_digest, digest_sz);
+	return ret ? ret : tree_publication_checked(pub);
+}
+
+/*
+ * A publication of the chain past its start, by the digest a publication
+ * of the chain names: held to that digest, not to a signature.
+ */
+static int tree_fetch_named(struct tree_source *src, const char *named,
+			    struct tree_publication *pub,
+			    char *manifest_digest, size_t digest_sz)
+{
+	int ret;
+
+	ret = bpm_tree_fetch_named(&src->c, src->repository, named, pub,
+				   manifest_digest, digest_sz);
+	return ret ? ret : tree_publication_checked(pub);
 }
 
 /*
@@ -2294,15 +2501,17 @@ static int tree_walk_add(struct tree_walk *w, const struct tree_publication *pub
 
 /*
  * Back from the publication the tag names to the segment the cursor
- * last_seq lies in, each sealed segment fetched by the digest its
- * successor names and checked as the one it names. Nothing is applied
+ * last_seq lies in, each segment fetched by the digest its successor
+ * names and checked as the one it names. Nothing is applied
  * before the whole chain is known, and a gap, a fork or a walk past its
- * limit refuses the sync.
+ * limit refuses the sync. The limit counts the operations past
+ * limit_from: seq 0 for a sync, and for a repair of the cache the seq the
+ * node joined its tree at, where that walk ends.
  */
 static int tree_walk_back(struct tree_source *src,
 			  const struct tree_publication *tag,
 			  const char *tag_digest, __s64 last_seq,
-			  struct tree_walk *w)
+			  __s64 limit_from, struct tree_walk *w)
 {
 	const struct tree_publication *succ = tag;
 	struct tree_publication fetched[2] = {};
@@ -2311,28 +2520,30 @@ static int tree_walk_back(struct tree_source *src,
 
 	ret = tree_walk_add(w, tag, tag_digest);
 	while (!ret && succ->base_seq > last_seq) {
-		ret = tree_walk_within(succ->base_seq, last_seq);
+		ret = tree_walk_within(succ->base_seq - limit_from,
+				       last_seq - limit_from);
 		if (ret) {
-			pr_err("bpm tree sync: the segment that starts after seq %lld is more than %d operations past seq %lld, where this node is",
-			       succ->base_seq,
-			       last_seq ? TREE_MAX_WALK_OPS : TREE_MAX_JOIN_OPS,
-			       last_seq);
+			bpm_err("bpm tree sync: the publication that starts after seq %lld is more than %d operations past seq %lld, where this node is",
+				succ->base_seq,
+				last_seq > limit_from ? TREE_MAX_WALK_OPS :
+							TREE_MAX_JOIN_OPS,
+				last_seq);
 			tree_sync_report_error("segment_walk", NULL, ret);
 			break;
 		}
 		tree_publication_free(&fetched[next]);
-		ret = tree_fetch_checked(src, succ->segment_manifest_digest,
-					 &fetched[next], digest, sizeof(digest));
+		ret = tree_fetch_named(src, succ->segment_manifest_digest,
+				       &fetched[next], digest, sizeof(digest));
 		if (ret) {
-			pr_err("bpm tree sync: the sealed segment %s, which ends at seq %lld, cannot be fetched or does not verify",
-			       succ->segment_manifest_digest, succ->base_seq);
+			bpm_err("bpm tree sync: the segment %s, which ends at seq %lld, cannot be fetched or does not verify",
+				succ->segment_manifest_digest, succ->base_seq);
 			tree_sync_report_error("segment_fetch", NULL, ret);
 			break;
 		}
 		ret = tree_segment_precedes(&fetched[next], digest, succ);
 		if (ret) {
-			pr_err("bpm tree sync: the sealed segment %s is not the one before the segment that starts after seq %lld",
-			       succ->segment_manifest_digest, succ->base_seq);
+			bpm_err("bpm tree sync: the segment %s is not the one before the publication that starts after seq %lld",
+				succ->segment_manifest_digest, succ->base_seq);
 			tree_sync_report_error("segment_chain", NULL, ret);
 			break;
 		}
@@ -2350,26 +2561,26 @@ struct tree_sync {
 	bool have_state;
 	/* The history root at state.last_seq. */
 	__u8 history_root[32];
+	/*
+	 * The operations being applied are a snapshot's: the cursor is
+	 * state.join_cursor, and their outcomes are no step of the
+	 * history.
+	 */
+	bool joining;
 	bool dry_run;
 	/* The cursor a dry run reports, which it moves in memory alone. */
 	__s64 dry_seq;
 	int selected, skipped, applied, module_skipped;
 };
 
-/*
- * Acceptance steps 4 and 5: the segment starts where this node's history
- * was at its base, and its operations up to the cursor are the ones the
- * node processed, so a registry that serves another history than the one
- * the node went through is refused, inside a segment as at its base.
- */
-static int tree_history_check(const struct tree_publication *pub,
-			      const struct tree_sync *sync)
+/* Acceptance step 4: the segment starts where this node's history was. */
+static int tree_history_base_check(const struct tree_publication *pub,
+				   const struct tree_sync *sync)
 {
 	__u8 projection_root[32], node[32], doc[32];
-	__s64 last_seq = sync->state.last_seq;
 	int ret = 0;
 
-	if (pub->base_seq == last_seq)
+	if (pub->base_seq == sync->state.last_seq)
 		memcpy(node, sync->history_root, sizeof(node));
 	else
 		ret = tree_outcomes_read(pub->base_seq, pub->base_seq, NULL,
@@ -2379,17 +2590,42 @@ static int tree_history_check(const struct tree_publication *pub,
 	if (!ret && memcmp(node, doc, sizeof(doc)))
 		ret = -EKEYREJECTED;
 	if (ret) {
-		pr_err("bpm tree sync: the segment that starts after seq %lld does not start from this node's history there",
-		       pub->base_seq);
+		bpm_err("bpm tree sync: the segment that starts after seq %lld does not start from this node's history there",
+			pub->base_seq);
 		tree_sync_report_error("history_base", NULL, ret);
-		return ret;
 	}
+	return ret;
+}
+
+/*
+ * Acceptance steps 4 and 5: the segment starts where this node's history
+ * was at its base, and its operations up to the cursor are the ones the
+ * node processed, so a registry that serves another history than the one
+ * the node went through is refused, inside a segment as at its base.
+ *
+ * A node that joined through a snapshot has no root before the seq it
+ * joined at, and the snapshot of a head lies inside the open segment.
+ * For a segment that starts before that seq, step 5 alone holds it to
+ * the root the node joined with: its base root and its operations up to
+ * the cursor fold to that root only when they are the tree's.
+ */
+static int tree_history_check(const struct tree_publication *pub,
+			      const struct tree_sync *sync)
+{
+	__s64 last_seq = sync->state.last_seq;
+	__u8 doc[32];
+	int ret = 0;
+
+	if (pub->base_seq >= sync->state.join_seq)
+		ret = tree_history_base_check(pub, sync);
+	if (ret)
+		return ret;
 	ret = tree_history_at(pub, last_seq, doc);
 	if (!ret && memcmp(sync->history_root, doc, sizeof(doc)))
 		ret = -EKEYREJECTED;
 	if (ret) {
-		pr_err("bpm tree sync: the operations of the publication up to seq %lld are not the ones this node processed",
-		       last_seq);
+		bpm_err("bpm tree sync: the operations of the publication up to seq %lld are not the ones this node processed",
+			last_seq);
 		tree_sync_report_error("history_prefix", NULL, ret);
 	}
 	return ret;
@@ -2434,8 +2670,8 @@ static int tree_dry_pass(struct tree_sync *sync,
 				  sync->history_root);
 }
 
-static int tree_apply_operations(struct tree_sync *sync,
-				 struct tree_publication *pub)
+static int tree_apply_each(struct tree_sync *sync,
+			   struct tree_publication *pub)
 {
 	struct tree_state *st = &sync->state;
 	__u8 root[32];
@@ -2449,9 +2685,9 @@ static int tree_apply_operations(struct tree_sync *sync,
 		struct tree_operation *op = &pub->operations[i];
 		__u8 digest[32], next[32];
 		char artifact[PATH_MAX];
-		bool skipped_module = false;
+		const char *skipped = NULL;
 
-		if (op->seq <= st->last_seq)
+		if (op->seq <= (sync->joining ? st->join_cursor : st->last_seq))
 			continue;
 		ret = tree_selector_matches(&op->selector);
 		if (ret < 0) {
@@ -2463,19 +2699,23 @@ static int tree_apply_operations(struct tree_sync *sync,
 		else
 			sync->skipped++;
 		if (sync->dry_run) {
-			ret = tree_dry_pass(sync, op);
+			ret = sync->joining ? 0 : tree_dry_pass(sync, op);
 			if (ret)
 				return ret;
 			continue;
 		}
 		if (!ret) {
 			ret = tree_outcome_unmatched(op, root,
-						     sync->history_root);
+						     sync->history_root,
+						     sync->joining);
 			if (ret) {
 				tree_sync_report_error("tree_outcome_append", op, ret);
 				return ret;
 			}
-			st->last_seq = op->seq;
+			if (sync->joining)
+				st->join_cursor = op->seq;
+			else
+				st->last_seq = op->seq;
 			continue;
 		}
 		ret = sha256_digest_decode(op->operation_digest, digest);
@@ -2501,11 +2741,29 @@ static int tree_apply_operations(struct tree_sync *sync,
 			return -EINVAL;
 		if (ret == UPATCH_INSTALL_TARGET_MISSING &&
 		    !strcmp(op->op, "add")) {
-			skipped_module = true;
+			skipped = "skipped: module not loaded";
 			ret = 0;
 			sync->module_skipped++;
-			pr_warn("bpm tree: skipped %s: module not loaded", op->id);
+			pr_warn("bpm tree sync: skipped %s: its module is not loaded",
+				op->id);
+		} else if (ret == UPATCH_INSTALL_BASE_MISSING &&
+			   !strcmp(op->op, "add")) {
+			int base = tree_base_skipped(artifact);
+
+			if (base < 0) {
+				ret = base;
+			} else if (base) {
+				skipped = "skipped: base not loaded";
+				ret = 0;
+				sync->module_skipped++;
+				pr_warn("bpm tree sync: skipped %s: the tree skipped its base upatch",
+					op->id);
+			}
 		}
+		/* upatch load exits 1 where upatch_install() tells these apart. */
+		if (ret == UPATCH_INSTALL_TARGET_MISSING ||
+		    ret == UPATCH_INSTALL_BASE_MISSING)
+			ret = 1;
 		if (ret) {
 			tree_sync_report_error("upatch_install", op, ret);
 			return ret;
@@ -2529,29 +2787,49 @@ static int tree_apply_operations(struct tree_sync *sync,
 			return ret;
 		}
 		ret = tree_outcome_record(op->seq, digest,
-					  skipped_module ?
+					  skipped ?
 					  TREE_OUTCOME_MODULE_ABSENT :
 					  TREE_OUTCOME_APPLIED,
-					  next, sync->history_root);
+					  next, sync->history_root,
+					  sync->joining);
 		if (ret) {
 			tree_sync_report_error("tree_outcome_append", op, ret);
 			return ret;
 		}
-		st->last_seq = op->seq;
+		if (sync->joining)
+			st->join_cursor = op->seq;
+		else
+			st->last_seq = op->seq;
 		sync->applied++;
+		ret = tree_status_update(op->id, skipped);
+		if (ret) {
+			tree_sync_report_error("tree_status_write", op, ret);
+			return ret;
+		}
 		ret = tree_state_write(st);
 		if (ret) {
 			tree_sync_report_error("tree_state_commit", op, ret);
 			return ret;
 		}
-		ret = tree_status_update(op->id, skipped_module);
-		if (ret) {
-			tree_sync_report_error("tree_status_write", op, ret);
-			return ret;
-		}
 		unlink(BPM_TREE_PENDING_PATH);
 	}
 	return 0;
+}
+
+/*
+ * The running JVMs are asked once for the Java loads and unloads of the
+ * segment or snapshot, those of a sync that stops among them too: what
+ * was applied stands. A walk asks them once per segment.
+ */
+static int tree_apply_operations(struct tree_sync *sync,
+				 struct tree_publication *pub)
+{
+	int ret;
+
+	upatch_java_defer();
+	ret = tree_apply_each(sync, pub);
+	upatch_java_flush("tree sync");
+	return ret;
 }
 
 /*
@@ -2572,8 +2850,8 @@ static int tree_apply_segment(struct tree_sync *sync,
 				       manifest_digest);
 	if (ret) {
 		ret = ret < 0 ? ret : -ERANGE;
-		pr_err("bpm tree sync: the segment %s does not follow seq %lld, where this node is",
-		       manifest_digest, sync->state.last_seq);
+		bpm_err("bpm tree sync: the segment %s does not follow seq %lld, where this node is",
+			manifest_digest, sync->state.last_seq);
 		tree_sync_report_error("segment_chain", NULL, ret);
 		return ret;
 	}
@@ -2582,7 +2860,7 @@ static int tree_apply_segment(struct tree_sync *sync,
 		return ret;
 	if (oldest) {
 		ret = tree_recover_pending(pub, &sync->state,
-					   sync->history_root);
+					   sync->history_root, false);
 		if (ret) {
 			tree_sync_report_error("pending_recovery", NULL, ret);
 			return ret;
@@ -2600,33 +2878,45 @@ static int tree_apply_segment(struct tree_sync *sync,
  * by its digest and checked as before, and the tag's document, which the
  * walk holds, last.
  */
+/* The sealed segment seg that the walk back passed, fetched again. */
+static int tree_walk_segment(struct tree_source *src,
+			     const struct tree_segment *seg,
+			     struct tree_publication *pub, char *digest,
+			     size_t digest_sz)
+{
+	char want[BPM_MAX_DIGEST];
+	__u8 got[32];
+	int ret;
+
+	sha256_digest_encode(seg->manifest_digest, want);
+	ret = tree_fetch_named(src, want, pub, digest, digest_sz);
+	if (!ret && (sha256_digest_decode(digest, got) ||
+		     memcmp(got, seg->manifest_digest, sizeof(got))))
+		ret = -ERANGE;
+	if (ret) {
+		bpm_err("bpm tree sync: the segment %s, which ends at seq %lld, cannot be fetched again or has changed",
+			want, seg->head_seq);
+		tree_sync_report_error("segment_fetch", NULL, ret);
+	}
+	return ret;
+}
+
 static int tree_walk_forward(struct tree_source *src, struct tree_sync *sync,
 			     const struct tree_walk *w,
 			     struct tree_publication *tag,
 			     const char *tag_digest)
 {
-	char want[BPM_MAX_DIGEST], digest[BPM_MAX_DIGEST];
-	__u8 got[32];
+	char digest[BPM_MAX_DIGEST];
 	int ret;
 
 	for (size_t i = w->n; i-- > 1;) {
 		struct tree_publication seg = {};
 
-		sha256_digest_encode(w->segments[i].manifest_digest, want);
-		ret = tree_fetch_checked(src, want, &seg, digest,
-					 sizeof(digest));
-		if (!ret && (sha256_digest_decode(digest, got) ||
-			     memcmp(got, w->segments[i].manifest_digest,
-				    sizeof(got))))
-			ret = -ERANGE;
-		if (ret) {
-			pr_err("bpm tree sync: the sealed segment %s, which ends at seq %lld, cannot be fetched again or has changed",
-			       want, w->segments[i].head_seq);
-			tree_sync_report_error("segment_fetch", NULL, ret);
-		} else {
+		ret = tree_walk_segment(src, &w->segments[i], &seg, digest,
+					sizeof(digest));
+		if (!ret)
 			ret = tree_apply_segment(sync, &seg, digest,
 						 i == w->n - 1);
-		}
 		tree_publication_free(&seg);
 		if (ret)
 			return ret;
@@ -2634,67 +2924,545 @@ static int tree_walk_forward(struct tree_source *src, struct tree_sync *sync,
 	return tree_apply_segment(sync, tag, tag_digest, w->n == 1);
 }
 
-static int cmd_bpm_tree_sync(bool dry_run, const char *report_path)
+static int tree_left_load(struct tree_left **out)
+{
+	struct tree_left *left = xcalloc(1, sizeof(*left));
+	int ret;
+
+	if (!left)
+		return -ENOMEM;
+	ret = tree_left_read(left);
+	if (ret) {
+		xfree(left, sizeof(*left));
+		return ret;
+	}
+	*out = left;
+	return 0;
+}
+
+/* The publication is of the tree the subscription names, if it names one. */
+static int tree_expected_check(const struct tree_publication *pub,
+			       const struct bpm_tree_config *cfg)
+{
+	int ret = tree_publication_expected(pub, cfg->tree_id);
+
+	if (ret)
+		bpm_err("bpm tree sync: the publication is of tree %s, the subscription names %s",
+			pub->tree_id, cfg->tree_id);
+	return ret;
+}
+
+/*
+ * A node that joins a tree again takes it from its first operation, or
+ * from the snapshot its newest segment names when it has no state.
+ * Until it is back where it left, its state holds nothing to refuse an
+ * older publication with: none at first, then the first segment a leave
+ * wrote, then each sealed segment of the walk in turn, all of a lower
+ * generation than the one it left at. The record of the leave refuses a
+ * publication from before it, at every sync: past the leave it refuses
+ * nothing the state would take.
+ */
+static int tree_rejoin_check(const struct tree_publication *pub)
+{
+	struct tree_left *left;
+	int ret;
+
+	ret = tree_left_load(&left);
+	if (ret)
+		return ret;
+	ret = tree_left_allows(left, pub);
+	xfree(left, sizeof(*left));
+	return ret;
+}
+
+/* A node that has applied nothing of pub's tree joins at pub's snapshot. */
+static bool tree_names_snapshot(const struct tree_publication *pub)
+{
+	return pub->base_seq && pub->snapshot_manifest_digest[0];
+}
+
+/*
+ * Where a node that has applied nothing of a tree joins it: back from
+ * the publication at the tag, each segment fetched by the digest its
+ * successor names, to the first that names a snapshot, or to the one
+ * that starts the tree. A head without operations names no snapshot of
+ * its own, and the segment it names holds the snapshot at its base.
+ * Every publication it passes goes into w, newest first, so that the
+ * walk from the join fetches none of them again. Without a snapshot the
+ * node walks the tree from seq 0, refused here past its limit.
+ * Returns 1 with the tag itself, 0 with the segment in *found and its
+ * manifest digest in digest, which the caller frees.
+ */
+static int tree_join_find(struct tree_source *src,
+			  const struct tree_publication *tag,
+			  const char *tag_digest, struct tree_walk *w,
+			  struct tree_publication *found, char *digest,
+			  size_t digest_sz)
+{
+	const struct tree_publication *succ = tag;
+	struct tree_publication fetched[2] = {};
+	int next = 0, ret;
+
+	*found = (struct tree_publication){};
+	ret = tree_walk_add(w, tag, tag_digest);
+	while (!ret && !tree_names_snapshot(succ) && succ->base_seq > 0) {
+		ret = tree_walk_within(tag->base_seq - succ->base_seq, 0);
+		if (ret) {
+			bpm_err("bpm tree sync: no segment within %d operations before seq %lld names a snapshot to join at",
+				TREE_MAX_JOIN_OPS, tag->base_seq);
+			tree_sync_report_error("segment_walk", NULL, ret);
+			break;
+		}
+		tree_publication_free(&fetched[next]);
+		ret = tree_fetch_named(src, succ->segment_manifest_digest,
+				       &fetched[next], digest, digest_sz);
+		if (ret) {
+			bpm_err("bpm tree sync: the segment %s, which ends at seq %lld, cannot be fetched or does not verify",
+				succ->segment_manifest_digest, succ->base_seq);
+			tree_sync_report_error("segment_fetch", NULL, ret);
+			break;
+		}
+		ret = tree_segment_precedes(&fetched[next], digest, succ);
+		if (ret) {
+			bpm_err("bpm tree sync: the segment %s is not the one before the publication that starts after seq %lld",
+				succ->segment_manifest_digest, succ->base_seq);
+			tree_sync_report_error("segment_chain", NULL, ret);
+			break;
+		}
+		ret = tree_walk_add(w, &fetched[next], digest);
+		succ = &fetched[next];
+		next ^= 1;
+	}
+	if (!ret && !tree_names_snapshot(succ)) {
+		ret = tree_walk_within(tag->base_seq, 0);
+		if (ret) {
+			bpm_err("bpm tree sync: the publication that starts after seq %lld is more than %d operations past seq 0, where this node is",
+				tag->base_seq, TREE_MAX_JOIN_OPS);
+			tree_sync_report_error("segment_walk", NULL, ret);
+		}
+	}
+	if (!ret && succ != tag) {
+		/* succ is fetched[next ^ 1], the last one fetched. */
+		*found = fetched[next ^ 1];
+		fetched[next ^ 1] = (struct tree_publication){};
+	}
+	tree_publication_free(&fetched[0]);
+	tree_publication_free(&fetched[1]);
+	if (ret)
+		return ret;
+	return succ == tag ? 1 : 0;
+}
+
+/*
+ * A node without a state joins through the snapshot the publication
+ * names, and one whose state records a join it did not finish goes on
+ * with that snapshot, whatever the tree has published since. A leave
+ * records such a join as the state of the tree it joins.
+ */
+static bool tree_join_due(const struct tree_sync *sync,
+			  const struct tree_publication *pub)
+{
+	const struct tree_state *st = &sync->state;
+
+	if (sync->have_state)
+		return tree_state_joining(st);
+	return tree_names_snapshot(pub);
+}
+
+static void tree_snapshot_refused(const char *manifest_digest,
+				  const char *tree_id, __s64 seq)
+{
+	bpm_err("bpm tree sync: the snapshot %s of tree %s at seq %lld cannot be fetched or is not the one its publication names",
+		manifest_digest, tree_id, seq);
+	bpm_err("bpm tree sync: the node joins through no other snapshot; the next sync fetches this one again");
+}
+
+/* The snapshot pub names, held to all pub says of it. */
+static int tree_snapshot_fetch(struct tree_source *src,
+			       const struct tree_publication *pub,
+			       struct tree_publication *snap)
+{
+	int ret;
+
+	ret = bpm_tree_fetch_snapshot(&src->c, src->repository, pub, snap);
+	if (ret)
+		tree_snapshot_refused(pub->snapshot_manifest_digest,
+				      pub->tree_id, pub->base_seq);
+	return ret;
+}
+
+/*
+ * The snapshot pub names, held to all pub says of it, and named in the
+ * state for the syncs that go on with it.
+ */
+static int tree_join_start(struct tree_source *src, struct tree_state *st,
+			   const struct tree_publication *pub,
+			   struct tree_publication *snap)
+{
+	st->join_seq = pub->base_seq;
+	bpm_copy_string(st->join_history_root, sizeof(st->join_history_root),
+			pub->history_root);
+	bpm_copy_string(st->join_manifest_digest,
+			sizeof(st->join_manifest_digest),
+			pub->snapshot_manifest_digest);
+	return bpm_tree_fetch_snapshot(&src->c, src->repository, pub, snap);
+}
+
+/*
+ * The snapshot the state names, held to what the state says of it: the
+ * signed publication gave those values, and the digest is that of the
+ * manifest, which names the document's. The state keeps no count of its
+ * operations: the sync that named the snapshot there held it to the
+ * publication's, and the digest allows no other document.
+ */
+static int tree_join_fetch(struct tree_source *src,
+			   const struct tree_state *st,
+			   struct tree_publication *snap)
+{
+	int ret;
+
+	ret = bpm_tree_fetch_snapshot_named(&src->c, src->repository,
+					    st->join_manifest_digest, snap);
+	if (ret)
+		return ret;
+	ret = tree_snapshot_at(snap, st->tree_id, st->join_seq,
+			       st->join_history_root);
+	if (ret)
+		tree_publication_free(snap);
+	return ret;
+}
+
+/*
+ * The node's records from the snapshot on: the line of the join follows
+ * those of the snapshot's operations with the roots there, where the
+ * node's history starts, and the cursor moves to the snapshot's seq,
+ * from where a sync goes on as on any node.
+ */
+static int tree_join_done(struct tree_sync *sync)
+{
+	struct tree_state *st = &sync->state;
+	__u8 projection[32];
+	int ret;
+
+	if (hex_decode(st->projection_root, projection, sizeof(projection)) ||
+	    hex_decode(st->join_history_root, sync->history_root,
+		       sizeof(sync->history_root)))
+		return -EINVAL;
+	st->join_cursor = st->join_seq;
+	st->last_seq = st->join_seq;
+	if (sync->dry_run)
+		return 0;
+	ret = tree_outcomes_join(st->join_seq, projection, sync->history_root);
+	if (!ret)
+		ret = tree_state_write(st);
+	return ret;
+}
+
+/*
+ * Join through a snapshot: its operations in place of every segment
+ * before the one that names it, applied and measured as a segment's
+ * are. The state names the snapshot before the first of them, so a join
+ * that stops goes on with the same one, from the outcomes its cursor
+ * covers: the lines past them are those of operations the state did not
+ * commit, which are processed again. A dry run that starts a join has
+ * no state and writes none, so it leaves the outcomes alone.
+ */
+static int tree_join(struct tree_source *src, struct tree_sync *sync,
+		     const struct tree_publication *pub,
+		     const char *manifest_digest)
+{
+	struct tree_state *st = &sync->state;
+	struct tree_publication snap = {};
+	int ret;
+
+	if (sync->have_state)
+		ret = tree_join_fetch(src, st, &snap);
+	else
+		ret = tree_join_start(src, st, pub, &snap);
+	if (ret) {
+		tree_snapshot_refused(st->join_manifest_digest, st->tree_id,
+				      st->join_seq);
+		tree_sync_report_error("snapshot_fetch", NULL, ret);
+		return ret;
+	}
+	sync->joining = true;
+	if (sync->have_state || !sync->dry_run) {
+		ret = tree_outcomes_join_resume(st->join_cursor);
+		if (ret) {
+			tree_sync_report_error("outcomes_check", NULL, ret);
+			goto out;
+		}
+	}
+	ret = tree_recover_pending(&snap, st, sync->history_root, true);
+	if (ret) {
+		tree_sync_report_error("pending_recovery", NULL, ret);
+		goto out;
+	}
+	if (!sync->have_state) {
+		ret = tree_record(sync, pub, manifest_digest);
+		if (ret)
+			goto out;
+	}
+	ret = tree_apply_operations(sync, &snap);
+	if (ret)
+		goto out;
+	ret = tree_join_done(sync);
+	if (ret)
+		tree_sync_report_error("tree_state_commit_join", NULL, ret);
+out:
+	sync->joining = false;
+	tree_publication_free(&snap);
+	return ret;
+}
+
+/* The state of a node that follows tree_id and has applied nothing of it. */
+static void tree_state_start(struct tree_state *st, const char *tree_id)
+{
+	*st = (struct tree_state){ .schema = 1 };
+	bpm_copy_string(st->tree_id, sizeof(st->tree_id), tree_id);
+	memset(st->projection_root, '0', 64);
+	memset(st->projection_root_tpm, '0', 64);
+}
+
+/*
+ * The report of sync, to path, or to standard output for none or "-", as
+ * upatch load writes its own: result, op, phase, errno and category first,
+ * then the counts and the cursor, which are null where the sync failed
+ * before it read the node's state. leaving is the leave a dry run found to
+ * make, or NULL.
+ */
+static int tree_write_report(const char *path, const struct tree_sync *sync,
+			     int ret, enum tree_answer answer,
+			     const struct tree_leaving *leaving)
+{
+	const struct tree_state *s = &sync->state;
+	struct json_emit e = { .max = JSON_MAX_BYTES };
+	bool tpm_available = chain_bound();
+	char message[TREE_STRING_MAX + 160];
+	const char *errname;
+	int err = 0;
+
+	if (ret && tree_failure.phase)
+		tree_failure_message(message, sizeof(message));
+	if (ret && !tree_failure.status)
+		err = tree_failure.phase ? tree_failure.err : -ret;
+	errname = err ? strerrorname_np(err) : NULL;
+	json_obj_open(&e);
+	json_kv_int(&e, "schema", 1);
+	json_kv_string(&e, "result", ret ? "failed" : "ok");
+	json_kv_string(&e, "op", "tree_sync");
+	json_kv_string(&e, "phase", !ret ? "done" :
+		       tree_failure.phase ? tree_failure.phase : "unknown");
+	if (err)
+		json_kv_int(&e, "errno", err);
+	else
+		json_kv_null(&e, "errno");
+	if (errname)
+		json_kv_string(&e, "errno_name", errname);
+	else
+		json_kv_null(&e, "errno_name");
+	json_kv_string(&e, "category", ret ? "unknown" : "ok");
+	if (ret)
+		json_kv_string(&e, "message", tree_failure.phase ?
+			       message : strerror(-ret));
+	else
+		json_kv_null(&e, "message");
+	if (ret && tree_failure.have_op) {
+		json_kv_int(&e, "seq", tree_failure.seq);
+		json_kv_string(&e, "id", tree_failure.id);
+	} else {
+		json_kv_null(&e, "seq");
+		json_kv_null(&e, "id");
+	}
+	if (ret && tree_failure.status)
+		json_kv_int(&e, "upatch_status", tree_failure.err);
+	else
+		json_kv_null(&e, "upatch_status");
+	json_kv_bool(&e, "dry_run", sync->dry_run);
+	json_kv_int(&e, "selected", sync->selected);
+	json_kv_int(&e, "skipped", sync->skipped);
+	json_kv_int(&e, "applied", sync->applied);
+	json_kv_int(&e, "module_skipped", sync->module_skipped);
+	json_kv_bool(&e, "tpm_available", tpm_available);
+	if (sync->have_state || !ret)
+		json_kv_int(&e, "last_seq", s->last_seq);
+	else
+		json_kv_null(&e, "last_seq");
+	if (tpm_available && (sync->have_state || !ret))
+		json_kv_string(&e, "projection_root_tpm",
+			       s->projection_root_tpm);
+	else
+		json_kv_null(&e, "projection_root_tpm");
+	if (answer == TREE_NOT_ASKED)
+		json_kv_null(&e, "assigned");
+	else
+		json_kv_bool(&e, "assigned", answer == TREE_ASSIGNED);
+	if (leaving)
+		tree_leaving_emit(&e, leaving);
+	else
+		json_kv_null(&e, "leaving");
+	json_obj_close(&e);
+	err = e.err;
+	if (!err && path && path[0] && strcmp(path, "-")) {
+		struct seal_output out;
+
+		err = seal_output_create(&out, path, 0600);
+		if (!err)
+			err = seal_output_commit(&out, e.buf, e.len);
+	} else if (!err) {
+		printf("%s\n", e.buf);
+	}
+	xfree(e.buf, e.cap);
+	return err;
+}
+
+/*
+ * The end of every run that has a tree to follow: say once why it failed,
+ * then write its report, failed or not. A report that cannot be written
+ * fails a run that did not.
+ */
+static int tree_sync_end(const char *path, const struct tree_sync *sync,
+			 int ret, enum tree_answer answer,
+			 const struct tree_leaving *leaving)
+{
+	int err;
+
+	if (ret && tree_failure.phase)
+		tree_sync_log_failure();
+	err = tree_write_report(path, sync, ret, answer, leaving);
+	if (err)
+		bpm_err("bpm tree sync: write the report: %s", strerror(-err));
+	return ret ? ret : err;
+}
+
+/*
+ * The report of a run that syncs no tree, as the tree service assigns the
+ * node none or a dry run found a leave to make: it counts no operation
+ * and gives the cursor the node is at.
+ */
+static int tree_report_idle(const char *path, bool dry_run,
+			    enum tree_answer answer,
+			    const struct tree_leaving *leaving)
+{
+	struct tree_sync sync = { .dry_run = dry_run };
+	int ret;
+
+	ret = tree_state_read(&sync.state);
+	if (!ret) {
+		sync.have_state = true;
+	} else if (ret == -ENOENT) {
+		tree_state_start(&sync.state, "");
+		ret = 0;
+	} else {
+		tree_sync_report_error("tree_state_read", NULL, ret);
+	}
+	return tree_sync_end(path, &sync, ret, answer, leaving);
+}
+
+/* The end of a run that failed before it synced a tree. */
+static int tree_follow_failed(const char *path, bool dry_run,
+			      enum tree_answer answer, int ret)
+{
+	struct tree_sync sync = { .dry_run = dry_run };
+
+	return tree_sync_end(path, &sync, ret, answer, NULL);
+}
+
+static int cmd_bpm_tree_sync(const struct bpm_tree_config *cfg, bool dry_run,
+			     const char *report_path)
 {
 	struct tree_source src = {};
 	struct tree_walk walk = {};
+	struct tree_publication pub = {}, join_pub = {};
 	struct tree_sync sync = { .dry_run = dry_run };
-	struct bpm_tree_config cfg;
-	struct tree_publication pub = {};
 	char manifest_digest[BPM_MAX_DIGEST];
-	char report[PATH_MAX] = {};
+	char join_digest[BPM_MAX_DIGEST];
+	bool joined = false, have_join_pub = false, walked = false;
 	int ret;
 
-	if (report_path && strscpy(report, report_path, sizeof(report)) < 0) {
-		ret = -ENAMETOOLONG;
-		goto out;
-	}
-	ret = load_tree_config(&cfg);
-	/* Optional integration: manual `shirudo upatch` remains valid. */
-	if (ret == -ENOENT) {
-		ret = 0;
-		goto out;
-	}
-	if (ret)
-		goto out;
 	ret = tree_state_read(&sync.state);
-	if (!ret)
+	if (!ret) {
 		sync.have_state = true;
-	else if (ret != -ENOENT)
+	} else if (ret != -ENOENT) {
+		tree_sync_report_error("tree_state_read", NULL, ret);
 		goto out;
-	ret = tree_source_open(&cfg, &src);
-	if (ret)
+	}
+	ret = tree_source_open(cfg->endpoint, &src);
+	if (!ret)
+		ret = tree_fetch_signed(&src, cfg->reference, &pub,
+					manifest_digest,
+					sizeof(manifest_digest));
+	if (ret) {
+		if (!tree_failure.phase)
+			tree_sync_report_error("publication_fetch", NULL, ret);
 		goto out;
-	ret = tree_fetch_checked(&src, cfg.reference, &pub, manifest_digest,
-				 sizeof(manifest_digest));
-	if (ret)
+	}
+	ret = tree_expected_check(&pub, cfg);
+	if (ret) {
+		tree_sync_report_error("tree_identity", NULL, ret);
 		goto out;
+	}
 	ret = tree_publication_follows(&pub, sync.have_state ?
 					     &sync.state : NULL,
 				       manifest_digest);
-	if (ret < 0)
+	if (ret < 0) {
+		tree_sync_report_error("publication_fetch", NULL, ret);
 		goto out;
-	if (!sync.have_state) {
-		sync.state.schema = 1;
-		bpm_copy_string(sync.state.tree_id, sizeof(sync.state.tree_id),
-				pub.tree_id);
-		memset(sync.state.projection_root, '0', 64);
-		sync.state.projection_root[64] = '\0';
-		memset(sync.state.projection_root_tpm, '0', 64);
-		sync.state.projection_root_tpm[64] = '\0';
 	}
-	ret = tree_outcomes_resume(sync.state.last_seq, sync.history_root);
+	if (!sync.have_state)
+		tree_state_start(&sync.state, pub.tree_id);
+	bpm_copy_string(sync.state.endpoint, sizeof(sync.state.endpoint),
+			cfg->endpoint);
+	bpm_copy_string(sync.state.reference, sizeof(sync.state.reference),
+			cfg->reference);
+	ret = tree_rejoin_check(&pub);
+	if (ret) {
+		bpm_err("bpm tree sync: the node left tree %s at a later generation or cursor than this publication holds",
+			pub.tree_id);
+		tree_sync_report_error("tree_rejoin", NULL, ret);
+		goto out;
+	}
+	if (!sync.have_state) {
+		ret = tree_join_find(&src, &pub, manifest_digest, &walk,
+				     &join_pub, join_digest,
+				     sizeof(join_digest));
+		if (ret < 0)
+			goto out;
+		have_join_pub = !ret;
+		walked = true;
+		ret = 0;
+	}
+	if (tree_join_due(&sync, have_join_pub ? &join_pub : &pub)) {
+		ret = tree_join(&src, &sync,
+				have_join_pub ? &join_pub : &pub,
+				have_join_pub ? join_digest : manifest_digest);
+		if (ret)
+			goto out;
+		joined = true;
+	}
+	/* A dry run that joined wrote no record to resume from. */
+	if (!(joined && sync.dry_run))
+		ret = tree_outcomes_resume(sync.state.last_seq,
+					   sync.history_root);
 	if (ret) {
 		tree_sync_report_error("outcomes_check", NULL, ret);
 		goto out;
 	}
-	ret = tree_walk_back(&src, &pub, manifest_digest, sync.state.last_seq,
-			     &walk);
-	if (ret)
+	/* A node without a state has its walk from tree_join_find(). */
+	if (!walked)
+		ret = tree_walk_back(&src, &pub, manifest_digest,
+				     sync.state.last_seq, 0, &walk);
+	if (ret) {
+		if (!tree_failure.phase)
+			tree_sync_report_error("segment_walk", NULL, ret);
 		goto out;
+	}
 	ret = tree_walk_forward(&src, &sync, &walk, &pub, manifest_digest);
-	if (ret)
+	if (ret) {
+		if (!tree_failure.phase)
+			tree_sync_report_error("operation_apply", NULL, ret);
 		goto out;
+	}
 	/* A run of operations without a match at the end moved the cursor. */
 	if (!sync.dry_run) {
 		ret = tree_state_write(&sync.state);
@@ -2703,132 +3471,209 @@ static int cmd_bpm_tree_sync(bool dry_run, const char *report_path)
 			goto out;
 		}
 	} else {
-		sync.state.last_seq = sync.dry_seq;
+		/* A join is due only to a node that has processed nothing. */
+		sync.state.last_seq = joined ? 0 : sync.dry_seq;
 	}
-	/* "-" is standard output, where the report goes without --report. */
-	ret = tree_write_report(report[0] && strcmp(report, "-") ? report : NULL,
-				&sync.state, sync.selected, sync.skipped,
-				sync.applied, sync.module_skipped,
-				sync.dry_run, chain_bound());
 out:
+	ret = tree_sync_end(report_path, &sync, ret, cfg->answer, NULL);
 	tree_walk_free(&walk);
+	tree_publication_free(&join_pub);
 	tree_publication_free(&pub);
 	tree_source_clear(&src);
 	return ret;
 }
 
-static int remove_tree_entry(const char *path, const struct stat *st,
-			     int type, struct FTW *ftw)
-{
-	if (type == FTW_DP || type == FTW_D)
-		return rmdir(path) ? -1 : 0;
-	return unlink(path) ? -1 : 0;
-}
-
-static int remove_tree(const char *path)
-{
-	if (nftw(path, remove_tree_entry, 32, FTW_DEPTH | FTW_PHYS))
-		return errno ? -errno : -EIO;
-	return 0;
-}
-
-static int path_compare_desc(const void *left, const void *right)
-{
-	return strcmp(right, left);
-}
-
-/*
- * Detach a package's upatches through the signed unload directives it
- * shipped, in reverse name order, then remove the package tree. The
- * caller drops the state entry only after this succeeded, so a failed
- * detach leaves the package listed and loadable again.
- */
 static int package_uninstall(const struct bpm_state_entry *st)
 {
-	char dir[PATH_MAX], updir[PATH_MAX];
-	char (*unloads)[PATH_MAX];
-	struct dirent *de;
-	int n = 0, ret = 0;
-	DIR *d;
+	int store, ret;
 
-	if (strsprintf(updir, sizeof(updir), "%s/upatches", st->path) < 0)
-		return -ENAMETOOLONG;
-	unloads = xcalloc(128, PATH_MAX);
-	if (!unloads)
-		return -ENOMEM;
-	/*
-	 * A tree already gone, from an uninstall that died before it
-	 * wrote the state, leaves nothing to unload: the retry converges.
-	 */
-	d = opendir(updir);
-	if (!d && errno != ENOENT) {
-		ret = -errno;
-		goto out;
-	}
-	while (d && (de = readdir(d))) {
-		if (bpm_upatch_member(de->d_name, strlen(de->d_name)) !=
-		    BPM_UPATCH_UNLOAD)
-			continue;
-		if (n >= 128) {
-			ret = -E2BIG;
-			break;
-		}
-		if (strsprintf(unloads[n], PATH_MAX, "%s/%s", updir, de->d_name) < 0) {
-			ret = -ENAMETOOLONG;
-			break;
-		}
-		n++;
-	}
-	if (d)
-		closedir(d);
-	if (ret)
-		goto out;
-	qsort(unloads, (size_t)n, PATH_MAX, path_compare_desc);
-	for (int i = 0; i < n; i++) {
-		if (upatch_remove(unloads[i])) {
-			pr_err("bpm uninstall: unload %s failed", unloads[i]);
-			ret = -EIO;
-			goto out;
-		}
-	}
-	if (strsprintf(dir, sizeof(dir), "%s/%s", BPM_PACKAGES_DIR,
-		       st->name) < 0) {
-		ret = -ENAMETOOLONG;
-		goto out;
-	}
-	ret = remove_tree(dir);
-	if (ret == -ENOENT)
-		ret = 0;
-out:
-	xfree(unloads, 128 * PATH_MAX);
+	store = package_store_open();
+	/* As for a package directory that is gone: nothing left to unload. */
+	if (store == -ENOENT)
+		return 0;
+	if (store < 0)
+		return store;
+	ret = bpm_uninstall_at(store, st);
+	close(store);
 	return ret;
 }
 
+static int package_apply(const struct bpm_state_entry *entry,
+			 enum bpm_member_action action)
+{
+	int store, ret;
+
+	store = package_store_open();
+	if (store < 0)
+		return store;
+	ret = bpm_install_apply(store, entry, action);
+	close(store);
+	return ret;
+}
+
+static int package_discard(const struct bpm_state_entry *entry)
+{
+	int root, ret;
+
+	root = state_root_open();
+	if (root < 0)
+		return root;
+	ret = bpm_install_discard(root, entry);
+	close(root);
+	return ret;
+}
+
+static int package_state_index(const struct bpm_state_entry *state, int n,
+			       const char *name)
+{
+	for (int i = 0; i < n; i++) {
+		if (!strcmp(state[i].name, name))
+			return i;
+	}
+	return n;
+}
+
+static int package_resume_rollback(const struct bpm_state_entry *old,
+				   const struct bpm_state_entry *next,
+				   enum bpm_pending_phase phase)
+{
+	int ret = 0;
+
+	if (phase == BPM_PENDING_UNDO) {
+		ret = package_apply(next, BPM_MEMBER_UNDO);
+		if (!ret)
+			ret = bpm_pending_advance(phase, BPM_PENDING_RESTORE);
+		if (ret)
+			return ret;
+	}
+	if (old)
+		ret = package_apply(old, BPM_MEMBER_LOAD);
+	if (!ret)
+		ret = bpm_pending_advance(BPM_PENDING_RESTORE, BPM_PENDING_PREPARE);
+	if (!ret)
+		ret = package_discard(next);
+	return ret ? ret : bpm_pending_clear(BPM_PENDING_PREPARE);
+}
+
+static int package_rollback(const struct bpm_state_entry *old,
+			    const struct bpm_state_entry *next,
+			    enum bpm_pending_phase phase, int error)
+{
+	enum bpm_pending_phase undo = phase == BPM_PENDING_UNLOAD ?
+		BPM_PENDING_RESTORE : BPM_PENDING_UNDO;
+	int ret;
+
+	ret = bpm_pending_advance(phase, undo);
+	if (!ret)
+		ret = package_resume_rollback(old, next, undo);
+	if (ret)
+		bpm_err("bpm: rollback of %s %s is pending: %s",
+			next->name, next->version, strerror(-ret));
+	return error;
+}
+
+/*
+ * An unload directive only accepts its own payload. Commit the phase
+ * boundary before loading any replacement that could share its name.
+ */
+static int package_resume_install(struct bpm_state_entry *state, int *n,
+				  const struct bpm_state_entry *next,
+				  enum bpm_pending_phase phase, int i)
+{
+	const struct bpm_state_entry *old = i < *n ? &state[i] : NULL;
+	int ret;
+
+	if (old && !strcmp(old->version, next->version))
+		return bpm_pending_clear(phase);
+	if (i == BPM_MAX_STATE)
+		return -E2BIG;
+	if (phase == BPM_PENDING_UNLOAD) {
+		ret = old ? package_apply(old, BPM_MEMBER_UNLOAD) : 0;
+		if (ret)
+			return package_rollback(old, next, phase, ret);
+		ret = bpm_pending_advance(phase, BPM_PENDING_LOAD);
+		if (ret)
+			return ret;
+	}
+	ret = package_apply(next, BPM_MEMBER_LOAD);
+	if (ret)
+		return package_rollback(old, next, BPM_PENDING_LOAD, ret);
+	state[i] = *next;
+	*n += i == *n;
+	ret = bpm_state_write(state, *n);
+	return ret ? ret : bpm_pending_clear(BPM_PENDING_LOAD);
+}
+
+static int package_resume_remove(struct bpm_state_entry *state, int *n,
+				 const struct bpm_state_entry *entry, int i)
+{
+	int ret;
+
+	if (i == *n)
+		return bpm_pending_clear(BPM_PENDING_REMOVE);
+	if (strcmp(state[i].version, entry->version))
+		return -ESTALE;
+	ret = package_uninstall(entry);
+	if (ret)
+		return ret;
+	memmove(&state[i], &state[i + 1], (size_t)(*n - i - 1) * sizeof(*state));
+	--*n;
+	ret = bpm_state_write(state, *n);
+	return ret ? ret : bpm_pending_clear(BPM_PENDING_REMOVE);
+}
+
+static int package_resume(struct bpm_state_entry *state, int *n,
+			  const char *uninstall)
+{
+	enum bpm_pending_phase phase;
+	struct bpm_state_entry next;
+	int i, ret;
+
+	ret = bpm_pending_read(&next, &phase);
+	if (ret <= 0)
+		return ret;
+	i = package_state_index(state, *n, next.name);
+	if (phase == BPM_PENDING_PREPARE) {
+		if (i < *n && !strcmp(state[i].version, next.version))
+			return -ESTALE;
+		ret = package_discard(&next);
+		return ret ? ret : bpm_pending_clear(phase);
+	}
+	if (phase == BPM_PENDING_REMOVE) {
+		ret = package_resume_remove(state, n, &next, i);
+		return ret ? ret : uninstall && !strcmp(next.name, uninstall);
+	}
+	if (phase == BPM_PENDING_UNDO || phase == BPM_PENDING_RESTORE)
+		return package_resume_rollback(i < *n ? &state[i] : NULL,
+					       &next, phase);
+	return package_resume_install(state, n, &next, phase, i);
+}
+
 static const struct help_item bpm_subcmds[] = {
-	{ "config", "manage package inputs and OCI repositories" },
-	{ "repo", "refresh signed repository indexes" },
-	{ "tree", "synchronize or publish the signed upatch tree" },
-	{ "key", "add, fingerprint, and list package certificates" },
-	{ "pull", "download an OCI package into the current directory" },
-	{ "info", "print a local or OCI package README" },
-	{ "push", "publish an OCI package and its signed index entry" },
-	{ "build", "build a signed OCI package from a Beefile" },
-	{ "install", "download and activate a repository or OCI package" },
-	{ "upgrade", "activate newer cached package versions" },
-	{ "list", "list installed packages" },
-	{ "uninstall", "unload and remove an installed package" },
+	{ "config", "register OCI repositories (target); build a config update (operator)" },
+	{ "repo", "refresh the signed indexes of the registered sources (target)" },
+	{ "tree", "sync the signed upatch tree (target); publish and show it (operator)" },
+	{ "key", "add, fingerprint and list package certificates" },
+	{ "pull", "download a package into the current directory" },
+	{ "info", "print a package's README, upatches or initial data" },
+	{ "push", "publish a package and its signed index entry (operator)" },
+	{ "build", "build a signed package from a Beefile (operator)" },
+	{ "install", "download and activate a package (target)" },
+	{ "upgrade", "activate the newer versions the cached indexes offer (target)" },
+	{ "list", "list the installed packages (target)" },
+	{ "uninstall", "unload and remove an installed package (target)" },
 };
 
 static const struct help_item bpm_target_subcmds[] = {
-	{ "config", "register and manage OCI repositories" },
-	{ "repo", "refresh signed repository indexes" },
-	{ "tree", "synchronize the optional signed upatch tree" },
-	{ "key", "add, fingerprint, and list package certificates" },
-	{ "pull", "download an OCI package into the current directory" },
-	{ "info", "print a local or OCI package README" },
-	{ "install", "download and activate a repository or OCI package" },
-	{ "upgrade", "activate newer cached package versions" },
-	{ "list", "list installed packages" },
+	{ "config", "register OCI repositories" },
+	{ "repo", "refresh the signed indexes of the registered sources" },
+	{ "tree", "sync the signed upatch tree" },
+	{ "key", "add, fingerprint and list package certificates" },
+	{ "pull", "download a package into the current directory" },
+	{ "info", "print a package's README, upatches or initial data" },
+	{ "install", "download and activate a package" },
+	{ "upgrade", "activate the newer versions the cached indexes offer" },
+	{ "list", "list the installed packages" },
 	{ "uninstall", "unload and remove an installed package" },
 };
 
@@ -2846,26 +3691,72 @@ static int bpm_exec_operator(const char *sub, int argc, const char **argv)
 			     argc - 2, argv + 2);
 }
 
+#define BPM_EXAMPLES							\
+	"Examples:\n"							\
+	"  shirudo bpm install upstream/kernel-obs\n"			\
+	"  shirudo bpm list --json\n"					\
+	"  shirudo help bpm install"
+
 static const struct help bpm_target_help = {
-	.usage = "shirudo bpm <config|repo|tree|key|pull|info|install|upgrade|list|uninstall>",
-	.summary = "Manage signed target-local BPM packages backed by OCI repositories.",
+	.usage = "shirudo bpm <subcommand> [<args>...]",
+	.summary = "Install, upgrade and remove signed packages of upatches "
+		   "from OCI\nregistries.",
 	.sections = (const struct help_section[]) {
 		HELP_ITEMS("subcommands:", bpm_target_subcmds),
 	},
 	.n_sections = 1,
+	.footer = BPM_EXAMPLES,
 };
 
 static const struct help bpm_operator_help = {
-	.usage = "shirudo bpm <config|repo|tree|key|pull|info|push|build|install|upgrade|list|uninstall>",
-	.summary = "Manage signed OCI packages and publish packages from the operator.",
+	.usage = "shirudo bpm <subcommand> [<args>...]",
+	.summary = "Install, upgrade and remove signed packages of upatches "
+		   "from OCI\nregistries on a target, and build and publish "
+		   "them on the operator host.",
 	.sections = (const struct help_section[]) {
 		HELP_ITEMS("subcommands:", bpm_subcmds),
 	},
 	.n_sections = 1,
+	.footer = BPM_EXAMPLES,
 };
+
+/*
+ * A package is installed, upgraded and removed on an enforcing target
+ * only. 0 there, else the exit status, after the message.
+ */
+static int bpm_needs_enforcement(const char *action)
+{
+	int ret = enforcement_active();
+
+	if (ret > 0)
+		return 0;
+	if (ret < 0)
+		return bpm_fail(action, ret);
+	bpm_err("bpm %s: enforcement is not active; run `shirudo init` first",
+		action);
+	return 1;
+}
+
+/* What bpm_java_defer() named, until bpm_finish() asks the JVMs. */
+static const char *bpm_java_op;
+
+/*
+ * The running JVMs are asked once, at bpm_finish(), for every Java
+ * member a command loads and unloads, not once for each: an upgrade
+ * swaps a shield in one pass, and no JVM runs without it in between.
+ */
+static void bpm_java_defer(const char *op)
+{
+	bpm_java_op = op;
+	upatch_java_defer();
+}
 
 static int bpm_finish(int lock, int ret, const char *action)
 {
+	if (bpm_java_op) {
+		upatch_java_flush(bpm_java_op);
+		bpm_java_op = NULL;
+	}
 	if (lock >= 0) {
 		flock(lock, LOCK_UN);
 		close(lock);
@@ -2875,9 +3766,9 @@ static int bpm_finish(int lock, int ret, const char *action)
 }
 
 static const struct help_item bpm_key_subcmds[] = {
-	{ "add", "install a trusted package certificate and print its fingerprint" },
+	{ "add", "trust a package certificate and print its fingerprint (target)" },
 	{ "fingerprint", "print the SHA-256 fingerprint of a certificate's SPKI" },
-	{ "list", "list installed certificate fingerprints" },
+	{ "list", "list the fingerprints of the trusted package certificates" },
 };
 
 enum bpm_key_list_opt {
@@ -2886,25 +3777,54 @@ enum bpm_key_list_opt {
 
 static const struct opt_spec bpm_key_list_opts[] = {
 	[KEY_LIST_JSON] = { "--json", 0, 0, NULL,
-		"print the certificates as JSON" },
-};
-
-static const struct help_section bpm_key_sections[] = {
-	HELP_ITEMS("subcommands:", bpm_key_subcmds),
-	HELP_OPTIONS("list options:", bpm_key_list_opts),
+		"print one JSON document" },
 };
 
 static const struct help bpm_key_help = {
-	.usage = "shirudo bpm key <add|fingerprint|list>",
-	.summary = "Manage package signing certificates.",
-	.sections = bpm_key_sections,
-	.n_sections = ARRAY_SIZE(bpm_key_sections),
-	.footer = "add and fingerprint accept a certificate file, .bee package, or\n"
-		  "oci://registry/repository:tag. list reads /var/lib/shirudo/keys.\n"
-		  "Examples:\n"
-		  "  shirudo bpm key fingerprint ./package.bee\n"
-		  "  shirudo bpm key add oci://quay.io/namespace/package:tag\n"
+	.usage = "shirudo bpm key <subcommand> [<args>...]",
+	.summary = "Trust, fingerprint and list the certificates packages "
+		   "are signed under.",
+	.sections = (const struct help_section[]) {
+		HELP_ITEMS("subcommands:", bpm_key_subcmds),
+	},
+	.n_sections = 1,
+	.footer = "Examples:\n"
+		  "  shirudo bpm key fingerprint ./kernel-obs-1.0.0.bee\n"
 		  "  shirudo bpm key list",
+};
+
+static const struct help bpm_key_add_help = {
+	.usage = "shirudo bpm key add <cert.der|package>",
+	.summary = "Trust the certificate a file holds, or the one a package "
+		   "carries, for\npackages, and print its fingerprint. A "
+		   "package is a local .bee file or an\noci:// reference. "
+		   "The certificate goes into /var/lib/shirudo/keys. Runs on\n"
+		   "a target.",
+	.footer = "Examples:\n"
+		  "  shirudo bpm key add upstream.der\n"
+		  "  shirudo bpm key add oci://quay.io/namespace/kernel-obs:1.0.0",
+};
+
+static const struct help bpm_key_fingerprint_help = {
+	.usage = "shirudo bpm key fingerprint <cert.der|package>",
+	.summary = "Print the SHA-256 fingerprint of a certificate's SPKI: "
+		   "of the certificate\na file holds, or of the one a "
+		   "package carries. A package is a local .bee\nfile or an "
+		   "oci:// reference.",
+	.footer = "Examples:\n"
+		  "  shirudo bpm key fingerprint ./kernel-obs-1.0.0.bee",
+};
+
+static const struct help bpm_key_list_help = {
+	.usage = "shirudo bpm key list [--json]",
+	.summary = "List the fingerprints of the package certificates in "
+		   "/var/lib/shirudo/keys.",
+	.sections = (const struct help_section[]) {
+		HELP_OPTIONS("options:", bpm_key_list_opts),
+	},
+	.n_sections = 1,
+	.footer = "Examples:\n"
+		  "  shirudo bpm key list --json",
 };
 
 static int cmd_bpm_key(int argc, const char **argv)
@@ -2913,50 +3833,68 @@ static int cmd_bpm_key(int argc, const char **argv)
 	const char *sub, *source;
 	struct opt_parser p;
 	__u8 *der = NULL;
-	char hex[65];
+	char hex[65], label[32];
 	int ret;
 
 	if (argc < 2 || is_help(argv[1])) {
 		print_help(&bpm_key_help);
-		return argc < 2 ? 2 : 0;
+		return argc < 2 ? EXIT_USAGE : 0;
 	}
 	if (is_list_cmds(argv[1])) {
 		print_subcmd_list(bpm_key_subcmds,
 				  ARRAY_SIZE(bpm_key_subcmds));
 		return 0;
 	}
+	if (is_list_opts(argv[1]))
+		return 0;
 	sub = resolve_subcommand("bpm key", argv[1], bpm_key_subcmds,
 				 ARRAY_SIZE(bpm_key_subcmds));
 	if (!sub)
-		return 2;
+		return EXIT_USAGE;
 	if (!strcmp(sub, "list")) {
-		OPT_INIT(&p, "bpm key list", bpm_key_list_opts, &bpm_key_help,
-			 argc, argv, 2);
+		OPT_INIT(&p, "bpm key list", bpm_key_list_opts,
+			 &bpm_key_list_help, argc, argv, 2);
 		ret = bpm_args(&p, NULL, NULL, 0, 0, NULL, &n);
 		if (ret != OPT_END)
 			return bpm_exit(ret);
 		ret = list_keys(opt_given(&p, KEY_LIST_JSON));
 		return ret ? bpm_fail("key list", ret) : 0;
 	}
-	opt_init(&p, !strcmp(sub, "add") ? "bpm key add" : "bpm key fingerprint",
-		 NULL, 0, &bpm_key_help, argc, argv, 2);
+	if (!strcmp(sub, "add"))
+		opt_init(&p, "bpm key add", NULL, 0, &bpm_key_add_help, argc,
+			 argv, 2);
+	else
+		opt_init(&p, "bpm key fingerprint", NULL, 0,
+			 &bpm_key_fingerprint_help, argc, argv, 2);
 	ret = bpm_args(&p, NULL, &source, 1, 1,
 		       "a certificate, a .bee package or an oci:// reference",
 		       &n);
 	if (ret != OPT_END)
 		return bpm_exit(ret);
 	if (!strcmp(sub, "add") && image_config_active()) {
-		pr_err("image mode: add vouched BPF signers to the signed "
-		       "config selected for boot and reboot to enroll them");
+		bpm_err("bpm key add: in image mode, add vouched BPF signers to the signed config selected for boot, then reboot to enroll them");
 		return 1;
 	}
 	if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
 		return bpm_fail("initialize curl", -EIO);
-	ret = key_source_read(source, &der, &len, &cap);
+	if (strsprintf(label, sizeof(label), "bpm key %s", sub) < 0)
+		return bpm_fail("key", -ENAMETOOLONG);
+	ret = key_source_read(label, source, &der, &len, &cap);
 	if (!ret) {
-		ret = key_fingerprint(der, len, hex);
-		if (!ret && !strcmp(sub, "add"))
+		/*
+		 * add installs what a trusted set takes: a DER certificate
+		 * with an ML-DSA-87 key. fingerprint reads any certificate.
+		 */
+		if (!strcmp(sub, "add"))
+			ret = keys_require_mldsa87(der, len, source);
+		if (!ret)
+			ret = key_fingerprint(der, len, hex);
+		if (!ret && !strcmp(sub, "add")) {
 			ret = install_key(der, len);
+			if (!ret)
+				pr_audit("bpm key add: package certificate %s trusted, from %s",
+					 hex, source);
+		}
 		if (!ret)
 			puts(hex);
 		xfree(der, cap);
@@ -2985,6 +3923,17 @@ static int with_tables(int (*fn)(const char *, struct bpm_tables *),
 	return ret;
 }
 
+static int package_next(struct bpm_state_entry *next, const char *source,
+			const struct bpm_index_entry *selected)
+{
+	bpm_copy_string(next->name, sizeof(next->name), selected->name);
+	bpm_copy_string(next->version, sizeof(next->version), selected->version);
+	bpm_copy_string(next->source, sizeof(next->source), source);
+	return strsprintf(next->path, sizeof(next->path), "%s/%s/%s",
+			  BPM_PACKAGES_DIR, next->name, next->version) < 0 ?
+		-ENAMETOOLONG : 0;
+}
+
 static int bpm_install(const char *ref, struct bpm_tables *t)
 {
 	char source[BPM_MAX_NAME], name[BPM_MAX_NAME], version[BPM_MAX_NAME];
@@ -2992,22 +3941,30 @@ static int bpm_install(const char *ref, struct bpm_tables *t)
 	struct bpm_state_entry *state = t->state;
 	bool direct = str_has_prefix(ref, "oci://");
 	struct bpm_index_entry selected;
+	struct bpm_state_entry next;
 	struct bpm_source source_cfg;
 	int n_entries, n_state, lock, ret, i;
 
+	ret = bpm_needs_enforcement("install");
+	if (ret)
+		return ret;
 	if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
 		return bpm_fail("initialize curl", -EIO);
 	lock = with_bpm_lock();
 	if (lock < 0)
 		return bpm_finish(-1, lock, "lock");
+	bpm_java_defer("bpm install");
+	ret = bpm_state_read(state, &n_state);
+	if (!ret)
+		ret = package_resume(state, &n_state, NULL);
+	if (ret)
+		return bpm_finish(lock, ret, "resume package change");
 	if (direct) {
 		ret = prepare_direct_install(ref, &source_cfg, &selected);
 	} else {
 		ret = parse_package_ref(ref, source, sizeof(source), name,
 					sizeof(name), version, sizeof(version));
 	}
-	if (!ret)
-		ret = bpm_state_read(state, &n_state);
 	if (ret)
 		return bpm_finish(lock, ret, "install");
 	for (i = 0; i < n_state; i++) {
@@ -3018,7 +3975,11 @@ static int bpm_install(const char *ref, struct bpm_tables *t)
 			 * for a package that is already active.  Use
 			 * `bpm upgrade` to change versions.
 			 */
+		{
+			pr_info("bpm install: %s %s is already installed",
+				state[i].name, state[i].version);
 			return bpm_finish(lock, 0, "install");
+		}
 	}
 	if (!direct) {
 		ret = load_source(source, &source_cfg);
@@ -3032,51 +3993,41 @@ static int bpm_install(const char *ref, struct bpm_tables *t)
 		return bpm_finish(lock, ret, "install");
 	if (n_state >= BPM_MAX_STATE)
 		return bpm_finish(lock, -E2BIG, "install");
-	ret = package_install(&source_cfg, &selected, NULL, NULL);
-	if (ret)
-		return bpm_finish(lock, ret, "install");
-	bpm_copy_string(state[n_state].name, sizeof(state[n_state].name),
-			direct ? selected.name : name);
-	bpm_copy_string(state[n_state].version, sizeof(state[n_state].version),
-			selected.version);
-	bpm_copy_string(state[n_state].source, sizeof(state[n_state].source),
-			direct ? "direct" : source);
-	if (strsprintf(state[n_state].path, sizeof(state[n_state].path),
-		       "%s/%s/%s", BPM_PACKAGES_DIR,
-		       direct ? selected.name : name,
-		       selected.version) < 0)
-		return bpm_finish(lock, -ENAMETOOLONG, "install");
-	ret = bpm_state_write(state, n_state + 1);
-	if (ret) {
-		/* Unlisted, the package could never be removed. */
-		if (package_uninstall(&state[n_state]))
-			pr_err("bpm install: %s stays installed but "
-			       "unlisted", state[n_state].name);
-		else
-			pr_err("bpm install: %s removed again, the "
-			       "state could not be written",
-			       state[n_state].name);
-	}
-	return bpm_finish(lock, ret, "write state");
+	ret = package_next(&next, direct ? "direct" : source, &selected);
+	if (!ret)
+		ret = package_install(&source_cfg, &selected, &next);
+	if (!ret)
+		ret = package_resume(state, &n_state, NULL);
+	if (!ret)
+		pr_audit("bpm install: %s %s installed from %s", next.name,
+			 next.version, direct ? ref : next.source);
+	return bpm_finish(lock, ret, "install");
 }
 
 static int bpm_upgrade(const char *unused, struct bpm_tables *t)
 {
 	struct bpm_state_entry *state = t->state;
-	int n_state, lock, ret, wrc, i;
+	int n_state, lock, ret, i;
 
+	ret = bpm_needs_enforcement("upgrade");
+	if (ret)
+		return ret;
 	if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
 		return bpm_fail("initialize curl", -EIO);
 	lock = with_bpm_lock();
 	if (lock < 0)
 		return bpm_finish(-1, lock, "lock");
+	bpm_java_defer("bpm upgrade");
 	ret = bpm_state_read(state, &n_state);
+	if (!ret)
+		ret = package_resume(state, &n_state, NULL);
 	if (ret)
-		return bpm_finish(lock, ret, "read state");
+		return bpm_finish(lock, ret, "resume package change");
 	for (i = 0; i < n_state; i++) {
 		struct bpm_index_entry *entries = t->entries, selected;
+		char old[BPM_MAX_NAME];
 		struct bpm_source source_cfg;
-		char path[PATH_MAX];
+		struct bpm_state_entry next;
 		int n_entries;
 
 		if (!strcmp(state[i].source, "direct"))
@@ -3095,25 +4046,18 @@ static int bpm_upgrade(const char *unused, struct bpm_tables *t)
 			break;
 		if (bpm_semver_compare(selected.version, state[i].version) <= 0)
 			continue;
-		ret = package_install(&source_cfg, &selected, state[i].path,
-				      state[i].version);
+		bpm_copy_string(old, sizeof(old), state[i].version);
+		ret = package_next(&next, state[i].source, &selected);
+		if (!ret)
+			ret = package_install(&source_cfg, &selected, &next);
+		if (!ret)
+			ret = package_resume(state, &n_state, NULL);
 		if (ret)
 			break;
-		bpm_copy_string(state[i].version, sizeof(state[i].version),
-				selected.version);
-		if (strsprintf(path, sizeof(path), "%s/%s/%s",
-			       BPM_PACKAGES_DIR, state[i].name,
-			       selected.version) < 0) {
-			ret = -ENAMETOOLONG;
-			break;
-		}
-		bpm_copy_string(state[i].path, sizeof(state[i].path), path);
+		pr_audit("bpm upgrade: %s upgraded from %s to %s", next.name,
+			 old, next.version);
 	}
-	/* Packages upgraded before a failure stay on record. */
-	wrc = bpm_state_write(state, n_state);
-	if (ret)
-		return bpm_finish(lock, ret, "upgrade");
-	return bpm_finish(lock, wrc, "write state");
+	return bpm_finish(lock, ret, "upgrade");
 }
 
 enum bpm_info_opt {
@@ -3125,7 +4069,7 @@ static const struct opt_spec bpm_info_opts[] = {
 	[INFO_ALL] = { "--all", 0, 0, NULL,
 		"with upatches: the .unload.upatch directives too" },
 	[INFO_JSON] = { "--json", 0, 0, NULL,
-		"with data: the decoded .rodata as JSON" },
+		"with data: print one JSON document" },
 };
 
 static const struct help_section bpm_info_sections[] = {
@@ -3133,7 +4077,7 @@ static const struct help_section bpm_info_sections[] = {
 };
 
 static const struct help bpm_info_help = {
-	.usage	    = "shirudo bpm info <package-file|package-reference>\n"
+	.usage	    = "shirudo bpm info <package>\n"
 		      "       shirudo bpm info upatches <package> [--all]\n"
 		      "       shirudo bpm info data <package> <upatch-member> "
 		      "[--json]",
@@ -3144,9 +4088,9 @@ static const struct help bpm_info_help = {
 	.sections   = bpm_info_sections,
 	.n_sections = ARRAY_SIZE(bpm_info_sections),
 	.footer     = "Examples:\n"
-		      "  shirudo bpm info ./package.bee\n"
-		      "  shirudo bpm info upatches ./package.bee --all\n"
-		      "  shirudo bpm info data ./package.bee "
+		      "  shirudo bpm info ./kernel-obs-1.0.0.bee\n"
+		      "  shirudo bpm info upatches ./kernel-obs-1.0.0.bee --all\n"
+		      "  shirudo bpm info data ./kernel-obs-1.0.0.bee "
 		      "upatches/kernel-obs.upatch --json",
 };
 
@@ -3157,65 +4101,102 @@ enum bpm_tree_sync_opt {
 
 static const struct opt_spec bpm_tree_sync_opts[] = {
 	[TREE_SYNC_DRY_RUN] = { "--dry-run", 0, 0, NULL,
-		"say what would change and change nothing" },
+		"say what would change without changing it" },
 	[TREE_SYNC_REPORT] = { "--report", 0, 0, "<path>",
-		"write the JSON report there" },
+		"write the JSON report there; - is standard output" },
 };
 
 static const struct help_item bpm_tree_subcmds[] = {
-	{ "sync", "apply the configured tree on a target" },
+	{ "sync", "apply the configured tree (target)" },
+	{ "create", "publish a tree without operations (operator)" },
 	{ "append", "publish a package's tree entries (operator)" },
+	{ "merge", "copy what a merged tree's sources published (operator)" },
 	{ "show", "print a verified publication (operator)" },
 };
 
-static const struct help_section bpm_tree_sections[] = {
-	HELP_ITEMS("subcommands:", bpm_tree_subcmds),
-	HELP_OPTIONS("sync options:", bpm_tree_sync_opts),
+static const struct help_item bpm_tree_target_subcmds[] = {
+	{ "sync", "apply the configured tree" },
 };
 
 static const struct help bpm_tree_help = {
-	.usage	    = "shirudo bpm tree sync [--dry-run] [--report=<path>]\n"
-		      "       shirudo bpm tree append <package-file> "
-		      "<repository> [options]\n"
-		      "       shirudo bpm tree show <repository> --cert <file> "
-		      "[--reference <ref>] [--walk]",
-	.summary    = "sync applies the configured tree on a target. append "
-		      "and show are\noperator-only and run in shirudo-build: "
-		      "append publishes the\n[upatches.tree] entries of a "
-		      "built package as the next operations of the\nsigned "
-		      "tree, show prints a verified publication; see their "
-		      "--help where\nthe operator package is installed.",
-	.sections   = bpm_tree_sections,
-	.n_sections = ARRAY_SIZE(bpm_tree_sections),
+	.usage	    = "shirudo bpm tree <subcommand> [<args>...]",
+	.summary    = "Apply the signed upatch tree on a target, or publish "
+		      "and read it on the\noperator host. create, append, "
+		      "merge and show run in the shirudo-build\nhelper.",
+	.sections   = (const struct help_section[]) {
+		HELP_ITEMS("subcommands:", bpm_tree_subcmds),
+	},
+	.n_sections = 1,
+	.footer	    = "Examples:\n"
+		      "  shirudo bpm tree sync --dry-run\n"
+		      "  shirudo help bpm tree append",
+};
+
+static const struct help bpm_tree_target_help = {
+	.usage	    = "shirudo bpm tree <subcommand> [<args>...]",
+	.summary    = "Apply the signed upatch tree.",
+	.sections   = (const struct help_section[]) {
+		HELP_ITEMS("subcommands:", bpm_tree_target_subcmds),
+	},
+	.n_sections = 1,
+	.footer	    = "Examples:\n"
+		      "  shirudo bpm tree sync --dry-run",
+};
+
+static const struct help bpm_tree_sync_help = {
+	.usage	    = "shirudo bpm tree sync [--dry-run] [--report <path>]",
+	.summary    = "Apply the operations of the configured upatch tree "
+		      "that this target has\nnot applied yet: load and unload "
+		      "its upatches. Runs on a target.",
+	.sections   = (const struct help_section[]) {
+		HELP_OPTIONS("options:", bpm_tree_sync_opts),
+	},
+	.n_sections = 1,
+	.footer	    = "Examples:\n"
+		      "  shirudo bpm tree sync --dry-run\n"
+		      "  shirudo bpm tree sync --report /run/shirudo/tree-sync.json",
 };
 
 static const struct help bpm_pull_help = {
-	.usage	 = "shirudo bpm pull <package-reference>",
-	.summary = "Download an OCI package into the current directory. The "
-		   "reference\nstarts with oci://.",
-	.footer	 = "Example:\n"
-		   "  shirudo bpm pull oci://quay.io/namespace/package:tag",
+	.usage	 = "shirudo bpm pull oci://<registry>/<repository>:<tag>",
+	.summary = "Download a package into the current directory.",
+	.footer	 = "Examples:\n"
+		   "  shirudo bpm pull oci://quay.io/namespace/kernel-obs:1.0.0",
 };
 
 static const struct help_item bpm_repo_subcmds[] = {
 	{ "update", "refresh the signed index of a source, or of all" },
 };
 
-static const struct help_section bpm_repo_sections[] = {
-	HELP_ITEMS("subcommands:", bpm_repo_subcmds),
+static const struct help bpm_repo_help = {
+	.usage	    = "shirudo bpm repo <subcommand> [<args>...]",
+	.summary    = "Refresh the signed indexes of the registered sources.",
+	.sections   = (const struct help_section[]) {
+		HELP_ITEMS("subcommands:", bpm_repo_subcmds),
+	},
+	.n_sections = 1,
+	.footer	    = "Examples:\n"
+		      "  shirudo bpm repo update",
 };
 
-static const struct help bpm_repo_help = {
+static const struct help bpm_repo_update_help = {
 	.usage	    = "shirudo bpm repo update [<source>]",
 	.summary    = "Refresh the signed index of one registered source, or "
-		      "of all of them.",
-	.sections   = bpm_repo_sections,
-	.n_sections = ARRAY_SIZE(bpm_repo_sections),
+		      "of all of them.\nRuns on a target.",
+	.footer	    = "Examples:\n"
+		      "  shirudo bpm repo update\n"
+		      "  shirudo bpm repo update upstream",
 };
 
 static const struct help bpm_install_help = {
-	.usage	 = "shirudo bpm install <package>",
-	.summary = "Download and activate a repository or OCI package.",
+	.usage	 = "shirudo bpm install <source>/<name>[@<version>]\n"
+		   "       shirudo bpm install oci://<registry>/<repository>:<tag>",
+	.summary = "Download a package from a registered source or a "
+		   "registry, verify it\nand load its upatches. Runs on a "
+		   "target.",
+	.footer	 = "Examples:\n"
+		   "  shirudo bpm install upstream/kernel-obs\n"
+		   "  shirudo bpm install upstream/kernel-obs@1.0.0",
 };
 
 enum bpm_list_opt {
@@ -3224,7 +4205,7 @@ enum bpm_list_opt {
 
 static const struct opt_spec bpm_list_opts[] = {
 	[LIST_JSON] = { "--json", 0, 0, NULL,
-		"print the installed packages as JSON" },
+		"print one JSON document" },
 };
 
 static const struct help_section bpm_list_sections[] = {
@@ -3233,20 +4214,28 @@ static const struct help_section bpm_list_sections[] = {
 
 static const struct help bpm_list_help = {
 	.usage	    = "shirudo bpm list [--json]",
-	.summary    = "List the installed packages.",
+	.summary    = "List the installed packages. Runs on a target.",
 	.sections   = bpm_list_sections,
 	.n_sections = ARRAY_SIZE(bpm_list_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo bpm list\n"
+		      "  shirudo bpm list --json",
 };
 
 static const struct help bpm_uninstall_help = {
-	.usage	 = "shirudo bpm uninstall <package>",
-	.summary = "Unload and remove an installed package.",
+	.usage	 = "shirudo bpm uninstall <name>",
+	.summary = "Unload the upatches of an installed package and remove "
+		   "it. Runs on a\ntarget.",
+	.footer	 = "Examples:\n"
+		   "  shirudo bpm uninstall kernel-obs",
 };
 
 static const struct help bpm_upgrade_help = {
 	.usage	 = "shirudo bpm upgrade",
 	.summary = "Activate the newer package versions the cached indexes "
-		   "offer.",
+		   "offer. Runs on a\ntarget.",
+	.footer	 = "Examples:\n"
+		   "  shirudo bpm repo update && shirudo bpm upgrade",
 };
 
 enum bpm_info_show {
@@ -3317,45 +4306,1215 @@ static int bpm_info_cmd(int argc, const char **argv)
 	return bpm_finish(-1, ret, "info");
 }
 
+/*
+ * Leaving a tree. A node told to follow another tree than the one its
+ * state names takes away what the old tree loaded, measures that it left
+ * and drops the old tree's state, so that the sync after it joins the new
+ * tree as a node without a state does. BPM_TREE_LEAVING_PATH records the
+ * leave before the first of these steps, once a scan has shown that the
+ * node can tell what the tree loaded, and goes after the last, and a
+ * sync that finds it finishes that leave before anything else, whatever
+ * the node is told to follow by then.
+ */
+struct tree_leave_item {
+	char name[UPATCH_NAME_MAX + 1];
+	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
+	__u32 type;
+};
+
+static int tree_leave_item_cmp(const void *a, const void *b)
+{
+	const struct tree_leave_item *x = a, *y = b;
+
+	return strcmp(x->name, y->name);
+}
+
+/* Whether blob is still what the cache fetched under the name file. */
+static bool tree_artifact_intact(const char *file, const void *blob, size_t len)
+{
+	char hex[65];
+
+	return !bpm_sha256_hex(blob, len, hex, sizeof(hex)) &&
+	       strlen(file) == strlen(hex) + strlen(".upatch") &&
+	       !memcmp(file, hex, strlen(hex));
+}
+
+/*
+ * Whether the upatch item names is the tree's to take away: loaded as the
+ * tree loaded it, or archived as it without being loaded, which the next
+ * boot would restore.
+ */
+static int tree_leave_item_held(const struct tree_leave_item *item)
+{
+	int ret;
+
+	if (!upatch_name_valid(item->name))
+		return 0;
+	ret = upatch_loaded_as(item->name, item->type, item->payload);
+	return ret ? ret : upatch_archived_as(item->name, item->payload);
+}
+
+/*
+ * 1 when blob is a upatch the tree loaded that is still loaded as the
+ * tree loaded it, or still archived as it, which item then names, 0 when
+ * it is neither, -errno when what its name holds cannot be read.
+ */
+static int tree_leave_item_parse(const void *blob, size_t len,
+				 struct tree_leave_item *item)
+{
+	struct upatch u;
+	int ret = 0;
+
+	if (len > UPATCH_FILE_MAX || upatch_open_memory(blob, len, &u))
+		return 0;
+	if (!upatch_is_unload(&u)) {
+		upatch_header_name(&u, item->name);
+		memcpy(item->payload, u.hdr.payload_sha256,
+		       sizeof(item->payload));
+		item->type = u.hdr.type;
+		ret = tree_leave_item_held(item);
+	}
+	upatch_close(&u);
+	return ret;
+}
+
+/*
+ * tree_leave_item_parse() of the artifact the cache holds as file. The
+ * node keeps no record of who loaded a upatch: what the tree fetched and
+ * what is loaded under the same name with the same payload stands for it.
+ * An artifact that cannot be read, or is no longer the bytes its name
+ * addresses, may be such a record: it fails the leave and sets *damaged,
+ * for a repair of the cache. One that is intact and no upatch never
+ * loaded: the cache takes a blob before it is checked.
+ */
+static int tree_leave_item_of(const char *file, struct tree_leave_item *item,
+			      bool *damaged)
+{
+	char path[PATH_MAX];
+	size_t len;
+	__u8 *blob;
+	int ret;
+
+	if (strsprintf(path, sizeof(path), "%s/%s", BPM_TREE_ARTIFACTS_DIR,
+		       file) < 0)
+		return -ENAMETOOLONG;
+	ret = read_file(path, BPM_MAX_PACKAGE_BYTES, &blob, &len);
+	if (ret) {
+		*damaged = true;
+	} else {
+		if (tree_artifact_intact(file, blob, len)) {
+			ret = tree_leave_item_parse(blob, len, item);
+		} else {
+			*damaged = true;
+			ret = -EKEYREJECTED;
+		}
+		xfree(blob, len + 1);
+	}
+	if (ret < 0)
+		bpm_err("bpm tree sync: cannot tell whether cached artifact %s is loaded: %s",
+			path, strerror(-ret));
+	return ret;
+}
+
+/*
+ * The upatches a leave unloads, sorted by name, each once. *damaged is set
+ * when the pass failed on an artifact the cache no longer holds whole.
+ */
+static int tree_leave_items(struct tree_leave_item **out, size_t *n_out,
+			    bool *damaged)
+{
+	struct tree_leave_item *items, item;
+	struct dirent *entry;
+	size_t n = 0, i, len;
+	int ret = 0, loaded;
+	DIR *dir;
+
+	*out = NULL;
+	*n_out = 0;
+	*damaged = false;
+	dir = opendir(BPM_TREE_ARTIFACTS_DIR);
+	if (!dir)
+		return errno == ENOENT ? 0 : -errno;
+	items = xcalloc(MEASURED_MAX, sizeof(*items));
+	if (!items) {
+		closedir(dir);
+		return -ENOMEM;
+	}
+	while (!ret) {
+		errno = 0;
+		entry = readdir(dir);
+		if (!entry) {
+			ret = -errno;
+			break;
+		}
+		len = strlen(entry->d_name);
+		if (len <= strlen(".upatch") ||
+		    strcmp(entry->d_name + len - strlen(".upatch"), ".upatch"))
+			continue;
+		loaded = tree_leave_item_of(entry->d_name, &item, damaged);
+		if (loaded < 0)
+			ret = loaded;
+		if (loaded != 1)
+			continue;
+		/* A upatch the tree fetched under two digests is one upatch. */
+		for (i = 0; i < n && strcmp(items[i].name, item.name); i++)
+			;
+		if (i < n)
+			continue;
+		if (n == MEASURED_MAX)
+			ret = -E2BIG;
+		else
+			items[n++] = item;
+	}
+	closedir(dir);
+	if (ret) {
+		xfree(items, MEASURED_MAX * sizeof(*items));
+		return ret;
+	}
+	qsort(items, n, sizeof(*items), tree_leave_item_cmp);
+	*out = items;
+	*n_out = n;
+	return 0;
+}
+
+/*
+ * Fetch the artifact a names again when the cache holds a file under its
+ * name that is no longer what was fetched. An artifact the cache does not
+ * hold is none the tree loaded.
+ */
+static int tree_artifact_repair(const struct tree_artifact *a)
+{
+	char cache[PATH_MAX];
+	const char *layer;
+
+	if (tree_artifact_path(a, cache, sizeof(cache), &layer) ||
+	    access(cache, F_OK) || tree_artifact_cached(cache, layer))
+		return 0;
+	return tree_artifact_fetch(a, cache);
+}
+
+static int tree_segment_repair(const struct tree_publication *pub)
+{
+	int ret = 0;
+
+	for (int i = 0; i < pub->n_operations && !ret; i++)
+		ret = tree_artifact_repair(&pub->operations[i].artifact);
+	return ret;
+}
+
+/*
+ * The artifacts of the snapshot that first names, the segment a repair
+ * walked back to: what a node that joined there fetched in place of the
+ * segments before it. The first segment of a tree names none.
+ */
+static int tree_snapshot_repair(struct tree_source *src,
+				const struct tree_publication *first)
+{
+	struct tree_publication snap = {};
+	int ret;
+
+	if (!tree_names_snapshot(first))
+		return 0;
+	ret = tree_snapshot_fetch(src, first, &snap);
+	if (!ret)
+		ret = tree_segment_repair(&snap);
+	tree_publication_free(&snap);
+	return ret;
+}
+
+/*
+ * A cached artifact that is no longer the bytes its name addresses tells
+ * a leave nothing about what the tree loaded, and no sync fetches the
+ * artifact of an applied operation again. The operations of the tree name
+ * each artifact with its repository, so the node reads the tree again
+ * where its state says it last synced it, from where it joined, and
+ * fetches such a file from there: from the first segment, or from the
+ * segment its join point lies in, with the snapshot that segment names
+ * for the segments before it, which the node never read. What is in
+ * effect at the join point was in effect at that segment's base or is one
+ * of its operations, so the two hold every artifact the join applied.
+ * A newer snapshot cannot stand for the segments since, because the cache
+ * keeps the artifact of an operation that is no longer in effect and a
+ * snapshot leaves that operation out. The publication at the tag is held
+ * to its signature and the others to their chain alone: what is fetched
+ * is held to the digest in its name, whichever publication named it.
+ */
+static int tree_cache_repair(void)
+{
+	char digest[BPM_MAX_DIGEST], seg_digest[BPM_MAX_DIGEST];
+	struct tree_publication pub = {};
+	struct tree_source src = {};
+	struct tree_walk walk = {};
+	struct tree_state state;
+	int ret;
+
+	ret = tree_state_read(&state);
+	if (ret)
+		return ret;
+	if (!state.endpoint[0])
+		return -ENOENT;
+	pr_warn("bpm tree sync: reading tree %s again at %s for the artifacts its cache no longer holds whole",
+		state.tree_id, state.endpoint);
+	ret = tree_source_open(state.endpoint, &src);
+	if (!ret)
+		ret = tree_fetch_signed(&src, state.reference, &pub, digest,
+					sizeof(digest));
+	if (!ret)
+		ret = tree_publication_expected(&pub, state.tree_id);
+	if (!ret)
+		ret = tree_walk_back(&src, &pub, digest, state.join_seq,
+				     state.join_seq, &walk);
+	for (size_t i = walk.n; !ret && i-- > 0;) {
+		const struct tree_publication *at = &pub;
+		struct tree_publication seg = {};
+
+		if (i) {
+			ret = tree_walk_segment(&src, &walk.segments[i], &seg,
+						seg_digest, sizeof(seg_digest));
+			at = &seg;
+		}
+		if (!ret && i == walk.n - 1)
+			ret = tree_snapshot_repair(&src, at);
+		if (!ret)
+			ret = tree_segment_repair(at);
+		tree_publication_free(&seg);
+	}
+	tree_walk_free(&walk);
+	tree_publication_free(&pub);
+	tree_source_clear(&src);
+	return ret;
+}
+
+/*
+ * tree_leave_items(), with a repair of the cache and a second pass when
+ * the first one failed on a damaged artifact. The second pass decides: a
+ * repair that stopped early may have fetched what the leave needs.
+ */
+static int tree_leave_items_repaired(struct tree_leave_item **out,
+				     size_t *n_out)
+{
+	bool damaged;
+	int ret;
+
+	ret = tree_leave_items(out, n_out, &damaged);
+	if (!ret || !damaged)
+		return ret;
+	ret = tree_cache_repair();
+	if (ret)
+		pr_warn("bpm tree sync: the artifact cache was not repaired: %s",
+			strerror(-ret));
+	return tree_leave_items(out, n_out, &damaged);
+}
+
+static bool tree_leave_item_is_config(const struct tree_leave_item *item)
+{
+	struct upatch_config config;
+
+	return item->type != UPATCH_TYPE_JAVA &&
+	       !upatch_pin_config(item->name, &config);
+}
+
+/*
+ * The order in which a tree's upatches leave. A base is refused while a
+ * config upatch of its is loaded, and java-agent is what tells the
+ * running JVMs of the shields that went before it.
+ */
+enum tree_leave_pass {
+	TREE_LEAVE_CONFIGS,
+	TREE_LEAVE_OTHERS,
+	TREE_LEAVE_JAVA_AGENT,
+	TREE_LEAVE_PASSES,
+};
+
+static enum tree_leave_pass tree_leave_pass_of(const struct tree_leave_item *item)
+{
+	if (item->type == UPATCH_TYPE_JAVA && !strcmp(item->name, JAVA_AGENT_NAME))
+		return TREE_LEAVE_JAVA_AGENT;
+	return tree_leave_item_is_config(item) ? TREE_LEAVE_CONFIGS : TREE_LEAVE_OTHERS;
+}
+
+static int tree_leave_unload(void)
+{
+	__u8 pass_of[MEASURED_MAX];
+	struct tree_leave_item *items;
+	size_t n, i;
+	int pass, ret;
+
+	ret = tree_leave_items_repaired(&items, &n);
+	if (ret)
+		return ret;
+	/* Before any pass, as a config that left has no binding left to tell it by. */
+	for (i = 0; i < n; i++)
+		pass_of[i] = tree_leave_pass_of(&items[i]);
+	/*
+	 * The running JVMs are asked once, after the unloads made. A tree
+	 * that loaded java-agent has them asked before it leaves, while its
+	 * agent can still be told: once it has gone they keep the shields
+	 * they run. They are asked then though no unload is pending, as when
+	 * a leave stopped after the shields went goes on here.
+	 */
+	upatch_java_defer();
+	for (pass = 0; pass < TREE_LEAVE_PASSES && ret >= 0; pass++)
+		for (i = 0; i < n && ret >= 0; i++) {
+			if (pass_of[i] != pass)
+				continue;
+			if (pass == TREE_LEAVE_JAVA_AGENT)
+				upatch_java_ask("tree leave", true);
+			ret = upatch_leave(items[i].name, items[i].type,
+					   items[i].payload);
+		}
+	upatch_java_flush("tree leave");
+	xfree(items, MEASURED_MAX * sizeof(*items));
+	return min(ret, 0);
+}
+
+/*
+ * event = SHA256("shirudo-tree-leave\0" || last_seq || projection_root ||
+ * tree_id). Measured once for a leave: a run that finds it as this boot's
+ * last tree record has made the extend already. After a reboot the leave
+ * is measured again, in a register that started from the old tree's root.
+ */
+static int tree_leave_measure_locked(const struct tree_leaving *l)
+{
+	__u8 root[32], event[32];
+	struct json_emit e;
+	char line[4096];
+	int ret;
+
+	ret = eventlog_tree_leave_last(l->tree_id, l->last_seq,
+				       l->projection_root);
+	if (ret)
+		return min(ret, 0);
+	if (hex_decode(l->projection_root, root, sizeof(root)))
+		return -EINVAL;
+	ret = chain_tree_leave_event(l->tree_id, l->last_seq, root, event);
+	if (ret)
+		return ret;
+	e = (struct json_emit){ .buf = line, .cap = sizeof(line) };
+	eventlog_record_open(&e, "tree_leave", event);
+	json_obj_open_key(&e, "leave");
+	json_kv_string(&e, "tree_id", l->tree_id);
+	json_kv_int(&e, "last_seq", l->last_seq);
+	json_kv_string(&e, "projection_root", l->projection_root);
+	json_obj_close(&e);
+	return tree_record_measure(&e, event);
+}
+
+static int tree_leave_measure(const struct tree_leaving *l)
+{
+	int lock, ret;
+
+	lock = eventlog_lock();
+	if (lock < 0)
+		return lock;
+	ret = tree_leave_measure_locked(l);
+	eventlog_unlock(lock);
+	return ret;
+}
+
+/* The mark that refuses an older publication of l's tree to a rejoin. */
+static int tree_leave_mark(const struct tree_leaving *l)
+{
+	struct tree_left_mark dropped;
+	struct tree_left *left;
+	int ret;
+
+	ret = tree_left_load(&left);
+	if (ret)
+		return ret;
+	ret = tree_left_add(left, l, &dropped);
+	if (!ret)
+		ret = tree_left_write(left);
+	if (!ret && dropped.tree_id[0])
+		pr_warn("bpm tree sync: the node has left %d other trees since tree %s, so it no longer keeps that tree's mark: a rejoin of tree %s is not refused a publication older than generation %lld and seq %lld",
+			TREE_LEFT_MAX, dropped.tree_id, dropped.tree_id,
+			(__s64)dropped.generation, (__s64)dropped.last_seq);
+	xfree(left, sizeof(*left));
+	return ret;
+}
+
+static int tree_bpm_dir_open(void)
+{
+	int state, bpm;
+
+	state = state_root_open();
+	if (state < 0)
+		return state;
+	bpm = seal_open_child(state, "bpm", O_RDONLY | O_DIRECTORY);
+	close(state);
+	return bpm;
+}
+
+/*
+ * The state of a node on the tree l joins, before its first operation:
+ * the one a sync of that tree leaves when it stops there, which for a
+ * join through a snapshot names the snapshot, so that the next sync goes
+ * on with it as with any join that stopped.
+ */
+static int tree_leave_join(const struct tree_leaving *l)
+{
+	struct tree_state st;
+
+	tree_state_start(&st, l->to);
+	st.generation = l->join_generation;
+	st.head_seq = l->join_head_seq;
+	st.segment_base_seq = l->join_seq;
+	bpm_copy_string(st.manifest_digest, sizeof(st.manifest_digest),
+			l->join_manifest_digest);
+	st.join_seq = l->join_seq;
+	bpm_copy_string(st.join_history_root, sizeof(st.join_history_root),
+			l->join_history_root);
+	bpm_copy_string(st.join_manifest_digest,
+			sizeof(st.join_manifest_digest),
+			l->join_snapshot_digest);
+	return tree_state_write(&st);
+}
+
+/*
+ * The rename takes the whole of the tree's state away at once, and the
+ * state written after it names the tree the node joins, at the segment
+ * the leave checked its join to start at: a sync finds the node on one
+ * tree or the other, never on none, and a reboot starts from a zero tree
+ * root.
+ */
+static int tree_leave_commit(const struct tree_leaving *l)
+{
+	int bpm, ret;
+
+	bpm = tree_bpm_dir_open();
+	if (bpm < 0)
+		return bpm;
+	ret = bpm_pkg_remove_at(bpm, BPM_TREE_LEFT_DIR_NAME);
+	if (ret == -ENOENT)
+		ret = 0;
+	if (!ret && renameat(bpm, BPM_TREE_DIR_NAME, bpm,
+			     BPM_TREE_LEFT_DIR_NAME) && errno != ENOENT)
+		ret = -errno;
+	if (!ret && fsync(bpm))
+		ret = -errno;
+	if (!ret) {
+		ret = bpm_pkg_remove_at(bpm, BPM_TREE_LEFT_DIR_NAME);
+		if (ret == -ENOENT)
+			ret = 0;
+	}
+	close(bpm);
+	return ret ? ret : tree_leave_join(l);
+}
+
+/* Whether the state is already the one tree_leave_join() writes for l. */
+static bool tree_leave_joined(const struct tree_leaving *l)
+{
+	struct tree_state st;
+
+	return !tree_state_read(&st) && !strcmp(st.tree_id, l->to);
+}
+
+static int tree_leave_forget(void)
+{
+	int bpm, ret = 0;
+
+	bpm = tree_bpm_dir_open();
+	if (bpm < 0)
+		return bpm;
+	if (unlinkat(bpm, BPM_TREE_LEAVING_NAME, 0) && errno != ENOENT)
+		ret = -errno;
+	if (!ret && fsync(bpm))
+		ret = -errno;
+	close(bpm);
+	return ret;
+}
+
+/* The steps of a leave up to the state of the tree joined. */
+static int tree_leave_steps(const struct tree_leaving *l, const char **phase)
+{
+	int ret = 0;
+
+	if (!access(BPM_TREE_VAR_DIR, F_OK)) {
+		*phase = "leave_unload";
+		ret = tree_leave_unload();
+		if (!ret) {
+			*phase = "leave_measure";
+			ret = tree_leave_measure(l);
+		}
+		if (!ret) {
+			*phase = "leave_mark";
+			ret = tree_leave_mark(l);
+		}
+		if (!ret)
+			*phase = "leave_commit";
+	} else if (errno != ENOENT) {
+		ret = -errno;
+	}
+	return ret ? ret : tree_leave_commit(l);
+}
+
+/*
+ * Make, or finish, the leave l. A run that stops leaves l in place, and
+ * the next one makes every step again: an unload finds nothing loaded, the
+ * measurement finds its record, the mark is the same and the commit takes
+ * away what is left. Once the tree's directory is gone only the commit
+ * remains, and once the state names the tree joined only l is left to
+ * remove: that state's directory is not the left tree's to take away.
+ */
+static int tree_leave_run(const struct tree_leaving *l)
+{
+	const char *phase = "leave_commit";
+	int ret = 0;
+
+	if (!tree_leave_joined(l))
+		ret = tree_leave_steps(l, &phase);
+	if (!ret)
+		ret = tree_leave_forget();
+	if (ret) {
+		tree_sync_report_error(phase, NULL, ret);
+		return ret;
+	}
+	pr_audit("bpm tree sync: left tree %s at seq %lld for tree %s",
+		 l->tree_id, (__s64)l->last_seq, l->to);
+	return 0;
+}
+
+/*
+ * Where the node leaves its tree: at its state, or past an operation a
+ * sync left in flight when that one counts as applied, which it does
+ * with its line in the tree eventlog or its tree_op among this boot's
+ * records. The leave then measures the cursor and the root the log holds.
+ *
+ * During a join that is not finished the cursor a sync moves is
+ * join_cursor and last_seq stays 0, as tree_recover_pending() has it.
+ * The state's root holds every operation up to join_cursor, the one a
+ * kill between the state's write and the removal of pending.json left
+ * in flight among them, and an operation past it moves the root and not
+ * last_seq.
+ */
+static int tree_leave_point(const struct tree_state *state,
+			    struct tree_leaving *l)
+{
+	__u8 digest[32], previous[32], next[32], replay[32];
+	bool joining = tree_state_joining(state);
+	struct tree_pending pending;
+	bool applied = false;
+	int ret;
+
+	bpm_copy_string(l->tree_id, sizeof(l->tree_id), state->tree_id);
+	bpm_copy_string(l->projection_root, sizeof(l->projection_root),
+			state->projection_root);
+	l->generation = state->generation;
+	l->last_seq = state->last_seq;
+	ret = tree_pending_read(&pending);
+	if (ret == -ENOENT)
+		return 0;
+	if (ret)
+		return ret;
+	if (pending.seq <= (joining ? state->join_cursor : state->last_seq))
+		return 0;
+	if (sha256_digest_decode(pending.operation_digest, digest) ||
+	    hex_decode(state->projection_root, previous, sizeof(previous)))
+		return -EINVAL;
+	ret = sha256_2(previous, sizeof(previous), digest, sizeof(digest),
+		       next);
+	if (ret)
+		return ret;
+	ret = tree_event_replay(replay);
+	if (!ret) {
+		if (!memcmp(replay, next, sizeof(replay)))
+			applied = true;
+		else if (memcmp(replay, previous, sizeof(replay)))
+			return -EKEYREJECTED;
+	} else if (ret != -ENOENT) {
+		return -EKEYREJECTED;
+	}
+	if (!applied) {
+		ret = eventlog_tree_op_measured(pending.seq,
+						pending.operation_digest);
+		if (ret < 0)
+			return -EKEYREJECTED;
+		applied = ret;
+	}
+	if (applied) {
+		if (!joining)
+			l->last_seq = pending.seq;
+		hex_encode(next, sizeof(next), l->projection_root);
+	}
+	return 0;
+}
+
+/*
+ * Where a join of a tree starts: the segment the node's state names
+ * first and, for a join through a snapshot, the history root at that
+ * segment's base and the digest of the snapshot's manifest.
+ */
+struct tree_join_point {
+	struct tree_segment segment;
+	char history_root[65];
+	char snapshot_digest[SHA256_DIGEST_STR_SIZE];
+};
+
+/*
+ * What a node that has applied nothing of a tree fetches before it joins
+ * at tag: the snapshot of the publication tree_join_find() gives, or
+ * without one every sealed segment back to seq 1. *at is where that join
+ * starts, the publication with its snapshot or the tree's first segment.
+ */
+static int tree_join_check(struct tree_source *src,
+			   const struct tree_publication *tag,
+			   const char *tag_digest,
+			   struct tree_join_point *at)
+{
+	const struct tree_publication *pub = tag;
+	struct tree_publication snap = {}, found = {};
+	char found_digest[BPM_MAX_DIGEST];
+	struct tree_walk walk = {};
+	int ret;
+
+	*at = (struct tree_join_point){};
+	ret = tree_join_find(src, tag, tag_digest, &walk, &found,
+			     found_digest, sizeof(found_digest));
+	if (ret < 0)
+		goto out;
+	if (!ret)
+		pub = &found;
+	ret = 0;
+	if (tree_names_snapshot(pub)) {
+		ret = tree_snapshot_fetch(src, pub, &snap);
+		tree_publication_free(&snap);
+		if (!ret) {
+			bpm_copy_string(at->history_root,
+					sizeof(at->history_root),
+					pub->history_root);
+			bpm_copy_string(at->snapshot_digest,
+					sizeof(at->snapshot_digest),
+					pub->snapshot_manifest_digest);
+		}
+	}
+	if (!ret)
+		at->segment = walk.segments[walk.n - 1];
+out:
+	tree_walk_free(&walk);
+	tree_publication_free(&found);
+	return ret;
+}
+
+/*
+ * The node can join the tree it is told to follow, checked before it
+ * leaves anything: a leave that could not be followed by a join would
+ * end with the node's upatches gone and none in their place. *at is
+ * where that join starts, as tree_join_check() gives it.
+ */
+static int tree_leave_check(const struct bpm_tree_config *cfg,
+			    const struct tree_state *state,
+			    struct tree_join_point *at)
+{
+	struct tree_publication pub = {};
+	char digest[BPM_MAX_DIGEST];
+	struct tree_source src = {};
+	struct tree_left *left = NULL;
+	int ret;
+
+	ret = tree_source_open(cfg->endpoint, &src);
+	if (!ret)
+		ret = tree_fetch_signed(&src, cfg->reference, &pub, digest,
+					sizeof(digest));
+	if (!ret)
+		ret = tree_expected_check(&pub, cfg);
+	/* A config that names the tree is signed; a service's answer is not. */
+	if (!ret && cfg->answer == TREE_ASSIGNED &&
+	    !tree_publication_accepts(&pub, state->tree_id)) {
+		bpm_err("bpm tree sync: tree %s does not accept nodes from tree %s",
+			pub.tree_id, state->tree_id);
+		ret = -EPERM;
+	}
+	if (!ret)
+		ret = tree_left_load(&left);
+	if (!ret)
+		ret = tree_left_allows(left, &pub);
+	if (!ret)
+		ret = tree_join_check(&src, &pub, digest, at);
+	xfree(left, sizeof(*left));
+	tree_publication_free(&pub);
+	tree_source_clear(&src);
+	return ret;
+}
+
+/*
+ * Whether the leave can tell what the tree loaded. Asked before the leave
+ * is recorded: a recorded leave is finished before anything else, so one
+ * whose scan fails would keep the node from its tree and from any other.
+ * A dry run fetches nothing, so it reports a cache the leave would repair
+ * as one it cannot read.
+ */
+static int tree_leave_scan(bool dry_run)
+{
+	struct tree_leave_item *items;
+	bool damaged;
+	size_t n;
+	int ret;
+
+	ret = dry_run ? tree_leave_items(&items, &n, &damaged) :
+	      tree_leave_items_repaired(&items, &n);
+	if (!ret)
+		xfree(items, MEASURED_MAX * sizeof(*items));
+	return ret;
+}
+
+/* The leave a dry run found to make, which it reports and does not make. */
+struct tree_leave_due {
+	bool found;
+	struct tree_leaving leaving;
+};
+
+/*
+ * Leave the tree of state for the one cfg names. A dry run that finds the
+ * leave to make makes none and gives it in *due: its sync then has no
+ * tree to sync.
+ */
+static int tree_leave(const struct bpm_tree_config *cfg,
+		      const struct tree_state *state, bool dry_run,
+		      struct tree_leave_due *due)
+{
+	struct tree_leaving l = {};
+	struct tree_join_point at;
+	int ret;
+
+	ret = tree_leave_check(cfg, state, &at);
+	if (ret) {
+		bpm_err("bpm tree sync: the node follows tree %s and cannot join tree %s; it stays",
+			state->tree_id, cfg->tree_id);
+		tree_sync_report_error("leave_check", NULL, ret);
+		return ret;
+	}
+	ret = tree_leave_point(state, &l);
+	if (ret) {
+		tree_sync_report_error("leave_pending", NULL, ret);
+		return ret;
+	}
+	ret = tree_leave_scan(dry_run);
+	if (ret) {
+		bpm_err("bpm tree sync: cannot tell what tree %s loaded; the node stays on it",
+			state->tree_id);
+		tree_sync_report_error("leave_unload", NULL, ret);
+		return ret;
+	}
+	bpm_copy_string(l.to, sizeof(l.to), cfg->tree_id);
+	l.join_generation = at.segment.generation;
+	l.join_head_seq = at.segment.head_seq;
+	sha256_digest_encode(at.segment.manifest_digest,
+			     l.join_manifest_digest);
+	/* 0 after a walk, which ends at the segment that starts the tree. */
+	l.join_seq = at.segment.base_seq;
+	bpm_copy_string(l.join_history_root, sizeof(l.join_history_root),
+			at.history_root);
+	bpm_copy_string(l.join_snapshot_digest, sizeof(l.join_snapshot_digest),
+			at.snapshot_digest);
+	if (dry_run) {
+		pr_info("bpm tree sync: would leave tree %s at seq %lld for tree %s",
+			l.tree_id, (__s64)l.last_seq, l.to);
+		*due = (struct tree_leave_due){ .found = true, .leaving = l };
+		return 0;
+	}
+	ret = tree_leaving_write(&l);
+	if (ret) {
+		tree_sync_report_error("leave_record", NULL, ret);
+		return ret;
+	}
+	return tree_leave_run(&l);
+}
+
+/*
+ * Finish a leave an earlier sync recorded and did not finish. A dry run
+ * finishes none and gives it in *due.
+ */
+static int tree_leave_resume(bool dry_run, struct tree_leave_due *due)
+{
+	struct tree_leaving l;
+	int ret;
+
+	ret = tree_leaving_read(&l);
+	if (ret == -ENOENT)
+		return 0;
+	if (ret) {
+		tree_sync_report_error("leave_record", NULL, ret);
+		return ret;
+	}
+	if (dry_run) {
+		pr_info("bpm tree sync: would finish leaving tree %s for tree %s",
+			l.tree_id, l.to);
+		*due = (struct tree_leave_due){ .found = true, .leaving = l };
+		return 0;
+	}
+	return tree_leave_run(&l);
+}
+
+/*
+ * Leave the tree the node follows when the subscription names another,
+ * as tree_leave() does.
+ */
+static int tree_leave_told(const struct bpm_tree_config *cfg, bool dry_run,
+			   struct tree_leave_due *due)
+{
+	struct tree_state state;
+	int ret;
+
+	if (!cfg->tree_id[0])
+		return 0;
+	ret = tree_state_read(&state);
+	if (ret == -ENOENT)
+		return 0;
+	if (ret) {
+		tree_sync_report_error("tree_state_read", NULL, ret);
+		return ret;
+	}
+	if (!strcmp(state.tree_id, cfg->tree_id))
+		return 0;
+	return tree_leave(cfg, &state, dry_run, due);
+}
+
+/* The name of this node's attestation key, which a tree service knows it by. */
+static int tree_node_name(__u8 ak_name[TPM_NAME_LEN])
+{
+	struct tpm *tpm;
+	int ret;
+
+	ret = tpm_open(&tpm);
+	if (ret)
+		return ret;
+	ret = tpm_ak_name(tpm, ak_name);
+	tpm_close(tpm);
+	return ret;
+}
+
+/*
+ * The token of this node's tenant, from the file tenant.token_file of
+ * shirudo.conf names: a tree service answers a node only with it, or with
+ * a node token.
+ */
+static int tree_tenant_token(const struct config *cfg,
+			     char token[TENANT_TOKEN_SIZE])
+{
+	int ret;
+
+	if (!cfg->tenant_valid || !cfg->tenant_token_file[0]) {
+		bpm_err("bpm tree sync: tenant.token_file is %s; a tree service answers a node only with its tenant's token",
+			cfg->tenant_valid ? "not set" : "invalid");
+		return -EINVAL;
+	}
+	ret = tenant_token_read(cfg->tenant_token_file, token);
+	if (ret)
+		bpm_err("bpm tree sync: tenant.token_file %s cannot be read%s: %s",
+			cfg->tenant_token_file,
+			image_config_active() ? " from the config image" : "",
+			ret == -EINVAL ? "it holds no tenant token" :
+			strerror(-ret));
+	return ret;
+}
+
+/*
+ * What this node asks a tree service with: a node token as the bearer,
+ * where it has one, or else the name of its attestation key and its
+ * tenant's token in the query.
+ */
+struct tree_question {
+	bool	by_node_token;
+	char	bearer[NODE_TOKEN_SIZE] __sensitive;
+	char	query[TREE_QUERY_MAX] __sensitive;
+	size_t	len;
+};
+
+static int tree_question_by_key(const struct config *cfg,
+				struct tree_question *question)
+{
+	char token[TENANT_TOKEN_SIZE] __sensitive;
+	__u8 ak_name[TPM_NAME_LEN];
+	int ret;
+
+	if (register_in_map()) {
+		bpm_err("bpm tree sync: a tree service knows a target with tpm.mode = none by its node token alone; set enroll.provider = token");
+		return -EOPNOTSUPP;
+	}
+	ret = tree_node_name(ak_name);
+	if (!ret)
+		ret = tree_tenant_token(cfg, token);
+	if (!ret)
+		ret = tree_query_emit(ak_name, token, question->query,
+				      sizeof(question->query), &question->len);
+	memzero_explicit(token, sizeof(token));
+	return ret;
+}
+
+/* refused asks for another node token than the service just refused. */
+static int tree_question(struct tree_question *question, bool refused)
+{
+	struct config cfg __cleanup(config_clear);
+	int ret;
+
+	ret = config_load(&cfg);
+	if (ret) {
+		bpm_err("bpm tree sync: settings: %s", strerror(-ret));
+		return ret;
+	}
+	question->by_node_token = node_token_configured(&cfg);
+	if (!question->by_node_token)
+		return tree_question_by_key(&cfg, question);
+	ret = node_session_token(&cfg, "bpm tree sync", refused,
+				 question->bearer);
+	if (ret)
+		return ret;
+	return tree_node_query_emit(question->query, sizeof(question->query),
+				    &question->len);
+}
+
+/* Whatever came with the status: a proxy's page can be past the limit. */
+static bool node_token_refused(bool by_node_token,
+			       const struct http_reply *reply)
+{
+	return by_node_token && reply->status == 401;
+}
+
+/*
+ * One request with a question of its own: the service's reply. The first
+ * refusal of a node token is the caller's to answer and not reported.
+ */
+static int tree_question_send(const char *url, struct tls_ca *ca,
+			      bool refused, bool *by_node_token,
+			      struct http_reply *reply)
+{
+	struct tree_question question = {};
+	struct http_request request = {
+		.method = "POST", .url = url, .ca = ca,
+		.body = question.query,
+	};
+	int ret;
+
+	ret = tree_question(&question, refused);
+	if (ret) {
+		tree_sync_report_error("assignment_identity", NULL, ret);
+	} else {
+		if (question.by_node_token)
+			request.bearer = question.bearer;
+		request.len = question.len;
+		ret = http_request(&request, TREE_ASSIGNMENT_MAX, reply);
+		if (ret && (refused ||
+			    !node_token_refused(question.by_node_token, reply)))
+			tree_sync_report_error("assignment_fetch", NULL, ret);
+	}
+	*by_node_token = question.by_node_token;
+	memzero_explicit(&question, sizeof(question));
+	return ret;
+}
+
+/*
+ * One query of the service at url: its answer, parsed. A node token the
+ * service refuses is replaced and the query sent once more.
+ */
+static int tree_assignment_query(const char *url, struct tls_ca *ca,
+				 struct tree_assignment *out)
+{
+	struct http_reply reply = {};
+	bool by_node_token;
+	int ret;
+
+	ret = tree_question_send(url, ca, false, &by_node_token, &reply);
+	if (node_token_refused(by_node_token, &reply)) {
+		http_reply_free(&reply);
+		ret = tree_question_send(url, ca, true, &by_node_token, &reply);
+	}
+	tls_ca_cleanup(ca);
+	if (!ret && reply.status != 200) {
+		bpm_err("bpm tree sync: %s answered HTTP %d", url, reply.status);
+		ret = -EPROTO;
+		tree_sync_report_error("assignment_fetch", NULL, ret);
+	}
+	if (!ret) {
+		ret = tree_assignment_parse(reply.body, reply.len, out);
+		if (ret)
+			tree_sync_report_error("assignment_parse", NULL, ret);
+	}
+	http_reply_free(&reply);
+	return ret;
+}
+
+/*
+ * The query under the authority ca_file names, or the system's alone. With
+ * a config image active that authority is read from the image: the image
+ * is signed, and a path is root's to mount over.
+ */
+static int tree_assignment_ask(const char *url, const char *ca_file,
+			       struct tree_assignment *out)
+{
+	struct cert authority = {};
+	struct tls_ca ca = { .cert = &authority };
+	int ret;
+
+	if (!ca_file[0])
+		return tree_assignment_query(url, NULL, out);
+	ret = keys_read_authority(ca_file, &authority);
+	if (ret) {
+		bpm_err("bpm tree sync: ca_file %s cannot be read%s: %s", ca_file,
+			image_config_active() ? " from the config image" : "",
+			strerror(-ret));
+		return ret;
+	}
+	ret = tree_assignment_query(url, &ca, out);
+	cert_free(&authority);
+	return ret;
+}
+
+/*
+ * Ask the tree service cfg names which tree the node follows, and put its
+ * answer in the subscription's place. The service chooses the tree and no
+ * more: its repository and reference take the checks a subscription of
+ * the config takes, the tree is fetched and verified as any is, and a
+ * node that follows another tree leaves it only for one that accepts it.
+ * cfg->answer says whether the service assigns the node a tree.
+ */
+static int tree_assignment_fetch(struct bpm_tree_config *cfg)
+{
+	struct bpm_oci_client c __cleanup(bpm_oci_client_clear) = {};
+	char repository[BPM_MAX_ENDPOINT], url[TREE_SERVICE_URL_MAX];
+	struct tree_assignment a;
+	int ret;
+
+	ret = tree_service_url(cfg->endpoint, url, sizeof(url));
+	if (!ret)
+		ret = tree_assignment_ask(url, cfg->ca_file, &a);
+	if (ret)
+		return ret;
+	if (!a.assigned) {
+		cfg->answer = TREE_UNASSIGNED;
+		return 0;
+	}
+	ret = bpm_oci_parse_tree_repo(a.endpoint, &c, repository,
+				      sizeof(repository));
+	if (ret) {
+		tree_sync_report_error("assignment_check", NULL, ret);
+		return ret;
+	}
+	bpm_copy_string(cfg->endpoint, sizeof(cfg->endpoint), a.endpoint);
+	bpm_copy_string(cfg->reference, sizeof(cfg->reference), a.reference);
+	bpm_copy_string(cfg->tree_id, sizeof(cfg->tree_id), a.tree_id);
+	cfg->answer = TREE_ASSIGNED;
+	return 0;
+}
+
+/*
+ * A sync of the tree the node is told to follow: a leave an earlier sync
+ * recorded first, with or without a subscription by now, then the leave
+ * the subscription or the tree service asks for, then the sync.
+ */
+static int tree_follow(bool dry_run, const char *report_path)
+{
+	struct tree_leave_due due = {};
+	struct bpm_tree_config cfg;
+	int ret;
+
+	/*
+	 * A command stopped before it asked the running JVMs about its Java
+	 * changes may find nothing left to do when it runs again: the sync,
+	 * which a timer runs, asks them for it.
+	 */
+	if (!dry_run) {
+		upatch_java_defer();
+		upatch_java_flush("tree sync");
+	}
+	ret = tree_leave_resume(dry_run, &due);
+	if (ret)
+		return tree_follow_failed(report_path, dry_run, TREE_NOT_ASKED,
+					  ret);
+	if (due.found)
+		return tree_report_idle(report_path, dry_run, TREE_NOT_ASKED,
+					&due.leaving);
+	ret = load_tree_config(&cfg);
+	/* Optional integration: manual `shirudo upatch` remains valid. */
+	if (ret == -ENOENT)
+		return 0;
+	if (ret)
+		tree_sync_report_error("tree_config", NULL, ret);
+	else if (tree_service_named(cfg.endpoint))
+		ret = tree_assignment_fetch(&cfg);
+	if (!ret && cfg.answer == TREE_UNASSIGNED) {
+		pr_info("bpm tree sync: the tree service assigns this node no tree; nothing is synced");
+		return tree_report_idle(report_path, dry_run, cfg.answer, NULL);
+	}
+	if (!ret)
+		ret = tree_leave_told(&cfg, dry_run, &due);
+	if (ret)
+		return tree_follow_failed(report_path, dry_run, cfg.answer, ret);
+	if (due.found)
+		return tree_report_idle(report_path, dry_run, cfg.answer,
+					&due.leaving);
+	return cmd_bpm_tree_sync(&cfg, dry_run, report_path);
+}
+
 static int bpm_tree_cmd(int argc, const char **argv)
 {
 	const char *values[ARRAY_SIZE(bpm_tree_sync_opts)] = {};
 	struct opt_parser p;
+	const char *sub;
 	int lock, ret;
+	bool dry_run;
 	size_t n;
 
 	if (argc < 3 || is_help(argv[2])) {
-		print_help(&bpm_tree_help);
+		print_help(build_available() ? &bpm_tree_help :
+			   &bpm_tree_target_help);
 		return argc < 3 ? EXIT_USAGE : 0;
 	}
 	if (is_list_cmds(argv[2])) {
-		print_subcmd_list(bpm_tree_subcmds, ARRAY_SIZE(bpm_tree_subcmds));
+		if (build_available())
+			print_subcmd_list(bpm_tree_subcmds,
+					  ARRAY_SIZE(bpm_tree_subcmds));
+		else
+			print_subcmd_list(bpm_tree_target_subcmds,
+					  ARRAY_SIZE(bpm_tree_target_subcmds));
 		return 0;
 	}
-	if (!strcmp(argv[2], "append") || !strcmp(argv[2], "show"))
-		return bpm_exec_operator("tree", argc, argv);
-	if (strcmp(argv[2], "sync")) {
-		pr_err("bpm tree: '%s' is not a subcommand", argv[2]);
+	if (is_list_opts(argv[2]))
+		return 0;
+	sub = resolve_subcommand("bpm tree", argv[2], bpm_tree_subcmds,
+				 ARRAY_SIZE(bpm_tree_subcmds));
+	if (!sub)
 		return EXIT_USAGE;
-	}
-	OPT_INIT(&p, "bpm tree sync", bpm_tree_sync_opts, &bpm_tree_help, argc,
-		 argv, 3);
+	argv[2] = sub;
+	if (!strcmp(sub, "create") || !strcmp(sub, "append") ||
+	    !strcmp(sub, "merge") || !strcmp(sub, "show"))
+		return bpm_exec_operator("tree", argc, argv);
+	OPT_INIT(&p, "bpm tree sync", bpm_tree_sync_opts, &bpm_tree_sync_help,
+		 argc, argv, 3);
 	ret = bpm_args(&p, values, NULL, 0, 0, NULL, &n);
 	if (ret != OPT_END)
 		return bpm_exit(ret);
+	if (values[TREE_SYNC_REPORT] &&
+	    strlen(values[TREE_SYNC_REPORT]) >= PATH_MAX) {
+		bpm_err("bpm tree sync: the --report path is too long");
+		return EXIT_USAGE;
+	}
 	/*
 	 * The tree is optional. Avoid taking the BPM lock (and avoid
-	 * requiring writable state directories) when it is not configured.
+	 * requiring writable state directories) when it is not configured
+	 * and the node has no leave to finish.
 	 */
-	if (!tree_configured())
+	if (!tree_configured() && access(BPM_TREE_LEAVING_PATH, F_OK))
 		return 0;
 	if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK)
 		return bpm_fail("initialize curl", -EIO);
 	lock = with_bpm_lock();
 	if (lock < 0)
 		return bpm_finish(-1, lock, "lock");
-	ret = cmd_bpm_tree_sync(opt_given(&p, TREE_SYNC_DRY_RUN),
-				values[TREE_SYNC_REPORT]);
+	dry_run = opt_given(&p, TREE_SYNC_DRY_RUN);
+	ret = enforcement_active();
+	if (ret > 0 && !dry_run) {
+		enum bpm_pending_phase phase;
+		struct bpm_state_entry entry;
+
+		ret = bpm_pending_read(&entry, &phase);
+		if (ret > 0) {
+			bpm_err("bpm tree sync: %s has a pending package change; retry a package command first",
+				entry.name);
+			ret = -EINPROGRESS;
+		}
+	}
+	if (ret >= 0)
+		ret = tree_follow(dry_run, values[TREE_SYNC_REPORT]);
 	return bpm_finish(lock, ret, "tree sync");
 }
 
@@ -3392,11 +5551,13 @@ static int bpm_repo_cmd(int argc, const char **argv)
 		print_subcmd_list(bpm_repo_subcmds, ARRAY_SIZE(bpm_repo_subcmds));
 		return 0;
 	}
-	if (strcmp(argv[2], "update")) {
-		pr_err("bpm repo: '%s' is not a subcommand", argv[2]);
+	if (is_list_opts(argv[2]))
+		return 0;
+	if (!resolve_subcommand("bpm repo", argv[2], bpm_repo_subcmds,
+				ARRAY_SIZE(bpm_repo_subcmds)))
 		return EXIT_USAGE;
-	}
-	opt_init(&p, "bpm repo update", NULL, 0, &bpm_repo_help, argc, argv, 3);
+	opt_init(&p, "bpm repo update", NULL, 0, &bpm_repo_update_help, argc,
+		 argv, 3);
 	ret = bpm_args(&p, NULL, &named, 0, 1, NULL, &n);
 	if (ret != OPT_END)
 		return bpm_exit(ret);
@@ -3416,6 +5577,8 @@ static int bpm_repo_cmd(int argc, const char **argv)
 		while (d && (entry = readdir(d))) {
 			size_t len = strlen(entry->d_name);
 			char source[BPM_MAX_NAME];
+			bool said = bpm_said;
+			int err;
 
 			if (!name_has_suffix(entry->d_name, len, ".conf"))
 				continue;
@@ -3424,7 +5587,13 @@ static int bpm_repo_cmd(int argc, const char **argv)
 				ret = -ENAMETOOLONG;
 				continue;
 			}
-			if (repo_update_one(source))
+			bpm_said = false;
+			err = repo_update_one(source);
+			if (err && !bpm_said)
+				bpm_err("bpm repo update: source %s: %s", source,
+					strerror(-err));
+			bpm_said = bpm_said || said;
+			if (err)
 				ret = -EIO;
 		}
 		if (d)
@@ -3451,9 +5620,11 @@ static int bpm_install_cmd(int argc, const char **argv)
 
 static int bpm_list_cmd(int argc, const char **argv)
 {
+	enum bpm_pending_phase phase;
+	struct bpm_state_entry pending;
 	struct bpm_state_entry *state;
 	struct opt_parser p;
-	int n_state, ret;
+	int n_state, ret, have_pending = 0;
 	bool json;
 	size_t n;
 
@@ -3466,45 +5637,60 @@ static int bpm_list_cmd(int argc, const char **argv)
 	if (!state)
 		return bpm_fail("list", -ENOMEM);
 	ret = bpm_state_read(state, &n_state);
+	if (!ret && enforcement_active() > 0) {
+		have_pending = bpm_pending_read(&pending, &phase);
+		if (have_pending < 0)
+			ret = have_pending;
+	}
 	if (!ret && json) {
-		size_t cap = 256 + (size_t)n_state * 3 * BPM_MAX_NAME;
-		char *buf = xmalloc(cap);
-		struct json_emit e = { .buf = buf, .cap = cap };
+		struct json_emit e = { .max = JSON_MAX_BYTES };
 
-		if (!buf) {
-			ret = -ENOMEM;
-		} else {
+		json_obj_open(&e);
+		json_kv_int(&e, "schema", 1);
+		json_arr_open(&e, "packages");
+		for (int i = 0; i < n_state; i++) {
 			json_obj_open(&e);
-			json_kv_int(&e, "schema", 1);
-			json_arr_open(&e, "packages");
-			for (int i = 0; i < n_state; i++) {
-				json_obj_open(&e);
-				json_kv_string(&e, "name",
-					       state[i].name);
-				json_kv_string(&e, "version",
-					       state[i].version);
-				json_kv_string(&e, "source",
-					       state[i].source);
-				json_obj_close(&e);
-			}
-			json_arr_close(&e);
+			json_kv_string(&e, "name", state[i].name);
+			json_kv_string(&e, "version", state[i].version);
+			json_kv_string(&e, "source", state[i].source);
 			json_obj_close(&e);
-			if (e.err)
-				ret = e.err;
-			else
-				puts(buf);
-			xfree(buf, cap);
 		}
+		json_arr_close(&e);
+		if (have_pending) {
+			json_obj_open_key(&e, "pending");
+			json_kv_string(&e, "name", pending.name);
+			json_kv_string(&e, "version", pending.version);
+			json_kv_string(&e, "operation",
+				       phase == BPM_PENDING_REMOVE ?
+				       "uninstall" : "install");
+			json_obj_close(&e);
+		} else {
+			json_kv_null(&e, "pending");
+		}
+		json_obj_close(&e);
+		if (e.err)
+			ret = e.err;
+		else
+			puts(e.buf);
+		xfree(e.buf, e.cap);
 	} else if (!ret) {
-		printf("Installed packages:\n");
+		size_t width = NAME_COLUMN_MIN;
+
+		printf("Installed packages (%d):\n", n_state);
+		for (int i = 0; i < n_state; i++)
+			width = max(width, strlen(state[i].name));
 		if (!n_state)
 			printf("  none\n");
 		else
-			printf("  %-24s  %-12s  %s\n", "NAME",
+			printf("  %-*s  %-12s  %s\n", (int)width, "NAME",
 			       "VERSION", "SOURCE");
 		for (int i = 0; i < n_state; i++)
-			printf("  %-24s  %-12s  %s\n", state[i].name,
+			printf("  %-*s  %-12s  %s\n", (int)width, state[i].name,
 			       state[i].version, state[i].source);
+		if (have_pending)
+			printf("\nPending package: %s %s (%s)\n", pending.name,
+			       pending.version, phase == BPM_PENDING_REMOVE ?
+			       "uninstall" : "install");
 	}
 	xfree(state, BPM_MAX_STATE * sizeof(*state));
 	return ret ? bpm_fail("list", ret) : 0;
@@ -3513,6 +5699,7 @@ static int bpm_list_cmd(int argc, const char **argv)
 static int bpm_uninstall_cmd(int argc, const char **argv)
 {
 	struct bpm_state_entry *state;
+	char version[BPM_MAX_NAME];
 	int n_state, lock, ret, i;
 	struct opt_parser p;
 	const char *package;
@@ -3523,8 +5710,13 @@ static int bpm_uninstall_cmd(int argc, const char **argv)
 	ret = bpm_args(&p, NULL, &package, 1, 1, "<package>", &n);
 	if (ret != OPT_END)
 		return bpm_exit(ret);
-	if (!bpm_name_ok(package))
-		return bpm_fail("uninstall", -EINVAL);
+	if (!bpm_name_ok(package)) {
+		bpm_err("bpm uninstall: %s is not a package name", package);
+		return 1;
+	}
+	ret = bpm_needs_enforcement("uninstall");
+	if (ret)
+		return ret;
 	state = xcalloc(BPM_MAX_STATE, sizeof(*state));
 	if (!state)
 		return bpm_fail("uninstall", -ENOMEM);
@@ -3533,20 +5725,31 @@ static int bpm_uninstall_cmd(int argc, const char **argv)
 		xfree(state, BPM_MAX_STATE * sizeof(*state));
 		return bpm_finish(-1, lock, "lock");
 	}
+	bpm_java_defer("bpm uninstall");
 	ret = bpm_state_read(state, &n_state);
+	if (!ret)
+		ret = package_resume(state, &n_state, package);
+	if (ret > 0) {
+		ret = 0;
+		goto out;
+	}
 	for (i = 0; !ret && i < n_state; i++) {
 		if (!strcmp(state[i].name, package))
 			break;
 	}
-	if (!ret && i == n_state)
+	if (!ret && i == n_state) {
+		bpm_err("bpm uninstall: %s is not installed", package);
 		ret = -ENOENT;
-	if (!ret)
-		ret = package_uninstall(&state[i]);
-	if (!ret) {
-		memmove(&state[i], &state[i + 1],
-			(size_t)(n_state - i - 1) * sizeof(*state));
-		ret = bpm_state_write(state, n_state - 1);
 	}
+	if (!ret) {
+		bpm_copy_string(version, sizeof(version), state[i].version);
+		ret = bpm_pending_write(&state[i], BPM_PENDING_REMOVE);
+	}
+	if (!ret)
+		ret = package_resume(state, &n_state, NULL);
+	if (!ret)
+		pr_audit("bpm uninstall: %s %s removed", package, version);
+out:
 	xfree(state, BPM_MAX_STATE * sizeof(*state));
 	return bpm_finish(lock, ret, "uninstall");
 }
@@ -3564,31 +5767,45 @@ static int bpm_upgrade_cmd(int argc, const char **argv)
 	return with_tables(bpm_upgrade, NULL, "upgrade");
 }
 
+/*
+ * Help and --list-cmds list only the subcommands that run on this host,
+ * but every host takes the same words, so that a word means one thing
+ * everywhere and an operator subcommand on a host without the helper
+ * reaches build_exec(), which says that the helper is missing.
+ */
 int cmd_bpm(int argc, const char **argv)
 {
-	const struct help *help = build_available() ?
-		&bpm_operator_help : &bpm_target_help;
-	const struct help_item *subcmds = build_available() ?
-		bpm_subcmds : bpm_target_subcmds;
-	size_t n_subcmds = build_available() ? ARRAY_SIZE(bpm_subcmds) :
-		ARRAY_SIZE(bpm_target_subcmds);
 	const char *sub;
 
 	if (argc < 2 || is_help(argv[1])) {
-		print_help(help);
+		print_help(build_available() ? &bpm_operator_help :
+			   &bpm_target_help);
 		return argc < 2 ? EXIT_USAGE : 0;
 	}
 	if (is_list_cmds(argv[1])) {
-		print_subcmd_list(subcmds, n_subcmds);
+		if (build_available())
+			print_subcmd_list(bpm_subcmds, ARRAY_SIZE(bpm_subcmds));
+		else
+			print_subcmd_list(bpm_target_subcmds,
+					  ARRAY_SIZE(bpm_target_subcmds));
 		return 0;
 	}
-	sub = resolve_subcommand("shirudo bpm", argv[1], subcmds,
-				 n_subcmds);
+	if (is_list_opts(argv[1]))
+		return 0;
+	sub = resolve_subcommand("bpm", argv[1], bpm_subcmds,
+				 ARRAY_SIZE(bpm_subcmds));
 	if (!sub)
 		return EXIT_USAGE;
-	if (!strcmp(sub, "config") && argc >= 3 &&
-	    !strcmp(argv[2], "update"))
-		return bpm_exec_operator("config", argc, argv);
+	if (!strcmp(sub, "config") && argc >= 3 && argv[2][0] != '-' &&
+	    !is_help(argv[2])) {
+		argv[2] = resolve_subcommand("bpm config", argv[2],
+					     bpm_config_subcmds,
+					     ARRAY_SIZE(bpm_config_subcmds));
+		if (!argv[2])
+			return EXIT_USAGE;
+		if (!strcmp(argv[2], "update"))
+			return bpm_exec_operator("config", argc, argv);
+	}
 	if (!strcmp(sub, "config"))
 		return cmd_bpm_config(argc - 1, argv + 1);
 	if (!strcmp(sub, "build") || !strcmp(sub, "push"))

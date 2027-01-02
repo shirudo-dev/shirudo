@@ -37,10 +37,21 @@ install beside ``shirudo``.
    upatch-map
    upatch-reconcile
    bpm
+   bpm-config
+   bpm-install
+   bpm-build
+   bpm-pull
+   bpm-key
+   bpm-tree-sync
+   bpm-tree-create
+   bpm-tree-append
+   bpm-tree-merge
+   bpm-tree-show
    attest
    attest-verify
    attest-predict
    attest-challenge
+   attest-enroll
    image
    gen-tools
    quote-check

@@ -130,18 +130,54 @@ int append_line(int fd, const char *path, const char *line, size_t len)
  * mounts or links elsewhere, /proc/<pid>/fd before an exec say, is
  * followed.
  */
-int open_beneath(int dirfd, const char *rel, int flags)
+static int open_resolved(int dirfd, const char *rel, int flags, mode_t mode,
+			 __u64 resolve)
 {
 	struct open_how how = {
 		.flags = (__u64)flags | O_CLOEXEC,
+		.mode = flags & O_CREAT ? mode : 0,
 		.resolve = RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS |
-			   RESOLVE_NO_MAGICLINKS,
+			   RESOLVE_NO_MAGICLINKS | resolve,
 	};
 	long fd;
 
 	if (dirfd < 0 || !rel || !*rel || *rel == '/')
 		return -EINVAL;
 	fd = syscall(SYS_openat2, dirfd, rel, &how, sizeof(how));
+	return fd < 0 ? -errno : (int)fd;
+}
+
+int open_beneath(int dirfd, const char *rel, int flags)
+{
+	return open_resolved(dirfd, rel, flags, 0, 0);
+}
+
+int open_beneath_same_mount(int dirfd, const char *rel, int flags)
+{
+	return open_resolved(dirfd, rel, flags, 0, RESOLVE_NO_XDEV);
+}
+
+int create_beneath_same_mount(int dirfd, const char *rel, int flags,
+			      mode_t mode)
+{
+	return open_resolved(dirfd, rel, flags | O_CREAT | O_EXCL, mode,
+			     RESOLVE_NO_XDEV);
+}
+
+int open_in_root(int root_fd, const char *path, int flags)
+{
+	struct open_how how = {
+		.flags = (__u64)flags | O_CLOEXEC,
+		.resolve = RESOLVE_IN_ROOT | RESOLVE_NO_MAGICLINKS,
+	};
+	long fd;
+
+	if (!path || *path != '/')
+		return -EINVAL;
+	if (root_fd < 0)
+		fd = open(path, flags | O_CLOEXEC);
+	else
+		fd = syscall(SYS_openat2, root_fd, path, &how, sizeof(how));
 	return fd < 0 ? -errno : (int)fd;
 }
 
@@ -189,6 +225,56 @@ int read_fd(int fd, const char *label, size_t max, void *out, size_t *len)
 		return -EINVAL;
 	ret = check_trusted(fd, label);
 	return ret ? ret : read_whole(fd, max, out, len);
+}
+
+int read_stream(int fd, size_t max, void *out, size_t *len)
+{
+	size_t cap = 0, used = 0, next;
+	char *buf = NULL, *grown;
+	ssize_t n;
+	int ret;
+
+	for (;;) {
+		/* A byte past max tells a longer input, one more holds the NUL. */
+		if (used + 1 >= cap) {
+			next = cap ? cap * 2 : 4096;
+			if (cap > max / 2)
+				next = max + 2;
+			grown = xreallocarray(buf, cap, next, 1);
+			if (!grown) {
+				ret = -ENOMEM;
+				goto fail;
+			}
+			buf = grown;
+			cap = next;
+		}
+		n = read(fd, buf + used, cap - 1 - used);
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n < 0) {
+			ret = -errno;
+			goto fail;
+		}
+		if (!n)
+			break;
+		used += (size_t)n;
+		if (used > max) {
+			ret = -EFBIG;
+			goto fail;
+		}
+	}
+	/* Down to len + 1, the size read_file() gives and callers free. */
+	grown = xreallocarray(buf, cap, used + 1, 1);
+	if (!grown) {
+		ret = -ENOMEM;
+		goto fail;
+	}
+	*(char **)out = grown;
+	*len = used;
+	return 0;
+fail:
+	xfree(buf, cap);
+	return ret;
 }
 
 /*

@@ -22,6 +22,11 @@ README = b"# Example package\n\nPackage documentation without a final newline."
 # A upatch named rodata with a struct and an integer in .rodata.
 RODATA_UPATCH = (Path(__file__).resolve().parents[1] /
                  "fuzz/corpus/rodata/struct").read_bytes()
+# A upatch named strings whose .rodata holds char arrays: struct named
+# with "obs", 'a' to 'd' without a NUL and "\xffx", then the 16 chars
+# fuzz_label with 'kernel "obs"'.
+STRINGS_UPATCH = (Path(__file__).resolve().parents[1] /
+                  "fuzz/corpus/rodata/char-arrays").read_bytes()
 
 
 def package_bytes(entries):
@@ -129,6 +134,30 @@ class InfoTests(BpmTestCase):
             result.stdout[:80])
         self.assertNotIn(b"\x1b", result.stdout)
 
+    def test_data_char_arrays_print_as_strings(self):
+        path = self.root / "package.bee"
+        path.write_bytes(package_bytes([
+            ("example-1.0/Beefile", b'[package]\nname = "example"\n'),
+            ("example-1.0/upatches/strings.upatch", STRINGS_UPATCH),
+        ]))
+        result = self.run_info("data", str(path), "upatches/strings.upatch")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for line in (b'  .name = (char[8])"obs",\n',
+                     b"  .id = (__u32)7,\n",
+                     b"    'a',\n",
+                     b'  .raw = (char[4])"\\xffx",\n',
+                     b'= (char[16])"kernel \\"obs\\""\n'):
+            self.assertIn(line, result.stdout)
+        result = self.run_info("data", str(path), "upatches/strings.upatch",
+                               "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        doc = json.loads(result.stdout)
+        values = {v["name"]: v["value"] for v in doc["variables"]}
+        self.assertEqual(values["fuzz_named"], {
+            "name": "obs", "id": 7, "full": [97, 98, 99, 100],
+            "raw": [-1, 120, 0, 0]})
+        self.assertEqual(values["fuzz_label"], 'kernel "obs"')
+
     def test_empty_readme(self):
         result = self.local(package(b""))
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -231,7 +260,7 @@ class InfoTests(BpmTestCase):
         self.assertEqual(self.run_info("one", "two").returncode, 2)
         result = self.run_info("--help")
         self.assertEqual(result.returncode, 0)
-        self.assertIn(b"package-file|package-reference", result.stderr)
+        self.assertIn(b"usage: shirudo bpm info <package>\n", result.stderr)
 
     def test_invalid_oci_reference(self):
         result = self.run_info("oci://registry.example/package")
@@ -379,7 +408,7 @@ class MemoryTests(BpmTestCase):
         key, cert = self.root / "key.pem", self.root / "cert.der"
         made = subprocess.run(
             ["openssl", "req", "-x509", "-newkey", "ec",
-             "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+             "-pkeyopt", "ec_paramgen_curve:secp384r1", "-nodes",
              "-keyout", str(key), "-outform", "DER", "-out", str(cert),
              "-days", "1", "-subj", "/CN=bpm-info"],
             capture_output=True)

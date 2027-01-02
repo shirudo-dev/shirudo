@@ -10,11 +10,11 @@
 # generator (sonames), so the package installs on any RPM distribution
 # that ships the same libraries. Driven by `make -C packaging binrpm-pkg`.
 #
-# usage: buildrpm.sh <target|operator> <stagedir> <version> <release> \
-#                    <arch> <maintainer> <output.rpm>
+# usage: buildrpm.sh <target|operator|rust-bpf> <stagedir> <version> <release> \
+#                    <arch> <maintainer> <output.rpm> [rust-version]
 set -eu
-if [ "$#" -ne 7 ]; then
-	printf 'usage: %s <target|operator> <stagedir> <version> <release> <arch> <maintainer> <out.rpm>\n' \
+if [ "$#" -lt 7 ] || [ "$#" -gt 8 ]; then
+	printf 'usage: %s <target|operator|rust-bpf> <stagedir> <version> <release> <arch> <maintainer> <out.rpm> [rust-version]\n' \
 	       "$0" >&2
 	exit 2
 fi
@@ -25,6 +25,12 @@ release=$4
 arch=$5
 maint=$6
 out=$7
+rust_version=${8:-}
+if { [ "$role" = operator ] || [ "$role" = rust-bpf ]; } &&
+   [ -z "$rust_version" ]; then
+	here=$(CDPATH= cd "$(dirname "$0")/../.." && pwd)
+	rust_version=$(make -s -C "$here" rust-version)
+fi
 
 case "$version" in
 *-*|'') printf 'buildrpm: invalid rpm version "%s"\n' "$version" >&2; exit 2 ;;
@@ -43,6 +49,11 @@ operator)
 	pkg=shirudo-operator
 	other=shirudo-target
 	short="signed-BPF lockdown LSM platform (operator tools)"
+	;;
+rust-bpf)
+	pkg=shirudo-rust-bpf-$rust_version
+	other=
+	short="BPF sysroot for Rust $rust_version"
 	;;
 *)
 	printf 'buildrpm: unknown role "%s"\n' "$role" >&2
@@ -80,13 +91,19 @@ dirs=$(cd "$stage" && find . -mindepth 1 -type d -path '*/shirudo*' | sed 's#^\.
 	printf 'Version: %s\n' "$version"
 	printf 'Release: %s\n' "$release"
 	printf 'Summary: %s\n' "$short"
-	printf 'License: BSD-2-Clause\n'
+	if [ "$role" = rust-bpf ]; then
+		printf 'License: MIT AND Apache-2.0 WITH LLVM-exception\n'
+	else
+		printf 'License: BSD-2-Clause\n'
+	fi
 	printf 'Group: System Environment/Base\n'
 	printf 'Packager: %s\n' "$maint"
-	printf 'Conflicts: %s\n' "$other"
+	[ -z "$other" ] || printf 'Conflicts: %s\n' "$other"
+	[ "$role" != rust-bpf ] || printf 'BuildArch: noarch\n'
 	if [ "$role" = operator ]; then
 		# Operator-only compilers and the standard image format/verify tool.
-		printf 'Requires: bash, coreutils, clang >= 23, llvm, cryptsetup\n'
+		printf 'Requires: bash, coreutils, clang >= 23, llvm >= 23, cryptsetup\n'
+		printf 'Suggests: shirudo-rust-bpf-%s\n' "$rust_version"
 	fi
 	printf '\n%%description\n'
 	if [ "$role" = target ]; then
@@ -98,7 +115,7 @@ dirs=$(cd "$stage" && find . -mindepth 1 -type d -path '*/shirudo*' | sed 's#^\.
 "that re-mount the private bpffs, re-attach the LSM and re-apply the" \
 "signed upatch set early on every boot, then periodically export upatch" \
 "maps and status keepalives. It carries no private signing key."
-	else
+	elif [ "$role" = operator ]; then
 		printf '%s\n' \
 "shirudo locks down the bpf() syscall via a BPF LSM so that only signed," \
 "in-kernel BPF loader programs can install BPF code. This package installs" \
@@ -106,7 +123,11 @@ dirs=$(cd "$stage" && find . -mindepth 1 -type d -path '*/shirudo*' | sed 's#^\.
 "compiles and CMS-signs .upatch artifacts. It is for the machine that holds" \
 "the private signing key and produces artifacts for direct target loading;" \
 "it does not install the target systemd units. It also installs" \
-"shirudo-quote-check, which checks keepalive quotes for a telemetry backend."
+"shirudo-quote-check, which checks keepalive quotes for a telemetry backend," \
+"and the ClickHouse function declaration and schema under" \
+"/usr/share/shirudo/backend."
+	else
+		printf '%s\n' "BPF libraries for building Rust upatches with rustc $rust_version."
 	fi
 	printf '\n%%install\n'
 	printf 'cp -a %s/. %%{buildroot}/\n' "$stage"
@@ -133,6 +154,7 @@ if [ "$1" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
 	udevadm control --reload >/dev/null 2>&1 || true
 	systemctl enable shirudo-bpm-repo-update.timer >/dev/null 2>&1 || true
 	systemctl enable shirudo-bpm-tree-sync.timer >/dev/null 2>&1 || true
+	systemctl enable shirudo-enroll.service >/dev/null 2>&1 || true
 	echo "shirudo: shirudo.service enabled; it runs 'shirudo init' early on the"
 	echo "shirudo: next boot. To enforce now: systemctl start shirudo.service"
 	echo "shirudo: shirudo-map-export.timer enabled for the next boot"
@@ -140,6 +162,7 @@ if [ "$1" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
 	echo "shirudo: shirudo-xdp-reconcile.timer enabled for the next boot"
 	echo "shirudo: shirudo-bpm-repo-update.timer enabled for the next boot"
 	echo "shirudo: shirudo-bpm-tree-sync.timer enabled for the next boot"
+	echo "shirudo: shirudo-enroll.service enabled for the next boot"
 fi
 exit 0
 
@@ -154,6 +177,8 @@ if [ "$1" -eq 0 ] && command -v systemctl >/dev/null 2>&1; then
 	systemctl --no-reload disable --now shirudo-bpm-repo-update.timer \
 		>/dev/null 2>&1 || true
 	systemctl --no-reload disable --now shirudo-bpm-tree-sync.timer \
+		>/dev/null 2>&1 || true
+	systemctl --no-reload disable --now shirudo-enroll.service \
 		>/dev/null 2>&1 || true
 	systemctl --no-reload disable shirudo.service >/dev/null 2>&1 || true
 fi

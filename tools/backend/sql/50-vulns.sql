@@ -2,7 +2,7 @@
 -- Copyright (c) 2026 Authors of shirudo
 --
 -- Exposure: which nodes run a vulnerable package or kernel, and whether
--- an upatch of their tree shields them. Packages come from the SBOM of
+-- a upatch of their tree shields them. Packages come from the SBOM of
 -- the image a node says it booted, the kernel from the release it
 -- reports, the shield from its mask and its history in node_ops.
 -- shirudo.node_vulns is what a UI reads; the tables before it are its
@@ -12,9 +12,12 @@
 -- image_root is empty for an image built without verity and sbom_sha256
 -- is empty unless state is ok. sbom_format is the value of image.json,
 -- cyclonedx-json when it names none. Only an image whose state is ok has
--- findings in sbom_vulns.
+-- findings in sbom_vulns. tenant is the tenant the image was stored for,
+-- empty for none: an image is a tenant's, the same image_id of two
+-- tenants is two images, and a node reads only those of its own tenant.
 CREATE TABLE IF NOT EXISTS shirudo.sbom_images
 (
+    tenant String,
     image_id String,
     image_version String,
     image_root String,
@@ -27,14 +30,16 @@ CREATE TABLE IF NOT EXISTS shirudo.sbom_images
     scanned_at DateTime
 )
 ENGINE = ReplacingMergeTree(scanned_at)
-ORDER BY (image_id, image_version, image_root);
+ORDER BY (tenant, image_id, image_version, image_root);
 
 -- The findings of every scan of an SBOM. scanned_at is that of the scan,
 -- as sbom_images has it: the findings of an image are the rows of its
 -- newest scan, and those of older scans leave with the TTL. fixed is
--- empty while no fixed version exists.
+-- empty while no fixed version exists. tenant is that of the images the
+-- SBOM belongs to: two tenants' images of one SBOM have findings each.
 CREATE TABLE IF NOT EXISTS shirudo.sbom_vulns
 (
+    tenant String,
     sbom_sha256 String,
     vuln_id String,
     package String,
@@ -44,7 +49,7 @@ CREATE TABLE IF NOT EXISTS shirudo.sbom_vulns
     scanned_at DateTime
 )
 ENGINE = MergeTree
-ORDER BY (sbom_sha256, vuln_id, package)
+ORDER BY (tenant, sbom_sha256, vuln_id, package)
 TTL scanned_at + INTERVAL 7 DAY;
 
 -- Kernel advisories, one row per affected range of releases: from
@@ -85,10 +90,11 @@ CREATE OR REPLACE FUNCTION kver AS (r) ->
 -- advisory, false when it is a delete or an add that drops the link.
 -- shield_link is where the link to the advisory comes from. All of them
 -- are empty, 0, false and none when no upatch is linked. The exposure
--- values are in the order they are ranked in, best first. status and
--- trust are the node's in node_status.
+-- values are in the order they are ranked in, best first. tenant,
+-- status and trust are the node's in node_status.
 CREATE TABLE IF NOT EXISTS shirudo.node_vulns
 (
+    tenant String,
     node_id String,
     ak_name String,
     host_name String,
@@ -117,7 +123,7 @@ CREATE TABLE IF NOT EXISTS shirudo.node_vulns
     updated_at DateTime
 )
 ENGINE = MergeTree
-ORDER BY (node_id, ak_name, vuln_id, package);
+ORDER BY (tenant, node_id, ak_name, vuln_id, package);
 
 -- Each refresh replaces the rows of node_vulns in one step. Five minutes
 -- are enough: an SBOM's findings change once a day at most, and
@@ -126,17 +132,20 @@ ORDER BY (node_id, ak_name, vuln_id, package);
 -- The work is per image, per kernel release and per path through a tree,
 -- not per node: the kernel advisories are matched once for each distinct
 -- kernel_release, and the newest operation of every upatch is found once
--- for each distinct tree_id, base_seq, last_seq and mask, then joined to
--- the nodes. Only what an operation below the window did is per node: the
--- mask does not cover it, so it is read from the node's history in
--- node_ops, one row per node and linked upatch.
+-- for each distinct tenant, tree_id, base_seq, last_seq and mask, then
+-- joined to the nodes. Only what an operation below the window did is per
+-- node: the mask does not cover it, so it is read from the node's history
+-- in node_ops, one row per node and linked upatch. A window that starts
+-- within the snapshot a node joined through is read as 40-status.sql
+-- says, and the mask of one whose snapshot tree_snapshots does not hold
+-- is left unread, as for a record without a mask.
 --
 -- A stale scan keeps its findings, which are still the newest known, and
 -- marks them sbom_stale. It never makes a node read clean: the row of a
 -- node without findings is unknown then, as for a node without an SBOM,
 -- since the findings may have expired with sbom_vulns' TTL.
 --
--- A row says where the node is, not where the tree is. For an upatch
+-- A row says where the node is, not where the tree is. For a upatch
 -- linked to the advisory, the node has applied the operations up to its
 -- last_seq. When the newest of them is an add, the mask says what it
 -- did there, or the node's history when the add is below the window:
@@ -148,7 +157,7 @@ ORDER BY (node_id, ak_name, vuln_id, package);
 -- shield_withdrawn when it is a delete, which the node will reach
 -- without ever having had the shield.
 --
--- An upatch counts for an advisory when upatch_fixes links the newest
+-- A upatch counts for an advisory when upatch_fixes links the newest
 -- add the node has applied or the newest add of the tree. Only the
 -- first says what is loaded: when just the coming add is linked, what
 -- the node has applied is no shield against this advisory and the row
@@ -164,23 +173,30 @@ WITH
     (SELECT sbom_stale_seconds FROM shirudo.settings FINAL) AS sbom_stale_after,
     node AS
     (
-        SELECT ak_name, kernel_release,
-               ifNull(image_id, '') AS image_id,
-               ifNull(image_version, '') AS image_version,
-               ifNull(image_root, '') AS image_root,
-               ifNull(tree_id, '') AS p_tree,
-               ifNull(base_seq, 0) AS p_base,
-               ifNull(last_seq, 0) AS p_last,
-               ifNull(mask, '') AS p_mask
-        FROM shirudo.latest
+        SELECT l.ak_name AS ak_name, l.tenant AS tenant, l.kernel_release AS kernel_release,
+               ifNull(l.image_id, '') AS image_id,
+               ifNull(l.image_version, '') AS image_version,
+               ifNull(l.image_root, '') AS image_root,
+               ifNull(l.tree_id, '') AS p_tree,
+               ifNull(l.base_seq, 0) AS p_base,
+               if(ifNull(l.join_seq, 0) > p_base, ifNull(l.join_seq, 0), 0) AS p_via,
+               greatest(p_via, p_base) AS p_dense,
+               arrayFilter(x -> x > p_base, sn.ops) AS p_snap,
+               ifNull(l.last_seq, 0) AS p_last,
+               if(p_via > 0 AND sn.seq != p_via, '', ifNull(l.mask, '')) AS p_mask
+        FROM shirudo.latest AS l
+        LEFT JOIN (SELECT tenant, tree_id, seq, ops FROM shirudo.tree_snapshots FINAL WHERE seq > 0) AS sn
+            ON sn.tenant = l.tenant AND sn.tree_id = l.tree_id
+               AND sn.seq = if(ifNull(l.join_seq, 0) > ifNull(l.base_seq, 0), ifNull(l.join_seq, 0), 0)
     ),
     -- The SBOM of each node's image: the one with the node's own root
     -- when there is one, else the newest build of that id and version
     -- that has one: a build whose scan failed does not hide an older
-    -- build's findings.
+    -- build's findings. Only the images of the node's tenant count.
     img AS
     (
-        SELECT n.ak_name AS ak_name, i.sbom_sha256 AS sbom_sha256, i.scanned_at AS scanned_at,
+        SELECT n.ak_name AS ak_name, n.tenant AS tenant, i.sbom_sha256 AS sbom_sha256,
+               i.scanned_at AS scanned_at,
                multiIf(n.image_id = '', 'no_image',
                        i.image_id = '' OR i.state != 'ok' OR i.sbom_sha256 = '', 'no_sbom',
                        n.image_root != '' AND n.image_root = i.image_root, 'verified',
@@ -190,7 +206,7 @@ WITH
                    AND dateDiff('second', i.scanned_at, now()) > sbom_stale_after AS sbom_stale
         FROM node AS n
         LEFT JOIN shirudo.sbom_images AS i FINAL
-            ON i.image_id = n.image_id AND i.image_version = n.image_version
+            ON i.tenant = n.tenant AND i.image_id = n.image_id AND i.image_version = n.image_version
         ORDER BY n.ak_name, i.image_root = n.image_root DESC,
                  i.state = 'ok' AND i.sbom_sha256 != '' DESC, i.built_at DESC, i.image_root
         LIMIT 1 BY n.ak_name
@@ -214,7 +230,7 @@ WITH
                v.package AS package, v.installed AS installed, v.fixed AS fixed
         FROM img AS g
         INNER JOIN shirudo.sbom_vulns AS v
-            ON v.sbom_sha256 = g.sbom_sha256 AND v.scanned_at = g.scanned_at
+            ON v.tenant = g.tenant AND v.sbom_sha256 = g.sbom_sha256 AND v.scanned_at = g.scanned_at
         WHERE g.binding IN ('verified', 'declared', 'root_mismatch')
               AND NOT match(v.package, '^(linux-image-|kernel$|kernel-core$)')
         UNION ALL
@@ -224,7 +240,7 @@ WITH
     ),
     paths AS
     (
-        SELECT DISTINCT p_tree, p_base, p_last, p_mask
+        SELECT DISTINCT tenant, p_tree, p_base, p_via, p_dense, p_snap, p_last, p_mask
         FROM node
         WHERE p_tree != ''
     ),
@@ -233,7 +249,9 @@ WITH
     -- history has to say.
     upatch AS
     (
-        SELECT p.p_tree AS p_tree, p.p_base AS p_base, p.p_last AS p_last, p.p_mask AS p_mask,
+        SELECT p.tenant AS tenant, p.p_tree AS p_tree, p.p_base AS p_base, p.p_via AS p_via,
+               p.p_last AS p_last,
+               p.p_mask AS p_mask,
                o.id AS upatch_id,
                max(o.seq) AS next_seq,
                argMax(toString(o.op), o.seq) AS next_op,
@@ -241,18 +259,20 @@ WITH
                maxIf(o.seq, o.seq <= p.p_last) AS applied_seq,
                argMaxIf(toString(o.op), o.seq, o.seq <= p.p_last) AS applied_op,
                maxIf(o.seq, o.op = 'add' AND o.seq <= p.p_last) AS applied_add,
-               if(applied_seq > p.p_base OR applied_seq = 0,
-                  argMaxIf(mask_code(p.p_mask, o.seq - p.p_base - 1), o.seq,
-                           o.seq > p.p_base AND o.seq <= p.p_last),
+               if(applied_seq = 0
+                      OR window_has(applied_seq, any(p.p_dense), p.p_last, any(p.p_snap)),
+                  argMaxIf(mask_code(p.p_mask, window_index(o.seq, p.p_dense, p.p_snap)), o.seq,
+                           window_has(o.seq, p.p_dense, p.p_last, p.p_snap)),
                   255) AS code
         FROM paths AS p
-        INNER JOIN shirudo.tree_ops AS o FINAL ON o.tree_id = p.p_tree
-        GROUP BY p.p_tree, p.p_base, p.p_last, p.p_mask, o.id
+        INNER JOIN shirudo.tree_ops AS o FINAL ON o.tenant = p.tenant AND o.tree_id = p.p_tree
+        GROUP BY p.tenant, p.p_tree, p.p_base, p.p_via, p.p_last, p.p_mask, o.id
     ),
     linked AS
     (
-        SELECT u.p_tree AS p_tree, u.p_base AS p_base, u.p_last AS p_last, u.p_mask AS p_mask,
-               u.upatch_id AS upatch_id, f.advisory AS vuln_id,
+        SELECT u.tenant AS tenant, u.p_tree AS p_tree, u.p_base AS p_base, u.p_via AS p_via,
+               u.p_last AS p_last,
+               u.p_mask AS p_mask, u.upatch_id AS upatch_id, f.advisory AS vuln_id,
                any(u.next_seq) AS next_seq, any(u.next_op) AS next_op,
                any(u.applied_seq) AS applied_seq, any(u.applied_op) AS applied_op,
                minIf(toInt8(f.source), f.seq = u.applied_add) AS applied_link,
@@ -261,9 +281,9 @@ WITH
                next_op = 'add' AND next_link != 0 AS next_shields,
                any(u.code) AS code
         FROM upatch AS u
-        INNER JOIN shirudo.upatch_fixes AS f FINAL ON f.tree_id = u.p_tree
+        INNER JOIN shirudo.upatch_fixes AS f FINAL ON f.tenant = u.tenant AND f.tree_id = u.p_tree
         WHERE f.seq = u.applied_add OR f.seq = u.next_add
-        GROUP BY u.p_tree, u.p_base, u.p_last, u.p_mask, u.upatch_id, f.advisory
+        GROUP BY u.tenant, u.p_tree, u.p_base, u.p_via, u.p_last, u.p_mask, u.upatch_id, f.advisory
     ),
     -- Per node, the links of its path, with the code of an operation
     -- below the window taken from the node's history: 0, and so unknown,
@@ -281,16 +301,18 @@ WITH
                        l.next_op = 'add', 'shield_pending',
                        'shield_withdrawn') AS exposure
         FROM node AS n
-        INNER JOIN linked AS l ON l.p_tree = n.p_tree AND l.p_base = n.p_base AND l.p_last = n.p_last
-                                  AND l.p_mask = n.p_mask
+        INNER JOIN linked AS l ON l.tenant = n.tenant AND l.p_tree = n.p_tree AND l.p_base = n.p_base
+                                  AND l.p_via = n.p_via
+                                  AND l.p_last = n.p_last AND l.p_mask = n.p_mask
         LEFT JOIN
         (
             SELECT ak_name, tree_id, seq, any(code) AS code
             FROM shirudo.node_ops
-            WHERE (ak_name, tree_id, seq) IN
-                  (SELECT n.ak_name, n.p_tree, l.applied_seq
+            WHERE (tenant, ak_name, tree_id, seq) IN
+                  (SELECT n.tenant, n.ak_name, n.p_tree, l.applied_seq
                    FROM node AS n
-                   INNER JOIN linked AS l ON l.p_tree = n.p_tree AND l.p_base = n.p_base
+                   INNER JOIN linked AS l ON l.tenant = n.tenant AND l.p_tree = n.p_tree
+                                             AND l.p_base = n.p_base AND l.p_via = n.p_via
                                              AND l.p_last = n.p_last AND l.p_mask = n.p_mask
                    WHERE l.code = 255)
             GROUP BY ak_name, tree_id, seq
@@ -308,6 +330,7 @@ WITH
         GROUP BY ak_name, vuln_id
     )
 SELECT
+    s.tenant AS tenant,
     s.node_id AS node_id,
     s.ak_name AS ak_name,
     s.host_name AS host_name,

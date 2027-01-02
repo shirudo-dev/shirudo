@@ -18,4 +18,5 @@ openssl
 pkg-config
 python3
 rsync
+rustup
 zlib1g-dev

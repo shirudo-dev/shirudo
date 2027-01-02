@@ -2,10 +2,21 @@
 /* Copyright (c) 2026 Authors of shirudo */
 
 #include <errno.h>
+#include <fcntl.h>
+#include <ftw.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
+#include "cert_test.h"
+
+#include <shirudo/misc.h>
 #include <shirudo/string.h>
 
+#include "archive_test.h"
 #include "bpm_oci.h"
 #include "bpm_package.h"
 #include "malloc.h"
@@ -187,18 +198,15 @@ static void upatch_member_goes_by_suffix(void)
 }
 
 #define MANIFEST \
-	"{\"schemaVersion\":2," \
+	"{\"artifactType\":\"application/vnd.shirudo.upatch.tree.v1\"," \
+	"\"config\":{\"digest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\"," \
+	"\"mediaType\":\"application/vnd.oci.empty.v1+json\",\"size\":2}," \
+	"\"layers\":[{\"digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"," \
+	"\"mediaType\":\"application/vnd.shirudo.upatch.tree.v1+json\",\"size\":123}," \
+	"{\"digest\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\"," \
+	"\"mediaType\":\"application/vnd.shirudo.upatch.tree.signature.v1\",\"size\":45}]," \
 	"\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\"," \
-	"\"artifactType\":\"application/vnd.shirudo.upatch.tree.v1\"," \
-	"\"config\":{\"mediaType\":\"application/vnd.oci.empty.v1+json\"," \
-	"\"digest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\"," \
-	"\"size\":2}," \
-	"\"layers\":[{\"mediaType\":\"application/vnd.shirudo.upatch.tree.v1+json\"," \
-	"\"digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"," \
-	"\"size\":123}," \
-	"{\"mediaType\":\"application/vnd.shirudo.upatch.tree.signature.v1\"," \
-	"\"digest\":\"sha256:2222222222222222222222222222222222222222222222222222222222222222\"," \
-	"\"size\":45}]}"
+	"\"schemaVersion\":2}"
 
 static void tree_manifest_is_the_publisher_form(void)
 {
@@ -223,14 +231,205 @@ static void tree_manifest_is_the_publisher_form(void)
 	EXPECT_EQ(len, 0);
 }
 
+#define DOCUMENT_MANIFEST \
+	"{\"artifactType\":\"application/vnd.shirudo.upatch.tree.v1\"," \
+	"\"config\":{\"digest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\"," \
+	"\"mediaType\":\"application/vnd.oci.empty.v1+json\",\"size\":2}," \
+	"\"layers\":[{\"digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"," \
+	"\"mediaType\":\"application/vnd.shirudo.upatch.tree.v1+json\",\"size\":123}]," \
+	"\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\"," \
+	"\"schemaVersion\":2}"
+
+static void tree_manifest_without_signature(void)
+{
+	struct bpm_descriptor payload = {
+		.media = BPM_TREE_MEDIA,
+		.digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+		.size = 123,
+	};
+	char out[BPM_TREE_MANIFEST_CAP];
+	size_t len;
+
+	ASSERT_EQ(bpm_tree_manifest(&payload, NULL, out, sizeof(out), &len), 0);
+	EXPECT_EQ(len, strlen(out));
+	EXPECT_STREQ(out, DOCUMENT_MANIFEST);
+}
+
+#define SNAPSHOT_MANIFEST \
+	"{\"artifactType\":\"application/vnd.shirudo.upatch.tree.snapshot.v1\"," \
+	"\"config\":{\"digest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\"," \
+	"\"mediaType\":\"application/vnd.oci.empty.v1+json\",\"size\":2}," \
+	"\"layers\":[{\"digest\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"," \
+	"\"mediaType\":\"application/vnd.shirudo.upatch.tree.snapshot.v1+json\",\"size\":123}]," \
+	"\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\"," \
+	"\"schemaVersion\":2}"
+
+static void snapshot_manifest_is_the_publisher_form(void)
+{
+	struct bpm_descriptor document = {
+		.media = BPM_TREE_SNAPSHOT_MEDIA,
+		.digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+		.size = 123,
+	};
+	char out[BPM_TREE_MANIFEST_CAP], small[64];
+	size_t len;
+
+	ASSERT_EQ(bpm_tree_snapshot_manifest(&document, out, sizeof(out), &len),
+		  0);
+	EXPECT_EQ(len, strlen(out));
+	EXPECT_STREQ(out, SNAPSHOT_MANIFEST);
+	EXPECT_LT(bpm_tree_snapshot_manifest(&document, small, sizeof(small),
+					     &len), 0);
+	EXPECT_EQ(len, 0);
+}
+
+/* What an index is taken for under a repository certificate of algorithm. */
+static int index_verified_under(const char *algorithm)
+{
+	static const char index[] = "{\"packages\":[]}";
+	struct test_signer s;
+	size_t sig_len;
+	int fd, ret;
+	__u8 *sig;
+
+	ASSERT_TRUE(test_signer_new(&s, algorithm));
+	ASSERT_TRUE(test_sign(&s, index, strlen(index), &sig, &sig_len));
+	fd = memfd_create("certificate", MFD_CLOEXEC);
+	ASSERT_TRUE(fd >= 0);
+	ASSERT_EQ(write(fd, s.der, s.der_len), (ssize_t)s.der_len);
+	ASSERT_EQ(lseek(fd, 0, SEEK_SET), 0);
+	ret = bpm_verify_cms_fd((const __u8 *)index, strlen(index), sig,
+				sig_len, fd);
+	close(fd);
+	OPENSSL_free(sig);
+	test_signer_free(&s);
+	return ret;
+}
+
+static void index_verifies_under_mldsa87_alone(void)
+{
+	EXPECT_EQ(index_verified_under("ML-DSA-87"), 0);
+	EXPECT_EQ(index_verified_under("ML-DSA-65"), -EKEYREJECTED);
+	EXPECT_EQ(index_verified_under("RSA"), -EKEYREJECTED);
+	EXPECT_EQ(index_verified_under("EC"), -EKEYREJECTED);
+}
+
+/* An archive in memory and an empty directory to extract it into. */
+static char dest_dir[PATH_MAX];
+static int archive = -1, dest = -1;
+
+static void new_extract(const struct archive_member *m, int n)
+{
+	archive = memfd_create("shirudo-unit-bee", MFD_CLOEXEC);
+	ASSERT_TRUE(archive >= 0);
+	archive_write(archive, m, n);
+	strscpy_literal(dest_dir, "/tmp/shirudo-bpm-package-XXXXXX");
+	ASSERT_TRUE(mkdtemp(dest_dir));
+	dest = open(dest_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+	ASSERT_TRUE(dest >= 0);
+}
+
+static int remove_entry(const char *path, const struct stat *st, int type,
+			struct FTW *ftw)
+{
+	return remove(path);
+}
+
+static void end_extract(void)
+{
+	close(archive);
+	close(dest);
+	ASSERT_EQ(nftw(dest_dir, remove_entry, 16, FTW_DEPTH | FTW_PHYS), 0);
+}
+
+static void extract_makes_the_members_below_the_open_directory(void)
+{
+	static const struct archive_member m[] = {
+		{ "pkg/", '5', NULL },
+		{ "pkg/Beefile", '0', "name" },
+		{ "pkg/upatches/", '5', NULL },
+		{ "pkg/upatches/a.upatch", '0', "a" },
+		{ "pkg/doc/deep/er/notes", '0', "n" },
+		{ "pkg/empty", '5', NULL },
+	};
+	struct stat st;
+
+	new_extract(m, ARRAY_SIZE(m));
+	ASSERT_EQ(bpm_pkg_extract(archive, dest), 0);
+	ASSERT_EQ(fstatat(dest, "Beefile", &st, 0), 0);
+	EXPECT_EQ(st.st_size, 4);
+	EXPECT_EQ(st.st_mode & 07777, 0644);
+	ASSERT_EQ(fstatat(dest, "upatches/a.upatch", &st, 0), 0);
+	EXPECT_TRUE(S_ISREG(st.st_mode));
+	ASSERT_EQ(fstatat(dest, "doc/deep/er/notes", &st, 0), 0);
+	EXPECT_TRUE(S_ISREG(st.st_mode));
+	ASSERT_EQ(fstatat(dest, "empty", &st, 0), 0);
+	EXPECT_TRUE(S_ISDIR(st.st_mode));
+	/* The archive's top-level directory is dest itself. */
+	EXPECT_EQ(faccessat(dest, "pkg", F_OK, 0), -1);
+	/* A second run finds the files of the first in its way. */
+	EXPECT_EQ(bpm_pkg_extract(archive, dest), -EEXIST);
+	end_extract();
+}
+
+static void extract_takes_files_and_directories_of_one_tree_alone(void)
+{
+	static const struct archive_member link[] = {
+		{ "pkg/", '5', NULL },
+		{ "pkg/link", '2', NULL },
+	};
+	static const struct archive_member two_trees[] = {
+		{ "pkg/a", '0', "a" },
+		{ "other/b", '0', "b" },
+	};
+	static const struct archive_member above[] = {
+		{ "pkg/../b", '0', "b" },
+	};
+
+	new_extract(link, ARRAY_SIZE(link));
+	EXPECT_EQ(bpm_pkg_extract(archive, dest), -EPERM);
+	EXPECT_EQ(faccessat(dest, "link", F_OK, AT_SYMLINK_NOFOLLOW), -1);
+	end_extract();
+	new_extract(two_trees, ARRAY_SIZE(two_trees));
+	EXPECT_EQ(bpm_pkg_extract(archive, dest), -EINVAL);
+	EXPECT_EQ(faccessat(dest, "b", F_OK, 0), -1);
+	end_extract();
+	new_extract(above, ARRAY_SIZE(above));
+	EXPECT_EQ(bpm_pkg_extract(archive, dest), -EINVAL);
+	end_extract();
+}
+
+static void extract_reaches_nothing_through_a_symbolic_link(void)
+{
+	static const struct archive_member m[] = {
+		{ "pkg/upatches/a.upatch", '0', "a" },
+	};
+	char outside[PATH_MAX];
+
+	new_extract(m, ARRAY_SIZE(m));
+	strscpy_literal(outside, "/tmp/shirudo-bpm-outside-XXXXXX");
+	ASSERT_TRUE(mkdtemp(outside));
+	ASSERT_EQ(symlinkat(outside, dest, "upatches"), 0);
+	EXPECT_EQ(bpm_pkg_extract(archive, dest), -ELOOP);
+	/* Still empty. */
+	ASSERT_EQ(rmdir(outside), 0);
+	end_extract();
+}
+
 static const struct unit_case cases[] = {
+	UNIT_CASE(extract_makes_the_members_below_the_open_directory),
+	UNIT_CASE(extract_takes_files_and_directories_of_one_tree_alone),
+	UNIT_CASE(extract_reaches_nothing_through_a_symbolic_link),
 	UNIT_CASE(tree_manifest_is_the_publisher_form),
+	UNIT_CASE(tree_manifest_without_signature),
+	UNIT_CASE(snapshot_manifest_is_the_publisher_form),
 	UNIT_CASE(index_entry_needs_its_package_size),
 	UNIT_CASE(semver_valid_is_semver_alone),
 	UNIT_CASE(semver_follows_its_precedence),
 	UNIT_CASE(version_order_is_total),
 	UNIT_CASE(archive_path_has_no_dot_component),
 	UNIT_CASE(upatch_member_goes_by_suffix),
+	UNIT_CASE(index_verifies_under_mldsa87_alone),
 	{}
 };
 

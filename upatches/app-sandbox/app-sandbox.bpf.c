@@ -5,24 +5,19 @@
  * app-sandbox: a task that carries a sandbox's policy bit executes only
  * the files its sandbox names, connects only to the networks it names,
  * and does not create, rename or open for writing a file whose name
- * matches a pattern it denies. gen_policy.py writes sandbox_policy.
+ * matches a pattern it denies. The rules are those of the config upatches
+ * in the slots of sandbox_slots, app-sandbox-policy in slot 0 and one per
+ * application in the others; each restricts the sandboxes it names, and
+ * a sandbox no config names is restricted in nothing.
  */
 #include "vmlinux.h"
 #include <bpf/bpf_endian.h>
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
 #include "policy.h"
+#include "sandbox.h"
 
 char _license[] SEC("license") = "Dual BSD/GPL";
-
-#define SANDBOX_MAX		32
-#define SANDBOX_NET_MAX		128
-#define SANDBOX_FIM_MAX		64
-#define SANDBOX_GLOB_MAX	32
-
-#define SANDBOX_FIM_CREATE	0x1
-#define SANDBOX_FIM_RENAME	0x2
-#define SANDBOX_FIM_WRITE	0x4
 
 #define EACCES			13
 #define ENODATA			61
@@ -37,12 +32,6 @@ char _license[] SEC("license") = "Dual BSD/GPL";
 #define ATTR_SIZE		0x8
 #define NAME_MAX		255
 
-/* gen_policy.py packs these structs byte for byte. */
-struct sandbox_exec_rule {
-	__u64	sandbox;
-	__u64	allowed;
-};
-
 /* An address in network byte order, IPv4 as ::ffff:a.b.c.d. */
 union sandbox_addr {
 	__u8	bytes[16];
@@ -50,37 +39,30 @@ union sandbox_addr {
 	__u64	halves[2];
 };
 
-struct sandbox_net_rule {
-	__u64	sandboxes;
-	__u64	addr[2];
-	__u64	mask[2];
+/*
+ * Slot 0 takes app-sandbox-policy, the others a config each. Slot k holds
+ * the rules of policy bits 8k to 8k + 7, so a hook looks up only the
+ * slots of the task's bits, and a config cannot restrict a sandbox of
+ * another slot.
+ */
+#define SANDBOX_SLOTS		8
+#define SANDBOX_SLOT_BITS	8
+
+/* What libbpf makes of the .rodata of app-sandbox-policy. */
+struct sandbox_rules {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	__type(key, __u32);
+	__type(value, struct sandbox_policy);
+	__uint(map_flags, BPF_F_RDONLY_PROG | BPF_F_MMAPABLE);
 };
 
-struct sandbox_fim_rule {
-	__u64	sandboxes;
-	__u8	ops;
-	__u8	prefix_len;
-	__u8	suffix_len;
-	__u8	wildcard;
-	__u8	reserved[4];
-	__u8	prefix[SANDBOX_GLOB_MAX];
-	__u8	suffix[SANDBOX_GLOB_MAX];
-};
-
-struct sandbox_policy {
-	__u64	sandboxes;
-	__u64	exec_enforced;
-	__u64	net_enforced;
-	__u32	nr_exec;
-	__u32	nr_net;
-	__u32	nr_fim;
-	__u32	reserved;
-	struct sandbox_exec_rule	exec[SANDBOX_MAX];
-	struct sandbox_net_rule		net[SANDBOX_NET_MAX];
-	struct sandbox_fim_rule		fim[SANDBOX_FIM_MAX];
-};
-
-const volatile struct sandbox_policy sandbox_policy = {};
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY_OF_MAPS);
+	__uint(max_entries, SANDBOX_SLOTS);
+	__type(key, __u32);
+	__array(values, struct sandbox_rules);
+} sandbox_slots SEC(".maps");
 
 struct sandbox_label {
 	__u64	bits;
@@ -105,13 +87,43 @@ struct sandbox_name {
 int bpf_get_file_xattr(struct file *file, const char *name__str,
 		       struct bpf_dynptr *value_p) __ksym;
 
+/*
+ * The policy bits of the current task. A task outside every policy pays
+ * only this lookup and none of the slots.
+ */
 static __always_inline __u64 current_sandboxes(void)
 {
 	struct task_policy *policy;
 
 	policy = bpf_task_storage_get(&shirudo_task_policy,
 				      bpf_get_current_task_btf(), NULL, 0);
-	return policy ? policy->active & sandbox_policy.sandboxes : 0;
+	return policy ? policy->active : 0;
+}
+
+/*
+ * The rules in a slot and which of the task's sandboxes they name in
+ * *sandboxes, or NULL for a slot that holds none of the task's bits or
+ * that no config filled. A slot a config left holds the empty map, whose
+ * zeroed rules name no sandbox.
+ */
+static __always_inline const struct sandbox_policy *
+slot_rules(__u32 slot, __u64 active, __u64 *sandboxes)
+{
+	const struct sandbox_policy *rules;
+	__u32 zero = 0;
+	void *inner;
+
+	*sandboxes = 0;
+	active &= ((1ULL << SANDBOX_SLOT_BITS) - 1) << (slot * SANDBOX_SLOT_BITS);
+	if (!active)
+		return NULL;
+	inner = bpf_map_lookup_elem(&sandbox_slots, &slot);
+	if (!inner)
+		return NULL;
+	rules = bpf_map_lookup_elem(inner, &zero);
+	if (rules)
+		*sandboxes = active & rules->sandboxes;
+	return rules;
 }
 
 static __always_inline int file_policy_bits(struct file *file, __u64 *bits)
@@ -137,16 +149,17 @@ static __always_inline int file_policy_bits(struct file *file, __u64 *bits)
 	return 0;
 }
 
-static __always_inline bool exec_allowed(__u64 sandboxes, __u64 file_bits)
+static __always_inline bool exec_allowed(const struct sandbox_policy *rules,
+					 __u64 sandboxes, __u64 file_bits)
 {
-	const volatile struct sandbox_exec_rule *rule;
-	__u32 nr_exec = sandbox_policy.nr_exec;
+	const struct sandbox_exec_rule *rule;
+	__u32 nr_exec = rules->nr_exec;
 	__u32 i;
 
 	for (i = 0; i < SANDBOX_MAX; i++) {
 		if (i >= nr_exec)
 			break;
-		rule = &sandbox_policy.exec[i];
+		rule = &rules->exec[i];
 		if ((sandboxes & rule->sandbox) && !(file_bits & rule->allowed))
 			return false;
 	}
@@ -157,30 +170,48 @@ static __always_inline bool exec_allowed(__u64 sandboxes, __u64 file_bits)
 SEC("lsm.s/bprm_check_security")
 int BPF_PROG(sandbox_exec, struct linux_binprm *bprm, int ret)
 {
-	__u64 sandboxes, file_bits;
+	const struct sandbox_policy *rules;
+	__u64 active, sandboxes, file_bits;
+	bool labels_read = false;
+	__u32 slot;
 
 	if (ret)
 		return ret;
-	sandboxes = current_sandboxes() & sandbox_policy.exec_enforced;
-	if (!sandboxes)
+	active = current_sandboxes();
+	if (!active)
 		return 0;
-	if (!bprm->file || file_policy_bits(bprm->file, &file_bits))
-		return -EACCES;
-	return exec_allowed(sandboxes, file_bits) ? 0 : -EACCES;
+	bpf_for(slot, 0, SANDBOX_SLOTS) {
+		rules = slot_rules(slot, active, &sandboxes);
+		if (!rules)
+			continue;
+		sandboxes &= rules->exec_enforced;
+		if (!sandboxes)
+			continue;
+		if (!labels_read) {
+			if (!bprm->file ||
+			    file_policy_bits(bprm->file, &file_bits))
+				return -EACCES;
+			labels_read = true;
+		}
+		if (!exec_allowed(rules, sandboxes, file_bits))
+			return -EACCES;
+	}
+	return 0;
 }
 
-static __always_inline bool net_allowed(__u64 sandboxes,
+static __always_inline bool net_allowed(const struct sandbox_policy *rules,
+					__u64 sandboxes,
 					const union sandbox_addr *addr)
 {
-	const volatile struct sandbox_net_rule *rule;
-	__u32 nr_net = sandbox_policy.nr_net;
+	const struct sandbox_net_rule *rule;
+	__u32 nr_net = rules->nr_net;
 	__u64 allowed = 0;
 	__u32 i;
 
 	for (i = 0; i < SANDBOX_NET_MAX; i++) {
 		if (i >= nr_net)
 			break;
-		rule = &sandbox_policy.net[i];
+		rule = &rules->net[i];
 		if ((addr->halves[0] & rule->mask[0]) == rule->addr[0] &&
 		    (addr->halves[1] & rule->mask[1]) == rule->addr[1])
 			allowed |= rule->sandboxes;
@@ -188,7 +219,8 @@ static __always_inline bool net_allowed(__u64 sandboxes,
 	return !(sandboxes & ~allowed);
 }
 
-static __always_inline int peer_verdict(__u64 sandboxes, __u16 family,
+static __always_inline int peer_verdict(const struct sandbox_policy *rules,
+					__u64 sandboxes, __u16 family,
 					const struct sockaddr *address,
 					int addrlen)
 {
@@ -211,26 +243,66 @@ static __always_inline int peer_verdict(__u64 sandboxes, __u16 family,
 	} else {
 		return 0;
 	}
-	return net_allowed(sandboxes, &addr) ? 0 : -EACCES;
+	return net_allowed(rules, sandboxes, &addr) ? 0 : -EACCES;
+}
+
+/* The verdict of every slot that enforces networks for the task. */
+static __always_inline int peer_verdicts(__u64 active, __u16 family,
+					 const struct sockaddr *address,
+					 int addrlen)
+{
+	const struct sandbox_policy *rules;
+	__u64 sandboxes;
+	__u32 slot;
+	int verdict;
+
+	bpf_for(slot, 0, SANDBOX_SLOTS) {
+		rules = slot_rules(slot, active, &sandboxes);
+		if (!rules)
+			continue;
+		sandboxes &= rules->net_enforced;
+		if (!sandboxes)
+			continue;
+		verdict = peer_verdict(rules, sandboxes, family, address,
+				       addrlen);
+		if (verdict)
+			return verdict;
+	}
+	return 0;
+}
+
+/* Whether a slot enforces networks for one of the task's sandboxes. */
+static __always_inline bool net_enforced(__u64 active)
+{
+	const struct sandbox_policy *rules;
+	__u64 sandboxes;
+	__u32 slot;
+
+	bpf_for(slot, 0, SANDBOX_SLOTS) {
+		rules = slot_rules(slot, active, &sandboxes);
+		if (rules && (sandboxes & rules->net_enforced))
+			return true;
+	}
+	return false;
 }
 
 SEC("lsm/socket_connect")
 int BPF_PROG(sandbox_connect, struct socket *sock, struct sockaddr *address,
 	     int addrlen, int ret)
 {
-	__u64 sandboxes;
+	__u64 active;
 	__u16 family;
 
 	if (ret)
 		return ret;
-	sandboxes = current_sandboxes() & sandbox_policy.net_enforced;
-	if (!sandboxes)
+	active = current_sandboxes();
+	if (!active || !net_enforced(active))
 		return 0;
 	if (!address || addrlen < (int)sizeof(family) ||
 	    bpf_probe_read_kernel(&family, sizeof(family),
 				  &address->sa_family))
 		return -EACCES;
-	return peer_verdict(sandboxes, family, address, addrlen);
+	return peer_verdicts(active, family, address, addrlen);
 }
 
 SEC("lsm/socket_sendmsg")
@@ -238,8 +310,8 @@ int BPF_PROG(sandbox_sendmsg, struct socket *sock, struct msghdr *msg,
 	     int size, int ret)
 {
 	struct sockaddr *address;
-	__u64 sandboxes;
 	struct sock *sk;
+	__u64 active;
 	__u16 family;
 	int addrlen;
 
@@ -248,8 +320,8 @@ int BPF_PROG(sandbox_sendmsg, struct socket *sock, struct msghdr *msg,
 	address = msg->msg_name;
 	if (!address)
 		return 0;
-	sandboxes = current_sandboxes() & sandbox_policy.net_enforced;
-	if (!sandboxes)
+	active = current_sandboxes();
+	if (!active || !net_enforced(active))
 		return 0;
 	addrlen = msg->msg_namelen;
 	if (addrlen < (int)sizeof(family) ||
@@ -260,7 +332,7 @@ int BPF_PROG(sandbox_sendmsg, struct socket *sock, struct msghdr *msg,
 	sk = sock->sk;
 	if (family == AF_UNSPEC && sk && sk->__sk_common.skc_family == AF_INET)
 		family = AF_INET;
-	return peer_verdict(sandboxes, family, address, addrlen);
+	return peer_verdicts(active, family, address, addrlen);
 }
 
 /* A raw or packet socket writes its own headers, past both hooks above. */
@@ -268,13 +340,16 @@ SEC("lsm/socket_create")
 int BPF_PROG(sandbox_socket_create, int family, int type, int protocol,
 	     int kern, int ret)
 {
+	__u64 active;
+
 	if (ret || kern)
 		return ret;
 	if (family != AF_PACKET &&
 	    !((family == AF_INET || family == AF_INET6) &&
 	      (type & SOCK_TYPE_MASK) == SOCK_RAW))
 		return 0;
-	return current_sandboxes() & sandbox_policy.net_enforced ? -EACCES : 0;
+	active = current_sandboxes();
+	return active && net_enforced(active) ? -EACCES : 0;
 }
 
 static __always_inline int read_name(struct dentry *dentry,
@@ -303,7 +378,7 @@ static __always_inline bool byte_matches(__u8 pattern, __u8 byte)
 }
 
 static __always_inline bool
-name_matches(const volatile struct sandbox_fim_rule *rule,
+name_matches(const struct sandbox_fim_rule *rule,
 	     const struct sandbox_name *name)
 {
 	__u32 prefix_len = rule->prefix_len;
@@ -333,11 +408,12 @@ name_matches(const volatile struct sandbox_fim_rule *rule,
 	return true;
 }
 
-static __noinline bool name_denied(__u64 sandboxes, __u32 op,
+static __noinline bool name_denied(const struct sandbox_policy *rules,
+				   __u64 sandboxes, __u32 op,
 				   struct dentry *dentry)
 {
-	const volatile struct sandbox_fim_rule *rule;
-	__u32 nr_fim = sandbox_policy.nr_fim;
+	const struct sandbox_fim_rule *rule;
+	__u32 nr_fim = rules->nr_fim;
 	struct sandbox_name name = {};
 	__u32 i;
 
@@ -346,7 +422,7 @@ static __noinline bool name_denied(__u64 sandboxes, __u32 op,
 	for (i = 0; i < SANDBOX_FIM_MAX; i++) {
 		if (i >= nr_fim)
 			break;
-		rule = &sandbox_policy.fim[i];
+		rule = &rules->fim[i];
 		if ((rule->sandboxes & sandboxes) && (rule->ops & op) &&
 		    name_matches(rule, &name))
 			return true;
@@ -354,13 +430,30 @@ static __noinline bool name_denied(__u64 sandboxes, __u32 op,
 	return false;
 }
 
+/* Whether a slot denies op on dentry to one of the task's sandboxes. */
+static __always_inline bool slots_deny_name(__u64 active, __u32 op,
+					    struct dentry *dentry)
+{
+	const struct sandbox_policy *rules;
+	__u64 sandboxes;
+	__u32 slot;
+
+	bpf_for(slot, 0, SANDBOX_SLOTS) {
+		rules = slot_rules(slot, active, &sandboxes);
+		if (rules && sandboxes &&
+		    name_denied(rules, sandboxes, op, dentry))
+			return true;
+	}
+	return false;
+}
+
 static __always_inline int name_verdict(__u32 op, struct dentry *dentry)
 {
-	__u64 sandboxes = current_sandboxes();
+	__u64 active = current_sandboxes();
 
-	if (!sandboxes)
+	if (!active)
 		return 0;
-	return name_denied(sandboxes, op, dentry) ? -EACCES : 0;
+	return slots_deny_name(active, op, dentry) ? -EACCES : 0;
 }
 
 SEC("lsm/inode_create")
@@ -402,15 +495,15 @@ SEC("lsm/inode_rename")
 int BPF_PROG(sandbox_rename, struct inode *old_dir, struct dentry *old_dentry,
 	     struct inode *new_dir, struct dentry *new_dentry, int ret)
 {
-	__u64 sandboxes;
+	__u64 active;
 
 	if (ret)
 		return ret;
-	sandboxes = current_sandboxes();
-	if (!sandboxes)
+	active = current_sandboxes();
+	if (!active)
 		return 0;
-	if (name_denied(sandboxes, SANDBOX_FIM_RENAME, old_dentry) ||
-	    name_denied(sandboxes, SANDBOX_FIM_RENAME, new_dentry))
+	if (slots_deny_name(active, SANDBOX_FIM_RENAME, old_dentry) ||
+	    slots_deny_name(active, SANDBOX_FIM_RENAME, new_dentry))
 		return -EACCES;
 	return 0;
 }

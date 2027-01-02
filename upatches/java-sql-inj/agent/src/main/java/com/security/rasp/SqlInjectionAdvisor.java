@@ -3,7 +3,6 @@
 
 package com.security.rasp;
 
-import net.bytebuddy.asm.Advice;
 import java.util.regex.Pattern;
 
 public class SqlInjectionAdvisor {
@@ -15,8 +14,8 @@ public class SqlInjectionAdvisor {
             Pattern.CASE_INSENSITIVE
     );
 
-    @Advice.OnMethodEnter(inline = false)
-    public static void onEnter(@Advice.Argument(0) String sql) {
+    // What the shield's slot calls with the SQL of each statement.
+    public static void check(String sql) {
         if (sql != null && SQLI_PATTERN.matcher(sql).find()) {
             System.err.println("[RASP ALERT] SQL Injection Attempt Detected: " + sql);
             // Block the statement before it reaches the database.

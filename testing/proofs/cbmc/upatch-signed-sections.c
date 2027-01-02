@@ -46,6 +46,8 @@ static __u32 tag_bit(__u32 tag)
 		return 32;
 	case UPATCH_SECTION_JAR:
 		return 64;
+	case UPATCH_SECTION_CONFIG:
+		return 128;
 	default:
 		return 0;
 	}
@@ -72,14 +74,15 @@ static bool kept_any(const struct upatch *u)
 {
 	return u->signed_name || u->signed_attach ||
 	       u->signed_unload_payload || u->signed_policy_labels ||
-	       u->decoder_blob || u->signed_type || u->signed_jar;
+	       u->decoder_blob || u->signed_type || u->signed_jar ||
+	       u->signed_config;
 }
 
 static void forgotten(const struct upatch *u)
 {
 	__CPROVER_assert(!u->signed_attach_len &&
 			 !u->signed_policy_labels_len &&
-			 !u->decoder_blob_len && !u->nr_decoders &&
+			 !u->nr_decoders &&
 			 !u->signed_policy_map_idx &&
 			 !u->signed_socket_policy_map_idx &&
 			 !u->signed_jar_len,
@@ -103,7 +106,8 @@ void harness(void)
 	/*
 	 * No length here holds a policy labels section, which
 	 * upatch-policy-labels.c proves; without maps, CBMC sees that the
-	 * section is refused before its labels are read.
+	 * section is refused before its labels are read, and a config
+	 * binding before it names a map.
 	 */
 	u.hdr.nr_maps = 0;
 	parse_signed_sections(&u);
@@ -143,10 +147,14 @@ void harness(void)
 			 (u.signed_jar_len &&
 			  below(&u, u.signed_jar, u.signed_jar_len, dir_off)),
 			 "a jar below the directory");
+	__CPROVER_assert(!u.signed_config, "no config binding without a map");
 	__CPROVER_assert(!u.signed_policy_labels, "no policy labels");
 	__CPROVER_assert(!u.decoder_blob ||
 			 (u.nr_decoders &&
-			  below(&u, u.decoder_blob, u.decoder_blob_len,
+			  below(&u, u.decoder_blob,
+				sizeof(struct upatch_decoder_blob) +
+				(size_t)u.nr_decoders *
+				sizeof(struct upatch_decoder_entry),
 				dir_off)),
 			 "decoders below the directory");
 }

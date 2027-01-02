@@ -39,7 +39,9 @@ _shirudo_value()
 	*dir*)
 		COMPREPLY=( $(compgen -d -- "$cur") ) ;;
 	'<hex>'|'<64-hex>'|'<n>'|'<0-10>'|'<id>'|'<url>'|'<uri>'|'<version>'|\
-	'<ref>'|'<list>'|'<upatch-name>'|*'=<hex>'|*':'*|sha256:*|"'<flags>'")
+	'<version-id>'|'<register>'|'<ref>'|'<list>'|'<upatch-name>'|\
+	'<tree-id>'|'<repository>'|'<repository>#<tree-id>'|'<map>'|*'=<hex>'|\
+	*':'*|sha256:*|"'<flags>'")
 		;;
 	*)
 		COMPREPLY=( $(compgen -f -- "$cur") ) ;;
@@ -57,19 +59,22 @@ _shirudo_args()
 			    $(compgen -d -- "$cur") ) ;;
 	build)
 		COMPREPLY=( $(compgen -f -X '!*.bpf.[co]' -- "$cur")
+			    $(compgen -f -X '!*.jar' -- "$cur")
+			    $(compgen -f -X '!*.bpf.rs' -- "$cur")
 			    $(compgen -d -- "$cur") ) ;;
 	'bpm info')
 		[[ -n $first ]] || COMPREPLY=( $(compgen -W "upatches data" -- "$cur") )
 		COMPREPLY+=( $(compgen -f -X '!*.bee' -- "$cur")
 			     $(compgen -f -X '!*.upatch' -- "$cur")
 			     $(compgen -d -- "$cur") ) ;;
-	'bpm install'|'bpm push'|'bpm tree append'|'bpm config update')
+	'bpm push'|'bpm tree append')
 		COMPREPLY=( $(compgen -f -X '!*.bee' -- "$cur")
 			    $(compgen -d -- "$cur") ) ;;
 	'bpm build')
 		COMPREPLY=( $(compgen -d -- "$cur") ) ;;
-	'upatch get'|'upatch map'|'bpm uninstall'|'bpm pull'|'bpm repo update'|\
-	'bpm config register'*|'bpm tree show')
+	'upatch get'|'upatch map'|'bpm install'|'bpm uninstall'|'bpm pull'|\
+	'bpm repo update'|'bpm config register'*|'bpm config update'|\
+	'bpm tree create'|'bpm tree merge'|'bpm tree show'|'keys revoke'|'help '*)
 		;;
 	*)
 		COMPREPLY=( $(compgen -f -- "$cur") ) ;;
@@ -94,7 +99,7 @@ _shirudo()
 	(( ${#cmd[@]} )) || return
 
 	if [[ ${cmd[*]} == 'image build' ]]; then
-		opts=$'-o\t<prefix>\n--output\t<prefix>\n--kind\tconfig|runtime\n--keys-dir\t<dir>\n--key\t<private.pem>\n--cert\t<cert.der>\n--salt\t<64-hex>'
+		opts=$'-o\t<prefix>\n--output\t<prefix>\n--kind\tconfig|runtime\n--keys-dir\t<dir>\n--key\t<signing_key.pem>\n--cert\t<cert.der>\n--salt\t<hex>\n--builder\t<path>'
 	else
 		opts=$("$bin" "${cmd[@]}" --list-opts 2>/dev/null)
 	fi

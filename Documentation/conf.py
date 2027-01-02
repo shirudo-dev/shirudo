@@ -24,6 +24,7 @@ html_theme = "shirudo"
 html_theme_path = ["_themes"]
 html_title = "shirudo documentation"
 html_static_path = ["logos"]
+html_extra_path = ["_extra"]
 html_favicon = "_themes/shirudo/favicon.svg"
 html_sidebars = {"**": []}
 html_copy_source = False
@@ -33,6 +34,8 @@ html_domain_indices = False
 html_use_index = False
 html_permalinks_icon = "#"
 html_context = {
+    "website": "https://shirudo.dev/",
+    "organization": "https://github.com/shirudo-dev",
     "repository": "https://github.com/shirudo-dev/shirudo",
     "branch": "main",
 }

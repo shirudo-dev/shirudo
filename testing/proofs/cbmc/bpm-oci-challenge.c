@@ -49,15 +49,26 @@ static bool quoted_after(const char *s, size_t len, const char *key,
 	return false;
 }
 
+#include "bpm-oci-challenge-model.h"
+
 void harness(void)
 {
 	char realm[REALM_MAX] = {}, service[OUT_MAX] = {}, scope[1] = {};
+	char want_realm[REALM_MAX] = {}, want_service[OUT_MAX] = {};
+	char want_scope[1] = {};
 	char *header = text();
 	size_t len = strlen(header);
-	int ret;
+	int ret, expected;
 
 	ret = parse_challenge(header, realm, sizeof(realm), service,
 			      sizeof(service), scope, sizeof(scope));
+	expected = challenge_model(header, len, want_realm, sizeof(want_realm),
+				   want_service, sizeof(want_service),
+				   want_scope, sizeof(want_scope));
+	__CPROVER_assert(ret == expected && !memcmp(realm, want_realm, sizeof(realm)) &&
+			 !memcmp(service, want_service, sizeof(service)) &&
+			 !memcmp(scope, want_scope, sizeof(scope)),
+			 "challenge result and fields match the model");
 	__CPROVER_assert(terminated(realm, sizeof(realm)) &&
 			 terminated(service, sizeof(service)) &&
 			 terminated(scope, sizeof(scope)),

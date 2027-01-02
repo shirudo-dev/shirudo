@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "identity.h"
 #include "keys.h"
 
 struct image_bootstrap {
@@ -19,11 +20,13 @@ struct image_bootstrap {
 	size_t n_certificates;
 	__u8 runtime_root[32];
 	__u32 pcr;
+	enum tpm_mode tpm_mode;
 	bool have_root;
 	bool have_pcr;
 };
 
 bool image_path_valid(const char *path);
+const char *tpm_mode_name(enum tpm_mode mode);
 /* Only the authenticated initrd may supply runtime.image and root_hash. */
 int image_bootstrap_read(const char *path,
 			 struct image_bootstrap *boot,

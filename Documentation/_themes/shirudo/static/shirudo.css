@@ -125,21 +125,21 @@ a:focus-visible, button:focus-visible, input:focus-visible {
 code, pre, kbd { font-family: var(--mono); }
 code.literal { font-size: 0.9em; background: none; padding: 0; }
 
-/* top bar */
+/* top bar, the same as on shirudo.dev */
 .bar { position: sticky; top: 0; z-index: 20; background: var(--bar); border-bottom: 1px solid var(--bar-line); }
 .bar-in { display: flex; align-items: center; gap: 24px; height: 56px; padding: 0 20px; }
-.brand { display: flex; align-items: center; gap: 10px; color: var(--bar-hi); flex: none; }
+.brand { display: flex; align-items: center; flex: none; }
 .brand:hover { text-decoration: none; }
 .brand .logo { height: 21px; width: auto; display: var(--logo-light-back); }
 .brand .logo.on-dark { display: var(--logo-dark-back); }
-.brand span { font: 500 13px var(--mono); color: var(--bar-fg); padding-left: 10px; border-left: 1px solid var(--bar-line); }
+.links { display: flex; gap: 18px; padding-left: 22px; border-left: 1px solid var(--bar-line); }
+.links a, .links a:visited, .gh, .gh:visited { color: var(--bar-fg); font-size: 13.5px; }
+.links a:hover, .links a[aria-current], .gh:hover { color: var(--bar-hi); text-decoration: none; }
 .tools { margin-left: auto; display: flex; align-items: center; gap: 18px; }
 .search { position: relative; margin: 0; }
 .search input { width: 260px; background: var(--bar-field); border: 1px solid var(--bar-line); color: var(--bar-hi); border-radius: 6px; padding: 6px 30px 6px 10px; font: 400 13px var(--sans); }
 .search input::placeholder { color: var(--bar-dim); }
 .search kbd { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--bar-dim); }
-.gh { color: var(--bar-fg); font-size: 13.5px; }
-.gh:hover { color: var(--bar-hi); text-decoration: none; }
 .theme-toggle { background: none; border: 0; padding: 0; cursor: pointer; color: var(--bar-fg); font: 400 13.5px var(--sans); }
 .theme-toggle:hover { color: var(--bar-hi); }
 
@@ -185,6 +185,8 @@ div.body, article.body { max-width: 840px; min-width: 0; padding: 0; background:
 .body h3 { font-size: 1.02rem; font-weight: 600; margin: 1.5em 0 .35em; }
 .body h4 { font-size: .95rem; font-weight: 600; margin: 1.3em 0 .3em; }
 .body p { margin: 0 0 1em; }
+.body h3:has(+ p.section-link) { margin-bottom: 0; }
+.body p.section-link { margin-bottom: 2px; font-size: .85em; }
 .body p.meta { font-size: 13px; color: var(--muted); margin: 0 0 22px; }
 .body p.etymology { margin-top: 1.65em; }
 .body ul, .body ol { padding-left: 1.3em; margin: 0 0 1em; }
@@ -242,6 +244,12 @@ dl.field-list.facts p { margin: 0; }
 .grid > div > p:first-child { margin: 0 0 6px; font-size: 1.05rem; font-weight: 600; color: var(--fg); }
 .grid > div p { font-size: 14.5px; margin: 0 0 8px; color: var(--muted); }
 .grid > div p:last-child { margin: 0; }
+/* a box whose title links to a page is that link over its whole area */
+.grid > div { position: relative; }
+.grid > div > p:first-child a.reference, .grid > div > p:first-child a.reference:visited { color: inherit; text-decoration: none; }
+.grid > div > p:first-child a.reference::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
+.grid > div > p:first-child a.reference:focus-visible { outline: none; }
+.grid > div:has(> p:first-child a.reference):hover, .grid > div:focus-within { border-color: var(--accent); background: var(--accent-soft); }
 
 /* figures and footnotes */
 figure { margin: 20px 0; }
@@ -279,6 +287,8 @@ aside.footnote-list { border-top: 1px solid var(--line); margin-top: 2em; paddin
   dl.field-list, dl.field-list.facts { grid-template-columns: minmax(0, 1fr); }
   .body h1 { font-size: 1.7rem; }
 }
+@media (max-width: 680px) { .links .wide { display: none; } }
+@media (max-width: 520px) { .search { display: none; } }
 @media (prefers-reduced-motion: reduce) { .tree .chev svg { transition: none; } }
 
 /* table reference (clickhouse_schema) */
@@ -290,50 +300,3 @@ table.columns p.default { font-size: 12.5px; }
 table.sizes td:last-child, table.sizes th:last-child { text-align: right; padding-right: 0; }
 table.sizes p.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 table.sizes tr.total td { font-weight: 600; border-top: 2px solid var(--line); border-bottom: 0; }
-
-/* flow diagram (clickhouse-flow): one colour per kind of table */
-:root {
-  --k-null: #8a6d1e;    --k-null-bg: #f6eed6;
-  --k-store: #1d6b57;   --k-store-bg: #e2efe9;
-  --k-ref: #3d5a9c;     --k-ref-bg: #e4eaf7;
-  --k-derived: #8a3f6b; --k-derived-bg: #f4e3ed;
-  --k-ui: #a2461f;      --k-ui-bg: #f9e5db;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --k-null: #e0c070;    --k-null-bg: #332c17;
-    --k-store: #6cc4a8;   --k-store-bg: #1e332c;
-    --k-ref: #93aee8;     --k-ref-bg: #1f2840;
-    --k-derived: #e39cc6; --k-derived-bg: #38202f;
-    --k-ui: #f0a07b;      --k-ui-bg: #3a2318;
-  }
-}
-:root[data-theme="dark"] {
-  --k-null: #e0c070;    --k-null-bg: #332c17;
-  --k-store: #6cc4a8;   --k-store-bg: #1e332c;
-  --k-ref: #93aee8;     --k-ref-bg: #1f2840;
-  --k-derived: #e39cc6; --k-derived-bg: #38202f;
-  --k-ui: #f0a07b;      --k-ui-bg: #3a2318;
-}
-figure.flow { margin: 16px 0 24px; }
-.flow-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
-figure.flow svg { display: block; width: 100%; min-width: 640px; height: auto; }
-figure.flow svg text { font: 500 12px var(--mono); fill: var(--fg); }
-figure.flow svg text.lbl { font: 400 11px var(--sans); fill: var(--muted); paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
-figure.flow svg .edge { fill: none; stroke: var(--muted); stroke-width: 1.2; }
-figure.flow svg .edge.dash { stroke-dasharray: 5 4; }
-figure.flow svg marker path { fill: var(--muted); }
-figure.flow svg rect.box { stroke-width: 1.2; }
-figure.flow svg a:hover rect.box { stroke-width: 2.2; }
-figure.flow svg .k-null { fill: var(--k-null-bg); stroke: var(--k-null); }
-figure.flow svg .k-store { fill: var(--k-store-bg); stroke: var(--k-store); }
-figure.flow svg .k-ref { fill: var(--k-ref-bg); stroke: var(--k-ref); }
-figure.flow svg .k-derived { fill: var(--k-derived-bg); stroke: var(--k-derived); }
-figure.flow svg .k-ui { fill: var(--k-ui-bg); stroke: var(--k-ui); }
-figure.flow figcaption .key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 10px; vertical-align: -1px; }
-figure.flow figcaption .key:first-child { margin-left: 0; }
-figure.flow figcaption .k-null { background: var(--k-null); }
-figure.flow figcaption .k-store { background: var(--k-store); }
-figure.flow figcaption .k-ref { background: var(--k-ref); }
-figure.flow figcaption .k-derived { background: var(--k-derived); }
-figure.flow figcaption .k-ui { background: var(--k-ui); }

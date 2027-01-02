@@ -59,9 +59,9 @@ static int parse_header(const __u8 *m, size_t n,
 	p += 4;
 	out->signature_len	= get_le32(p);
 	p += 4;
-	out->metadata_off	= get_le32(p);
+	out->reserved2		= get_le32(p);
 	p += 4;
-	out->metadata_len	= get_le32(p);
+	out->reserved3		= get_le32(p);
 	p += 4;
 	out->data_off		= get_le32(p);
 	p += 4;
@@ -78,7 +78,7 @@ static int parse_header(const __u8 *m, size_t n,
 	out->type		= get_le32(p);
 	p += 4;
 	out->reserved1		= get_le32(p);
-	if (out->reserved1 != 0)
+	if (out->reserved1 || out->reserved2 || out->reserved3)
 		return -EINVAL;
 	return 0;
 }
@@ -109,7 +109,7 @@ static int validate_bpf_bounds(const struct upatch_host_header *h,
 /* A Java payload is all data: none of the loader's fields apply. */
 static int validate_java_bounds(const struct upatch_host_header *h)
 {
-	if (h->loader_insns_off || h->loader_insns_len || h->metadata_len ||
+	if (h->loader_insns_off || h->loader_insns_len ||
 	    h->log_buf_sz || h->nr_maps || h->nr_progs ||
 	    h->rodata_data_off || h->data_len == 0)
 		return -EINVAL;
@@ -119,16 +119,17 @@ static int validate_java_bounds(const struct upatch_host_header *h)
 static int validate_bounds(const struct upatch_host_header *h,
 			   size_t n)
 {
+	/* Its own error, so that a command can say what the file is. */
+	if (h->type == UPATCH_TYPE_PLAIN_BPF)
+		return -ENOEXEC;
 	if (!section_inside(h->signature_off, h->signature_len, n))
-		return -EINVAL;
-	if (!section_inside(h->metadata_off, h->metadata_len, n))
 		return -EINVAL;
 	if (!section_inside(h->data_off, h->data_len, n))
 		return -EINVAL;
 	if (h->signature_len == 0)
 		return -EINVAL;
 	switch (h->type) {
-	case UPATCH_TYPE_BPF:
+	case UPATCH_TYPE_SIGNED_BPF:
 		return validate_bpf_bounds(h, n);
 	case UPATCH_TYPE_JAVA:
 		return validate_java_bounds(h);
@@ -201,6 +202,42 @@ static bool parse_policy_labels(const __u8 *p, __u32 len, __u32 nr_maps,
 	return true;
 }
 
+/* A map name pin_upatch_maps() pins: [A-Za-z0-9_]+, not obs_i_... */
+static bool config_map_valid(const char *map, size_t size)
+{
+	size_t i;
+
+	if (!has_nul(map, size) || !map[0] || str_has_prefix(map, "obs_i_"))
+		return false;
+	for (i = 0; map[i]; i++) {
+		char c = map[i];
+
+		if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+		      (c >= '0' && c <= '9') || c == '_'))
+			return false;
+	}
+	return true;
+}
+
+bool upatch_config_parse(const void *p, size_t len, struct upatch_config *out)
+{
+	struct upatch_config_binding b;
+
+	if (len != sizeof(b))
+		return false;
+	memcpy(&b, p, sizeof(b));
+	if (le32_to_cpu(b.magic) != UPATCH_CONFIG_MAGIC ||
+	    le32_to_cpu(b.version) != UPATCH_CONFIG_VERSION ||
+	    !has_nul(b.base, sizeof(b.base)) || !upatch_name_valid(b.base) ||
+	    !config_map_valid(b.map, sizeof(b.map)))
+		return false;
+	out->map_idx = le32_to_cpu(b.map_idx);
+	out->key = le32_to_cpu(b.key);
+	memcpy(out->base, b.base, sizeof(out->base));
+	memcpy(out->map, b.map, sizeof(out->map));
+	return true;
+}
+
 /* The DECODERS section: entries and sources within the blob. */
 static bool parse_decoders(struct upatch *u, const __u8 *bp,
 			   __u32 decoder_len)
@@ -251,7 +288,6 @@ static bool parse_decoders(struct upatch *u, const __u8 *bp,
 	}
 
 	u->decoder_blob = (const void *)bp;
-	u->decoder_blob_len = decoder_len;
 	u->nr_decoders = nr_decoders;
 	return true;
 }
@@ -259,7 +295,6 @@ static bool parse_decoders(struct upatch *u, const __u8 *bp,
 static void forget_signed_sections(struct upatch *u)
 {
 	u->decoder_blob = NULL;
-	u->decoder_blob_len = 0;
 	u->nr_decoders = 0;
 	u->signed_name = NULL;
 	u->signed_attach = NULL;
@@ -272,6 +307,22 @@ static void forget_signed_sections(struct upatch *u)
 	u->signed_type = NULL;
 	u->signed_jar = NULL;
 	u->signed_jar_len = 0;
+	u->signed_config = NULL;
+}
+
+/*
+ * A config's binding names one of its own maps, and the config has no
+ * programs or policy labels: a load fills one slot and attaches no
+ * program.
+ */
+static bool config_section_valid(const struct upatch *u, const __u8 *p,
+				 __u32 len)
+{
+	struct upatch_config c;
+
+	return upatch_config_parse(p, len, &c) &&
+	       c.map_idx < u->hdr.nr_maps && c.map_idx < UPATCH_MAPS_MAX &&
+	       u->hdr.nr_progs == 0;
 }
 
 /*
@@ -369,6 +420,12 @@ static void parse_signed_sections(struct upatch *u)
 			u->signed_jar = data + off;
 			u->signed_jar_len = len;
 			break;
+		case UPATCH_SECTION_CONFIG:
+			bit = 128;
+			if (!config_section_valid(u, data + off, len))
+				goto reject;
+			u->signed_config = data + off;
+			break;
 		default:
 			goto reject;
 		}
@@ -376,6 +433,10 @@ static void parse_signed_sections(struct upatch *u)
 			goto reject;
 		seen |= bit;
 	}
+	if (u->signed_config &&
+	    (u->signed_policy_labels || u->signed_unload_payload ||
+	     u->signed_type || u->signed_jar))
+		goto reject;
 	return;
 reject:
 	forget_signed_sections(u);
@@ -424,10 +485,27 @@ int upatch_open_memory(const void *data, size_t size,
  * the file after mmap(), so the bytes parsed here, the ones handed to the
  * kernel and the ones acted on after its signature check could differ.
  */
+/* The first size bytes of fd: 0, -EINVAL when it ends before them, or -errno. */
+static int read_prefix(int fd, __u8 *buf, size_t size)
+{
+	size_t off;
+
+	for (off = 0; off < size; ) {
+		ssize_t n = pread(fd, buf + off, size - off, (off_t)off);
+
+		if (n < 0 && errno == EINTR)
+			continue;
+		if (n <= 0)
+			return n < 0 ? -errno : -EINVAL;
+		off += (size_t)n;
+	}
+	return 0;
+}
+
 int upatch_open_fd(int fd, struct upatch *out)
 {
 	struct stat st;
-	size_t size, off;
+	size_t size;
 	__u8 *buf;
 	int ret;
 
@@ -444,17 +522,9 @@ int upatch_open_fd(int fd, struct upatch *out)
 	buf = xmalloc(size);
 	if (!buf)
 		return -ENOMEM;
-	for (off = 0; off < size; ) {
-		ssize_t n = pread(fd, buf + off, size - off, (off_t)off);
-
-		if (n < 0 && errno == EINTR)
-			continue;
-		if (n <= 0) {
-			ret = n < 0 ? -errno : -EIO;
-			goto err;
-		}
-		off += (size_t)n;
-	}
+	ret = read_prefix(fd, buf, size);
+	if (ret)
+		goto err;
 	ret = upatch_parse(buf, size, out);
 	if (ret)
 		goto err;
@@ -462,6 +532,21 @@ int upatch_open_fd(int fd, struct upatch *out)
 	return 0;
 err:
 	xfree(buf, size);
+	return ret;
+}
+
+int upatch_read_header(int fd, struct upatch_host_header *out)
+{
+	__u8 buf[UPATCH_HEADER_SIZE];
+	int ret;
+
+	memset(out, 0, sizeof(*out));
+	ret = read_prefix(fd, buf, sizeof(buf));
+	if (ret)
+		return ret;
+	ret = parse_header(buf, sizeof(buf), out);
+	if (ret)
+		memset(out, 0, sizeof(*out));
 	return ret;
 }
 
@@ -558,13 +643,6 @@ const void *upatch_signature(const struct upatch *u)
 	return u->map + u->hdr.signature_off;
 }
 
-const void *upatch_metadata(const struct upatch *u)
-{
-	if (!u->map || u->hdr.metadata_len == 0)
-		return NULL;
-	return u->map + u->hdr.metadata_off;
-}
-
 const void *upatch_data(const struct upatch *u)
 {
 	if (!u->map || u->hdr.data_len == 0)
@@ -585,7 +663,7 @@ const char *upatch_type_str(const struct upatch *u)
 __u32 upatch_signed_type(const struct upatch *u)
 {
 	if (!u->map || !u->signed_type)
-		return UPATCH_TYPE_BPF;
+		return UPATCH_TYPE_SIGNED_BPF;
 	return get_le32(u->signed_type);
 }
 
@@ -593,6 +671,14 @@ const void *upatch_signed_jar(const struct upatch *u, __u32 *len)
 {
 	*len = u->map ? u->signed_jar_len : 0;
 	return u->map ? u->signed_jar : NULL;
+}
+
+bool upatch_signed_config(const struct upatch *u, struct upatch_config *out)
+{
+	if (!u->map || !u->signed_config)
+		return false;
+	return upatch_config_parse(u->signed_config,
+				   sizeof(struct upatch_config_binding), out);
 }
 
 bool upatch_has_decoders(const struct upatch *u)
@@ -661,6 +747,63 @@ int upatch_select(const struct dirent *e)
 	return name_has_suffix(e->d_name, strlen(e->d_name), ".upatch");
 }
 
+static bool archive_is_config(const char *dir, const char *file,
+			      int (*open_read)(const char *path))
+{
+	struct upatch_config config;
+	char path[PATH_MAX];
+	struct upatch u;
+	struct stat st;
+	bool ret;
+	int fd;
+
+	if (strsprintf(path, sizeof(path), "%s/%s", dir, file) < 0)
+		return false;
+	fd = open_read(path);
+	if (fd < 0)
+		return false;
+	if (fstat(fd, &st) || !S_ISREG(st.st_mode) || upatch_open_fd(fd, &u)) {
+		close(fd);
+		return false;
+	}
+	close(fd);
+	ret = upatch_signed_config(&u, &config);
+	upatch_close(&u);
+	return ret;
+}
+
+int upatch_order_configs(const char *dir, struct dirent **names, int n,
+			 bool configs_first,
+			 int (*open_read)(const char *path))
+{
+	struct dirent **sorted;
+	bool *config;
+	int i, j = 0;
+
+	if (n <= 0)
+		return 0;
+	config = xcalloc((size_t)n, sizeof(*config));
+	sorted = xcalloc((size_t)n, sizeof(*sorted));
+	if (!config || !sorted) {
+		xfree(config, (size_t)n * sizeof(*config));
+		xfree(sorted, (size_t)n * sizeof(*sorted));
+		return -ENOMEM;
+	}
+	for (i = 0; i < n; i++)
+		config[i] = archive_is_config(dir, names[i]->d_name,
+					      open_read);
+	for (i = 0; i < n; i++)
+		if (config[i] == configs_first)
+			sorted[j++] = names[i];
+	for (i = 0; i < n; i++)
+		if (config[i] != configs_first)
+			sorted[j++] = names[i];
+	memcpy(names, sorted, (size_t)n * sizeof(*names));
+	xfree(config, (size_t)n * sizeof(*config));
+	xfree(sorted, (size_t)n * sizeof(*sorted));
+	return 0;
+}
+
 void prog_specs_free(struct prog_spec *specs, __u32 nr_progs)
 {
 	__u32 i;
@@ -677,6 +820,12 @@ void prog_specs_free(struct prog_spec *specs, __u32 nr_progs)
 		xfree(specs[i].kprobe_sym_buf, specs[i].kprobe_sym_buf_len);
 		xfree(specs[i].kprobe_syms, (size_t)specs[i].nr_kprobe_syms *
 		      sizeof(*specs[i].kprobe_syms));
+		xfree(specs[i].usdt_specs, (size_t)specs[i].nr_usdt_specs *
+		      sizeof(*specs[i].usdt_specs));
+		xfree(specs[i].usdt_spec_ids, (size_t)specs[i].nr_uprobe_offsets *
+		      sizeof(*specs[i].usdt_spec_ids));
+		xfree(specs[i].usdt_ref_ctr_offsets, (size_t)specs[i].nr_uprobe_offsets *
+		      sizeof(*specs[i].usdt_ref_ctr_offsets));
 	}
 	xfree(specs, (size_t)nr_progs * sizeof(*specs));
 }
@@ -752,7 +901,6 @@ static int parse_uprobe_targets(const __u8 **pos, const __u8 *end, struct prog_s
 		spec->uprobe_path = xstrndup((const char *)cursor, path_len);
 		if (!spec->uprobe_path)
 			return -ENOMEM;
-		spec->uprobe_path_len = path_len;
 		cursor += path_len;
 		memcpy(spec->build_id, cursor, build_id_len);
 		spec->build_id_len = build_id_len;
@@ -853,10 +1001,183 @@ static int parse_kprobe_targets(const __u8 **pos, const __u8 *end, struct prog_s
 	return 0;
 }
 
+/* An arg the parser of util/usdt.c could have given for machine. */
+static bool usdt_arg_valid(__u16 machine, const struct upatch_usdt_arg *arg)
+{
+	if ((arg->size != 1 && arg->size != 2 && arg->size != 4 && arg->size != 8) ||
+	    arg->is_signed > 1 || arg->reserved)
+		return false;
+	switch (arg->type) {
+	case USDT_ARG_CONST:
+		return !arg->reg && !arg->idx_reg && !arg->scale_shift;
+	case USDT_ARG_REG:
+		return usdt_reg_valid(machine, arg->reg) && !arg->idx_reg && !arg->scale_shift &&
+		       !arg->val_off;
+	case USDT_ARG_REG_DEREF:
+		return usdt_reg_valid(machine, arg->reg) && !arg->idx_reg && !arg->scale_shift;
+	case USDT_ARG_SIB:
+		return machine == USDT_EM_X86_64 && usdt_reg_valid(machine, arg->reg) &&
+		       usdt_reg_valid(machine, arg->idx_reg) && arg->scale_shift <= 3;
+	default:
+		return false;
+	}
+}
+
+static int parse_usdt_spec_table(const __u8 **pos, const __u8 *end, __u16 machine,
+				 struct usdt_spec *table, __u32 nr_specs)
+{
+	const __u8 *cursor = *pos;
+	__u32 i, j;
+
+	for (i = 0; i < nr_specs; i++) {
+		struct upatch_usdt_spec spec;
+		__u32 nr_args;
+
+		if ((size_t)(end - cursor) < sizeof(spec))
+			return -EINVAL;
+		memcpy(&spec, cursor, sizeof(spec));
+		cursor += sizeof(spec);
+		nr_args = le32_to_cpu(spec.nr_args);
+		if (nr_args > UPATCH_USDT_ARGS_MAX || spec.reserved ||
+		    (size_t)(end - cursor) < (size_t)nr_args * sizeof(struct upatch_usdt_arg))
+			return -EINVAL;
+		table[i].nr_args = nr_args;
+		for (j = 0; j < nr_args; j++) {
+			struct upatch_usdt_arg arg;
+			struct usdt_arg *out = &table[i].args[j];
+
+			memcpy(&arg, cursor, sizeof(arg));
+			cursor += sizeof(arg);
+			if (!usdt_arg_valid(machine, &arg))
+				return -EINVAL;
+			out->type = arg.type;
+			out->size = arg.size;
+			out->is_signed = arg.is_signed;
+			out->scale_shift = arg.scale_shift;
+			out->reg = arg.reg;
+			out->idx_reg = arg.idx_reg;
+			out->val_off = (__s64)le64_to_cpu(arg.val_off);
+		}
+	}
+	*pos = cursor;
+	return 0;
+}
+
+/* The caller's prog_specs_free() releases what a failure leaves in spec. */
+static int parse_usdt_sites(const __u8 **pos, const __u8 *end, __u32 nr_specs,
+			    struct prog_spec *spec)
+{
+	const __u8 *cursor = *pos;
+	__u32 i, nr_sites = spec->nr_uprobe_offsets;
+
+	if ((size_t)(end - cursor) < (size_t)nr_sites * sizeof(struct upatch_usdt_site))
+		return -EINVAL;
+	spec->usdt_spec_ids = xcalloc(nr_sites, sizeof(*spec->usdt_spec_ids));
+	if (!spec->usdt_spec_ids)
+		return -ENOMEM;
+	spec->usdt_ref_ctr_offsets = xcalloc(nr_sites, sizeof(*spec->usdt_ref_ctr_offsets));
+	if (!spec->usdt_ref_ctr_offsets)
+		return -ENOMEM;
+	for (i = 0; i < nr_sites; i++) {
+		struct upatch_usdt_site site;
+
+		memcpy(&site, cursor, sizeof(site));
+		cursor += sizeof(site);
+		spec->usdt_spec_ids[i] = le32_to_cpu(site.spec_id);
+		spec->usdt_ref_ctr_offsets[i] = le64_to_cpu(site.ref_ctr_offset);
+		if (spec->usdt_spec_ids[i] >= nr_specs || site.reserved)
+			return -EINVAL;
+	}
+	*pos = cursor;
+	return 0;
+}
+
+/* The caller's prog_specs_free() releases what a failure leaves in spec. */
+static int usdt_specs_copy(struct prog_spec *spec, __u16 machine,
+			   const struct usdt_spec *table, __u32 nr_specs)
+{
+	spec->usdt_specs = xcalloc(nr_specs, sizeof(*spec->usdt_specs));
+	if (!spec->usdt_specs)
+		return -ENOMEM;
+	memcpy(spec->usdt_specs, table, (size_t)nr_specs * sizeof(*table));
+	spec->nr_usdt_specs = nr_specs;
+	spec->usdt_machine = machine;
+	return 0;
+}
+
+static int parse_usdt_targets(const __u8 **pos, const __u8 *end, struct prog_spec *specs,
+			      __u32 nr_progs, __u16 machine, const struct usdt_spec *table,
+			      __u32 nr_specs, __u32 nr_targets)
+{
+	const __u8 *cursor = *pos;
+	__u32 i;
+	int ret;
+
+	for (i = 0; i < nr_targets; i++) {
+		struct upatch_usdt_target record;
+		struct prog_spec *spec;
+		__u32 prog_idx;
+
+		if ((size_t)(end - cursor) < sizeof(record))
+			return -EINVAL;
+		memcpy(&record, cursor, sizeof(record));
+		cursor += sizeof(record);
+		prog_idx = le32_to_cpu(record.prog_idx);
+		if (prog_idx >= nr_progs)
+			return -EINVAL;
+		spec = &specs[prog_idx];
+		if (!kind_is_usdt(spec->kind) || spec->usdt_specs ||
+		    le32_to_cpu(record.nr_sites) != spec->nr_uprobe_offsets)
+			return -EINVAL;
+		ret = usdt_specs_copy(spec, machine, table, nr_specs);
+		if (!ret)
+			ret = parse_usdt_sites(&cursor, end, nr_specs, spec);
+		if (ret)
+			return ret;
+	}
+	*pos = cursor;
+	return 0;
+}
+
+static int parse_usdt_specs(const __u8 **pos, const __u8 *end, struct prog_spec *specs,
+			    __u32 nr_progs, __u32 nr_usdts)
+{
+	struct upatch_usdt_specs header;
+	struct usdt_spec *table = NULL;
+	const __u8 *cursor = *pos;
+	__u32 machine, nr_specs = 0;
+	int ret = -EINVAL;
+
+	if ((size_t)(end - cursor) < sizeof(header))
+		return -EINVAL;
+	memcpy(&header, cursor, sizeof(header));
+	cursor += sizeof(header);
+	machine = le32_to_cpu(header.machine);
+	nr_specs = le32_to_cpu(header.nr_specs);
+	if (le32_to_cpu(header.magic) != UPATCH_USDT_MAGIC ||
+	    le32_to_cpu(header.version) != UPATCH_USDT_VERSION || header.reserved ||
+	    machine > UINT16_MAX || !usdt_machine_supported((__u16)machine) ||
+	    !nr_specs || nr_specs > UPATCH_USDT_SPECS_MAX ||
+	    le32_to_cpu(header.nr_targets) != nr_usdts)
+		return -EINVAL;
+	table = xcalloc(nr_specs, sizeof(*table));
+	if (!table)
+		return -ENOMEM;
+	ret = parse_usdt_spec_table(&cursor, end, (__u16)machine, table, nr_specs);
+	if (!ret)
+		ret = parse_usdt_targets(&cursor, end, specs, nr_progs, (__u16)machine, table,
+					 nr_specs, nr_usdts);
+	xfree(table, (size_t)nr_specs * sizeof(*table));
+	if (ret)
+		return ret;
+	*pos = cursor;
+	return 0;
+}
+
 int prog_specs_parse(const void *metadata, __u32 metadata_len,
 		     __u32 nr_maps, __u32 nr_progs, struct prog_spec **out)
 {
-	__u32 magic, version, count, i, nr_uprobes = 0, nr_kprobe_multis = 0;
+	__u32 magic, version, count, i, nr_uprobes = 0, nr_kprobe_multis = 0, nr_usdts = 0;
 	__u32 xdp_classes = 0;
 	const struct upatch_prog_entry empty = {};
 	struct upatch_prog_metadata md;
@@ -956,6 +1277,12 @@ int prog_specs_parse(const void *metadata, __u32 metadata_len,
 		case UPATCH_ATTACH_URETPROBE:
 			nr_uprobes++;
 			break;
+		case UPATCH_ATTACH_USDT:
+			if (prog.offset)
+				goto out;
+			nr_uprobes++;
+			nr_usdts++;
+			break;
 		case UPATCH_ATTACH_XDP:
 			spec->device_classes = le32_to_cpu(prog.xdp.device_classes);
 			/* A device runs one native XDP program at a time. */
@@ -1003,6 +1330,11 @@ int prog_specs_parse(const void *metadata, __u32 metadata_len,
 	}
 	if (nr_kprobe_multis) {
 		ret = parse_kprobe_targets(&cursor, end, specs, nr_progs, nr_kprobe_multis);
+		if (ret)
+			goto out;
+	}
+	if (nr_usdts) {
+		ret = parse_usdt_specs(&cursor, end, specs, nr_progs, nr_usdts);
 		if (ret)
 			goto out;
 	}

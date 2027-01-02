@@ -41,8 +41,7 @@ What init does
        config image at ``/run/shirudo/config``, and writes its init record
        to ``/run/shirudo/eventlog.pending``.
    * - Root file system
-     - ``shirudo.service``, with the runtime image's binary through the
-       drop-in
+     - ``shirudo.service``, running the runtime image's binary directly
      - Checks that the keyring and the runtime image are the ones the
        initrd recorded, appends the pending init record to
        ``/var/lib/shirudo/eventlog``, and checks the LSM link, the config
@@ -62,7 +61,7 @@ Figure 1 shows the steps of both runs in order, and the three bands that
          register and completing the activation. A failure before the
          LSM programs attach leaves lsm-off, one before the BOOT event
          image state errors, one after it reboot-pending. After
-         switch-root the root run only checks and adds no register event.
+         switch-root, the root run only checks and adds no register event.
 
    Figure 1. The steps of init in the initrd and on the root file system,
    and what a failure of the initrd run leaves in each band.
@@ -78,34 +77,40 @@ Check that init worked
       Host:                  docs
       Roles:                 target
       Status:                ok
-      Version ID:            d0d7aa800303439023907d1979d917d46a21bec21f816689c138728a28e84af9
+      Version ID:            f6bdf3bac00f389e530f79e9c13ecb59df583dd60b6c2e491fb641f7c3e9b7d3
+      Initialized:           2026-12-11T16:41:31Z, in the initrd
 
       Conditions:
         TYPE               STATUS  DETAIL
         LsmAttached        OK      lsm/bpf link present and pinned
-        KeyringSealed      OK      bpf serial 272801410, dm-verity serial 799624487, pins match
+        KeyringSealed      OK      bpf serial 225748000, dm-verity serial 1067510859, pins match
         ChainIntact        OK      live register equals the eventlog replay
         UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
         TpmMeasured        OK      NV index 0x01818E00 readable
-        ConfigActive       OK      config 6d5ed552f448.. is active
+        ConfigActive       OK      config 0bf6491fdc7b.. is active
         XdpCovered         OK      every device an XDP upatch selects runs it
+        BinariesCovered    OK      every labeled or probed file has its label or its probes
+        TreeApplied        OK      no upatch tree configured
 
       Tamper attempts (this boot):
+        COUNTER               COUNT  MEANING
         LoadNotLoader            15  program load that is not a signed loader
         MapCreate                 1  map creation by another executable
         BpfCommand                8  detach, update, delete or unclassified bpf() command
-        BpffsUmount               1  unmount of the private bpffs
-        SealWrite                 1  write open of a sealed file
-        SealEntry                 2  entry into a sealed directory, or a sealed inode linked
 
       Integrity attempts (this boot):
         none
 
       Loaded upatches (1):
-        NAME                      LOCATION                       MAPS  MISSED  STATUS                        AGE
-        shirudo-test-basic        fentry/do_nanosleep               0       0  success                       1s
+        NAME                      LOCATION                       MAPS  MISSED  AGE
+        shirudo-test-basic        fentry/do_nanosleep               0       0  2s
 
-      Folded: keyrings, TPM measurement, assets (--show-full)
+      Events (this boot, 2):
+        TIME                  TYPE           NAME                DIGEST
+        2026-12-11T16:41:31Z  init           -                   781f2bbe0f725a1d..
+        2026-12-11T16:41:48Z  upatch_load    shirudo-test-basic  e318631b0aa5c94e..
+
+      Folded: keyrings, TPM measurement, config, assets (--show-full)
 
    ``Status: ok`` and every condition ``OK`` mean that enforcement is
    attached, the ``.bpf`` keyring is the one init sealed, the register
@@ -121,8 +126,8 @@ Check that init worked
       TPM measurement:
         TPM:                   reachable (device:/dev/tpmrm0)
         NV index:              0x01818E00 (anchored in PCR 9)
-        Chain:                 7f63313a31ac8ddd3a6a16fce2038322c9c782d5787155d2dc18dfa582dff548
-        Register name:         000b21eb0d45ac9ee1bb0a87dbb069120e3b8cb251b3d40cc2a86a307ab73f728789
+        Chain:                 6f6a0b5cdcfe12ad13bb711286984c347952dee69a0c83a1979f60012dcd67b0
+        NV name:               000b724675a5fab9d764014241d56a29cbc2741c8904232bad1b6ee6917a8f11c5d6
         Anchored:              yes, name on record
         PCR before init:       0000000000000000000000000000000000000000000000000000000000000000
         Phase at init:         0000000000000000000000000000000000000000000000000000000000000000 (PCR 11)
@@ -155,8 +160,8 @@ Check that init worked
         - Value after a good boot
       * - ``status``
         - ``"ok"``
-      * - ``keyring_mode``
-        - ``"bpf"``
+      * - ``bpf_keyring.serial_matches``
+        - ``true``
       * - ``tpm.bound_in``
         - ``"initrd"``
       * - ``tpm.chain_matches_eventlog``
@@ -182,13 +187,54 @@ Check that init worked
    .. code-block:: console
 
       target# journalctl -b -u shirudo-initrd.service -u shirudo.service
+      Dec 17 16:18:23 localhost systemd[1]: Starting shirudo-initrd.service - shirudo: bring up the BPF LSM and bind the register from the initrd...
+      Dec 17 16:18:23 localhost shirudo[213]: initrd: /sysroot/var/lib/shirudo bound writable at /var/lib/shirudo for config recovery
+      Dec 17 16:18:23 localhost shirudo[213]: init: mounted the private bpffs at /run/shirudo/bpffs, mode 0700, nosuid, nodev, noexec
+      Dec 17 16:18:23 localhost shirudo[213]: init: bpf keyring 841464015: keys/trusted/e566affc2191c45e3f4de73752cfb8e042471f7deaa06ec203c3e818e658077c.der enrolled as key 673032818
+      Dec 17 16:18:23 localhost shirudo[213]: init: bpf keyring 841464015: /run/shirudo/runtime/keys/cert.der enrolled as key 195634057
+      Dec 17 16:18:23 localhost shirudo[213]: init: bpf keyring 841464015: 2 certificates enrolled and sealed
+      Dec 17 16:18:23 localhost shirudo[213]: init: bpf2 and seal attached: the lsm/bpf gate is live and writable state is sealed
+      Dec 17 16:18:25 localhost shirudo[213]: tpm: register bound in the initrd and extended (index 0x01818E00, PCR 9 anchored, 0 upatches in set)
+      Dec 17 16:18:25 localhost shirudo[213]: tpm: PCR 11 holds no phase measurement; systemd measures enter-initrd only for a measured UKI boot, so a verifier cannot pin this binding to the initrd by it
+      Dec 17 16:18:25 localhost shirudo[213]: init: complete (LSM active, writable state sealed)
+      Dec 17 16:18:25 localhost shirudo[213]: Pre-flight checks (13):
+      ...
+      Dec 17 16:18:25 localhost shirudo[213]: Verdict:               OK
+      Dec 17 16:18:25 localhost systemd[1]: Finished shirudo-initrd.service - shirudo: bring up the BPF LSM and bind the register from the initrd.
+      Dec 17 16:18:25 localhost systemd[1]: shirudo-initrd.service: Deactivated successfully.
+      Dec 17 16:18:25 localhost systemd[1]: Stopped shirudo-initrd.service - shirudo: bring up the BPF LSM and bind the register from the initrd.
+      Dec 17 16:18:27 docs-outputs systemd[1]: Starting shirudo.service - shirudo: bring up the BPF LSM and re-apply signed upatches...
+      Dec 17 16:18:27 docs-outputs shirudo[410]: init: the LSM is already attached, /run/shirudo/bpffs/lsm_link exists
+      Dec 17 16:18:28 docs-outputs shirudo[410]: tpm: register already bound this boot; chain unchanged (index 0x01818E00)
+      Dec 17 16:18:28 docs-outputs shirudo[410]: init: complete (LSM active, writable state sealed)
+      Dec 17 16:18:28 docs-outputs shirudo[410]: Pre-flight checks (13):
+      ...
+      Dec 17 16:18:28 docs-outputs shirudo[410]: Verdict:               OK
+      Dec 17 16:18:28 docs-outputs systemd[1]: Finished shirudo.service - shirudo: bring up the BPF LSM and re-apply signed upatches.
 
-   A complete initrd run logs
-   ``tpm: register bound in the initrd and extended (index 0x01818E00,
-   PCR 9 anchored, <n> upatches in set)`` and
-   ``init: complete (LSM active, writable state sealed)``. The root run
-   logs ``tpm: register already bound this boot; chain unchanged (index
-   0x01818E00)`` and the same last line.
+   The journal comes from one boot of the test VM, without the 13 lines
+   of each pre-flight report. A good boot logs these lines:
+
+   - The initrd run enrolls the certificates and seals the keyring,
+     ``init: bpf keyring <serial>: <n> certificates enrolled and
+     sealed``, and attaches enforcement, ``init: bpf2 and seal attached:
+     the lsm/bpf gate is live and writable state is sealed``.
+   - The initrd run binds the register, ``tpm: register bound in the
+     initrd and extended (index 0x01818E00, PCR 9 anchored, <n> upatches
+     in set)``. ``<n>`` counts the upatches it restored from the archive.
+   - The root run keeps that binding, ``tpm: register already bound this
+     boot; chain unchanged (index 0x01818E00)``.
+   - Both runs log ``init: complete (LSM active, writable state sealed)``
+     and a pre-flight verdict of ``OK``, and systemd finishes both units.
+
+   Each run prints its pre-flight report first, on standard output,
+   which reaches the journal when the run exits, after ``init:
+   complete``. The test VM boots its kernel and initrd without a UKI, so
+   its initrd run warns ``tpm: PCR 11 holds no phase measurement``. A
+   target booted from a measured UKI does not log that line. A run that
+   logs ``tpm: register bound in the root file system`` and ``tpm: init
+   ran after the initrd`` bound the register after the initrd, which a
+   verifier that pins PCR 11 rejects. `When init fails`_ says what to do.
 
 To see which prerequisites init checks first, run the pre-flight alone.
 It changes no persistent or enforcement state:
@@ -196,20 +242,21 @@ It changes no persistent or enforcement state:
 .. code-block:: console
 
    target# shirudo init --check-only
-   Pre-flight checks:
-     OK    root
-     OK    bpf_lsm_active
-     OK    bpffs_supported
-     OK    signed_loader_kernel_abi
-     OK    kernel_lsm_hooks
-     OK    module_signatures
-     OK    cert_on_disk
-     OK    cert_algorithm
-     OK    cert_kernel_support
-     OK    kernel_keyring
-     OK    embedded_loader
-     OK    tpm2_reachable: TCTI from the config: device:/dev/tpmrm0
-   12 of 12 passed
+   Pre-flight checks (13):
+     OK    the authenticated image settings load
+     OK    init runs as root
+     OK    the BPF LSM is active
+     OK    the kernel supports bpffs
+     OK    the kernel has the signed-loader interface
+     OK    the kernel has every LSM hook shirudo attaches to
+     OK    the kernel checks module signatures or loads none
+     OK    the primary certificate exists
+     OK    every trusted certificate holds an ML-DSA-87 key
+     OK    the kernel can parse every trusted certificate
+     OK    the kernel has keyrings and a .bpf keyring
+     OK    the embedded enforcement objects are present
+     OK    a TPM 2.0 answers: device:/dev/tpmrm0
+   Verdict:               OK
 
 :doc:`/reference/cli/init` describes each check.
 
@@ -217,7 +264,7 @@ When init fails
 ---------------
 
 A failed initrd run does not stop the boot. ``shirudo-initrd.service`` is
-only wanted by ``initrd.target``, and nothing acts on its failure. The
+wanted only by ``initrd.target``, and nothing acts on its failure. The
 host boots, and what it runs depends on the band of Figure 1 where init
 stopped.
 When the initrd lacks the shirudo module or its certificate, init does
@@ -243,7 +290,7 @@ not run at all and nothing reports an error.
        steps 8 and 9: mounting the runtime image, or checking the
        activation record and verifying the config again.
      - Enforcement is on. Depending on the step, the runtime binary is
-       missing, commands fail with ``shirudo: image state: <error>``, or
+       missing, commands fail with ``<command>: image state: <error>``, or
        ``status`` reports a config condition that does not belong to
        this boot.
      - Keep the journal, fix the cause and reboot. When the journal does
@@ -256,7 +303,7 @@ not run at all and nothing reports an error.
        ``status`` reports ``reboot-pending``, and until step 13 binds the
        register ``ChainIntact`` and ``TpmMeasured`` warn that none is
        bound. Commands other than ``status`` and ``image status`` fail
-       with ``shirudo: image state: Operation now in progress``,
+       with ``<command>: image state: Operation now in progress``,
        attestation included.
      - Fix the cause and reboot. A reboot without a fix fails at the
        same step.
@@ -266,7 +313,8 @@ the config BOOT event, init refuses with
 ``image: activation is pending; further changes are blocked`` and
 ``init: loading authenticated boot settings failed: Operation now in
 progress``. Only a reboot clears the pending activation. A re-run after a
-successful init changes nothing.
+successful init loads no upatch and extends neither the register nor the
+config PCR.
 
 Do not run init from the root file system to make up for a failed initrd
 run either. Workloads have already run without enforcement by then, and
@@ -276,14 +324,30 @@ verifier that pins PCR 11 rejects. Reboot instead.
 Failures to restore upatches
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Init restores the archived upatches in name order and stops at the first
-one that fails, with ``boot-restore: failed to apply <file>`` and
-``init: boot-restore failed; further changes and attestation remain
-blocked``. The upatches it loaded before that one stay loaded, and no
-register measures them. The archive is sealed, so the next boot tries
-the same upatch again. The usual cause is a kernel on which the upatch
-no longer loads, or a device that an XDP upatch selects whose driver
-refuses it. :ref:`boot-restore-lockout` describes the way out.
+Init restores the archived upatches in name order, config upatches after
+the others, and stops at the first one that fails, with ``boot-restore:
+failed to apply <file>`` and ``init: boot-restore failed; further
+changes and attestation remain blocked``. The upatches it loaded before
+that one stay loaded, and no register measures them. The archive is
+sealed, so the next boot tries the same upatch again. The usual cause is
+a kernel on which the upatch no longer loads, or a device that an XDP
+upatch selects whose driver refuses it. :ref:`boot-restore-lockout`
+describes the way out.
+
+A upatch whose uprobe names a binary that is gone, or that a package
+upgrade replaced with another build, does not stop init. The restore
+leaves it out and removes its archive, with ``boot-restore: <name> is
+not restored and its archive is removed, its uprobe target <path> is
+another build``, or ``is missing``. ``shirudo status`` then reports
+``degraded`` and lists the upatch under ``BinariesCovered`` until the
+next boot, see :ref:`status-degraded`. A config upatch of a base left
+out so is left out with it, with ``boot-restore: <name> is not restored
+and its archive is removed, its base <base> is not loaded``.
+
+Init stops the same way, with ``boot-restore: cannot read the pins of
+<name>`` and the error, when it cannot read the pin directory of an
+archived upatch to tell whether it is loaded already. It does not
+restore that upatch.
 
 Register binding failures
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -300,21 +364,24 @@ did not advance`` after one of these lines:
      - Cause and action
    * - ``tpm: not usable; shirudo requires a TPM 2.0 (tpm_error)``
      - No usable TPM answered on ``/dev/tpmrm0``. Check the TPM driver in the
-       initrd and the firmware's TPM setting.
+       initrd and the firmware's TPM setting. A machine that has none
+       needs images with ``tpm.mode = none`` (:ref:`register-map`).
    * - ``tpm: register 0x01818E00 cannot be bound (tpm_error); ...``
      - The TPM refused the authorization, usually because the owner
        hierarchy has a password that shirudo does not have. Set
        ``tpm.owner_auth`` in both bootstrap files as
-       :doc:`/operate/deploy/boot-integration` describes. The environment
-       variable that the message names is refused on a target.
-   * - ``tpm: register extend failed, the chain did not advance while
-       the LSM is active (tpm_error); the operator must reconcile``
+       :doc:`/operate/deploy/boot-integration` describes.
+   * - ``tpm: register extend failed while the LSM is active, so the
+       chain did not advance (tpm_error)``
      - The register could not be defined or extended. Read the journal
        for the TPM error before it.
-   * - ``tpm: the register this boot recorded is gone or replaced;
+   * - ``init: the register and this boot's record of it do not match;
        refusing to bind another before the next TPM reset (tampered)``
      - Something removed or replaced the register after init bound it
-       this boot. Handle it as an incident:
+       this boot, or this run of init found a written register and no
+       record of it: the record is hidden from the run, or an earlier
+       run stopped before it wrote one. The line before it says which.
+       Handle it as an incident:
        :doc:`/operate/troubleshoot/incident-tampered`.
 
 The threat model lists the boot paths that leave a target unprotected and

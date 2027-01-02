@@ -13,6 +13,7 @@
 #define PREFLIGHT_DETAIL_MAX	256
 
 enum preflight_id {
+	PRE_SETTINGS,
 	PRE_ROOT,
 	PRE_BPF_LSM,
 	PRE_BPFFS,
@@ -28,10 +29,13 @@ enum preflight_id {
 	PRE__MAX,
 };
 
+/* A check that could not run is ok and skipped, with the reason. */
 struct preflight_check {
 	enum preflight_id	id;
-	const char			*name;
+	const char			*name;	/* the JSON name */
+	const char			*text;	/* what passing means */
 	bool				ok;
+	bool				skipped;
 	char				detail[PREFLIGHT_DETAIL_MAX];
 };
 
@@ -43,9 +47,10 @@ struct preflight_result {
 
 /*
  * Every check runs and every one is hard: no opt-out for a missing TPM
- * or a classical certificate. Nothing is printed; the caller presents
- * the outcome.
+ * or a classical certificate. settings_err is what loading the
+ * authenticated image settings returned, the first check. Nothing is
+ * printed; the caller presents the outcome.
  */
-void preflight_run(struct preflight_result *out);
+void preflight_run(struct preflight_result *out, int settings_err);
 
 #endif /* SHIRUDO_PREFLIGHT_H */

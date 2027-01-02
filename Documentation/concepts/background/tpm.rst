@@ -8,18 +8,21 @@
 TPM 2.0 and how shirudo uses it
 ===============================
 
-A :term:`target`'s TPM 2.0 does two jobs for shirudo. It holds a per-boot
-:term:`measurement register` that records every change to the
-target's BPF state, and it signs evidence about that register and
-the boot PCRs, so that an :term:`operator` can cryptographically verify the
-target's state.
+A :term:`target`'s Trusted Platform Module (TPM) 2.0 does two jobs for
+shirudo. It holds a per-boot :term:`measurement register` that records
+every change to the target's BPF state, and it signs evidence about that
+register and the boot platform configuration registers (PCRs), so that
+an :term:`operator` can cryptographically verify the target's state.
 This page explains how shirudo uses the TPM. The event formats and the
 :term:`eventlog` are in :doc:`/internals/measurement-register`, the
 verification procedure in :doc:`/operate/run/attest`.
 
-Every target needs a TPM 2.0 with an active SHA-256 PCR bank. There is
-no unmeasured mode. The :term:`operator host` does not use a TPM.
-Table 1 lists the TPM objects shirudo uses.
+A target needs a TPM 2.0 with an active SHA-256 PCR bank unless its
+bootstrap settings say ``tpm.mode = none``. Its register is then kept in
+a BPF map and it gives no evidence (:ref:`register-map`). The
+:term:`operator host` does not use a TPM.
+Table 1 lists the TPM objects shirudo uses, and `How the commands use
+the keys`_ shows which command uses which.
 
 .. list-table:: Table 1. TPM objects shirudo uses
    :header-rows: 1
@@ -38,11 +41,12 @@ Table 1 lists the TPM objects shirudo uses.
      - Authorizes each extension of the register. A new key every
        host boot.
    * - :term:`Attestation key <attestation key>`
-     - ECC NIST P-256 primary key, endorsement hierarchy
+     - ECC NIST P-384 primary key, endorsement hierarchy
      - Signs quotes and NV certifications. The same key for the life
        of the TPM's endorsement seed.
    * - :term:`Endorsement key <endorsement key>`
-     - RSA 2048 or ECC NIST P-256 primary key, endorsement hierarchy
+     - ECC NIST P-384 primary key named with SHA-384, or RSA 2048,
+       endorsement hierarchy
      - Ties the :term:`attestation key` to a certified TPM through credential
        activation.
    * - PCR 9
@@ -133,13 +137,14 @@ Endorsement key and certificate
 -------------------------------
 
 The :term:`endorsement key` (EK) is the TPM's identity. It is a primary key in
-the endorsement hierarchy created from a template that the TCG
-defines, so anyone who knows the template knows which key a given TPM
-derives. The manufacturer creates the key at production, signs a
-certificate for it and stores the certificate in the TPM's NV memory:
-the RSA 2048 certificate at NV index ``0x01C00002``, the ECC NIST
-P-256 one at ``0x01C0000A``. A verifier that trusts the manufacturer's
-certificate authority can tell that an EK belongs to a genuine TPM.
+the endorsement hierarchy created from a template that the Trusted
+Computing Group (TCG) defines, so anyone who knows the template knows
+which key a given TPM derives. The manufacturer creates the key at
+production, signs a certificate for it and stores the certificate in the
+TPM's NV memory: the RSA 2048 certificate at NV index ``0x01C00002``,
+the ECC NIST P-256 one at ``0x01C0000A``. A verifier that trusts the
+manufacturer's certificate authority can tell that an EK belongs to a
+genuine TPM.
 
 The EK is a restricted decryption key, and its policy,
 ``TPM2_PolicySecret`` on the endorsement hierarchy, requires the
@@ -147,12 +152,14 @@ endorsement authorization to use it. It cannot sign. It decrypts
 secrets that were encrypted to it, which is how credential activation,
 described below, proves where another key lives.
 
-``shirudo attest`` reads the EK certificate, the ECC one first, and
-creates the EK of the certificate's type from the TCG default
-template. If no certificate is found it creates the default ECC EK.
+``shirudo attest`` reads the EK certificate, the P-384 one at
+``0x01C00016`` first, and creates the EK of the certificate's type, the
+P-384 one from the TCG high-range template and the RSA 2048 one from
+the low-range one. If no certificate is found, it creates the P-384 EK.
+It leaves the P-256 EK alone.
 The :term:`evidence` carries the EK's public area and the certificate.
 ``shirudo attest challenge`` checks that the public area is the
-TCG default template under the endorsement policy and that the
+TCG template of its type under the endorsement policy and that the
 certificate describes that key. With ``--ek-ca`` it also checks
 that the certificate chains to those issuers. Otherwise the
 :term:`operator` pins the EK with ``--ek-name``, or accepts any EK
@@ -170,8 +177,8 @@ outside data that could pass for one. A structure that starts with
 that value and carries a valid signature by a restricted key came from
 the TPM that holds the key.
 
-shirudo's :term:`attestation key` (AK) is an ECC NIST P-256 primary key in the
-endorsement hierarchy that signs with ECDSA and SHA-256. Its attributes
+shirudo's :term:`attestation key` (AK) is an ECC NIST P-384 primary key in the
+endorsement hierarchy that signs with ECDSA and SHA-384. Its attributes
 are ``fixedTPM``, ``fixedParent``, ``sensitiveDataOrigin``,
 ``userWithAuth``, ``restricted`` and ``sign``, and it has no
 authorization value and no policy. ``shirudo attest`` creates the AK
@@ -187,9 +194,9 @@ the value with the hash of the old value and the new digest. A TPM
 keeps one bank of PCRs per hash algorithm, typically SHA-1 and
 SHA-256, and an extension names a digest for each bank it changes. A
 PC Client TPM has 24 PCRs per bank. A TPM reset or restart returns
-them to their initial values (Table 2). Apart from a few PCRs that are
-resettable on purpose, such as PCR 23 for applications, nothing else
-does. Any process that can send commands
+them to their initial values (Table 2). Only those two events reset a
+PCR, apart from a few PCRs that can be reset on purpose, such as PCR 23
+for applications. Any process that can send commands
 to the TPM can read the PCRs and extend the ones the operating system
 uses. :doc:`boot` lists who extends which PCR during a boot.
 
@@ -221,8 +228,8 @@ clears. ``TPMA_NV_CLEAR_STCLEAR`` clears the index's ``TPMA_NV_WRITTEN``
 flag at every TPM reset and restart, so the next permitted extension
 starts from a zero digest.
 ``TPMA_NV_ORDERLY`` lets extensions update the value in TPM RAM without
-requiring a nonvolatile data write after every operation. This reduces
-persistent-storage writes for a history that only needs to last for the
+requiring a non-volatile data write after every operation. This reduces
+persistent-storage writes for a history that needs to last only for the
 current boot.
 
 An index's Name is the hash of its public area: handle, hash algorithm
@@ -230,12 +237,12 @@ identifier, attributes, policy and size. ``TPMA_NV_WRITTEN`` is one of
 the attributes, so the Name changes at the first write. Unlike a PCR,
 an index can be deleted with ``TPM2_NV_UndefineSpace`` and defined
 again by anyone who satisfies the owner authorization. A recreated
-index starts empty. This is why shirudo extends PCR 9 with the
+index starts empty, so shirudo extends PCR 9 with the
 :term:`anchor`, which incorporates the :term:`measurement register`'s
 Name after its first write. Deleting the NV index does not remove
 that anchor from PCR 9. A deletion and recreation of the NV index
-with the same policy cannot be initialized since the policy requires
-the old PCR 9 value which shirudo extended with the anchor.
+with the same policy cannot be initialized, because the policy requires
+the old PCR 9 value, which shirudo extended with the anchor.
 
 shirudo's register is the index ``0x01818E00``, which a build can
 change with ``NV_INDEX`` in :src:`util/paths.h`. It holds one SHA-256
@@ -249,12 +256,13 @@ because a typical Linux system has no PCR that are not used already.
 Authorization and sessions
 --------------------------
 
-Each TPM connection creates the standard ECC :term:`endorsement key`
-and uses it to salt SHA-256 HMAC and policy sessions. ``init`` freezes
-the EK's Name in the :term:`identity map` during trusted initrd setup.
-Later connections require that same Name. Initial EK creation uses the
-empty endorsement authorization before a session is established and
-trusts the TPM device.
+Each TPM connection creates the session key, a P-384 primary in the
+endorsement hierarchy made from the ECC :term:`endorsement key`
+template, and uses it to salt SHA-256 HMAC and policy sessions.
+``init`` freezes the key's Name in the :term:`identity map` during
+trusted initrd setup. Later connections require that same Name.
+Creating the session key uses the empty endorsement authorization
+before a session is established and trusts the TPM device.
 
 The HMAC session authorizes key creation, definition and deletion of
 the :term:`measurement register`, register reads and signing. The owner
@@ -263,11 +271,11 @@ not sent as a plaintext password. Register reads and signing use empty
 authorization values. Even reads that require no permission use an authenticated
 session, so a proxy cannot substitute the returned values.
 
-Extending the register starts a new authenticated policy session in the TPM.
-shirudo uses policy commands in that session to satisfy the register's write
-policy.  The TPM checks that the session's policy digest matches the register's
-policy and that its restrictions hold when executing the extension.  shirudo
-uses these commands:
+Extending the register starts a new authenticated policy session in the
+TPM. shirudo uses policy commands in that session to satisfy the
+register's write policy. The TPM checks that the session's policy digest
+matches the register's policy and that its restrictions hold when
+executing the extension. shirudo uses these commands:
 
 - ``TPM2_PolicyNvWritten`` requires an unwritten index for the first
   extension, or an already written index for later extensions.
@@ -288,9 +296,11 @@ through the authenticated session and compares the session's digest
 with the policy it computed in software. The next section explains how
 these conditions protect the register.
 
-Credential activation uses a separate policy session for the
-:term:`endorsement key`. shirudo satisfies that policy with
-``TPM2_PolicySecret``, using the empty endorsement-hierarchy authorization.
+Credential activation authorizes the P-384 :term:`endorsement key` with
+its empty authorization, which its ``userWithAuth`` attribute allows.
+For an RSA one it satisfies the key's policy with ``TPM2_PolicySecret``
+in a separate policy session, using the empty endorsement-hierarchy
+authorization.
 
 Salted policy sessions authenticate successful extension replies. The
 sessions do not encrypt command parameters. The TPM signatures on
@@ -302,7 +312,7 @@ Register binding
 ----------------
 
 The register records what shirudo did. Root on
-the :term:`target` must not be able to add events of its own, delete the
+the :term:`target` must not be able to add events, delete the
 register and start a fresh history, or initialize the register later
 in the boot process. An NV index alone stops none of this: root can define
 an index, write it and delete it. We combine the policy assertions
@@ -369,7 +379,7 @@ The signature alone does not keep other processes out. The bytes the
 writer key derives from are not a secret, so any process that recreates
 the key could ask the TPM to sign. An LSM hook in the kernel keeps
 them out. The companion kernel change in the
-:src:`testing/kernel/`
+:src:`kernel/`
 adds an LSM hook, ``tpm_command``, that sees every command written to
 ``/dev/tpm0`` or ``/dev/tpmrm0`` before the driver sends or queues it.
 shirudo's ``lsm/tpm_command``
@@ -409,13 +419,14 @@ and the nonce proves that it signed after the verifier asked.
 with the index's Name, an offset and the contents.
 
 ``shirudo attest`` collects the selected PCR values and a TPM quote
-containing their digest and the verifier's nonce. Separately,
-it obtains a TPM-signed statement of the measurement register's
-Name and current value, using the same nonce as the PCR quote.
+containing their digest. The TPM certifies the measurement register's
+Name and value before and after the quote. The opening certification
+answers the verifier's nonce, the quote commits to the opening signatures,
+and the closing certifications commit to the signed quote.
 The :term:`evidence`
 document also carries the public areas of the AK and EK, this boot's
 shirudo :term:`eventlog` records, the config history, the firmware
-and systemd event logs and the EK certificate.
+and systemd event logs, and the EK certificate.
 
 Only the quote and the certification are signed by the TPM. The rest
 of the document is the :term:`target`'s own account, which ``attest verify``
@@ -428,8 +439,8 @@ the checks and the options that pin each value.
 Credential activation
 ---------------------
 
-A signature by an AK proves nothing about where the AK lives until its
-Name is tied to a TPM the verifier trusts. The EK certificate
+A signature by an AK does not show where the AK lives until its Name
+is tied to a TPM the verifier trusts. The EK certificate
 identifies a TPM, but the EK cannot sign. Credential activation
 connects the two.
 
@@ -442,17 +453,62 @@ Name, and releases the secret only when the Name matches.
 
 ``shirudo attest challenge`` computes the credential on the
 :term:`operator host`. It draws a random 32-byte credential and a seed,
-which it wraps
-with RSA-OAEP under the label ``IDENTITY`` for an RSA EK or derives
-from an ephemeral ECDH agreement on P-256 for an ECC EK. From the seed
-it derives an AES-128-CFB key and an HMAC key with the TPM's key
-derivation function. On the :term:`target`, ``shirudo attest --challenge``
-calls ``TPM2_ActivateCredential`` to recover the challenge secret for the
-loaded AK and includes the result in the :term:`evidence` document.
-On the operator host, ``attest verify --expect-credential`` compares it.
+which it derives from an ephemeral P-384 ECDH with the EK under the
+label ``IDENTITY``, or for an RSA EK wraps with RSA-OAEP under that
+label. From the seed it derives an AES-CFB key and an HMAC key with the
+TPM's key derivation function, in the EK's name algorithm. On the
+:term:`target`, ``shirudo attest --challenge`` calls
+``TPM2_ActivateCredential`` to recover the challenge secret for the
+loaded AK and includes the result in the :term:`evidence` document. On
+the operator host, ``attest verify --expect-credential`` compares it.
 Together with the attribute checks on the AK, this shows that the key
-that signed the evidence is a restricted key fixed in the TPM
-that holds the EK.
+that signed the evidence is a restricted key fixed in the TPM that holds
+the EK.
+
+How the commands use the keys
+-----------------------------
+
+:ref:`Figure 2 <tpm-keys-figure>` puts the objects of Table 1 together
+with the commands that use them. The writer key alone authorizes a
+change to the register. The AK reports the register's value and cannot
+change it. The EK cannot sign, because it is a decryption key. The TPM
+uses it to decrypt the secret that ``shirudo attest challenge``
+encrypted to it, and releases the secret only for the AK the challenge
+names, which shows that the AK is in the same TPM as the EK.
+
+.. _tpm-keys-figure:
+
+.. figure:: /images/background-tpm-keys.svg
+   :alt: The operator host holds attest challenge and attest verify. In
+         the TPM, the manufacturer's CA signs the EK certificate, which
+         describes the EK. The EK releases the challenge's secret only to
+         the AK, the AK certifies the register and quotes the PCRs, and
+         the NV writer key signs each extension of the register, whose
+         anchor is in PCR 9.
+
+   Figure 2. The keys at work: (1) a change extends the register under
+   the writer key's signature, (2) a challenge reaches the AK only
+   through the EK, (3) the AK certifies the register and quotes the
+   PCRs, (4) the operator verifies the evidence.
+
+1. Every upatch load and unload, tree operation and key revocation
+   extends the register. The NV writer key signs the authorization of
+   each extension for ``TPM2_PolicySigned``, and the TPM refuses an
+   extension without it. Neither the AK nor the EK takes part.
+2. At enrollment, ``shirudo attest challenge`` on the operator host, or
+   an enrollment service, encrypts a secret to the EK for the AK's Name.
+   It vouches for the EK first, by the certificate's chain to the
+   issuers ``--ek-ca`` names or by the name ``--ek-name`` pins. On the
+   target, the TPM decrypts the secret with the EK and releases it only
+   for that AK.
+3. ``shirudo attest`` has the AK certify the register and quote the
+   PCRs, PCR 9 with the register's anchor among them, and returns the
+   evidence.
+4. ``shirudo attest verify`` checks the AK's signatures, that the AK is
+   the one pinned at enrollment, and that the register and the PCRs hold
+   the values the operator expects.
+
+The session key salts the HMAC and policy sessions of every command.
 
 Reset count and clock
 ---------------------
@@ -461,37 +517,73 @@ A TPM keeps a clock and two counters, the reset count and the restart
 count. Which of them a power transition moves depends on how the
 operating system shut the TPM down before it: ``TPM2_Shutdown(STATE)``
 asks the TPM to save its state, and the next ``TPM2_Startup`` either
-restores it or starts clear. Table 2 lists the three cases.
+restores it or starts clear. Table 2 sets the power transitions side by
+side: what each changes in the TPM and what shirudo does afterwards.
 
-.. list-table:: Table 2. TPM startups and what they change
+.. list-table:: Table 2. Power transitions, what they change in the TPM
+   and what shirudo does
    :header-rows: 1
-   :widths: 22 18 22 38
+   :widths: 21 9 9 9 9 43
 
    * - Event
-     - Counts
-     - PCRs and register
+     - Reset count
+     - Restart count
+     - PCRs
+     - Register
      - shirudo
    * - Reboot: TPM reset, ``Startup(CLEAR)`` without a saved state
-     - Reset count up, restart count to 0
-     - Both cleared
-     - ``init`` binds the register anew from the initrd.
+     - Up
+     - To 0
+     - Cleared
+     - Cleared
+     - ``init`` binds the register anew from the initrd and completes a
+       pending config activation.
+   * - TPM reset without a reboot
+     - Up
+     - To 0
+     - Cleared
+     - Cleared
+     - The config record belongs to another TPM boot. Every command that
+       reads target state, except ``status`` and ``image``, refuses with
+       ``ESTALE``, ``status`` reports ``tampered``, and extensions fail
+       with ``tpm_error``. A manual ``init`` binds the register from the
+       root file system, which a verifier that requires an initrd
+       binding rejects.
+   * - Hibernation
+     - Kept
+     - Kept
+     - Kept
+     - Kept
+     - Refused from ``init`` on: ``lsm/locked_down`` refuses the kernel's
+       hibernation check, and ``lsm/file_open`` the write of the
+       ``HibernateLocation`` EFI variable.
    * - Resume from hibernation: TPM restart, ``Startup(CLEAR)`` after
        ``Shutdown(STATE)``
-     - Restart count up
-     - Both cleared
-     - Refused from ``init`` on, through ``lsm/locked_down``. Should a
-       restart happen anyway, the reset count says the TPM boot goes on:
-       extensions fail with ``tpm_error``, commands refuse with
-       ``EUCLEAN`` as the config PCR no longer holds its replay, and
-       ``init`` neither records a config boot event nor binds the
-       register again, until a reboot.
-   * - Resume from sleep: TPM resume, ``Startup(STATE)`` after
+     - Kept
+     - Up
+     - Cleared
+     - Cleared
+     - Should a restart happen anyway, for example from firmware that
+       sends ``Startup(CLEAR)`` on resume from sleep, the reset count
+       says the TPM boot goes on. Extensions fail with ``tpm_error``,
+       commands refuse with ``EUCLEAN`` as the config PCR no longer
+       holds its replay, and ``init`` neither records a config boot
+       event nor binds the register again, until a reboot.
+   * - Resume from sleep (S3): TPM resume, ``Startup(STATE)`` after
        ``Shutdown(STATE)``
-     - Restart count up
-     - Both restored
+     - Kept
+     - Up
+     - Restored
+     - Restored
      - The TPM boot goes on: commands run as before, a pending config
-       activation stays pending and ``init`` records nothing, until a
+       activation stays pending and ``init`` records no event, until a
        reboot. A command the suspend interrupts refuses.
+
+``TPM2_Clear`` sets the reset count back to zero, and shirudo handles it
+as a TPM reset without a reboot (:doc:`/internals/boot-flow`). It does
+not change the attestation key, so a cleared target stays enrolled.
+:doc:`/operate/maintain/backup-recovery` says what to do after a TPM
+reset or restart without a reboot.
 
 ``TPM2_ReadClock`` reads the counts, and every quote and certification
 carries them. For keys outside the
@@ -527,6 +619,109 @@ active it accepts only a ``device:`` TCTI, so its commands pass through
 the character device and the ``tpm_command`` hook, and it ignores the
 ``SHIRUDO_TPM_TCTI`` environment variable.
 
+.. _tpm-cloud-providers:
+
+Public cloud providers
+----------------------
+
+A virtual machine at a public cloud provider gets a virtual TPM from the
+hypervisor. shirudo runs on it when the TPM offers what the sections
+above use, which :doc:`/operate/plan/system-requirements` lists with a
+reason for each:
+
+- TPM 2.0 with a SHA-256 PCR bank;
+- RSA-3072 keys, for the NV writer key;
+- ECC NIST P-384 keys, for the session key and, with ECDSA and SHA-384,
+  for the AK;
+- NV extend indices and the policy commands of `Authorization and
+  sessions`_;
+- an empty endorsement authorization.
+
+The machine also has to boot the target's UKI under Secure Boot, through
+keys you add to the firmware's database or through shim and a machine
+owner key (:doc:`boot`). The operator needs a way to vouch for the EK as
+well: a certificate in the TPM's NV memory, or the EK from the provider.
+Table 3 lists what the providers document about their virtual TPMs, as
+of December 2026.
+
+.. list-table:: Table 3. Virtual TPMs of public cloud providers
+   :header-rows: 1
+   :widths: 16 30 32 22
+
+   * - Provider
+     - Virtual TPM
+     - Endorsement key
+     - Secure Boot keys you add
+   * - Amazon Web Services
+     - `NitroTPM
+       <https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/nitrotpm.html>`__,
+       TPM 2.0, on virtualized Nitro instances. The AMI is registered
+       with ``--tpm-support v2.0`` and ``--boot-mode uefi``, and the
+       kernel needs the TPM CRB driver.
+     - The public key only, from the EC2 API ``GetInstanceTpmEkPub`` as
+       ``rsa-2048`` or ``ecc-sec-p384``. No certificate is documented.
+     - Yes, in the AMI's UEFI variable store.
+   * - Google Cloud
+     - `Shielded VM
+       <https://cloud.google.com/compute/shielded-vm/docs/shielded-vm>`__
+       virtual TPM, TPM 2.0, for UEFI images.
+     - RSA 2048 and ECC P-256 keys, each with a certificate that can be
+       empty, from the Compute Engine API
+       ``getShieldedInstanceIdentity``. No P-384 key is documented.
+     - Yes, as PK, KEK, db and dbx when the image is created.
+   * - Microsoft Azure
+     - `Trusted Launch
+       <https://learn.microsoft.com/azure/virtual-machines/trusted-launch>`__
+       virtual TPM, TPM 2.0, for Generation 2 VMs on x64 and Arm64.
+     - Not documented. Azure documents a certificate chain for an AK
+       it provisions, under the root Azure Virtual TPM Root
+       Certificate Authority 2023.
+     - Not documented.
+   * - Alibaba Cloud
+     - `vTPM of trusted instances
+       <https://www.alibabacloud.com/help/en/ecs/user-guide/overview-of-trusted-computing-capabilities>`__,
+       TPM 2.0, on the instance families Alibaba lists, with UEFI
+       firmware.
+     - Not documented.
+     - Not documented. A trusted instance takes a supported image
+       version.
+
+None of them documents RSA-3072, and only Amazon documents P-384, for
+its EK. Check an instance with tpm2-tools before you deploy to it:
+``tpm2_testparms`` exits with status 0 for an algorithm the TPM
+supports.
+
+.. code-block:: console
+
+   target# tpm2_testparms rsa3072; echo $?
+   0
+   target# tpm2_testparms ecc384:ecdsa-sha384; echo $?
+   0
+
+On Amazon Web Services, the Packer build of :src:`infra/aws/packer`
+makes a target AMI for NitroTPM
+(:doc:`/operate/deploy/ec2-target-image`), and ``shirudo attest enroll``
+has the ``aws`` provider, for which an enrollment service vouches for
+the EK through the EC2 API, as :doc:`/operate/run/attest` describes.
+Without an EK certificate, ``--ek-ca`` cannot vouch for the EK, because
+it checks that certificate's chain.
+
+On Google Cloud, shirudo reads the P-384 certificate first, then the
+RSA 2048 one, and leaves the P-256 EK alone. With the RSA 2048
+certificate in the TPM's NV memory, it uses that EK, which ``attest
+verify`` notes and ``--require-p384-ek`` refuses. With neither, it
+creates the P-384 EK, which Google does not document. Google documents
+the certificates through its API only and does not say whether they are
+in NV memory as well.
+
+shirudo does not use the AK that Azure certifies. It creates its AK from
+its fixed template, and Azure's certificate does not cover that key.
+Azure and Alibaba Cloud document neither an EK certificate nor an API
+for the EK. On a TPM without either, the operator can learn the EK only
+from the target and enrolls with ``--trust-presented-ek``, which shows
+only that the same TPM answers each time (:ref:`R10 <tm-r10>` in
+:doc:`/security/threat-model`).
+
 Limits
 ------
 
@@ -534,8 +729,8 @@ The :doc:`/security/threat-model` gives the full analysis of each of
 these.
 
 - The first TPM contact in the authenticated initrd is trusted.
-  ``init`` pins the ECC endorsement primary used to salt later HMAC
-  and policy sessions. Successful replies and measurement readbacks are
+  ``init`` pins the P-384 endorsement primary used to salt later
+  HMAC and policy sessions. Successful replies and measurement readbacks are
   authenticated, but a substituted device can still drop requests and
   deny service. See :doc:`/internals/measurement-register`.
 - The owner authorization is protected in transit by HMAC authorization,
@@ -554,12 +749,13 @@ these.
 - A TPM restart without a reboot stops shirudo's commands until the
   next reboot, and a resume leaves a pending config activation pending
   until then (Table 2).
-- The algorithms are classical: ECDSA P-256 for the AK, RSA-3072 for
-  the writer key, RSA 2048 or P-256 for the EK. Version 185 of the
-  TPM 2.0 library specification adds ML-DSA and ML-KEM, but shirudo
-  does not yet use them. See :doc:`pqc`.
-- An EK is only as trustworthy as its certificate chain or the
-  enrollment pin. Virtual TPMs usually have no EK certificate.
+- The algorithms are classical: ECDSA P-384 for the AK, RSA-3072 for
+  the writer key, P-384 or RSA 2048 for the EK. Version 185 of the TPM 2.0
+  library specification adds ML-DSA and ML-KEM, but shirudo does not
+  yet use them. See :doc:`pqc`.
+- A verifier can trust an EK only through its certificate chain or the
+  enrollment pin, and a virtual TPM often has no EK certificate in its
+  NV memory (`Public cloud providers`_).
 - ``attest verify`` warns but proceeds without ``--ak-name``, so the
   :term:`operator` has to pin the AK on every verification.
 

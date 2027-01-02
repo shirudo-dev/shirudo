@@ -2,14 +2,21 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# t9111 -- a backward walk on real data. The operator appends five
-# operations to a new tree in segments of 2: xfs-fix 1.0.0 for role=edge,
-# net-guard for every node, the delete of xfs-fix 1.0.0, xfs-fix 1.1.0 and
-# the delete of net-guard. Node B (role=core) syncs once inside the first
-# segment. After seq 4 the edge node, which has followed no tree, and
-# node B both walk back to the sealed segment by its digest and apply
-# forwards; after seq 5 neither walks. The registry's access log shows
-# each fetch, and the backend sees one tree of three segments.
+# t9111 -- a join through a segment's snapshot and a backward walk on
+# real data. The operator appends five operations to a new tree in
+# segments of 2: xfs-fix 1.0.0 for role=edge, net-guard for every node,
+# the delete of xfs-fix 1.0.0, xfs-fix 1.1.0 and the delete of
+# net-guard. Each append writes the open segment and then signs the head
+# the tag names, which names no snapshot; a seal writes the snapshot the
+# next segment starts from. Node B (role=core) follows the tree from seq
+# 1, where no segment names a snapshot, by a walk from seq 0. After seq 4
+# the edge node, which has followed no tree, walks back to the open
+# segment and joins through the snapshot at its base, seq 2, while node
+# B walks back to the sealed segment by its digest; both apply forwards,
+# and after seq 5 neither fetches more than the tag and the open
+# segment. The registry's access log
+# shows each fetch, and the backend sees one tree of three segments and
+# a head, and takes the two nodes for no peers of each other.
 #
 # end2end/host.sh runs it on the host after t9110, as root, against a
 # fresh edge node, a fresh node B and a registry that holds no tree.
@@ -32,7 +39,9 @@ STATE=/var/lib/shirudo/bpm/upatch-tree
 CLICKHOUSE_CLIENT="docker exec -i $STACK_NAME-backend-clickhouse clickhouse-client"
 export CLICKHOUSE_CLIENT
 # KEEPALIVE_WINDOW_OPS of the test VM bundle's target. The tree's five
-# operations fit in it, so every keepalive's window starts at seq 0.
+# operations fit in it, so a keepalive's window holds every operation
+# its node processed, the ones of the snapshot it joined through too,
+# and its base_seq is 0.
 WINDOW=7
 
 [ -n "${END2END_BACKEND-}" ] && [ -n "${END2END_KEYS-}" ] ||
@@ -65,13 +74,6 @@ walk() {
 ingest() {
 	"$BACKEND/jobs/tree-ingest" --shirudo "$S" --cert "$KEYS/cert.der" \
 		"$TREE" >&2
-}
-
-# The payload_sha256 of the upatch $2 in the package of release $1.
-payload() {
-	tar -xzf "$W/pkg/$1/$2-$1.bee" -C "$W/pkg/$1" &&
-	"$S" upatch info --json "$W/pkg/$1/$2-$1/upatches/$2.upatch" |
-		python3 -c 'import json, sys; print(json.load(sys.stdin)["payload_sha256"])'
 }
 
 # Sync node $1 in step $2 and print the manifests it fetched from the
@@ -139,66 +141,69 @@ test_expect_success 'both nodes trust the CA and reach the registry' '
 	node_reach b
 '
 
-# 1.1.0 differs from 1.0.0 in its program name, so that the two payloads
-# differ, as in t9109.
 test_expect_success 'the operator builds xfs-fix 1.0.0 and 1.1.0, and net-guard 1.0.0' '
-	for p in 1.0.0/xfs-fix 1.1.0/xfs-fix 1.0.0/net-guard; do
-		mkdir -p "$W/pkg/${p%/*}" &&
-		cp -R "$FIX/${p#*/}" "$W/pkg/$p" &&
-		ln -s "$REPO/vendor" "$W/pkg/$p/vendor" &&
-		ln -s "$REPO/bpf" "$W/pkg/$p/bpf" || exit 1
-	done &&
-	sed -i "s/BPF_PROG(xfs_fix)/BPF_PROG(xfs_fix_1_1)/" \
-		"$W/pkg/1.1.0/xfs-fix/xfs-fix.bpf.c" &&
-	for p in 1.0.0/xfs-fix 1.1.0/xfs-fix 1.0.0/net-guard; do
-		(cd "$W/pkg/${p%/*}" && "$S" bpm build "${p#*/}" \
-			--version "${p%/*}" --keys-dir "$KEYS") >&2 &&
-		payload "${p%/*}" "${p#*/}" >"$W/payload-${p#*/}-${p%/*}" || exit 1
-	done &&
+	packages_build 1.0.0/xfs-fix 1.1.0/xfs-fix 1.0.0/net-guard &&
 	! cmp -s "$W/payload-xfs-fix-1.0.0" "$W/payload-xfs-fix-1.1.0"
 '
 
-test_expect_success 'append 1 starts segment 1; node B passes over seq 1' '
+# Segment 1 starts at seq 0 and names no snapshot, so node B joins
+# through none: it fetches segment 1 by digest looking for one, then
+# again to walk it from seq 0, passes over xfs-fix and fetches no
+# artifact.
+test_expect_success 'append 1 starts segment 1; node B walks it from seq 0' '
 	append 1.0.0/xfs-fix-1.0.0 &&
 	walk &&
-	python3 "$CHECKS" segments "$W/walk" | cut -f 1-3 >"$W/bounds" &&
-	test "$(cat "$W/bounds")" = "$(printf "0\t1\t1")" &&
+	python3 "$CHECKS" segments "$W/walk" >"$W/segments-1" &&
+	test "$(cut -f 1-3 "$W/segments-1")" = "$(printf "0\t1\t1\n1\t1\t2")" &&
+	! grep -q "\"snapshot\"" "$W/walk" &&
 	sync_node b step-1 >"$W/fetched" &&
-	test "$(cat "$W/fetched")" = stable &&
+	first=$(sed -n 1p "$W/segments-1" | cut -f 4) &&
+	printf "stable\nsha256:%s\nsha256:%s\n" "$first" "$first" |
+		diff -u - "$W/fetched" >&2 &&
 	: >"$W/loaded" &&
 	node_check b role=core 1 gA== "" "$W/loaded" &&
-	test "$(view b segment_base_seq)" = 0
+	test "$(view b segment_base_seq) $(view b join_seq)" = "1 0"
 '
 
-test_expect_success 'appends 2 to 4 seal segment 1 at generation 2 as segment-1' '
+test_expect_success 'appends 2 to 4 seal segment 1 at generation 3 as segment-1' '
 	append 1.0.0/net-guard-1.0.0 &&
 	append 1.0.0/xfs-fix-1.0.0 delete &&
 	append 1.1.0/xfs-fix-1.1.0 &&
 	walk &&
 	python3 "$CHECKS" segments "$W/walk" >"$W/segments-4" &&
-	printf "%s\t%s\t%s\n" 0 2 2 2 4 4 >"$W/bounds.expected" &&
+	printf "%s\t%s\t%s\n" 0 2 3 2 4 7 4 4 8 >"$W/bounds.expected" &&
 	cut -f 1-3 "$W/segments-4" | diff -u "$W/bounds.expected" - >&2 &&
 	sed -n 1p "$W/segments-4" | cut -f 4 >"$W/segment-1" &&
 	python3 "$CHECKS" tags "$REGISTRY" "$E2E/ca.pem" "$REPOSITORY" 1 |
 		diff -u "$W/segment-1" - >&2 &&
-	sed -n 2p "$W/segments-4" | cut -f 5 | diff -u "$W/segment-1" - >&2
+	sed -n 2p "$W/segments-4" | cut -f 5 | diff -u "$W/segment-1" - >&2 &&
+	test "$(sed -n 3p "$W/segments-4" | cut -f 5)" = \
+		"$(sed -n 2p "$W/segments-4" | cut -f 4)"
 '
 
-# The edge node has last_seq 0: a walk of 2 operations back from segment
-# 2's base, within the 6 a joining node of the test VM walks.
-test_expect_success 'the edge node walks back to segment 1 by digest and applies 1 to 4' '
+# The edge node has followed no tree. The head names no snapshot, so it
+# fetches the open segment by digest and joins through the snapshot at
+# its base, seq 2: it loads xfs-fix 1.0.0 and net-guard from there, then
+# applies the delete at seq 3 and xfs-fix 1.1.0 at seq 4 from the same
+# open segment. It never fetches segment 1.
+test_expect_success 'the edge node joins through the snapshot of the open segment at seq 2 and applies 3 and 4' '
 	sync_node edge step-2 >"$W/fetched" &&
+	open=$(sed -n 2p "$W/segments-4" | cut -f 4) &&
 	test "$(sed -n 1p "$W/fetched")" = stable &&
-	sed 1d "$W/fetched" | grep -qx "sha256:$(cat "$W/segment-1")" &&
+	sed 1d "$W/fetched" |
+		grep -qx "sha256:$(python3 "$CHECKS" snapshot "$W/walk")" &&
+	sed 1d "$W/fetched" | grep -qx "sha256:$open" &&
 	! grep -q "segment-" "$W/requests-edge" &&
+	! grep -qF "$(cat "$W/segment-1")" "$W/requests-edge" &&
 	printf "net-guard %s\nxfs-fix %s\n" "$(cat "$W/payload-net-guard-1.0.0")" \
 		"$(cat "$W/payload-xfs-fix-1.1.0")" >"$W/loaded" &&
 	node_check edge role=edge 4 VQ== "1 2 3 4" "$W/loaded" &&
-	test "$(view edge segment_base_seq)" = 2
+	test "$(view edge segment_base_seq) $(view edge join_seq)" = "4 2"
 '
 
-# Node B is behind inside the sealed segment: a walk of 1 operation from
-# its last_seq 1, within the 4 a running node of the test VM walks.
+# Node B is behind by a walk from the head at seq 4 back into segment 1,
+# 3 operations from its last_seq 1, within the 4 a running node of the
+# test VM walks.
 test_expect_success 'node B walks back into segment 1 from seq 1 and processes 2 to 4' '
 	sync_node b step-2 >"$W/fetched" &&
 	test "$(sed -n 1p "$W/fetched")" = stable &&
@@ -206,11 +211,11 @@ test_expect_success 'node B walks back into segment 1 from seq 1 and processes 2
 	! grep -q "segment-" "$W/requests-b" &&
 	printf "net-guard %s\n" "$(cat "$W/payload-net-guard-1.0.0")" >"$W/loaded" &&
 	node_check b role=core 4 mg== 2 "$W/loaded" &&
-	test "$(view b segment_base_seq)" = 2 &&
-	test "$(view edge history_roots)" = "$(view b history_roots)"
+	test "$(view b segment_base_seq) $(view b join_seq)" = "4 0" &&
+	test "$(view edge history_root)" = "$(view b history_root)"
 '
 
-test_expect_success 'both nodes report seq 4 of 4; the backend loads both segments' '
+test_expect_success 'both nodes report seq 4 of 4; the backend loads both segments and the head' '
 	ingest &&
 	report 2 &&
 	ak_record edge &&
@@ -223,25 +228,28 @@ test_expect_success 'both nodes report seq 4 of 4; the backend loads both segmen
 	status_cmp "$W/status" &&
 	for n in edge b; do
 		status_log "$n" >"$W/log-$n" &&
-		grep -qx "5 head: pass, seq 4 of 4, generation 4" "$W/log-$n" || exit 1
+		grep -qx "5 head: pass, seq 4 of 4, generation 8" "$W/log-$n" || exit 1
 	done
 '
 
-# No walk: each node fetches the tag and, to apply the delete at seq 5,
-# its package's manifest, which bpm tree append stores in the tree's
+# No walk past the open segment: each node fetches the tag, the open
+# segment the head names and, to apply the delete at seq 5, its
+# package's manifest, which bpm tree append stores in the tree's
 # repository; never a sealed segment, by digest or by tag.
-test_expect_success 'append 5 seals segment 2; neither node walks' '
+test_expect_success 'append 5 seals segment 2; neither node walks back to it' '
 	append 1.0.0/net-guard-1.0.0 delete &&
 	walk &&
 	python3 "$CHECKS" segments "$W/walk" >"$W/segments" &&
-	printf "%s\t%s\t%s\n" 0 2 2 2 4 4 4 5 5 >"$W/bounds.expected" &&
+	printf "%s\t%s\t%s\n" 0 2 3 2 4 7 4 5 9 5 5 10 >"$W/bounds.expected" &&
 	cut -f 1-3 "$W/segments" | diff -u "$W/bounds.expected" - >&2 &&
-	head -n 2 "$W/segments" | diff -u "$W/segments-4" - >&2 &&
+	head -n 2 "$W/segments-4" >"$W/sealed-4" &&
+	head -n 2 "$W/segments" | diff -u "$W/sealed-4" - >&2 &&
 	sync_node edge step-4 >"$W/fetched-edge" &&
 	sync_node b step-4 >"$W/fetched-b" &&
 	cut -f 4 "$W/segments" | head -n 2 >"$W/sealed" &&
 	{
 		echo stable &&
+		sed -n 3p "$W/segments" | cut -f 4 | sed "s/^/sha256:/" &&
 		python3 "$CHECKS" artifacts "$W/walk" 5 | sed "s/^/sha256:/"
 	} | sort -u >"$W/fetched.expected" &&
 	{
@@ -261,18 +269,20 @@ test_expect_success 'append 5 seals segment 2; neither node walks' '
 	: >"$W/loaded" &&
 	node_check b role=core 5 mkA= "2 5" "$W/loaded" &&
 	for n in edge b; do
-		test "$(view "$n" segment_base_seq)" = 4 || exit 1
+		test "$(view "$n" segment_base_seq)" = 5 || exit 1
 	done
 '
 
-test_expect_success 'the publisher chains three segments by sealed digest and history_root' '
+test_expect_success 'the publisher chains three segments and the head by digest and history_root' '
 	cut -f 4 "$W/segments" | head -n 2 >"$W/sealed" &&
 	python3 "$CHECKS" tags "$REGISTRY" "$E2E/ca.pem" "$REPOSITORY" 2 |
 		diff -u "$W/sealed" - >&2 &&
-	cut -f 5 "$W/segments" | tail -n 2 | diff -u "$W/sealed" - >&2 &&
+	cut -f 5 "$W/segments" | sed -n 2,3p | diff -u "$W/sealed" - >&2 &&
+	test "$(sed -n 4p "$W/segments" | cut -f 5)" = \
+		"$(sed -n 3p "$W/segments" | cut -f 4)" &&
 	python3 "$CHECKS" operations "$W/walk" | cut -f 4 >"$W/digests" &&
 	test "$(wc -l <"$W/digests")" = 5 &&
-	for at in 2 4; do
+	for at in 2 4 5; do
 		test "$(python3 "$CHECKS" roots $(head -n "$at" "$W/digests") |
 			cut -d " " -f 2)" = \
 			"$(awk -F "\t" -v at="$at" "\$1 == at { print \$6 }" "$W/segments")" ||
@@ -280,10 +290,10 @@ test_expect_success 'the publisher chains three segments by sealed digest and hi
 	done
 '
 
-test_expect_success 'each keepalive covers all five operations from base_seq 0' '
+test_expect_success 'a keepalive covers the operations of the snapshot its node joined through and the ones past the join it names' '
 	report 4 &&
+	test "$(view edge base_seq) $(view b base_seq)" = "0 0" &&
 	for n in edge b; do
-		test "$(view "$n" base_seq)" = 0 &&
 		latest_cmp "$n" &&
 		on "$n" "$RUNTIME status --keepalive" >"$W/keepalive-$n" &&
 		python3 - "$W/keepalive-$n" "$W/view-$n" <<-\PY || exit 1
@@ -291,14 +301,18 @@ test_expect_success 'each keepalive covers all five operations from base_seq 0' 
 		body, view = (json.load(open(p)) for p in sys.argv[1:3])
 		for key in "base_seq", "base_root", "mask", "last_seq", "projection_root":
 		    assert body[key] == view[key], (key, body[key], view[key])
-		assert body["base_seq"] == 0 and body["last_seq"] == 5, body
+		assert body.get("join_seq", 0) == view["join_seq"], body
+		assert body["last_seq"] == 5, body
 		PY
 	done
 '
 
-test_expect_success 'the backend holds one tree of three segments; both nodes healthy' '
+# The head of seq 4, which the first ingest loaded, keeps its row.
+test_expect_success 'the backend holds one tree of three segments and its heads; both nodes healthy' '
 	ingest &&
-	sed "s/\t-\t/\t\t/" "$W/segments" >"$W/pubs" &&
+	sort -u "$W/segments-4" "$W/segments" | sort -k 3,3n |
+		sed "s/\t-\t/\t\t/" >"$W/pubs" &&
+	test "$(cut -f 3 "$W/pubs" | tr "\n" " ")" = "3 7 8 9 10 " &&
 	ch_cmp "SELECT segment_base_seq, head_seq, generation, manifest_digest,
 		segment_manifest_digest, history_root
 		FROM shirudo.tree_pubs FINAL WHERE tree_id = '\''$TREE_ID'\''
@@ -317,10 +331,12 @@ test_expect_success 'the backend holds one tree of three segments; both nodes he
 	root_edge=$(view edge projection_root | cut -c 1-8) &&
 	root_b=$(view b projection_root | cut -c 1-8) &&
 	grep -qx "4 chain: pass, root $root_edge" "$W/log-edge" &&
-	grep -qx "5 head: pass, seq 5 of 5, generation 5" "$W/log-edge" &&
+	grep -qx "5 head: pass, seq 5 of 5, generation 10" "$W/log-edge" &&
 	grep -qx "6 set: pass, 1 loaded" "$W/log-edge" &&
+	grep -qx "7 peers: no peers, 1 in group" "$W/log-edge" &&
+	grep -qx "7 peers: no peers, 1 in group" "$W/log-b" &&
 	grep -qx "4 chain: pass, root $root_b" "$W/log-b" &&
-	grep -qx "5 head: pass, seq 5 of 5, generation 5" "$W/log-b" &&
+	grep -qx "5 head: pass, seq 5 of 5, generation 10" "$W/log-b" &&
 	grep -qx "6 set: pass, 0 loaded" "$W/log-b"
 '
 

@@ -1,0 +1,76 @@
+% SPDX-License-Identifier: BSD-2-Clause
+% Copyright (c) 2026 Authors of shirudo
+%
+% Two runs on one CPU that share a per-CPU value: a run on top of
+% another, from an interrupt, a softirq or an NMI, and another task's
+% run in between where the preemption model and the program type allow
+% it. The first run loads what the second stored
+% (upatches/write/memory-consistency/hazards.rst).
+\documentclass[tikz,dvisvgm]{standalone}
+\usepackage{shirudo-figure}
+
+% A numbered marker centered at a point.
+\newcommand\figmark[3]{%
+  \fill[fig-accent] (#1,#2) circle (8.5);
+  \node[anchor=center, text=fig-on, font=\figsmall\bfseries]
+    at (#1,#2) {#3};}
+
+% One panel at vertical offset #1: title, its second line, the lane
+% labels of the second run and of the first, and the note under it.
+\newcommand\figpanel[6]{%
+  \node[anchor=base west, title] at (10,#1+24) {#2};
+  \node[anchor=base west, small, note] at (10,#1+42) {#3};
+  \begin{scope}[every node/.append style={small, note, anchor=base west}]
+    \node at (10,#1+80) {#4};
+    \node at (10,#1+124) {#5};
+    \node at (10,#1+182) {per-CPU value};
+  \end{scope}
+  \draw[box, rounded corners=3bp] (390,#1+62) rectangle (580,#1+88);
+  \draw[box, rounded corners=3bp] (150,#1+106) rectangle (370,#1+132);
+  \draw[box, rounded corners=3bp] (600,#1+106) rectangle (830,#1+132);
+  \node[small, anchor=base west] at (400,#1+80) {run B};
+  \node[small, anchor=base west] at (160,#1+124) {run A};
+  \node[small, anchor=base west] at (610,#1+124) {run A, continued};
+  \draw[link, thin] (150,#1+164) rectangle (830,#1+190);
+  \fill[fig-s1, opacity=0.14] (240,#1+164) rectangle (470,#1+190);
+  \fill[fig-s2, opacity=0.14] (470,#1+164) rectangle (830,#1+190);
+  \node[small, anchor=base] at (355,#1+182) {A's data};
+  \node[small, anchor=base] at (650,#1+182) {B's data};
+  \draw[flow] (372,#1+106) -- (388,#1+90);
+  \draw[flow] (582,#1+90) -- (598,#1+106);
+  \draw[flow, thin] (240,#1+132) -- (240,#1+162);
+  \draw[flow, thin] (470,#1+88) -- (470,#1+162);
+  \draw[flow, thin, draw=fig-accent] (760,#1+164) -- (760,#1+134);
+  \figmark{240}{#1+119}{1}
+  \figmark{470}{#1+75}{2}
+  \figmark{760}{#1+119}{3}
+  \begin{scope}[every node/.append style={small, note, anchor=base west}]
+    \node at (247,#1+153) {store};
+    \node at (477,#1+108) {store};
+    \node[color=fig-accent, anchor=base east] at (753,#1+153)
+      {load finds B's data};
+    \node at (10,#1+214) {#6};
+  \end{scope}}
+
+\begin{document}
+\begin{tikzpicture}
+  \useasboundingbox (0,0) rectangle (840,500);
+
+  \figpanel{0}{A run on top, from an interrupt, a softirq or an NMI}
+    {On every kernel, an NMI or an interrupt can run on top of any run, and
+      a softirq on top of a run in a process.}
+    {on top}{process}
+    {Run B finds the interrupted task as the current task, so it shares
+      that task's storage too.}
+  \draw[grid] (10,232) -- (830,232);
+  \figpanel{240}{Another task's run in between, after a preemption}
+    {With preemptible RCU where the table says Yes, and for syscall and
+      sleepable programs on every model.}
+    {task 2}{task 1}
+    {Task 2 has its own task storage, so run B does not reach task 1's.}
+
+  \node[anchor=base west, small, note] at (10,490) {The kernel skips run B
+    when it is the same fentry, fexit, fmod\_ret or tp\_btf program as run
+    A, or when both are kprobe or kretprobe programs.};
+\end{tikzpicture}
+\end{document}

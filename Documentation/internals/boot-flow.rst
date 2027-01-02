@@ -17,12 +17,12 @@ and what happens when a run fails.
 Why the initrd
 --------------
 
-Enforcement protects nothing that happened before it attached. Every
+Enforcement does not cover what happened before it attached. Every
 process that runs before ``init`` could load BPF, hold a descriptor or
 change state, and the evidence would not show it. The initrd is the
-earliest point at which a systemd service can reach the state on the root
-file system, and on a measured UKI boot the initrd is measured with the
-UKI.
+earliest point at which a systemd service can reach the state on the
+root file system, and on a measured UKI boot the initrd is measured with
+the UKI.
 
 The register needs the initrd too. Its first write is possible only
 while PCRs 9 and 11 hold the values ``init`` reads, and systemd extends
@@ -80,8 +80,9 @@ the switch to the root file system. It needs
    completely and validate its contents.
 #. Build the BPF trust set from the runtime's ``keys/cert.der`` and the
    config's vouched certificates, less its revocations, with the
-   runtime certificate always included. Enroll the set in the ``.bpf``
-   keyring, seal it, and check that it holds exactly that set.
+   runtime certificate always included. A certificate among them whose
+   key is not ML-DSA-87 ends ``init`` here. Enroll the set in the
+   ``.bpf`` keyring, seal it, and check that it holds exactly that set.
 #. Unmount the runtime and the candidate config and remove their
    mappings.
 #. Label the state tree on the first boot, and mark the directories
@@ -99,11 +100,21 @@ the switch to the root file system. It needs
    the config log, apply the config's revocations and mount it at
    ``/run/shirudo/config`` with ``ro,nodev,nosuid,noexec``.
 #. Restore the archived upatches from ``/var/lib/shirudo/upatches`` in
-   sorted order through the signed loader path. An entry without the
+   name order, config upatches after all the others so that each finds
+   its base loaded, through the signed loader path. An entry without the
    seal label, one that is not a valid artifact, or one whose load the
-   eventlog does not record as still loaded, is ignored. The
-   first failure stops the restore; upatches restored before it stay
-   loaded.
+   eventlog does not record as still loaded, is ignored. ``init`` stops
+   the restore at the first failure, and the upatches it restored before
+   the failure stay loaded. A upatch whose uprobe target is missing or another
+   build than it was made for is no failure: no later boot loads it
+   either while that file stays, so the restore leaves it out of the set
+   the register measures, removes its archive and leaves a mark for
+   ``status`` under ``unrestored/`` in the private bpffs, which lasts
+   until the next boot. A path the signed metadata of a upatch names,
+   the binary of a uprobe or a file that takes a policy label, is opened
+   in the root file system below ``/sysroot``, where a symbolic link
+   resolves as it does after the switch. The initrd has no file at such
+   a path, or a copy that no process of the root file system runs.
 #. Bind the measurement register, extend it with one ``init`` event that
    covers the trust set, the restored set and the tree root, extend
    PCR 9 with the anchor, and write the record to
@@ -157,9 +168,9 @@ Root file system run
 ``sysinit.target``, after ``local-fs.target``,
 ``systemd-tpm2-setup-early.service`` and
 ``systemd-pcrnvdone.service``, and only when ``/run/shirudo/runtime`` is
-a mount point. The drop-in that ``shirudo-gen-runtime --unit-output``
-writes replaces its ``ExecStart`` with the binary on the runtime image,
-so this ``init`` earns runtime authority by its exec.
+a mount point. Its ``ExecStart`` invokes
+``/run/shirudo/runtime/usr/bin/shirudo`` directly, so this ``init`` earns
+runtime authority by its exec.
 
 This run reads the runtime root hash from the frozen identity map rather
 than from a file, checks that every pinned enforcement link is an LSM
@@ -168,8 +179,8 @@ that the runtime mount is the recorded runtime device. Then:
 
 - the private bpffs is already mounted, and the ``.bpf`` keyring serial
   and the runtime root equal the frozen record;
-- the state tree must already carry its label, and ``init`` labels
-  nothing;
+- the state tree must already carry its label, and ``init`` writes no
+  label;
 - the pending record is appended to ``/var/lib/shirudo/eventlog`` under
   the eventlog lock, and ``eventlog.pending`` is removed;
 - the enforcement links are found pinned, and nothing attaches;
@@ -180,7 +191,7 @@ that the runtime mount is the recorded runtime device. Then:
 - the register is found written under the recorded name, and no event
   is added.
 
-The root run therefore adds nothing to the register. The ``init`` event
+The root run therefore adds no event to the register. The ``init`` event
 from the initrd stays the only one for the boot until an operator
 changes the loaded set.
 
@@ -192,7 +203,7 @@ A failed ``init`` does not stop the boot. ``initrd.target`` only wants
 never halts or reboots a node. What the target runs afterwards depends on
 where ``init`` stopped, the brackets of Figure 1:
 
-- Up to the attach: nothing is attached, since a failure inside the
+- Up to the attach: nothing is attached, because a failure inside the
   attach sequence unpins what was attached, and ``shirudo.service``,
   which runs only when ``/run/shirudo/runtime`` is a mount point, is
   skipped. The target runs without enforcement.
@@ -203,7 +214,7 @@ where ``init`` stopped, the brackets of Figure 1:
   through the config boot event: ``shirudo.service`` runs ``init``
   again, which starts the boot event, the restore and the binding over
   from the root file system.
-- Once the selection is pending: it stays pending. ``shirudo.service``
+- Once the selection is pending, it stays pending. ``shirudo.service``
   refuses with the activation pending, and every target command except
   ``shirudo status`` and ``shirudo image status`` refuses until a
   reboot.
@@ -215,7 +226,7 @@ verifier that requires an initrd binding rejects the target's evidence.
 Hibernation and TPM resets
 --------------------------
 
-shirudo refuses hibernation from ``init`` on (A9 in
+shirudo refuses hibernation from ``init`` on (:ref:`A9 <tm-a9>` in
 :doc:`/security/threat-model`). The register and the config record
 are tied to the TPM's reset count: a TPM boot ends only when it changes.
 When the TPM is reset or restarted without a reboot, which a resume from

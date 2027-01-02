@@ -29,7 +29,7 @@ struct conditions_input {
 	__s64		keyring_serial;
 	__s64		keyring_serial_pinned;
 	int		keyring_serial_matches;	/* 0/1 if ksm_seen */
-	int		ks_seen, ksp_seen, ksm_seen;
+	int		ksp_seen, ksm_seen;
 	int		bpf_unfrozen;	/* links init did not freeze */
 	int		dmv_present;	/* the .dm-verity keyring exists */
 	__s64		dmv_serial;
@@ -38,6 +38,8 @@ struct conditions_input {
 	int		dmvp_seen, dmvm_seen;
 	int		dmv_unfrozen;
 	int		dmv_key_missing;	/* a config key init froze is gone */
+	int		no_tpm;		/* tpm.mode = none: the register is a map */
+	int		tpm_rollback;	/* no_tpm on a target that had one */
 	int		tpm_reachable;
 	int		chain_seen;
 	int		chain_matches;		/* 0/1 if cm_seen */
@@ -57,6 +59,14 @@ struct conditions_input {
 	int		xdp_uncovered;	/* selected devices an XDP upatch does not run on */
 	const char	*xdp_uncovered_detail;	/* upatch, device and why, when any */
 	int		xdp_coverage_rc;	/* -errno when that could not be checked */
+	int		binaries_uncovered;	/* labeled or probed files without their upatch */
+	const char	*binaries_uncovered_detail;	/* upatch, path and why, when any */
+	int		binaries_coverage_rc;	/* -errno when that could not be checked */
+	int		tree_configured;	/* the node follows a upatch tree */
+	int		tree_pending;	/* pending.json is there: an operation did not complete */
+	__s64		tree_pending_seq;
+	const char	*tree_pending_id;	/* NULL when pending.json could not be read */
+	int		tree_pending_rc;	/* -errno when it could not be read or looked for */
 };
 
 struct condition {
@@ -68,9 +78,10 @@ struct condition {
 /*
  * Maximum number of conditions returned today (LsmAttached,
  * KeyringSealed, ChainIntact, UpatchesMeasured, TpmMeasured,
- * ConfigActive, XdpCovered); callers can size their stack array off this.
+ * ConfigActive, XdpCovered, BinariesCovered, TreeApplied); callers can
+ * size their stack array off this.
  */
-#define CONDITIONS_MAX	7
+#define CONDITIONS_MAX	9
 
 size_t conditions(const struct conditions_input *in,
 		  struct condition *out, size_t cap);

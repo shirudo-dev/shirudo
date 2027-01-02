@@ -4,9 +4,15 @@
 
 set -euo pipefail
 
-: "${SHIRUDO_DIR:?SHIRUDO_DIR must name the Shirudo checkout}"
-: "${SHIRUDO_PACKAGE_DIR:?SHIRUDO_PACKAGE_DIR must name the downloaded Shirudo package artifact}"
+: "${SHIRUDO_DIR:?SHIRUDO_DIR must name the shirudo checkout}"
+: "${SHIRUDO_PACKAGE_DIR:?SHIRUDO_PACKAGE_DIR must name the downloaded shirudo package artifact}"
 : "${OUTPUT_DIR:?OUTPUT_DIR must name the artifact output directory}"
+
+# A workflow names them relative to its workspace, and the generators
+# and apt-get below take a path as it is given.
+SHIRUDO_DIR="$(realpath "$SHIRUDO_DIR")"
+SHIRUDO_PACKAGE_DIR="$(realpath "$SHIRUDO_PACKAGE_DIR")"
+OUTPUT_DIR="$(realpath -m "$OUTPUT_DIR")"
 
 config_root="${SHIRUDO_DIR}/infra/image-inputs/config-root"
 runtime_conf="${SHIRUDO_DIR}/infra/image-inputs/runtime-root/etc/shirudo/shirudo.conf"
@@ -49,6 +55,7 @@ fi
 target_root="${work_dir}/target-package"
 dpkg-deb -x "$target_deb" "$target_root"
 target_binary="${target_root}/usr/bin/shirudo"
+target_runtime="${target_root}/usr/libexec/shirudo/shirudo-runtime"
 builder=/usr/libexec/shirudo/shirudo-build
 sudo apt-get install -y --no-install-recommends "$operator_deb"
 test -x "$target_binary"
@@ -69,7 +76,8 @@ shirudo genkey --keys-dir "$config_keys_dir"
 	--builder "$builder"
 
 "${SHIRUDO_DIR}/tools/gen-image/shirudo-gen-runtime" \
-	--binary "$target_binary" \
+	--binary "$target_runtime" \
+	--bootstrap-binary "$target_binary" \
 	--bootstrap-conf "$runtime_conf" \
 	--cert "$bpf_cert" \
 	--config-cert "${config_keys_dir}/cert.der" \

@@ -18,11 +18,11 @@ for name in "$NAME" "$CONFLICT"; do
 done
 
 load() {
-	"$SHIRUDO_BIN" upatch load "$FIXTURES/$1.upatch" --no-precheck
+	"$SHIRUDO_BIN" upatch load "$FIXTURES/$1.upatch"
 }
 
 unload() {
-	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$1.unload.upatch" --no-precheck
+	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$1.unload.upatch"
 }
 
 reconcile() {
@@ -54,7 +54,7 @@ test_xdp_success 'a pass with no XDP upatch does nothing' '
 	reconcile
 '
 
-test_xdp_success 'an upatch with no device yet attaches when one appears' '
+test_xdp_success 'a upatch with no device yet attaches when one appears' '
 	load "$NAME" &&
 	[ -e "$B/$NAME/xdp_prog_0" ] && [ ! -e "$B/$NAME/link_0" ] &&
 	"$SHIRUDO_BIN" upatch list | grep -q "$NAME" &&
@@ -92,7 +92,7 @@ test_xdp_success 'a device another program occupies is left alone' '
 	id=$("$H" query xdpc) && [ "$id" -gt 0 ] &&
 	out=$(reconcile 2>&1) &&
 	[ "$("$H" query xdpc)" = "$id" ] &&
-	! printf "%s\n" "$out" | grep -q "attach xdpc" &&
+	! printf "%s\n" "$out" | grep -q "attach to xdpc" &&
 	! ls "$B/$NAME" | grep -q "^link_" &&
 	"$SHIRUDO_BIN" status |
 		grep -q "XdpCovered *WARN .*$NAME on xdpc (another XDP program attached)" &&
@@ -149,7 +149,7 @@ test_xdp_success 'a driver refusing one device warns, spares the others and show
 	out=$(reconcile 2>&1) &&
 	[ "$("$H" query xdpc)" = 0 ] &&
 	[ "$("$H" query xdpe)" -gt 0 ] &&
-	printf "%s\n" "$out" | grep -q "attach xdpc" &&
+	printf "%s\n" "$out" | grep -q "attach to xdpc" &&
 	"$SHIRUDO_BIN" status | grep -q "XdpCovered *WARN .*$NAME on xdpc (no native XDP)"
 '
 

@@ -73,7 +73,9 @@ Set up the exporter
    the event name. A keepalive's body is a string, the JSON object the
    target's TPM quoted, so the event is that text, and the searches
    below take the keys they need out of it with ``rex``;
-   :doc:`/reference/cli/status` lists the keys.
+   :doc:`/reference/cli/status` lists the keys. Root on the target can
+   have its TPM quote a body it wrote, so each key shows what the target
+   reported (:ref:`R17 <tm-r17>` in :doc:`/security/threat-model`).
 
 #. Restart the collector.
 
@@ -123,7 +125,7 @@ on.
    A target silent for longer than a day drops out of the search.
 
 #. Find targets that reported a verdict other than ``ok`` in the last
-   five minutes:
+   5 minutes:
 
    .. code-block:: text
 
@@ -145,11 +147,11 @@ on.
 
    ``tamper`` lists every counter since boot. The counters only grow
    within a boot and start at zero at the next, so more than one list in
-   the keepalives of one ``boot_id`` means a counter rose, and a reboot
-   in the window reports nothing. ``integrity`` lists the integrity
-   counters the same way; the query with ``integrity`` in place of
-   ``tamper`` finds targets that refused a change to their running
-   kernel.
+   the keepalives of one ``boot_id`` means a counter rose, and the query
+   does not report the reset of the counters at a reboot in the window.
+   ``integrity`` lists the integrity counters the same way; the query
+   with ``integrity`` in place of ``tamper`` finds targets that refused
+   a change to their running kernel.
 
 Next steps
 ----------

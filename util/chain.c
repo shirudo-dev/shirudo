@@ -29,6 +29,7 @@
 #include "malloc.h"
 #include "nv_writer.h"
 #include "paths.h"
+#include "register_map.h"
 #include "tpm.h"
 
 int sha256_2(const void *a, size_t a_len,
@@ -115,7 +116,7 @@ int chain_init_event(const __u8 cert_sha[32],
 const char *chain_upatch_tag(__u32 type, bool load)
 {
 	switch (type) {
-	case UPATCH_TYPE_BPF:
+	case UPATCH_TYPE_SIGNED_BPF:
 		return load ? "shirudo-upatch" : "shirudo-unload";
 	case UPATCH_TYPE_JAVA:
 		return load ? "shirudo-java" : "shirudo-java-unload";
@@ -158,6 +159,22 @@ int chain_tree_event(__s64 seq, const __u8 operation_digest[32],
 		buf[taglen + i] = (__u8)(s >> (56 - 8 * i));
 	memcpy(buf + taglen + 8, operation_digest, 32);
 	return sha256_buffer(buf, taglen + 40, event);
+}
+
+int chain_tree_leave_event(const char *tree_id, __s64 last_seq,
+			   const __u8 projection_root[32], __u8 event[32])
+{
+	__u8 buf[sizeof("shirudo-tree-leave") + 8 + 32 + CHAIN_TREE_ID_MAX];
+	size_t taglen = sizeof("shirudo-tree-leave"), i;
+	size_t idlen = strnlen(tree_id, CHAIN_TREE_ID_MAX);
+	__u64 s = (__u64)last_seq;
+
+	memcpy(buf, "shirudo-tree-leave", taglen);
+	for (i = 0; i < 8; i++)
+		buf[taglen + i] = (__u8)(s >> (56 - 8 * i));
+	memcpy(buf + taglen + 8, projection_root, 32);
+	memcpy(buf + taglen + 40, tree_id, idlen);
+	return sha256_buffer(buf, taglen + 40 + idlen, event);
 }
 
 int chain_fold(__u8 chain[32], const __u8 event[32])
@@ -331,17 +348,32 @@ static int register_writer(struct tpm *tpm,
 	return ret ? ret : tpm_nv_set_writer(tpm, seed, public);
 }
 
-int chain_init(const __u8 event[32],
+/*
+ * This boot's init record, where the register is the TPM's. The record
+ * of a register in a map names no index, and taken for one it would
+ * bind this boot to PCR values and a name of zeros.
+ */
+static int tpm_boot_init(struct eventlog_init *rec)
+{
+	int ret = eventlog_boot_init(rec);
+
+	return !ret && rec->in_map ? -EINVAL : ret;
+}
+
+int chain_init(const __u8 event[32], bool bootstrap,
 	       struct chain_init_info *info)
 {
 	__u8 unwritten[TPM_NAME_LEN], written[TPM_NAME_LEN];
 	__u8 branch_written[32], branch_init[32], policy[32];
+	__u8 pcrs[TPM_PCR_COUNT][TPM_DIGEST_LEN] = {};
 	struct eventlog_init rec;
 	struct tpm_nv_info nv;
 	struct tpm *tpm = NULL;
 	bool recorded;
 	int ret;
 
+	if (register_in_map())
+		return register_map_init(event, info);
 	memset(info, 0, sizeof(*info));
 	ret = tpm_open(&tpm);
 	if (ret)
@@ -363,8 +395,16 @@ int chain_init(const __u8 event[32],
 	 * bound, after a warning if someone wrote it before we ran; the
 	 * PCR keeps the record of both bindings. A log that cannot be
 	 * read may hold the record, so it is refused as well.
+	 *
+	 * Only the run that brings enforcement up binds over a written
+	 * index. In a later run the record is whatever eventlog and boot
+	 * ID root shows it, while the written bit is the TPM's: it says
+	 * that this TPM boot has a binding, so the record is hidden or
+	 * was never appended. Replacing the index would restart that
+	 * history, and root could stop the run between the two commands
+	 * of register_define() and leave the TPM without the index.
 	 */
-	ret = eventlog_boot_init(&rec);
+	ret = tpm_boot_init(&rec);
 	if (ret && ret != -ENOENT) {
 		pr_err("tpm: eventlog %s unreadable: %s; not binding register "
 		       "0x%08x", eventlog_path(), strerror(-ret),
@@ -419,16 +459,24 @@ int chain_init(const __u8 event[32],
 		ret = -EEXIST;
 		goto out;
 	}
-	if (nv.defined && nv.written)
+	if (nv.defined && nv.written) {
+		if (!bootstrap) {
+			pr_err("tpm: register 0x%08x is written this boot "
+			       "without a record; not binding another before "
+			       "the next TPM reset", NV_INDEX);
+			ret = -EEXIST;
+			goto out;
+		}
 		pr_warn("tpm: register 0x%08x written this boot without a "
 			"record; rebinding it", NV_INDEX);
+	}
 
-	ret = tpm_pcr_read(tpm, CHAIN_PCR, info->pcr_before);
-	if (!ret)
-		ret = tpm_pcr_read(tpm, CHAIN_PHASE_PCR,
-				   info->phase_before);
+	ret = tpm_pcr_read_mask(tpm, CHAIN_PCR_MASK, pcrs);
 	if (ret)
 		goto out;
+	memcpy(info->pcr_before, pcrs[CHAIN_PCR], TPM_DIGEST_LEN);
+	memcpy(info->phase_before, pcrs[CHAIN_PHASE_PCR],
+	       TPM_DIGEST_LEN);
 	info->initrd = in_initrd();
 	ret = register_writer(tpm, info->writer_public);
 	if (ret)
@@ -495,7 +543,9 @@ int chain_extend(const __u8 event[32], __u8 out_chain[32])
 	__u32 reset;
 	int ret;
 
-	ret = eventlog_boot_init(&rec);
+	if (register_in_map())
+		return register_map_extend(event, out_chain);
+	ret = tpm_boot_init(&rec);
 	if (ret)
 		return -ENODEV;		/* no register this boot */
 	bind_values(rec.pcr_before, rec.phase_before, values);
@@ -558,11 +608,19 @@ out:
 	return ret;
 }
 
+void chain_event_logged(void)
+{
+	if (register_in_map())
+		register_map_logged();
+}
+
 int chain_read(__u8 out[32])
 {
 	struct tpm *tpm = NULL;
 	int ret;
 
+	if (register_in_map())
+		return register_map_read(out);
 	ret = tpm_open(&tpm);
 	if (ret)
 		return -ENODEV;
@@ -577,6 +635,8 @@ int chain_live(struct chain_live *out)
 	struct tpm_nv_info nv;
 	int ret;
 
+	if (register_in_map())
+		return register_map_live(out);
 	memset(out, 0, sizeof(*out));
 	if (tpm_open(&tpm))
 		return -ENODEV;
@@ -599,6 +659,8 @@ bool chain_bound(void)
 	struct tpm_nv_info nv;
 	bool bound;
 
+	if (register_in_map())
+		return register_map_bound();
 	if (tpm_open_quiet(&tpm))
 		return false;
 	bound = tpm_nv_info(tpm, NV_INDEX, &nv) == 0 &&
@@ -616,8 +678,10 @@ int chain_status(struct chain_status *st)
 	__u32 reset_count = 0;
 	int ret;
 
+	if (register_in_map())
+		return register_map_status(st);
 	memset(st, 0, sizeof(*st));
-	st->logged = eventlog_boot_init(&st->init) == 0;
+	st->logged = tpm_boot_init(&st->init) == 0;
 	st->rebound = st->logged && st->init.records_epoch > 1;
 	ret = tpm_open_quiet(&tpm);
 	if (ret)

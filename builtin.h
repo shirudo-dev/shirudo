@@ -10,6 +10,13 @@
 
 #include <stdbool.h>
 
+/*
+ * The status of a command that caught SIGINT and cleaned up. main() then
+ * ends the process by the signal: a shell stops a script for a command
+ * that SIGINT ended, and goes on after one that exited.
+ */
+#define EXIT_INTERRUPTED	130
+
 /* Operator-side. */
 int cmd_genkey(int argc, const char **argv);
 int cmd_build(int argc, const char **argv);
@@ -35,6 +42,11 @@ int cmd_bpm(int argc, const char **argv);
 /* Either-side. */
 int cmd_status(int argc, const char **argv);
 int cmd_attest(int argc, const char **argv);
+/*
+ * attest without the config operation lock and the image state, for a
+ * test fixture that runs it on a target before init.
+ */
+int cmd_attest_unentered(int argc, const char **argv);
 int cmd_version(int argc, const char **argv);
 int cmd_keys(int argc, const char **argv);
 int cmd_config(int argc, const char **argv);

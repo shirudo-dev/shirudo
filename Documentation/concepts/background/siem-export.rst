@@ -8,7 +8,7 @@
 SIEM export
 ===========
 
-A target reports its own state and what its upatches observe as
+A target reports its state and what its upatches observe as
 OpenTelemetry records, which :doc:`opentelemetry` explains. This page
 follows those records from the target into a SIEM or another backend,
 shows where their fields land, and explains which detections they
@@ -34,8 +34,8 @@ From target to backend
 ----------------------
 
 A target pushes OTLP over HTTP with JSON bodies, through TLS 1.3 with a
-hybrid post-quantum key exchange, and nothing else. A SIEM has an
-ingest interface of its own, such as Splunk's HTTP Event Collector or
+hybrid post-quantum key exchange, and no other protocol. Each SIEM has a
+different ingest interface, such as Splunk's HTTP Event Collector or
 Elasticsearch's bulk API. An OpenTelemetry Collector sits between them.
 It accepts the targets' requests, speaks the backend's protocol over
 ordinary TLS, batches and retries, and holds the backend's credentials,
@@ -60,8 +60,8 @@ status record that the target's TPM quoted, with the verdict, the
 conditions and the tamper counters among its keys
 (:doc:`/reference/cli/status`). Its one attribute is the quote.
 
-Each exporter keeps the body in its own way, and each backend reads the
-keys of a keepalive out of it with a function of its own:
+Each exporter keeps the body differently, and each backend reads the
+keys of a keepalive out of it with a different function:
 
 .. list-table::
    :header-rows: 1
@@ -105,13 +105,13 @@ export look the same from the backend: nothing arrives. A rule cannot
 match an event that does not exist, so the query compares the last
 keepalive of every target it knows against the current time. It knows
 the targets that reported within a longer window, such as a day, so a
-target silent for longer drops out of the alert. A
-keepalive runs a minute after the previous run ends and may wait up to
-30 seconds for the config operation lock. A tree sync holds that lock
-for as long as it runs, and a keepalive that cannot take it sends
-nothing, so ten minutes without one spans several missed intervals and
-a sync of a few minutes. A target whose syncs take longer needs a longer
-window.
+target silent for longer drops out of the alert. A keepalive runs a
+minute after the previous run ends and may wait up to 30 seconds for the
+config operation lock. A tree sync holds that lock for as long as it
+runs, and a keepalive run that cannot take it fails and sends no log
+record, so 10 minutes without a keepalive spans several missed intervals
+and a sync of a few minutes. A target whose syncs take longer needs a
+longer window.
 
 A verdict other than ``ok`` is the second. The keepalive's severity
 follows the verdict, ``WARN`` or ``ERROR``, so a rule on severity

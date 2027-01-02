@@ -33,17 +33,22 @@
 #include "util/bpm_tree.h"
 #include "util/conditions.h"
 #include "util/measured.h"
+#include "util/node_session.h"
+#include "util/otel_bearer.h"
 #include "util/config.h"
 #include "util/crypto.h"
 #include "util/eventlog.h"
 
+#include "util/enroll.h"
 #include "util/help.h"
 #include "util/io.h"
+#include "util/jar.h"
 #include "util/java_agent.h"
 #include "util/json.h"
 #include "util/identity.h"
 #include "util/keepalive.h"
 #include "util/keepalive_quote.h"
+#include "util/keepalive_sign.h"
 #include "util/image_bootstrap.h"
 #include "util/image_runtime.h"
 #include "util/keyring.h"
@@ -52,6 +57,7 @@
 #include "util/options.h"
 #include "util/malloc.h"
 #include "util/paths.h"
+#include "util/register_map.h"
 #include "util/initrd.h"
 #include "util/integrity.h"
 #include "util/format.h"
@@ -102,6 +108,18 @@ static int note_uncovered(const char *name, const char *dev, const char *why,
 	return note_unmeasured(entry, ctx);
 }
 
+/* A path too long for the detail leaves the name of its upatch. */
+static int note_uncovered_binary(const char *name, const char *path,
+				 const char *why, void *ctx)
+{
+	char entry[UNMEASURED_NAMES / 2];
+
+	if (strsprintf(entry, sizeof(entry), "%s on %s (%s)", name, path,
+		       why) < 0)
+		return note_unmeasured(name, ctx);
+	return note_unmeasured(entry, ctx);
+}
+
 static int notdot(const struct dirent *e)
 {
 	return strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0;
@@ -110,17 +128,18 @@ static int notdot(const struct dirent *e)
 static noinline_for_stack int count_eventlog(long *entries, long *bytes)
 {
 	char buf[65536];
+	int fd, ret = 0;
 	struct stat st;
 	long lines = 0;
 	ssize_t n;
-	int fd;
 
-	if (stat(eventlog_path(), &st) != 0)
-		return -errno;
-	*bytes = (long)st.st_size;
 	fd = open(eventlog_path(), O_RDONLY | O_CLOEXEC);
 	if (fd < 0)
 		return -errno;
+	if (fstat(fd, &st) != 0) {
+		ret = -errno;
+		goto out;
+	}
 	while ((n = read(fd, buf, sizeof(buf))) > 0) {
 		ssize_t i;
 
@@ -129,9 +148,15 @@ static noinline_for_stack int count_eventlog(long *entries, long *bytes)
 				lines++;
 		}
 	}
-	close(fd);
+	if (n < 0) {
+		ret = -errno;
+		goto out;
+	}
+	*bytes = (long)st.st_size;
 	*entries = lines;
-	return 0;
+out:
+	close(fd);
+	return ret;
 }
 
 struct asset_view {
@@ -184,8 +209,11 @@ struct ev_proj {
 	char type[24];
 	char digest[65];
 	char set_digest[65];
+	char boot_id[40];
 	char up_name[UPATCH_NAME_MAX + 1];
 	char up_payload[65];
+	char key_fp[65];
+	char tree_id[UPATCH_NAME_MAX + 1];
 };
 
 static int parse_event_line(const char *line, size_t len, struct ev_proj *ev)
@@ -196,6 +224,14 @@ static int parse_event_line(const char *line, size_t len, struct ev_proj *ev)
 		{ "payload_sha256", JSON_T_STRING, ev->up_payload,
 		  sizeof(ev->up_payload), 0, NULL, 0 },
 	};
+	struct json_field key[] = {
+		{ "fingerprint", JSON_T_STRING, ev->key_fp,
+		  sizeof(ev->key_fp), 0, NULL, 0 },
+	};
+	struct json_field tree[] = {
+		{ "id", JSON_T_STRING, ev->tree_id,
+		  sizeof(ev->tree_id), 0, NULL, 0 },
+	};
 	struct json_field f[] = {
 		{ "ts", JSON_T_STRING, ev->ts, sizeof(ev->ts),
 		  0, NULL, 0 },
@@ -205,7 +241,11 @@ static int parse_event_line(const char *line, size_t len, struct ev_proj *ev)
 		  sizeof(ev->digest), 0, NULL, 0 },
 		{ "set_digest", JSON_T_STRING, ev->set_digest,
 		  sizeof(ev->set_digest), 0, NULL, 0 },
+		{ "boot_id", JSON_T_STRING, ev->boot_id,
+		  sizeof(ev->boot_id), 0, NULL, 0 },
 		{ "upatch", JSON_T_OBJECT, NULL, 0, 0, up, 2 },
+		{ "key", JSON_T_OBJECT, NULL, 0, 0, key, 1 },
+		{ "tree", JSON_T_OBJECT, NULL, 0, 0, tree, 1 },
 	};
 
 	*ev = (struct ev_proj){};
@@ -271,43 +311,102 @@ static void emit_eventlog_events(struct json_emit *e)
 	json_arr_close(e);
 }
 
-static int event_detail(const struct ev_proj *ev, char *out, size_t cap)
+/* The rows the report shows: this boot's last EVENTS_SHOWN, or all. */
+#define EVENTS_SHOWN	10
+
+struct event_table {
+	char	boot_id[64];
+	bool	all;
+	size_t	n;		/* rows of the section */
+	size_t	seen;
+	size_t	skip;		/* rows before the last EVENTS_SHOWN */
+	int	name_w;
+};
+
+/* What the event is about: the upatch, the key or the tree entry. */
+static const char *event_name(const struct ev_proj *ev, char *buf,
+			      size_t cap)
 {
 	if (ev->up_name[0])
-		return strsprintf(out, cap, "%s payload=%.12s..", ev->up_name,
-				  ev->up_payload);
-	if (ev->set_digest[0])
-		return strsprintf(out, cap, "set_digest=%.12s..",
-				  ev->set_digest);
-	out[0] = '\0';
-	return 0;
+		return ev->up_name;
+	if (ev->tree_id[0])
+		return ev->tree_id;
+	if (ev->key_fp[0] &&
+	    strsprintf(buf, cap, "%.16s..", ev->key_fp) >= 0)
+		return buf;
+	return "-";
+}
+
+static bool event_shown(const struct event_table *t,
+			const struct ev_proj *ev)
+{
+	return t->all || (ev && !strcmp(ev->boot_id, t->boot_id));
+}
+
+static void count_event(const struct ev_proj *ev, void *ctx)
+{
+	struct event_table *t = ctx;
+	char buf[24];
+	int w;
+
+	if (!event_shown(t, ev))
+		return;
+	t->n++;
+	w = ev ? (int)strlen(event_name(ev, buf, sizeof(buf))) : 1;
+	t->name_w = max(t->name_w, w);
 }
 
 static void print_event(const struct ev_proj *ev, void *ctx)
 {
-	char detail[256];
+	struct event_table *t = ctx;
+	char buf[24];
 
+	if (!event_shown(t, ev) || t->seen++ < t->skip)
+		return;
 	if (!ev) {
-		printf("  %-20s %-13s %-13s\n", "?", "unparseable", "");
+		printf("  %-20s  %-13s  %-*s  %s\n", "?", "unparseable",
+		       t->name_w, "-", "-");
 		return;
 	}
-	event_detail(ev, detail, sizeof(detail));
-	printf("  %-20s %-13s %-13.12s %s\n", ev->ts, ev->type,
-	       ev->digest[0] ? ev->digest : "-", detail);
+	printf("  %-20s  %-13s  %-*s  ", ev->ts, ev->type, t->name_w,
+	       event_name(ev, buf, sizeof(buf)));
+	if (ev->digest[0])
+		printf("%.16s..\n", ev->digest);
+	else
+		printf("-\n");
 }
 
-static void print_eventlog_table(void)
+/*
+ * This boot's last events, or with all every record of every boot. A
+ * host without an eventlog, an operator's or one before init, has no
+ * section.
+ */
+static void print_events(bool all)
 {
+	struct event_table t = { .all = all, .name_w = 4 };
 	size_t len;
 	char *buf;
 
-	if (read_file(eventlog_path(), JSON_MAX_BYTES,
-		      &buf, &len) != 0)
+	if (read_file(eventlog_path(), JSON_MAX_BYTES, &buf, &len))
 		return;
-	printf("\nEventlog:\n");
-	printf("  %-20s %-13s %-13s %s\n", "TIME", "TYPE", "DIGEST",
-	       "DETAIL");
-	eventlog_each(buf, len, print_event, NULL);
+	eventlog_boot_id(t.boot_id, sizeof(t.boot_id));
+	eventlog_each(buf, len, count_event, &t);
+	if (all)
+		printf("\nEventlog (%zu):\n", t.n);
+	else if (t.n > EVENTS_SHOWN)
+		printf("\nEvents (this boot, %zu, last %d shown):\n", t.n,
+		       EVENTS_SHOWN);
+	else
+		printf("\nEvents (this boot, %zu):\n", t.n);
+	if (!t.n) {
+		printf("  none\n");
+	} else {
+		if (!all && t.n > EVENTS_SHOWN)
+			t.skip = t.n - EVENTS_SHOWN;
+		printf("  %-20s  %-13s  %-*s  %s\n", "TIME", "TYPE", t.name_w,
+		       "NAME", "DIGEST");
+		eventlog_each(buf, len, print_event, &t);
+	}
 	xfree(buf, len + 1);
 }
 
@@ -323,6 +422,8 @@ static void print_counters(int rc, __u64 total, const __u64 *count,
 		printf("  unavailable: %s\n", strerror(-rc));
 	else if (total == 0)
 		printf("  none\n");
+	else
+		printf("  %-20s %6s  %s\n", "COUNTER", "COUNT", "MEANING");
 	for (i = 0; rc == 0 && i < n; i++) {
 		if (count[i])
 			printf("  %-20s %6llu  %s\n", name(i),
@@ -406,7 +507,7 @@ static const struct opt_spec status_opts[] = {
 	[STATUS_JSON] = { "--json", 0, 0, NULL,
 		"print the report as one JSON document" },
 	[STATUS_OTEL] = { "--otel", 0, 0, NULL,
-		"quote the keepalive body with the TPM and send it as an OTLP log" },
+		"quote the keepalive body, or sign it without a TPM, and send it as an OTLP log" },
 	[STATUS_KEEPALIVE] = { "--keepalive", 0, 0, NULL,
 		"print the keepalive body, unquoted and unsent" },
 	[STATUS_CHECK] = { "--check", 0, 0, NULL,
@@ -416,7 +517,7 @@ static const struct opt_spec status_opts[] = {
 	[STATUS_INCLUDE_SYSTEM] = { "--include-system", 0, 0, NULL,
 		"add the system section: OS, kernel, machine, memory, disk, uptime" },
 	[STATUS_INCLUDE_EVENTLOG] = { "--include-eventlog", 0, 0, NULL,
-		"add the eventlog records, all boots" },
+		"list the eventlog records of every boot, not this boot's last 10" },
 };
 
 static const struct help_section status_help_sections[] = {
@@ -435,22 +536,41 @@ static const struct help status_help = {
 		      "or an operator host.",
 	.sections   = status_help_sections,
 	.n_sections = ARRAY_SIZE(status_help_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo status\n"
+		      "  shirudo status --show-full\n"
+		      "  shirudo status --json | jq -r .status\n"
+		      "  shirudo status --check",
 };
 
-struct java_rows {
+struct java_view {
 	struct upatch_table_row	*rows;
+	/* Beside each row: held back from the JVMs that ran before its load. */
+	bool			*held;
 	size_t			n;
+	bool			agent_loaded;
+	int			index_rc;
+	char			index_sha256[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
 };
 
 /* A Java agent has no pin: its jar's change time is when it was loaded. */
 static int java_row(const char *name,
 		    const __u8 payload[UPATCH_PAYLOAD_HASH_LEN], void *ctx)
 {
-	struct java_rows *j = ctx;
+	struct java_view *j = ctx;
 	struct upatch_table_row *r;
 	char path[PATH_MAX];
 	struct stat st;
+	__u64 held_at;
+	bool *held;
 
+	held = xreallocarray(j->held, j->n, j->n + 1, sizeof(*held));
+	if (!held)
+		return -ENOMEM;
+	j->held = held;
+	if (java_shield_held_at(name, payload, &held_at))
+		pr_warn("status: cannot read whether the Java shield %s is held back", name);
+	held[j->n] = held_at;
 	r = xreallocarray(j->rows, j->n, j->n + 1, sizeof(*r));
 	if (!r)
 		return -ENOMEM;
@@ -464,7 +584,22 @@ static int java_row(const char *name,
 	if (!java_agent_path(name, path, sizeof(path)) && !stat(path, &st))
 		iso8601(st.st_ctim.tv_sec, r->loaded_at, sizeof(r->loaded_at));
 	r->age_sec = upatch_age_sec(r->loaded_at);
+	if (!strcmp(name, JAVA_AGENT_NAME))
+		j->agent_loaded = true;
 	return 0;
+}
+
+/* The digest of the index, which a JVM that runs it reports as shirudo.agent. */
+static void java_read_index(struct java_view *j)
+{
+	static const char prefix[] = JAVA_AGENTS_PROPERTY "=";
+	char property[JAVA_AGENTS_PROPERTY_MAX];
+
+	j->index_rc = java_agents_property(property, sizeof(property));
+	if (!j->index_rc &&
+	    strscpy(j->index_sha256, property + sizeof(prefix) - 1,
+		    sizeof(j->index_sha256)) < 0)
+		j->index_rc = -EINVAL;
 }
 
 static const char *roles_str(int is_target, int is_operator)
@@ -500,6 +635,7 @@ static bool status_otel_endpoint_configured(const struct config *cfg)
 /* What a keepalive snapshot reads past the tree state, for one try. */
 struct keepalive_view {
 	__s64	base_seq;
+	bool	joining;
 	int	outcomes_rc;
 	__u8	codes[KEEPALIVE_MASK_OPS];
 	char	base_root[2 * CHAIN_DIGEST_LEN + 1];
@@ -520,33 +656,49 @@ static bool keepalive_pending(void *ctx)
 	return access(BPM_TREE_PENDING_PATH, F_OK) == 0;
 }
 
+static bool keepalive_leaving(void *ctx)
+{
+	return access(BPM_TREE_LEAVING_PATH, F_OK) == 0;
+}
+
 /*
  * The window reaches past the recorded segment's base into the segments
- * before it, whose outcomes the record keeps from seq 1.
+ * before it, whose outcomes the record keeps from seq 1, and on a node
+ * that joined through a snapshot into the operations of the snapshot,
+ * which the record keeps before the ones past the join. A join that is
+ * not finished has no window yet: last_seq stays 0 until it is, as
+ * tree_state_joining() of builtin-bpm.c has it. base_seq is then, and
+ * with a record that cannot be read, where the window would start in
+ * the operations past the join.
  */
 static void keepalive_window(struct keepalive_view *v,
 			     const struct tree_state *s)
 {
-	__u8 projection[CHAIN_DIGEST_LEN], history[CHAIN_DIGEST_LEN];
+	struct tree_window w;
 
-	memset(v->codes, 0, sizeof(v->codes));
+	v->joining = false;
+	v->outcomes_rc = 0;
 	if (s->last_seq < 0 || s->last_seq > s->head_seq) {
 		v->outcomes_rc = -EBADMSG;
 		return;
 	}
-	v->base_seq = max_t(__s64, s->head_seq - KEEPALIVE_WINDOW_OPS, 0);
-	if (s->last_seq < v->base_seq) {
-		v->outcomes_rc = -EBADMSG;
+	v->base_seq = max_t(__s64, s->head_seq - KEEPALIVE_WINDOW_OPS,
+			    s->join_seq);
+	if (s->join_seq && s->last_seq < s->join_seq) {
+		v->joining = true;
 		return;
 	}
-	v->outcomes_rc = tree_outcomes_read(v->base_seq, s->last_seq, v->codes,
-					    projection, history);
+	v->outcomes_rc = tree_outcomes_window(s->join_seq, s->last_seq,
+					      s->head_seq,
+					      KEEPALIVE_WINDOW_OPS, v->codes,
+					      &w);
 	if (!v->outcomes_rc)
-		v->outcomes_rc = keepalive_mask(v->codes,
-						s->head_seq - v->base_seq,
-						v->mask, sizeof(v->mask));
-	if (!v->outcomes_rc)
-		hex_encode(projection, sizeof(projection), v->base_root);
+		v->outcomes_rc = keepalive_mask(v->codes, w.n, v->mask,
+						sizeof(v->mask));
+	if (v->outcomes_rc)
+		return;
+	v->base_seq = w.base_seq;
+	hex_encode(w.base_root, sizeof(w.base_root), v->base_root);
 }
 
 /* eventlog_matches_state of the status document, false only. */
@@ -625,7 +777,7 @@ static int loaded_set_pins(struct loaded_set *l)
 
 /*
  * The member carries no type: the tree operation a collector compares the
- * set with names an upatch and its payload, not what kind it is.
+ * set with names a upatch and its payload, not what kind it is.
  */
 static int loaded_set_java(const char *name,
 			   const __u8 payload[UPATCH_PAYLOAD_HASH_LEN],
@@ -683,6 +835,7 @@ static int keepalive_collect(void *ctx, const struct tree_state *state,
 static const struct keepalive_snapshot_ops keepalive_ops = {
 	.read_state	= keepalive_read_state,
 	.pending	= keepalive_pending,
+	.leaving	= keepalive_leaving,
 	.collect	= keepalive_collect,
 };
 
@@ -766,9 +919,10 @@ keepalive_body(const struct conditions_input *cin,
 		in.generation = (__u64)state.generation;
 		in.base_seq = (__u64)v.base_seq;
 		in.last_seq = (__u64)state.last_seq;
-		in.base_root = v.outcomes_rc ? NULL : v.base_root;
+		in.base_root = v.outcomes_rc || v.joining ? NULL : v.base_root;
 		in.projection_root = state.projection_root;
-		in.mask = v.outcomes_rc ? NULL : v.mask;
+		in.mask = v.outcomes_rc || v.joining ? NULL : v.mask;
+		in.join_seq = (__u64)state.join_seq;
 	}
 	ret = keepalive_emit(&in, body, KEEPALIVE_BODY_MAX, len);
 	if (ret)
@@ -777,16 +931,35 @@ keepalive_body(const struct conditions_input *cin,
 }
 
 /*
- * One OTLP log: the body as a string and its quote as the one attribute.
+ * One OTLP log: the body as a string, and the quote or the signature that
+ * vouches for it as the one attribute.
+ */
+static int post_keepalive(const struct otel_opts *opts, const char *verdict,
+			  const char *body, size_t len, const char *attribute,
+			  const char *proof)
+{
+	const char *severity_text;
+	int severity, ret;
+
+	severity = status_otel_severity(verdict, &severity_text);
+	ret = otel_send_log_string(opts, "shirudo.keepalive",
+				   "shirudo.keepalive", severity,
+				   severity_text, body, len, attribute, proof);
+	if (ret)
+		pr_err("status: send the keepalive: %s", strerror(-ret));
+	return ret;
+}
+
+/*
  * Without a quote nothing is sent: the backend has no use for a
  * keepalive it cannot check.
  */
-static int send_keepalive(const struct otel_opts *opts, const char *verdict,
-			  const char *body, size_t len)
+static noinline_for_stack int
+send_quoted_keepalive(const struct otel_opts *opts, const char *verdict,
+		      const char *body, size_t len)
 {
 	char quote[KEEPALIVE_QUOTE_MAX];
-	const char *severity_text;
-	int severity, ret;
+	int ret;
 
 	ret = keepalive_quote(body, len, quote, sizeof(quote));
 	if (ret) {
@@ -794,22 +967,97 @@ static int send_keepalive(const struct otel_opts *opts, const char *verdict,
 		       strerror(-ret));
 		return ret;
 	}
-	severity = status_otel_severity(verdict, &severity_text);
-	ret = otel_send_log_string(opts, "shirudo.keepalive",
-				   "shirudo.keepalive", severity,
-				   severity_text, body, len, "shirudo.quote",
-				   quote);
+	return post_keepalive(opts, verdict, body, len, "shirudo.quote",
+			      quote);
+}
+
+/* A number is taken for each signature, so that no two records share one. */
+static int keepalive_node_signature(const char *body, size_t len,
+				    char *signature, size_t cap)
+{
+	struct keepalive_order order;
+	struct node_key key;
+	int ret;
+
+	ret = node_key_load(&key);
 	if (ret)
-		pr_err("status: send the keepalive: %s", strerror(-ret));
+		return ret;
+	ret = register_map_keepalive_next(&order.boot_count, &order.seq);
+	if (!ret)
+		ret = keepalive_sign(&key, &order, body, len, signature, cap);
+	node_key_clear(&key);
 	return ret;
 }
 
-/* Prints the body, or with opts quotes it and sends it there. */
+static noinline_for_stack int
+send_signed_keepalive(const struct otel_opts *opts, const char *verdict,
+		      const char *body, size_t len)
+{
+	char signature[KEEPALIVE_SIGNATURE_MAX];
+	int ret;
+
+	ret = keepalive_node_signature(body, len, signature,
+				       sizeof(signature));
+	if (ret) {
+		pr_err("status: sign the keepalive with the node key: %s; nothing is sent",
+		       strerror(-ret));
+		return ret;
+	}
+	return post_keepalive(opts, verdict, body, len, "shirudo.signature",
+			      signature);
+}
+
+enum keepalive_proof {
+	KEEPALIVE_QUOTE,
+	KEEPALIVE_SIGNATURE,
+	KEEPALIVE_UNSIGNED,
+	KEEPALIVE_LOCKED,
+};
+
+/*
+ * The TPM quotes the body, and where the target has none its node key
+ * signs it, which it has with the token provider alone. A target that
+ * left its TPM is locked: it asks no service for a token, and its word
+ * under a node key is not a keepalive of the target its backend knows.
+ */
+static enum keepalive_proof keepalive_proof(const struct config *cfg)
+{
+	struct identity id;
+
+	if (identity_read(&id) || id.tpm_mode != TPM_MODE_NONE)
+		return KEEPALIVE_QUOTE;
+	if (id.tpm_rollback)
+		return KEEPALIVE_LOCKED;
+	return node_token_configured(cfg) ? KEEPALIVE_SIGNATURE :
+					    KEEPALIVE_UNSIGNED;
+}
+
+static int send_keepalive(const struct otel_opts *opts,
+			  const struct config *cfg, const char *verdict,
+			  const char *body, size_t len)
+{
+	switch (keepalive_proof(cfg)) {
+	case KEEPALIVE_SIGNATURE:
+		return send_signed_keepalive(opts, verdict, body, len);
+	case KEEPALIVE_UNSIGNED:
+		pr_info("status: no keepalive without a TPM to quote it or a node key to sign it (tpm.mode = none, enroll.provider is not token)");
+		return 0;
+	case KEEPALIVE_LOCKED:
+		pr_info("status: no keepalive from a target that booted with a TPM before and runs without one");
+		return 0;
+	case KEEPALIVE_QUOTE:
+	default:
+		return send_quoted_keepalive(opts, verdict, body, len);
+	}
+}
+
+/* Prints the body, or with opts has it quoted or signed and sends it there. */
 static noinline_for_stack int
 status_keepalive(const struct conditions_input *cin,
 		 const struct chain_status *cst,
 		 const struct guard_counts *counts,
-		 const char *config_root_hex, const struct otel_opts *opts)
+		 const char *config_root_hex, const struct otel_opts *opts,
+		 const struct config *cfg)
 {
 	char body[KEEPALIVE_BODY_MAX];
 	size_t len;
@@ -820,7 +1068,8 @@ status_keepalive(const struct conditions_input *cin,
 		printf("%s\n", body);
 		return 0;
 	}
-	return send_keepalive(opts, status_verdict(cin), body, len) ? 1 : 0;
+	return send_keepalive(opts, cfg, status_verdict(cin), body, len) ? 1 :
+	       0;
 }
 
 #define STATUS_SUBJECT_MAX	256
@@ -833,7 +1082,7 @@ struct status_cert {
 	int	info_rc;
 	char	subject[STATUS_SUBJECT_MAX];
 	char	algorithm[32];
-	char	not_before[11];
+	char	not_before[CERT_TIME_SIZE];
 	long	link;			/* into the keyring's links, or -1 */
 };
 
@@ -1024,9 +1273,9 @@ static void keyring_emit_json(struct json_emit *e, const char *key,
 	else
 		json_kv_null(e, "serial");
 	if (k->pinned >= 1)
-		json_kv_int(e, "serial_pinned", k->pinned);
+		json_kv_int(e, "frozen_serial", k->pinned);
 	else
-		json_kv_null(e, "serial_pinned");
+		json_kv_null(e, "frozen_serial");
 	if (k->serial >= 0 && k->pinned >= 1)
 		json_kv_bool(e, "serial_matches", k->serial == k->pinned);
 	else
@@ -1039,8 +1288,8 @@ static void keyring_emit_json(struct json_emit *e, const char *key,
 		hex_encode(c->sha256, 32, sha_hex);
 		hex_encode(c->fingerprint, 32, fp_hex);
 		json_obj_open(e);
-		json_kv_string(e, "sha256", sha_hex);
 		json_kv_string(e, "fingerprint", fp_hex);
+		json_kv_string(e, "cert_sha256", sha_hex);
 		json_kv_bool(e, role, c->primary);
 		if (c->info_rc) {
 			json_kv_null(e, "subject");
@@ -1120,8 +1369,8 @@ static void print_keyring_certs(const struct status_keyring *k,
 			printf("      (details unreadable: %s)\n",
 			       strerror(-c->info_rc));
 		else
-			printf("      %s, %s, issued %s\n", c->subject,
-			       c->algorithm, c->not_before);
+			printf("      %s, %s, not before %.*s\n", c->subject,
+			       c->algorithm, (int)CERT_DATE_LEN, c->not_before);
 		if (c->link >= 0)
 			print_link(k, (size_t)c->link, "      ");
 		else if (!k->links_rc)
@@ -1131,16 +1380,28 @@ static void print_keyring_certs(const struct status_keyring *k,
 
 static void print_other_links(const struct status_keyring *k)
 {
-	bool header = false;
-	size_t i;
+	size_t i, n = 0;
 
+	for (i = 0; i < k->n_links; i++)
+		n += !k->state[i].cert;
+	if (!n)
+		return;
+	printf("  Other links (%zu):\n", n);
+	printf("    %-10s  %-10s  %-6s  %s\n", "SERIAL", "TYPE", "FROZEN",
+	       "DESCRIPTION");
 	for (i = 0; i < k->n_links; i++) {
+		const struct keyring_link *l = &k->links[i];
+
 		if (k->state[i].cert)
 			continue;
-		if (!header)
-			printf("  Other links:\n");
-		header = true;
-		print_link(k, i, "    ");
+		printf("    %-10d  %-10s  %-6s  ", (int)l->serial,
+		       l->err ? "?" : l->type,
+		       k->state[i].frozen ? "yes" : "no");
+		if (l->err)
+			printf("? (cannot describe: %s)", strerror(-l->err));
+		else
+			fputs_sanitized(l->description, stdout);
+		putchar('\n');
 	}
 }
 
@@ -1156,7 +1417,7 @@ static void print_keyring_serials(const struct status_keyring *k)
 		printf("  %-22s lookup error: %s\n", "Serial:",
 		       strerror(-k->serial));
 	if (k->pinned == -ENOENT || k->pinned == 0)
-		printf("  %-22s %s\n", "Frozen serial:", "(none this boot)");
+		printf("  %-22s %s\n", "Frozen serial:", "none this boot");
 	else if (k->pinned < 0)
 		printf("  %-22s unreadable: %s\n", "Frozen serial:",
 		       strerror(-k->pinned));
@@ -1186,12 +1447,15 @@ struct status_pins {
 	char	xdp_tampered_names[UNMEASURED_NAMES];
 	char	links_lost_names[UNMEASURED_NAMES];
 	char	xdp_uncovered_names[UNMEASURED_NAMES];
+	char	binaries_uncovered_names[UNMEASURED_NAMES];
 	int	unmeasured;
 	int	xdp_tampered;
 	int	links_lost;
 	int	xdp_uncovered;
+	int	binaries_uncovered;
 	int	checks_rc;
 	int	xdp_coverage_rc;
+	int	binaries_coverage_rc;
 };
 
 /* The measurement register and the eventlog it must match. */
@@ -1201,6 +1465,7 @@ struct status_tpm {
 	char			nv_index[16];
 	char			chain_hex[2 * CHAIN_DIGEST_LEN + 1];
 	char			name_hex[2 * TPM_NAME_LEN + 1];
+	char			epoch_hex[2 * CHAIN_DIGEST_LEN + 1];
 	char			pcr_before_hex[2 * CHAIN_DIGEST_LEN + 1];
 	char			phase_before_hex[2 * CHAIN_DIGEST_LEN + 1];
 	int			chain_rc;
@@ -1208,6 +1473,26 @@ struct status_tpm {
 	long			ev_entries;
 	long			ev_bytes;
 	int			match;	/* -1 unknown, 0 mismatch, 1 match */
+};
+
+enum enrollment_state {
+	ENROLLMENT_NOT_CONFIGURED,
+	ENROLLMENT_NOT_ENROLLED,
+	ENROLLMENT_ENROLLED,
+	ENROLLMENT_UNCONFIRMED,	/* the TPM cannot say whose key it names */
+};
+
+static const char *const enrollment_names[] = {
+	[ENROLLMENT_NOT_CONFIGURED]	= "not_configured",
+	[ENROLLMENT_NOT_ENROLLED]	= "not_enrolled",
+	[ENROLLMENT_ENROLLED]		= "enrolled",
+	[ENROLLMENT_UNCONFIRMED]	= "unconfirmed",
+};
+
+/* What the enrollment service told this target, never a check of it. */
+struct status_enrollment {
+	enum enrollment_state	state;
+	struct enroll_marker	marker;
 };
 
 /*
@@ -1233,13 +1518,27 @@ struct status_view {
 	struct status_keyring	dmv;
 	struct dirent		**ups;
 	int			n_ups;
-	struct java_rows	java;
+	struct java_view	java;
 	struct status_pins	pins;
 	struct asset_view	assets;
 	struct guard_counts	counts;
 	int			config_state;
 	char			config_root_hex[65];
+	int			next_boot_rc;	/* 1, 0 or -errno */
+	char			next_boot_hex[65];
+	/* The time of this boot's init event, "" without one. */
+	char			init_ts[40];
+	struct status_enrollment	enrollment;
 	struct status_tpm	tpm;
+	bool			tree_configured;
+	bool			tree_pending;
+	struct tree_state	tree;
+	int			tree_state_rc;
+	struct tree_pending	tree_op;
+	int			tree_op_rc;
+	/* NULL unless rc 0. */
+	struct tree_leaving	*tree_leaving;
+	int			tree_leaving_rc;
 	struct sysinfo		sysi;
 };
 
@@ -1295,26 +1594,35 @@ static int status_parse_args(struct status_args *a, int argc,
 }
 
 /* 0, or the exit status for a configuration that cannot be used. */
-static int status_otel_load(struct config *cfg, struct otel_opts *opts)
+/* opts points into *out, which the caller frees with xfree(). */
+static int status_otel_load(struct config **out, struct otel_opts *opts,
+			    struct otel_bearer *bearer)
 {
-	int err = config_load(cfg);
+	struct config *cfg = xmalloc(sizeof(*cfg));
+	int err = cfg ? config_load(cfg) : -ENOMEM;
+	enum keepalive_proof proof;
 
+	*out = cfg;
 	if (err) {
 		pr_err("status: load OTEL configuration: %s", strerror(-err));
 		return 1;
 	}
 	if (!cfg->map_export_valid) {
-		pr_err("status: invalid OTEL configuration");
-		return 2;
+		pr_err("status: invalid map_export configuration");
+		return 1;
 	}
 	opts->endpoint = cfg->map_export_otel_endpoint[0] ?
 		cfg->map_export_otel_endpoint : NULL;
-	opts->tenant_id = cfg->map_export_tenant_id[0] ?
-		cfg->map_export_tenant_id : NULL;
 	opts->allow_insecure = cfg->map_export_otel_insecure;
 	opts->retries = cfg->map_export_otel_retries;
 	opts->otlp_max_bytes = cfg->map_export_otlp_max_bytes;
-	return 0;
+	if (!status_otel_endpoint_configured(cfg))
+		return 0;
+	/* send_keepalive() sends nothing then, so it needs no token. */
+	proof = keepalive_proof(cfg);
+	if (proof == KEEPALIVE_UNSIGNED || proof == KEEPALIVE_LOCKED)
+		return 0;
+	return otel_bearer_load(bearer, cfg, "status", opts) ? 1 : 0;
 }
 
 static bool lsm_link_pinned(void)
@@ -1392,6 +1700,8 @@ static void status_check_pins(struct status_pins *pins)
 		.lost_ctx = pins->links_lost_names,
 		.uncovered = note_uncovered,
 		.uncovered_ctx = pins->xdp_uncovered_names,
+		.uncovered_binary = note_uncovered_binary,
+		.uncovered_binary_ctx = pins->binaries_uncovered_names,
 	};
 	struct measured_set *mset = NULL;
 	int lock;
@@ -1408,8 +1718,10 @@ static void status_check_pins(struct status_pins *pins)
 		pins->links_lost = pins->links_lost < 0 ? pins->links_lost :
 				   pins->links_lost + checks.nr_lost;
 		pins->xdp_uncovered = checks.nr_uncovered;
+		pins->binaries_uncovered = checks.nr_uncovered_binaries;
 		pins->checks_rc = checks.check_err;
 		pins->xdp_coverage_rc = checks.coverage_err;
+		pins->binaries_coverage_rc = checks.binary_coverage_err;
 		measured_set_free(mset);
 	}
 	eventlog_unlock(lock);
@@ -1423,6 +1735,173 @@ static void status_read_config(struct status_view *v)
 	if (v->config_state != -ENODEV)
 		hex_encode(config_root, sizeof(config_root),
 			   v->config_root_hex);
+	v->next_boot_rc = image_config_next_boot(config_root);
+	if (v->next_boot_rc == 1)
+		hex_encode(config_root, sizeof(config_root),
+			   v->next_boot_hex);
+}
+
+struct init_event {
+	char	boot_id[64];
+	char	ts[40];
+};
+
+static void find_init(const struct ev_proj *ev, void *ctx)
+{
+	struct init_event *i = ctx;
+
+	if (!i->ts[0] && ev && !strcmp(ev->type, "init") &&
+	    !strcmp(ev->boot_id, i->boot_id))
+		memcpy(i->ts, ev->ts, sizeof(i->ts));
+}
+
+/* When init recorded this boot, from its event; "" when it did not. */
+static void status_read_init(struct status_view *v)
+{
+	struct init_event i = {};
+	size_t len;
+	char *buf;
+
+	BUILD_BUG_ON(sizeof(i.ts) != sizeof(v->init_ts) ||
+		     sizeof(i.ts) != sizeof(((struct ev_proj *)0)->ts));
+	if (read_file(eventlog_path(), JSON_MAX_BYTES, &buf, &len))
+		return;
+	eventlog_boot_id(i.boot_id, sizeof(i.boot_id));
+	eventlog_each(buf, len, find_init, &i);
+	xfree(buf, len + 1);
+	memcpy(v->init_ts, i.ts, sizeof(v->init_ts));
+}
+
+/*
+ * Every target command holds the config operation lock, a tree sync
+ * included, so pending.json here is an operation a sync did not finish.
+ */
+static void status_read_tree(struct status_view *v)
+{
+	v->tree_configured = tree_configured();
+	if (access(BPM_TREE_PENDING_PATH, F_OK)) {
+		v->tree_op_rc = errno == ENOENT ? 0 : -errno;
+		return;
+	}
+	v->tree_pending = true;
+	v->tree_op_rc = tree_pending_read(&v->tree_op);
+}
+
+static void status_read_tree_state(struct status_view *v)
+{
+	v->tree_state_rc = tree_state_read(&v->tree);
+}
+
+static void status_read_tree_leaving(struct status_view *v)
+{
+	struct tree_leaving *l = xmalloc(sizeof(*l));
+
+	if (!l) {
+		v->tree_leaving_rc = -ENOMEM;
+		return;
+	}
+	v->tree_leaving_rc = tree_leaving_read(l);
+	if (v->tree_leaving_rc)
+		xfree(l, sizeof(*l));
+	else
+		v->tree_leaving = l;
+}
+
+/*
+ * Whether marker names the attestation key of this TPM: ENROLLED, or
+ * NOT_ENROLLED for a marker that came with a disk image or outlived its
+ * TPM. A TPM that does not answer leaves it UNCONFIRMED, never enrolled,
+ * so that a copied marker does not count while the TPM is away. A target
+ * that runs without one has no attestation key to have enrolled.
+ */
+static enum enrollment_state enroll_marker_state(const struct enroll_marker *marker)
+{
+	__u8 ak_name[TPM_NAME_LEN];
+	struct tpm *tpm;
+	int ret;
+
+	if (register_in_map())
+		return ENROLLMENT_NOT_ENROLLED;
+	if (tpm_open(&tpm))
+		return ENROLLMENT_UNCONFIRMED;
+	ret = tpm_ak_name(tpm, ak_name);
+	tpm_close(tpm);
+	if (ret)
+		return ENROLLMENT_UNCONFIRMED;
+	return memcmp(marker->ak_name, ak_name, sizeof(ak_name)) ?
+	       ENROLLMENT_NOT_ENROLLED : ENROLLMENT_ENROLLED;
+}
+
+/*
+ * Whether marker names the token tenant.token_file holds, or no token
+ * while it is unset: for another token attest enroll enrolls again. A
+ * file that cannot be read, as the secret it is by anyone but root,
+ * leaves the marker as it reads; one that holds no token does not.
+ */
+static bool enroll_marker_of_this_token(const struct config *cfg,
+					const struct enroll_marker *marker)
+{
+	char token[TENANT_TOKEN_SIZE] __sensitive = {};
+	__u8 digest[ENROLL_TENANT_DIGEST_LEN];
+	bool same;
+	int ret;
+
+	if (!cfg->tenant_valid)
+		return false;
+	if (cfg->tenant_token_file[0]) {
+		ret = tenant_token_read(cfg->tenant_token_file, token);
+		if (ret)
+			return ret != -EINVAL;
+	}
+	same = !enroll_tenant_digest(token, digest) &&
+	       !memneq_explicit(marker->tenant_digest, digest, sizeof(digest));
+	memzero_explicit(token, sizeof(token));
+	return same;
+}
+
+/*
+ * The same for a node key's marker. The key is root's to read, so for
+ * anyone else the marker stays unconfirmed.
+ */
+static enum enrollment_state node_marker_state(const struct enroll_marker *marker)
+{
+	struct node_key key;
+	bool same;
+	int ret;
+
+	ret = node_key_load(&key);
+	if (ret)
+		return ret == -ENOENT ? ENROLLMENT_NOT_ENROLLED :
+		       ENROLLMENT_UNCONFIRMED;
+	same = !memcmp(marker->node_key, key.id, sizeof(key.id));
+	node_key_clear(&key);
+	return same ? ENROLLMENT_ENROLLED : ENROLLMENT_NOT_ENROLLED;
+}
+
+static enum enrollment_state
+status_marker_state(const struct config *cfg, const struct enroll_marker *marker)
+{
+	if (marker->by_node_key != node_token_configured(cfg) ||
+	    strcmp(marker->url, cfg->enroll_url))
+		return ENROLLMENT_NOT_ENROLLED;
+	if (marker->by_node_key)
+		return node_marker_state(marker);
+	return enroll_marker_of_this_token(cfg, marker) ?
+	       enroll_marker_state(marker) : ENROLLMENT_NOT_ENROLLED;
+}
+
+static noinline_for_stack void
+status_read_enrollment(struct status_enrollment *enrollment)
+{
+	struct config cfg __cleanup(config_clear);
+
+	enrollment->state = ENROLLMENT_NOT_CONFIGURED;
+	if (config_load(&cfg) || !cfg.enroll_valid || !cfg.enroll_url[0])
+		return;
+	enrollment->state = ENROLLMENT_NOT_ENROLLED;
+	if (!enroll_marker_read(&enrollment->marker))
+		enrollment->state = status_marker_state(&cfg,
+							&enrollment->marker);
 }
 
 /*
@@ -1455,8 +1934,11 @@ static void status_read_tpm(struct status_tpm *t)
 	if (t->chain_rc == 0) {
 		hex_encode(t->cst.value, sizeof(t->cst.value), t->chain_hex);
 		hex_encode(t->cst.name, t->cst.name_len, t->name_hex);
+		if (t->cst.in_map)
+			hex_encode(t->cst.epoch, sizeof(t->cst.epoch),
+				   t->epoch_hex);
 	}
-	if (t->cst.logged) {
+	if (t->cst.logged && !t->cst.init.in_map) {
 		hex_encode(t->cst.init.pcr_before,
 			   sizeof(t->cst.init.pcr_before),
 			   t->pcr_before_hex);
@@ -1486,8 +1968,9 @@ static void status_cond_input(struct status_view *v)
 		.keyring_serial_matches	= v->keyring_present &&
 					  v->keyring_pinned >= 1 &&
 					  v->keyring_serial == v->keyring_pinned,
+		.no_tpm			= t->cst.in_map,
+		.tpm_rollback		= t->cst.rollback,
 		.tpm_reachable		= t->cst.tpm,
-		.ks_seen		= v->keyring_present,
 		.ksp_seen		= v->keyring_pinned >= 1,
 		.ksm_seen		= v->keyring_present &&
 					  v->keyring_pinned >= 1,
@@ -1509,6 +1992,15 @@ static void status_cond_input(struct status_view *v)
 		.xdp_uncovered		= max(pins->xdp_uncovered, 0),
 		.xdp_uncovered_detail	= pins->xdp_uncovered_names,
 		.xdp_coverage_rc	= pins->xdp_coverage_rc,
+		.binaries_uncovered	= max(pins->binaries_uncovered, 0),
+		.binaries_uncovered_detail = pins->binaries_uncovered_names,
+		.binaries_coverage_rc	= pins->binaries_coverage_rc,
+		.tree_configured	= v->tree_configured,
+		.tree_pending		= v->tree_pending,
+		.tree_pending_seq	= v->tree_op.seq,
+		.tree_pending_id	= v->tree_pending && !v->tree_op_rc ?
+					  v->tree_op.id : NULL,
+		.tree_pending_rc	= v->tree_op_rc,
 	};
 	keyring_cond_input(&v->cin, &v->bpf, &v->dmv);
 }
@@ -1530,12 +2022,18 @@ static void status_gather(struct status_view *v, bool include_system)
 		v->n_ups = 0;
 	if (java_agents_each_loaded(java_row, &v->java))
 		pr_warn("status: the Java agents could not all be read");
+	java_read_index(&v->java);
 	status_check_pins(&v->pins);
 	gather_assets(&v->assets);
 	v->counts.tamper_rc = tamper_read(&v->counts.tamper);
 	v->counts.integrity_rc = integrity_read(&v->counts.integrity);
 	status_read_config(v);
+	status_read_enrollment(&v->enrollment);
 	status_read_tpm(&v->tpm);
+	status_read_tree(v);
+	status_read_tree_state(v);
+	status_read_tree_leaving(v);
+	status_read_init(v);
 	status_cond_input(v);
 }
 
@@ -1549,6 +2047,14 @@ static void status_view_free(struct status_view *v)
 		libc_free(v->ups[i]);
 	libc_free(v->ups);
 	xfree(v->java.rows, v->java.n * sizeof(*v->java.rows));
+	xfree(v->java.held, v->java.n * sizeof(*v->java.held));
+	xfree(v->tree_leaving, sizeof(*v->tree_leaving));
+	xfree(v, sizeof(*v));
+}
+
+static void status_config_free(struct config **cfg)
+{
+	xfree(*cfg, sizeof(**cfg));
 }
 
 static void emit_verdict_json(struct json_emit *e,
@@ -1576,42 +2082,9 @@ static void emit_verdict_json(struct json_emit *e,
 	json_arr_close(e);
 }
 
-static void emit_anchor_json(struct json_emit *e, const struct status_view *v)
-{
-	json_kv_string(e, "keyring_mode", v->keyring_mode);
-	json_kv_bool(e, "keyring_present", v->keyring_present);
-	if (v->keyring_present)
-		json_kv_int(e, "keyring_serial", v->keyring_serial);
-	else
-		json_kv_null(e, "keyring_serial");
-	if (v->keyring_pinned >= 1)
-		json_kv_int(e, "keyring_serial_pinned", v->keyring_pinned);
-	else
-		json_kv_null(e, "keyring_serial_pinned");
-	if (v->keyring_present && v->keyring_pinned >= 1)
-		json_kv_bool(e, "keyring_serial_matches",
-			     v->keyring_serial == v->keyring_pinned);
-	else
-		json_kv_null(e, "keyring_serial_matches");
-}
 
 static void emit_certs_json(struct json_emit *e, const struct status_view *v)
 {
-	int i;
-
-	json_arr_open(e, "certs");
-	for (i = 0; v->certs_rc == 0 && i < (int)v->certs.n; i++) {
-		char sha_hex[65], fp_hex[65];
-
-		hex_encode(v->certs.certs[i].sha256, 32, sha_hex);
-		hex_encode(v->certs.certs[i].fingerprint, 32, fp_hex);
-		json_obj_open(e);
-		json_kv_string(e, "sha256", sha_hex);
-		json_kv_string(e, "fingerprint", fp_hex);
-		json_kv_bool(e, "primary", v->certs.certs[i].primary);
-		json_obj_close(e);
-	}
-	json_arr_close(e);
 	json_kv_int(e, "certs_revoked",
 		    v->certs_rc == 0 ? (int)v->certs.n_revoked : 0);
 	json_kv_int(e, "certs_unvouched",
@@ -1662,7 +2135,7 @@ static size_t build_upatches_table(const struct status_view *v,
 			strscpy_literal(r->name, "?");
 		if (upatch_resolve_location(vbtf, name, r->location,
 					    sizeof(r->location)))
-			strscpy_literal(r->location, "?");
+			r->location[0] = '\0';
 		upatch_loaded_at(name, r->loaded_at,
 				 sizeof(r->loaded_at));
 		upatch_payload_sha256(name,
@@ -1688,6 +2161,31 @@ static void emit_upatches_json(struct json_emit *e,
 
 	upatch_table_emit_json(e, rows, n_rows);
 	xfree(rows, n_rows * sizeof(*rows));
+}
+
+static void emit_java_names(struct json_emit *e, const char *key,
+			    const struct java_view *j, bool held_only)
+{
+	size_t i;
+
+	json_arr_open(e, key);
+	for (i = 0; i < j->n; i++)
+		if (strcmp(j->rows[i].name, JAVA_AGENT_NAME) && (j->held[i] || !held_only))
+			json_str(e, j->rows[i].name);
+	json_arr_close(e);
+}
+
+static void emit_java_json(struct json_emit *e, const struct java_view *j)
+{
+	json_obj_open_key(e, "java_shields");
+	json_kv_bool(e, "agent_loaded", j->agent_loaded);
+	emit_java_names(e, "shields", j, false);
+	emit_java_names(e, "held", j, true);
+	if (!j->index_rc)
+		json_kv_string(e, "index_sha256", j->index_sha256);
+	else
+		json_kv_null(e, "index_sha256");
+	json_obj_close(e);
 }
 
 static void emit_assets_json(struct json_emit *e,
@@ -1743,12 +2241,18 @@ static void emit_guard_counts_json(struct json_emit *e,
 	}
 }
 
-static void emit_config_json(struct json_emit *e, int config_state,
-			     const char *config_root_hex)
+static void emit_config_json(struct json_emit *e, const struct status_view *v)
 {
+	int config_state = v->config_state;
+
 	if (config_state != -ENODEV) {
 		json_obj_open_key(e, "config");
-		json_kv_string(e, "root_hash", config_root_hex);
+		json_kv_string(e, "root_hash", v->config_root_hex);
+		if (v->next_boot_rc == 1)
+			json_kv_string(e, "next_boot_root_hash",
+				       v->next_boot_hex);
+		else
+			json_kv_null(e, "next_boot_root_hash");
 		json_kv_bool(e, "activation_pending",
 			     config_state == -EINPROGRESS);
 		if (config_state && config_state != -EINPROGRESS)
@@ -1761,20 +2265,83 @@ static void emit_config_json(struct json_emit *e, int config_state,
 	}
 }
 
+static void marker_key_hex(const struct enroll_marker *marker,
+			   char hex[2 * TPM_NAME_LEN + 1])
+{
+	if (marker->by_node_key)
+		hex_encode(marker->node_key, sizeof(marker->node_key), hex);
+	else
+		hex_encode(marker->ak_name, sizeof(marker->ak_name), hex);
+}
+
+static void emit_enrollment_json(struct json_emit *e,
+				 const struct status_enrollment *enrollment)
+{
+	char key[2 * TPM_NAME_LEN + 1];
+
+	json_obj_open_key(e, "enrollment");
+	json_kv_string(e, "state", enrollment_names[enrollment->state]);
+	if (enrollment->state == ENROLLMENT_ENROLLED) {
+		marker_key_hex(&enrollment->marker, key);
+		json_kv_string_lossy(e, "node_id", enrollment->marker.node_id);
+		json_kv_string(e, enrollment->marker.by_node_key ? "node_key" :
+			       "ak_name", key);
+		json_kv_string_lossy(e, "service", enrollment->marker.url);
+	}
+	json_obj_close(e);
+}
+
+/* Why the register has no value, as text and JSON say it. */
+static const char *chain_error(const struct status_tpm *t, char *buf,
+			       size_t size)
+{
+	if (!t->cst.tpm && !t->cst.in_map)
+		return "no TPM answered";
+	if (t->chain_rc == -ENODEV)
+		return "register not bound this boot";
+	if (t->cst.in_map)
+		return "register unreadable";
+	if (strsprintf(buf, size, "TPM error: %s",
+		       strerror(-t->chain_rc)) < 0)
+		return "TPM error";
+	return buf;
+}
+
+static enum tpm_mode status_tpm_mode(const struct status_tpm *t)
+{
+	return t->cst.in_map ? TPM_MODE_NONE : TPM_MODE_REQUIRED;
+}
+
+static void json_kv_string_or_null(struct json_emit *e, const char *key,
+				   const char *value)
+{
+	if (value[0])
+		json_kv_string(e, key, value);
+	else
+		json_kv_null(e, key);
+}
+
 static void emit_tpm_json(struct json_emit *e, const struct status_tpm *t,
 			  bool include_eventlog)
 {
+	char err[96];
+
 	json_obj_open_key(e, "tpm");
+	json_kv_string(e, "mode", tpm_mode_name(status_tpm_mode(t)));
+	json_kv_bool(e, "rollback", t->cst.rollback);
 	json_kv_bool(e, "reachable", t->cst.tpm);
+	json_kv_string_lossy(e, "tcti", t->tcti);
 	json_kv_string(e, "nv_index", t->nv_index);
-	if (t->chain_rc == 0)
+	if (t->chain_rc == 0) {
 		json_kv_string(e, "chain", t->chain_hex);
-	else
+		json_kv_null(e, "chain_error");
+	} else {
 		json_kv_null(e, "chain");
-	if (t->chain_rc == 0)
-		json_kv_string(e, "nv_name", t->name_hex);
-	else
-		json_kv_null(e, "nv_name");
+		json_kv_string(e, "chain_error",
+			       chain_error(t, err, sizeof(err)));
+	}
+	json_kv_string_or_null(e, "nv_name", t->name_hex);
+	json_kv_string_or_null(e, "register_epoch", t->epoch_hex);
 	json_kv_bool(e, "register_bound", t->chain_rc == 0);
 	json_kv_bool(e, "register_anchored", t->cst.anchored);
 	json_kv_int(e, "init_records",
@@ -1782,21 +2349,16 @@ static void emit_tpm_json(struct json_emit *e, const struct status_tpm *t,
 	json_kv_bool(e, "register_rebound", t->cst.rebound);
 	json_kv_int(e, "pcr", CHAIN_PCR);
 	json_kv_int(e, "phase_pcr", CHAIN_PHASE_PCR);
-	if (t->cst.logged) {
-		json_kv_string(e, "pcr_before", t->pcr_before_hex);
-		json_kv_string(e, "phase_before", t->phase_before_hex);
-		json_kv_string(e, "bound_in",
+	json_kv_string_or_null(e, "pcr_before", t->pcr_before_hex);
+	json_kv_string_or_null(e, "phase_before", t->phase_before_hex);
+	json_kv_string_or_null(e, "bound_in", !t->cst.logged ? "" :
 			       t->cst.init.initrd ? "initrd" : "root");
-	} else {
-		json_kv_null(e, "pcr_before");
-		json_kv_null(e, "phase_before");
-		json_kv_null(e, "bound_in");
-	}
 	if (t->match < 0)
 		json_kv_null(e, "chain_matches_eventlog");
 	else
 		json_kv_bool(e, "chain_matches_eventlog", t->match);
 	json_obj_open_key(e, "eventlog");
+	json_kv_string(e, "path", eventlog_path());
 	json_kv_bool(e, "present", t->ev_rc == 0);
 	json_kv_int(e, "entries", t->ev_rc == 0 ? t->ev_entries : 0);
 	json_kv_int(e, "bytes", t->ev_rc == 0 ? t->ev_bytes : 0);
@@ -1809,28 +2371,42 @@ static void emit_tpm_json(struct json_emit *e, const struct status_tpm *t,
 static void status_emit_json(struct json_emit *e, const struct status_view *v,
 			     const struct status_args *a)
 {
+	struct sysinfo_image img;
+
+	sysinfo_image_read(&img);
 	json_obj_open(e);
 	json_kv_int(e, "schema", 1);
 	json_kv_string(e, "version_id", shirudo_version_id);
 	json_kv_string_lossy(e, "host", v->hostname);
+	if (img.id[0])
+		json_kv_string_lossy(e, "image_id", img.id);
+	else
+		json_kv_null(e, "image_id");
+	if (img.version[0])
+		json_kv_string_lossy(e, "image_version", img.version);
+	else
+		json_kv_null(e, "image_version");
+	if (v->init_ts[0])
+		json_kv_string(e, "initialized", v->init_ts);
+	else
+		json_kv_null(e, "initialized");
 	json_kv_bool(e, "is_target", v->is_target);
 	json_kv_bool(e, "is_operator", v->is_operator);
 	emit_verdict_json(e, &v->cin);
 	json_kv_bool(e, "lsm_attached", v->lsm_attached);
-	emit_anchor_json(e, v);
-	json_kv_bool(e, "cert_present", v->cert_present);
 	emit_certs_json(e, v);
 	keyring_emit_json(e, "bpf_keyring", &v->bpf, "primary");
 	keyring_emit_json(e, "dm_verity_keyring", &v->dmv, "config");
-	json_kv_bool(e, "signing_key_present", v->is_operator);
 	emit_upatches_json(e, v);
+	emit_java_json(e, &v->java);
 	emit_assets_json(e, &v->assets);
 	emit_guard_counts_json(e, &v->counts);
-	emit_config_json(e, v->config_state, v->config_root_hex);
+	emit_config_json(e, v);
 	if (a->include_system)
 		sysinfo_emit_json(e, &v->sysi);
 	emit_tpm_json(e, &v->tpm, a->include_eventlog);
 	tree_emit_status(e);
+	emit_enrollment_json(e, &v->enrollment);
 	json_obj_close(e);
 }
 
@@ -1845,7 +2421,8 @@ static size_t status_json_cap(const struct status_view *v,
 {
 	size_t json_cap;
 
-	json_cap = 16384 + ((size_t)v->n_ups + v->java.n) *
+	json_cap = 16384 + 6 * sizeof(struct enroll_marker) +
+		   ((size_t)v->n_ups + v->java.n) *
 		   (6 * sizeof(struct upatch_table_row) + 256);
 	json_cap += (v->bpf.n_certs + v->bpf.n_links + v->dmv.n_certs +
 		     v->dmv.n_links) *
@@ -1886,8 +2463,16 @@ static int status_print_json(const struct status_view *v,
 	return ret;
 }
 
+/* The sections a condition vouches for, which fold while it is OK. */
+struct status_open {
+	bool	keyrings;
+	bool	tpm;
+	bool	config;
+	bool	tree;
+};
+
 static void unfold_sections(const struct condition *conds, size_t nc,
-			    bool *keyrings_open, bool *tpm_open)
+			    struct status_open *open)
 {
 	size_t ci;
 
@@ -1895,11 +2480,41 @@ static void unfold_sections(const struct condition *conds, size_t nc,
 		if (!strcmp(conds[ci].status, "OK"))
 			continue;
 		if (!strcmp(conds[ci].type, "KeyringSealed"))
-			*keyrings_open = true;
+			open->keyrings = true;
 		else if (!strcmp(conds[ci].type, "ChainIntact") ||
 			 !strcmp(conds[ci].type, "TpmMeasured"))
-			*tpm_open = true;
+			open->tpm = true;
+		else if (!strcmp(conds[ci].type, "ConfigActive"))
+			open->config = true;
+		else if (!strcmp(conds[ci].type, "TreeApplied"))
+			open->tree = true;
 	}
+}
+
+/* The service's word for it, which the line says. */
+static void print_enrollment(const struct status_enrollment *enrollment)
+{
+	char key[2 * TPM_NAME_LEN + 1];
+
+	printf("%-22s ", "Enrollment:");
+	if (enrollment->state == ENROLLMENT_UNCONFIRMED) {
+		puts(enrollment->marker.by_node_key ?
+		     "unconfirmed, the node key cannot be read" :
+		     "unconfirmed, the TPM did not answer for its attestation key");
+		return;
+	}
+	if (enrollment->state != ENROLLMENT_ENROLLED) {
+		puts("not enrolled");
+		return;
+	}
+	fputs("enrolled as ", stdout);
+	fputs_sanitized(enrollment->marker.node_id, stdout);
+	fputs(", as reported by ", stdout);
+	fputs_sanitized(enrollment->marker.url, stdout);
+	putchar('\n');
+	marker_key_hex(&enrollment->marker, key);
+	printf("%-22s %s\n", enrollment->marker.by_node_key ? "Node key:" :
+	       "AK name:", key);
 }
 
 static void print_summary(const struct status_view *v, const char *verdict,
@@ -1913,6 +2528,15 @@ static void print_summary(const struct status_view *v, const char *verdict,
 	else
 		printf("%-22s %s\n", "Status:", verdict);
 	printf("%-22s %s\n", "Version ID:", shirudo_version_id);
+	if (v->is_target && !v->init_ts[0])
+		printf("%-22s %s\n", "Initialized:", "not this boot");
+	else if (v->is_target && v->tpm.cst.logged)
+		printf("%-22s %s, in the %s\n", "Initialized:", v->init_ts,
+		       v->tpm.cst.init.initrd ? "initrd" : "root file system");
+	else if (v->is_target)
+		printf("%-22s %s\n", "Initialized:", v->init_ts);
+	if (v->enrollment.state != ENROLLMENT_NOT_CONFIGURED)
+		print_enrollment(&v->enrollment);
 	printf("\n");
 }
 
@@ -1960,51 +2584,68 @@ static void print_keyrings(const struct status_view *v)
 	print_other_links(&v->dmv);
 }
 
+static void print_register_tpm(const struct status_tpm *t)
+{
+	printf("  %-22s %s\n", "NV name:", t->name_hex);
+	printf("  %-22s %s\n", "Anchored:",
+	       t->cst.anchored ? "yes, name on record" :
+	       "no, the index is not the one init bound");
+}
+
+static void print_register_map(const struct status_tpm *t)
+{
+	printf("  %-22s %s\n", "Register epoch:", t->epoch_hex);
+	printf("  %-22s %s\n", "On record:",
+	       t->cst.anchored ? "yes" :
+	       "no, the register is not the one init bound");
+}
+
 static void print_tpm(const struct status_tpm *t)
 {
+	char err[96];
+
 	printf("\nTPM measurement:\n");
-	printf("  %-22s %s (%s)\n", "TPM:",
-	       t->cst.tpm ? "reachable" : "not reachable", t->tcti);
-	printf("  %-22s %s (anchored in PCR %u)\n", "NV index:",
-	       t->nv_index, CHAIN_PCR);
+	if (t->cst.in_map) {
+		printf("  %-22s none (tpm.mode = none)\n", "TPM:");
+	} else {
+		printf("  %-22s %s (%s)\n", "TPM:",
+		       t->cst.tpm ? "reachable" : "not reachable", t->tcti);
+		printf("  %-22s %s (anchored in PCR %u)\n", "NV index:",
+		       t->nv_index, CHAIN_PCR);
+	}
 	if (t->chain_rc == 0) {
 		printf("  %-22s %s\n", "Chain:", t->chain_hex);
-		printf("  %-22s %s\n", "Register name:", t->name_hex);
-		printf("  %-22s %s\n", "Anchored:",
-		       t->cst.anchored ? "yes, name on record" :
-		       "no, the index is not the one init bound");
-	} else if (!t->cst.tpm) {
-		printf("  %-22s %s\n", "Chain:",
-		       "unavailable, no TPM answered");
-	} else if (t->chain_rc == -ENODEV) {
-		printf("  %-22s %s\n", "Chain:",
-		       "unavailable, register not bound this "
-		       "boot");
+		if (t->cst.in_map)
+			print_register_map(t);
+		else
+			print_register_tpm(t);
 	} else {
-		printf("  %-22s unavailable, TPM error: %s\n",
-		       "Chain:", strerror(-t->chain_rc));
+		printf("  %-22s unavailable, %s\n", "Chain:",
+		       chain_error(t, err, sizeof(err)));
 	}
-	if (t->cst.logged) {
+	if (t->pcr_before_hex[0]) {
 		printf("  %-22s %s\n", "PCR before init:",
 		       t->pcr_before_hex);
 		printf("  %-22s %s (PCR %u)\n", "Phase at init:",
 		       t->phase_before_hex, CHAIN_PHASE_PCR);
+	}
+	if (t->cst.logged) {
 		printf("  %-22s %s\n", "Bound in:",
 		       t->cst.init.initrd ? "initrd" :
 		       "root file system");
 	}
 	if (t->cst.rebound)
-		printf("  %-22s %u for this TPM reset, "
-		       "rebound after init\n",
-		       "Init records:",
-		       t->cst.init.records_epoch);
+		printf("  %-22s %u for this %s, rebound after init\n",
+		       "Init records:", t->cst.init.records_epoch,
+		       t->cst.in_map ? "boot" : "TPM reset");
 	printf("  %-22s %s\n", "Chain vs eventlog:",
 	       t->match < 0 ? "not evaluated" :
 	       t->match ? "matches" : "mismatch");
 	if (t->ev_rc == 0)
-		printf("  %-22s %s  (%ld entries, %ld bytes)\n",
-		       "Eventlog:", eventlog_path(),
-		       t->ev_entries, t->ev_bytes);
+		printf("  %-22s %s  (%ld %s, %ld %s)\n",
+		       "Eventlog:", eventlog_path(), t->ev_entries,
+		       t->ev_entries == 1 ? "entry" : "entries", t->ev_bytes,
+		       t->ev_bytes == 1 ? "byte" : "bytes");
 	else
 		printf("  %-22s absent\n", "Eventlog:");
 }
@@ -2012,23 +2653,72 @@ static void print_tpm(const struct status_tpm *t)
 static void print_assets(const struct asset_view *assets)
 {
 	printf("\nAssets (%s):\n", VAR_LIB);
-	printf("  %-22s %s\n", "keys/cert.der",
+	printf("  %-22s %s  (keys/cert.der)\n", "Certificate:",
 	       assets->cert ? "present" : "absent");
-	printf("  %-22s %s\n", "keys/signing_key.pem",
+	printf("  %-22s %s  (keys/signing_key.pem)\n", "Signing key:",
 	       assets->signing_key ? "present" : "absent");
 	if (assets->eventlog)
-		printf("  %-22s present (%ld bytes)\n",
-		       "eventlog", assets->eventlog_bytes);
+		printf("  %-22s present, %ld %s  (eventlog)\n", "Eventlog:",
+		       assets->eventlog_bytes,
+		       assets->eventlog_bytes == 1 ? "byte" : "bytes");
 	else
-		printf("  %-22s absent\n", "eventlog");
+		printf("  %-22s absent  (eventlog)\n", "Eventlog:");
 	if (assets->n_upatches < 0)
-		printf("  %-22s absent\n", "upatches/");
+		printf("  %-22s absent  (upatches/)\n", "Archive:");
 	else
-		printf("  %-22s %d archived\n", "upatches/",
-		       assets->n_upatches);
-	printf("  %-22s %s\n", "bpffs/",
-	       assets->bpffs_mounted ? "mounted" :
-	       "not mounted");
+		printf("  %-22s %d %s  (upatches/)\n", "Archive:",
+		       assets->n_upatches,
+		       assets->n_upatches == 1 ? "upatch" : "upatches");
+	printf("  %-22s %s  (%s)\n", "bpffs:",
+	       assets->bpffs_mounted ? "mounted" : "not mounted", BPFFS_DIR);
+}
+
+static void print_config(const struct status_view *v)
+{
+	printf("\nConfig:\n");
+	printf("  %-22s %s\n", "Root hash:", v->config_root_hex);
+	if (v->next_boot_rc == 1)
+		printf("  %-22s %s\n", "Next boot root hash:",
+		       v->next_boot_hex);
+	else if (!v->next_boot_rc)
+		printf("  %-22s %s\n", "Next boot root hash:", "none");
+	else
+		printf("  %-22s ?  (%s)\n", "Next boot root hash:",
+		       strerror(-v->next_boot_rc));
+	printf("  %-22s %s\n", "Activation pending:",
+	       v->config_state == -EINPROGRESS ?
+	       "yes, until the next reboot" : "no");
+	if (v->config_state && v->config_state != -EINPROGRESS)
+		printf("  %-22s %s\n", "Error:", strerror(-v->config_state));
+}
+
+static void print_tree(const struct status_view *v)
+{
+	const struct tree_leaving *l = v->tree_leaving;
+	const struct tree_state *s = &v->tree;
+
+	printf("\nupatch tree:\n");
+	printf("  %-22s %s\n", "Configured:",
+	       v->tree_configured ? "yes" : "no");
+	if (v->tree_state_rc) {
+		printf("  %-22s %s\n", "State:", v->tree_state_rc == -ENOENT ?
+		       "none" : strerror(-v->tree_state_rc));
+	} else {
+		print_system_text("  ", "Tree ID:", s->tree_id);
+		printf("  %-22s %lld\n", "Generation:",
+		       (long long)s->generation);
+		printf("  %-22s %lld\n", "Last seq:", (long long)s->last_seq);
+		printf("  %-22s %s\n", "Projection root:", s->projection_root);
+	}
+	printf("  %-22s %s\n", "Pending:", v->tree_pending ? "yes" : "no");
+	if (v->tree_leaving_rc == -ENOENT)
+		printf("  %-22s %s\n", "Leaving:", "none");
+	else if (v->tree_leaving_rc)
+		printf("  %-22s ?  (%s)\n", "Leaving:",
+		       strerror(-v->tree_leaving_rc));
+	else
+		printf("  %-22s %s at seq %lld, for %s\n", "Leaving:",
+		       l->tree_id, (long long)l->last_seq, l->to);
 }
 
 static void print_folded(const char *const *folded, size_t nf)
@@ -2041,13 +2731,53 @@ static void print_folded(const char *const *folded, size_t nf)
 	printf(" (--show-full)\n");
 }
 
+/* The names on one line, how many there are returned. */
+static size_t print_java_names(const char *label, const struct java_view *j,
+			       bool held_only)
+{
+	size_t i, names = 0;
+
+	for (i = 0; i < j->n; i++) {
+		if (!strcmp(j->rows[i].name, JAVA_AGENT_NAME) || (held_only && !j->held[i]))
+			continue;
+		if (!names)
+			printf("  %-22s", label);
+		printf("%s %s", names++ ? "," : "", j->rows[i].name);
+	}
+	if (names)
+		printf("\n");
+	return names;
+}
+
+/* Shown only while a Java upatch is loaded. */
+static void print_java(const struct java_view *j)
+{
+	if (!j->n)
+		return;
+	printf("\nJava shields:\n");
+	printf("  %-22s %s\n", "Agent loaded:",
+	       j->agent_loaded ? "yes" :
+	       "no, JVMs run no Java shield until java-agent is loaded");
+	if (!print_java_names("Shields:", j, false))
+		printf("  %-22s none\n", "Shields:");
+	print_java_names("Held back:", j, true);
+	if (!j->index_rc)
+		printf("  %-22s %s\n", "Index sha256:", j->index_sha256);
+	else if (j->index_rc == -ENOENT)
+		printf("  %-22s %s\n", "Index sha256:", "none");
+	else
+		printf("  %-22s unreadable: %s\n", "Index sha256:",
+		       strerror(-j->index_rc));
+}
+
 static void status_print_text(const struct status_view *v,
 			      const struct status_args *a)
 {
 	struct condition conds[CONDITIONS_MAX];
 	struct upatch_table_row *rows = NULL;
-	bool keyrings_open, tpm_open;
-	const char *folded[3];
+	struct status_open open;
+	bool has_tree;
+	const char *folded[5];
 	size_t n_rows = 0;
 	size_t nc, nf = 0;
 	const char *verdict, *reason;
@@ -2061,26 +2791,36 @@ static void status_print_text(const struct status_view *v,
 	 * condition did not: it unfolds when that condition is not
 	 * OK on a target, or on request.
 	 */
-	keyrings_open = a->show_full;
-	tpm_open = a->show_full;
+	open = (struct status_open){ a->show_full, a->show_full, a->show_full,
+				     a->show_full };
 	if (v->is_target)
-		unfold_sections(conds, nc, &keyrings_open, &tpm_open);
+		unfold_sections(conds, nc, &open);
+	has_tree = v->tree_configured || v->tree_state_rc != -ENOENT ||
+		   v->tree_leaving_rc != -ENOENT;
 	print_summary(v, verdict, reason);
 	conditions_print(conds, nc);
 	print_guard_counts(&v->counts);
 	upatch_table_print(rows, n_rows);
 	xfree(rows, n_rows * sizeof(*rows));
 	rows = NULL;
-	if (keyrings_open)
+	print_java(&v->java);
+	print_events(a->include_eventlog);
+	if (open.keyrings)
 		print_keyrings(v);
 	else
 		folded[nf++] = "keyrings";
-	if (tpm_open)
+	if (open.tpm)
 		print_tpm(&v->tpm);
 	else
 		folded[nf++] = "TPM measurement";
-	if (a->include_eventlog)
-		print_eventlog_table();
+	if (v->config_state != -ENODEV && open.config)
+		print_config(v);
+	else if (v->config_state != -ENODEV)
+		folded[nf++] = "config";
+	if (has_tree && open.tree)
+		print_tree(v);
+	else if (has_tree)
+		folded[nf++] = "upatch tree";
 	if (a->show_full)
 		print_assets(&v->assets);
 	else
@@ -2093,43 +2833,49 @@ static void status_print_text(const struct status_view *v,
 
 int cmd_status(int argc, const char **argv)
 {
-	struct config otel_cfg __cleanup(config_clear) = {};
+	struct config *otel_cfg __cleanup(status_config_free) = NULL;
 	bool otel_endpoint_configured = false;
+	struct otel_bearer bearer __cleanup(otel_bearer_wipe) = {};
 	struct otel_opts otel_opts = {};
 	struct status_args a = {};
-	struct status_view v = {};
+	struct status_view *v;
 	int ret;
 
 	ret = status_parse_args(&a, argc, argv);
 	if (ret)
 		return ret == OPT_DONE ? 0 : EXIT_USAGE;
 	if (a.otel) {
-		ret = status_otel_load(&otel_cfg, &otel_opts);
+		ret = status_otel_load(&otel_cfg, &otel_opts, &bearer);
 		if (ret)
 			return ret;
 		otel_endpoint_configured =
-			status_otel_endpoint_configured(&otel_cfg);
+			status_otel_endpoint_configured(otel_cfg);
 	}
 
-	status_gather(&v, a.include_system);
+	v = xmalloc(sizeof(*v));
+	if (!v) {
+		pr_err("status: %s", strerror(ENOMEM));
+		return 1;
+	}
+	status_gather(v, a.include_system);
 	if (a.keepalive || (a.otel && otel_endpoint_configured))
-		ret = status_keepalive(&v.cin, &v.tpm.cst, &v.counts,
-				       v.config_state ? NULL :
-				       v.config_root_hex,
-				       a.otel ? &otel_opts : NULL);
-	if (a.otel && !otel_endpoint_configured && v.config_state &&
-	    v.config_state != -ENODEV)
-		pr_warn("status: no keepalive is sent: with the config activation %s, no export endpoint is known, since a config image is used only when its activation record vouches for it; OTEL_EXPORTER_OTLP_ENDPOINT in /etc/shirudo/map-export.env still names one",
-			v.config_state == -EINPROGRESS ? "pending" :
+		ret = status_keepalive(&v->cin, &v->tpm.cst, &v->counts,
+				       v->config_state ? NULL :
+				       v->config_root_hex,
+				       a.otel ? &otel_opts : NULL, otel_cfg);
+	if (a.otel && !otel_endpoint_configured && v->config_state &&
+	    v->config_state != -ENODEV)
+		pr_warn("status: no keepalive is sent: with the config activation %s, no export endpoint is known, since a config image is used only when its activation record vouches for it; OTEL_EXPORTER_OTLP_ENDPOINT in the config image's map-export.env still names one",
+			v->config_state == -EINPROGRESS ? "pending" :
 			"unverifiable");
 	if (a.json_stdout) {
-		if (status_print_json(&v, &a))
+		if (status_print_json(v, &a))
 			ret = 1;
 	} else if (!a.keepalive && !a.otel) {
-		status_print_text(&v, &a);
+		status_print_text(v, &a);
 	}
-	if (a.check && !ret && !strcmp(status_verdict(&v.cin), "tampered"))
+	if (a.check && !ret && !strcmp(status_verdict(&v->cin), "tampered"))
 		ret = 1;
-	status_view_free(&v);
+	status_view_free(v);
 	return ret;
 }

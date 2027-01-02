@@ -6,9 +6,12 @@
 # pipeline, t9109 to t9112, do to the nodes, the registry and the
 # backend's ClickHouse. A test sets W, CHECKS, STATE, RUNTIME, E2E and
 # STACK_NAME, and TREE_ID and WINDOW where it uses them, and sources
-# node-lib.sh and stack-lib.sh first. t9113 and t9114, which roll one
+# node-lib.sh and stack-lib.sh first. t9113 to t9115, which roll one
 # package out to the edge node and take it back, also set S, KEYS,
-# BACKEND, REGISTRY and TREE for the functions at the end.
+# BACKEND, REGISTRY and TREE for the functions at the end. A test that
+# builds packages sets FIX and REPO too, and one that starts the tree
+# service MOCK, PORT and FIXTURES. status_is and reboot_node need W and
+# RUNTIME alone.
 
 # Run the query $1 on the backend's ClickHouse and print its result.
 ch() {
@@ -110,8 +113,8 @@ latest_cmp() {
 		WHERE ak_name = '$(ak "$1")'" "$W/latest-$1"
 }
 
-# node_ops of node $1 in tree TREE_ID against its outcomes, from seq 1 or
-# from a gap row at seq $2.
+# node_ops of node $1 in tree TREE_ID against its outcomes, from the
+# first operation the node processed or from a gap row at seq $2.
 history_cmp() {
 	python3 "$CHECKS" history "$W/outcomes-$1" "$2" >"$W/history-$1" &&
 	ch_cmp "SELECT seq, code, lower(hex(root)) FROM shirudo.node_ops FINAL
@@ -164,18 +167,20 @@ requests() {
 }
 
 # Append the package put-shields pushed to the tree, by the reference and
-# digest of the command it printed to $W/append, as an add or with $1 as
-# --op.
+# digest of the command it printed to $W/append, or to the file $2, as an
+# add or with $1 as --op.
 tree_append_pushed() {
 	read -r _shirudo _bpm _tree _append reference _option digest _rest \
-		<"$W/append" &&
+		<"${2:-$W/append}" &&
 	"$S" bpm tree append "$reference" --package-digest "$digest" "$TREE" \
 		--keys-dir "$KEYS" --tree-id "$TREE_ID" ${1:+--op "$1"} >&2
 }
 
+# Load the tree $TREE into the backend, for the tenant $TREE_TENANT or
+# for none.
 tree_ingest() {
 	"$BACKEND/jobs/tree-ingest" --shirudo "$S" --cert "$KEYS/cert.der" \
-		"$TREE" >&2
+		--tenant "${TREE_TENANT:-}" "$TREE" >&2
 }
 
 # The status the registry answers a GET of the manifest $1 with.
@@ -198,16 +203,126 @@ print(state[\"last_seq\"], state[\"head_seq\"])" "$W/state.json")" = "$1 $1" &&
 }
 
 # Send a keepalive from the edge node, refresh the backend's status and
-# check the node's lines 5 and 6 of it: seq $1 of $1 at generation $1, $2
-# upatches loaded. Not its health: a user manager tries bpf() as it
-# starts, which shirudo refuses and counts, and check 3 fails a node whose
-# tamper counters rose.
+# check the node's lines 5 and 6 of it: seq $1 of $1 at generation 2 * $1,
+# the head of the $1-th append of one operation each, which writes its
+# segment and then signs the head, $2 upatches loaded. The tree seals
+# no segment, so the node walks it from seq 0. Past the test build's
+# window of 7 operations the record starts past seq 0, and the backend
+# verifies it against the history node_ops_mv stored from the records
+# before, so each call stores this one before the status reads it. Not
+# its health: a user manager tries bpf() as it starts, which shirudo
+# refuses and counts, and check 3 fails a node whose tamper counters
+# rose.
 head_report() {
 	unit_ok edge shirudo-keepalive.service &&
 	ch_wait "SELECT last_seq FROM shirudo.keepalive_latest FINAL" "$1" &&
 	test "$(ch "SELECT count() FROM shirudo.rejected")" = 0 &&
-	refresh node_status_mv &&
+	refresh node_ops_mv node_status_mv &&
 	ch "SELECT line FROM shirudo.node_status ARRAY JOIN log AS line" >"$W/log" &&
-	grep -qx "5 head: pass, seq $1 of $1, generation $1" "$W/log" &&
+	grep -qx "5 head: pass, seq $1 of $1, generation $(($1 * 2))" "$W/log" &&
 	grep -qx "6 set: pass, $2 loaded" "$W/log"
+}
+
+# The payload_sha256 of the upatch $2 in the package of release $1.
+payload() {
+	tar -xzf "$W/pkg/$1/$2-$1.bee" -C "$W/pkg/$1" &&
+	"$S" upatch info --json "$W/pkg/$1/$2-$1/upatches/$2.upatch" |
+		python3 -c 'import json, sys; print(json.load(sys.stdin)["payload_sha256"])'
+}
+
+# Build the packages ${1...}, each a <release>/<upatch> of the pipeline
+# fixtures, under $W/pkg, and write the payload_sha256 of each to
+# $W/payload-<upatch>-<release>. xfs-fix 1.1.0 differs from 1.0.0 in its
+# program name, so that the two payloads differ.
+packages_build() {
+	for p in "$@"; do
+		mkdir -p "$W/pkg/${p%/*}" &&
+		cp -R "$FIX/${p#*/}" "$W/pkg/$p" &&
+		ln -s "$REPO/vendor" "$W/pkg/$p/vendor" &&
+		ln -s "$REPO/bpf" "$W/pkg/$p/bpf" || return 1
+	done
+	[ ! -d "$W/pkg/1.1.0/xfs-fix" ] ||
+		sed -i "s/BPF_PROG(xfs_fix)/BPF_PROG(xfs_fix_1_1)/" \
+			"$W/pkg/1.1.0/xfs-fix/xfs-fix.bpf.c" || return 1
+	for p in "$@"; do
+		(cd "$W/pkg/${p%/*}" && "$S" bpm build "${p#*/}" \
+			--version "${p%/*}" --keys-dir "$KEYS") >&2 &&
+		payload "${p%/*}" "${p#*/}" >"$W/payload-${p#*/}-${p%/*}" || return 1
+	done
+}
+
+# Stop the tree service mock_start started, if it runs.
+mock_stop() {
+	[ -s "$W/mock.pid" ] || return 0
+	pid=$(cat "$W/mock.pid")
+	rm -f "$W/mock.pid"
+	kill "$pid" 2>/dev/null || return 0
+	i=0
+	while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 100 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	! kill -0 "$pid" 2>/dev/null
+}
+
+# Start the tree service in the mode $1 on the host, which the nodes
+# reach as 10.0.2.2, with an empty log. It assigns the tree of ID $2 at
+# the reference stable of the repository $3, an oci:// location.
+mock_start() {
+	mock_stop &&
+	rm -rf "$W/mock" "$W/mock.port" &&
+	mkdir "$W/mock" &&
+	{
+		python3 "$MOCK" "$1" "$PORT" "$W/mock.port" "$W/mock" \
+			"$2" "$3" stable "$FIXTURES/enroll-server.pem" \
+			"$FIXTURES/enroll-server.key" >"$W/mock.out" 2>&1 &
+		echo $! >"$W/mock.pid"
+	} &&
+	i=0 &&
+	while [ ! -s "$W/mock.port" ] && [ "$i" -lt 100 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done &&
+	[ -s "$W/mock.port" ] || {
+		cat "$W/mock.out" >&2
+		return 1
+	}
+}
+
+# status_is <file> <expression>...: status --json of the edge node, kept
+# as $W/<file>, for which each Python expression over s and s["tpm"] as t
+# holds.
+status_is() {
+	name=$1
+	shift
+	on edge "$RUNTIME status --json" >"$W/$name" &&
+	python3 - "$W/$name" "$@" <<-\PY
+	import json, sys
+	s = json.load(open(sys.argv[1]))
+	t = s["tpm"]
+	bad = [e for e in sys.argv[2:] if not eval(e)]
+	if bad:
+	    sys.exit("does not hold: %s\n%s %s\n%s" %
+	             (bad, s["status"], s["reason"], t))
+	PY
+}
+
+# Print the boot ID of the edge node.
+boot_id() {
+	on edge cat /proc/sys/kernel/random/boot_id
+}
+
+# Reboot the edge node and wait until the unit of init in the root file
+# system has run.
+reboot_node() {
+	before=$(boot_id) || return 1
+	on edge "systemctl reboot" || true
+	i=0
+	until now=$(boot_id 2>/dev/null) && [ -n "$now" ] &&
+	      [ "$now" != "$before" ]; do
+		i=$((i + 1))
+		[ "$i" -lt 150 ] || return 1
+		sleep 1
+	done
+	on edge "$RUNTIME init" >&2
 }

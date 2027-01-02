@@ -109,14 +109,13 @@ def snapshot(label):
         "mappings": mapping_inventory(),
     }
     status = json.loads(run(label + "-status", "image", "status", "--json"))
-    require(status["consistent"] and not status["pending"], status)
+    require(status["consistent"] and not status["activation_pending"], status)
     require(status["pcr"] == 14, status)
     selected = next((name for name in NAMES
                      if (IMAGES / (name + ".roothash")).exists() and
                      root(name) == status["root_hash"]), None)
     require(selected is not None, f"unexpected current root: {status}")
-    tenant = "tenant-config-0000" if selected == "config-otel" else selected
-    require(f"map_export.tenant_id = {tenant}\n" in effects["settings"],
+    require(f"# config image {selected}\n" in effects["settings"],
             "mounted settings do not match the selected root")
     nonce = secrets.token_hex(32)
     evidence = json.loads(run(label + "-evidence", "attest",
@@ -216,7 +215,7 @@ def main():
         expected = {hashlib.sha256((public / name).read_bytes()).hexdigest()
                     for name in ("config-c.der", "config-d.der")}
         require(len(expected) == 2, "config key fixtures are not distinct")
-        require({cert["sha256"] for cert in keys["certs"]} == expected,
+        require({cert["cert_sha256"] for cert in keys["certs"]} == expected,
                 "runtime did not enroll both designated config certificates")
         require(keys["other_links"] == [] and keys["serial_matches"], keys)
         require(all(cert["frozen"] and cert["config"] and cert["key_serial"]

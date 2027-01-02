@@ -4,3 +4,4 @@ config.image = /var/lib/shirudo/images/@config_image@
 config.verification_key = /run/shirudo/runtime/etc/shirudo/config-cert.der
 config.pcr = 14
 tpm.tcti = device:/dev/tpmrm0
+tpm.mode = @tpm_mode@

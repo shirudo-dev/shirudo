@@ -55,7 +55,7 @@ images:
 
 The comments in the output are not a reference. The ``map_export``
 comment is wrong: it says that empty destinations leave the export timer
-idle, while the timer runs ``upatch map --all``, which reads every map
+idle, whereas the timer runs ``upatch map --all``, which reads every map
 and prints it (see :doc:`upatch-map`).
 :doc:`/reference/configuration` describes every setting.
 
@@ -77,8 +77,9 @@ Exit status
      - The configuration was printed and is valid.
    * - 1
      - ``/etc/shirudo/shirudo.conf`` exists and cannot be loaded, or the
-       printed ``map_export`` or ``tls.classical_hosts`` settings are
-       invalid. In the second case the configuration is still printed.
+       printed ``map_export``, ``enroll``, ``tls.classical_hosts`` or
+       ``tenant`` settings are invalid. In the second case the
+       configuration is still printed.
    * - 2
      - An option or an argument: ``config`` takes none.
 
@@ -122,12 +123,16 @@ The command prints:
    # means the kernel resource manager at `device:/dev/tpmrm0`.
    # Set to `swtpm:host=<addr>,port=<port>` for a software TPM
    # emulator (dev/CI without real hardware); testing/swtpm.sh
-   # in the source tree starts one. Pre-flight skips the
-   # /dev/tpmrm0 check when this is set. The SHIRUDO_TPM_TCTI
-   # env var overrides this in turn.
+   # in the source tree starts one. The SHIRUDO_TPM_TCTI env var
+   # overrides this in turn.
    tpm.tcti = device:/dev/tpmrm0  # from runtime image
 
-   # Exact DNS hosts that may use classical TLS key exchange.
+   # Whether this target has a TPM: required, or none for a register
+   # in a BPF map and no evidence. Both bootstrap files set it.
+   tpm.mode = required  # from runtime image
+
+   # Exact DNS hosts that may use classical TLS key exchange,
+   # on P-384, P-521 or X25519.
    # Targets honor this only from the immutable runtime image;
    # operators use the root-managed /etc/shirudo/shirudo.conf.
    # Leave empty for hybrid-only TLS.
@@ -137,15 +142,26 @@ The command prints:
    # OTLP destinations leave the installed timer idle. Every emitted
    # map must carry a signed Lua decoder declaring log or metric.
    # OTEL headers, TLS material, and AWS credentials belong in
-   # /etc/shirudo/map-export.env for the systemd service.
+   # etc/shirudo/map-export.env of the config image, which the
+   # systemd services read.
    map_export.json_path =
    map_export.otel_endpoint =
-   map_export.tenant_id = config-boot-keys
    map_export.otel_insecure = false
    map_export.otel_retries = 3
    map_export.s3_uri =
    map_export.log_record_max_bytes = 1048576
    map_export.otlp_max_bytes = 4194304
+
+   # Self-enrollment of the attestation key through an
+   # enrollment service. An empty URL leaves it off. The provider
+   # is aws or tpm, and the CA file is the service's trust anchor.
+   enroll.url =
+   enroll.provider =
+   enroll.ca_file =
+
+   # The file of the token the backend's services know the
+   # tenant by. Empty sends none.
+   tenant.token_file =
 
 Related
 -------

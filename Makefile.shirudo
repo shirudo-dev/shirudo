@@ -72,8 +72,22 @@ SHIRUDO_LIBEXEC_DIR ?= $(libexecdir)/shirudo
 SHIRUDO_BPF_INCDIR  ?= $(sharedir)/shirudo/bpf/include
 # Installed kernel BTF types used as the default vmlinux.h fallback.
 SHIRUDO_VMLINUX_PATH ?= $(sharedir)/shirudo/vmlinux.h
+# ClickHouse UDF and schema files used by the telemetry backend.
+SHIRUDO_BACKEND_DIR ?= $(sharedir)/shirudo/backend
 # The clang shirudo-build runs, as it never searches PATH.
 SHIRUDO_CLANG_PATH ?= /usr/bin/clang
+# The build host's multiarch include directory, where Debian keeps the
+# <asm/*.h> that <linux/errno.h> includes; clang does not search it for
+# -target bpf. Empty on a distribution without one.
+SHIRUDO_BPF_SYS_INCDIR ?= $(patsubst %/asm,%,$(wildcard /usr/include/$(shell uname -m)-linux-gnu/asm))
+SHIRUDO_LLC_PATH ?= $(or $(wildcard /usr/bin/llc-23),$(dir $(SHIRUDO_CLANG_PATH))llc)
+SHIRUDO_LLVM_LINK_PATH ?= $(dir $(SHIRUDO_LLC_PATH))$(if $(filter llc-23,$(notdir $(SHIRUDO_LLC_PATH))),llvm-link-23,llvm-link)
+SHIRUDO_OPT_PATH ?= $(dir $(SHIRUDO_LLC_PATH))$(if $(filter llc-23,$(notdir $(SHIRUDO_LLC_PATH))),opt-23,opt)
+SHIRUDO_LLVM_AR_PATH ?= $(dir $(SHIRUDO_LLC_PATH))$(if $(filter llc-23,$(notdir $(SHIRUDO_LLC_PATH))),llvm-ar-23,llvm-ar)
+SHIRUDO_BPF_BUILD_PATH ?= $(SHIRUDO_LIBEXEC_DIR)/bpf-build
+SHIRUDO_BPF_SOURCE_PATH ?= $(sharedir)/shirudo/bpf/rust/src/lib.rs
+SHIRUDO_RUSTC_PATH ?=
+SHIRUDO_RUST_SYSROOT := $(sharedir)/shirudo/rust-bpf/$(SHIRUDO_RUST_VERSION)-v4
 
 # A warning fails the build, ours and that of the vendored libbpf and
 # the BPF objects alike; WERROR=0 lets a compiler newer than the tree
@@ -147,11 +161,21 @@ CFLAGS_BASE := -O2 $(DEBUG_CFLAGS) -std=gnu11 $(WARNINGS) $(CC_WARNINGS) \
                -DLIBEXEC_DIR='"$(SHIRUDO_LIBEXEC_DIR)"' \
                -DBPF_INCDIR='"$(SHIRUDO_BPF_INCDIR)"' \
                -DVMLINUX_PATH='"$(SHIRUDO_VMLINUX_PATH)"' \
-               -DCLANG_PATH='"$(SHIRUDO_CLANG_PATH)"'
+               -DCLANG_PATH='"$(SHIRUDO_CLANG_PATH)"' \
+               -DLLC_PATH='"$(SHIRUDO_LLC_PATH)"' \
+               -DLLVM_LINK_PATH='"$(SHIRUDO_LLVM_LINK_PATH)"' \
+               -DOPT_PATH='"$(SHIRUDO_OPT_PATH)"' \
+               -DLLVM_AR_PATH='"$(SHIRUDO_LLVM_AR_PATH)"' \
+               -DBPF_BUILD_PATH='"$(SHIRUDO_BPF_BUILD_PATH)"' \
+               -DBPF_SOURCE_PATH='"$(SHIRUDO_BPF_SOURCE_PATH)"' \
+               -DRUSTC_PATH='"$(SHIRUDO_RUSTC_PATH)"' \
+               -DRUST_VERSION='"$(SHIRUDO_RUST_VERSION)"' \
+               -DRUST_SYSROOT='"$(SHIRUDO_RUST_SYSROOT)"'
 
-# GCC coverage is collected from the host build on a clean checkout.
+# GCC coverage is collected from a build on a clean checkout: the host's
+# counters from the checkout, the target's from the test VMs.
 COVERAGE ?= 0
-ifeq ($(PROFILE):$(COVERAGE),operator:1)
+ifeq ($(COVERAGE),1)
 CFLAGS_BASE += --coverage -fprofile-abs-path -fprofile-update=atomic
 endif
 
@@ -237,15 +261,20 @@ CLANG_BPF := $(CLANG) -target bpf -mcpu=v4 -fno-jump-tables -O2 -g -Wall -Wextra
 UTIL_SRCS := \
 	$(CRYPTO_SRC) \
 	$(TLS_SRC) \
+    util/runtime_entry.c \
     util/loader.c \
     util/upatch.c \
     util/xdp.c \
     util/measured.c \
     util/java_agent.c \
+    util/jar.c \
+    util/java_attach.c \
+    util/java_attach_wire.c \
     util/keyring.c \
     util/keys.c \
     util/identity.c \
     util/nv_writer.c \
+    util/register_map.c \
     util/tamper.c \
     util/integrity.c \
     util/initrd.c \
@@ -268,6 +297,16 @@ UTIL_SRCS := \
     util/bpm_tree_state.c \
     util/bpm_oci.c \
     util/curl.c \
+    util/http.c \
+    util/enroll.c \
+    util/enroll_service.c \
+    util/node_key.c \
+    util/node_session.c \
+    util/node_token.c \
+    util/tenant.c \
+    util/tree_service.c \
+    util/bpm_cleanup.c \
+    util/bpm_install.c \
     util/bpm_package.c \
     util/bpm_state.c \
     util/kconfig.c \
@@ -298,18 +337,22 @@ UTIL_SRCS := \
     util/conditions.c \
     util/keepalive.c \
     util/keepalive_quote.c \
+    util/keepalive_sign.c \
     util/format.c \
     util/seal.c \
     util/serializer.c \
     util/upatch_maps.c \
     util/upatch_rodata.c \
     util/upatch_decode.c \
+    util/otel_bearer.c \
     util/upatch_maps_otel.c \
     util/elf_target.c \
     util/upatch_pins.c \
     util/upatch_verify.c \
+    util/upatch_files.c \
     util/upatch_resolve.c \
-    util/upatch_table.c
+    util/upatch_table.c \
+    util/upatch_usdt.c
 
 BUILTIN_GENKEY_SRC := builtin-genkey.c
 
@@ -330,7 +373,7 @@ BUILTIN_SRCS := \
 # compile rule adds it to the include path so <bpf/...> resolves) and
 # installed for shirudo build on operator hosts.
 BPF_VENDOR_HEADERS := bpf_helpers bpf_helper_defs bpf_tracing \
-                      bpf_core_read bpf_endian
+                      bpf_core_read bpf_endian usdt.bpf
 BPF_LIBBPF_HEADERS := $(addprefix $(LIBBPF_DIR)/,\
                                   $(addsuffix .h,$(BPF_VENDOR_HEADERS)))
 BPF_LIB_HEADERS    := bpf/lib/misc.h \
@@ -353,19 +396,27 @@ BUILD_SRCS := \
     tools/shirudo-build/shirudo-build.c \
     tools/shirudo-build/compile.c \
     tools/shirudo-build/package.c \
-    tools/shirudo-build/jar.c \
+    tools/shirudo-build/uprobe-source.c \
+    tools/shirudo-build/usdt-build.c \
     tools/shirudo-build/vmlinux.c \
     tools/shirudo-build/bpm-build.c \
     tools/shirudo-build/bpm-publish.c \
     tools/shirudo-build/bpm-show.c \
+    tools/shirudo-build/tree-snapshot.c \
+    tools/shirudo-build/tree-merge.c \
+    tools/shirudo-build/tree-classes.c \
     tools/shirudo-build/vouch.c \
-    tools/shirudo-build/image.c
+    tools/shirudo-build/image.c \
+    util/usdt.c
 
 # shirudo-quote-check is a backend's program: it checks keepalive quotes
-# with the TPM parsers of util/ and is never linked into shirudo.
+# with the TPM parsers of util/, and the signatures node keys made of
+# keepalives, and is never linked into shirudo.
 QUOTE_CHECK_SRCS := \
     tools/quote-check/quote-check.c \
-    tools/quote-check/row.c
+    tools/quote-check/field.c \
+    tools/quote-check/row.c \
+    tools/quote-check/signature.c
 
 # ----- derived names ----------------------------------------------
 
@@ -447,6 +498,12 @@ FORCE_VMLINUX_BTF:
 
 # ----- phase 3: compile rules -------------------------------------
 
+tools/shirudo-build/compile.o: Makefile.shirudo Makefile.version
+
+ifneq ($(SHIRUDO_BPF_SYS_INCDIR),)
+tools/shirudo-build/compile.o: CFLAGS += -DBPF_SYS_INCDIR='"$(SHIRUDO_BPF_SYS_INCDIR)"'
+endif
+
 %.o: %.c
 	@printf '  CC      $@\n'
 	$(Q)$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
@@ -458,13 +515,14 @@ build/target/%.o: %.c Makefile.shirudo $(CONFIG_MK_DEP)
 
 -include $(DEPS)
 
-# The tree walk limits of util/bpm_tree.h and the keepalive window of
-# util/keepalive.h. The test VM bundle builds its target with them low,
+# The tree walk limits of util/bpm_tree.h, the keepalive window of
+# util/keepalive.h and the upatches a target holds of util/measured.h. The
+# test VM bundle builds its target with them low,
 # TREE_LIMIT_CFLAGS='-DTREE_MAX_WALK_OPS=<n> -DTREE_MAX_JOIN_OPS=<n>
-# -DKEEPALIVE_WINDOW_OPS=<n>', so that a target test reaches them; the
-# operator profile ignores it. The objects that read them rebuild whenever the value
-# differs from the one they were built with, so a build without it never
-# keeps the lowered limits.
+# -DKEEPALIVE_WINDOW_OPS=<n> -DMEASURED_MAX=<n>', so that a target test
+# reaches them; the operator profile ignores it. The objects that read
+# them rebuild whenever the value differs from the one they were built
+# with, so a build without it never keeps the lowered limits.
 ifeq ($(PROFILE),target)
 TREE_LIMIT_CFLAGS ?=
 else
@@ -472,7 +530,9 @@ override TREE_LIMIT_CFLAGS :=
 endif
 TREE_LIMIT_STAMP := build/tree-limits-$(PROFILE)
 TREE_LIMIT_OBJS := $(call obj,builtin-bpm.o) $(call obj,builtin-status.o) \
-		   $(call obj,util/bpm_tree.o)
+		   $(call obj,util/bpm_tree.o) $(call obj,builtin-init.o) \
+		   $(call obj,builtin-attest.o) $(call obj,builtin-upatch.o) \
+		   $(call obj,util/measured.o) $(call obj,util/upatch_verify.o)
 
 .PHONY: FORCE_TREE_LIMITS
 FORCE_TREE_LIMITS:
@@ -495,6 +555,8 @@ bpf/%.bpf.o: bpf/%.c $(VMLINUX_H) $(BPF_LIBBPF_HEADERS) \
 	$(Q)$(CLANG_BPF) -Iinclude -Ibpf/lib -I$(dir $(VMLINUX_H)) -I$(LIBBPF_VENDOR) \
 	    -I$(BPF_UAPI_INCLUDE) \
 	    -c $< -o $@
+
+bpf/bpf2.bpf.o build/unit/identity: include/shirudo/pin_grant.h
 
 # ----- version_id ------------------------------------------------
 
@@ -546,6 +608,17 @@ shirudo-target: $(MAIN_OBJ) $(BUILTIN_OBJS) $(UTIL_OBJS) $(VERSION_OBJ) $(LIBBPF
 	$(Q)sh .github/scripts/check-static-target.sh $@ || \
 	    { rm -f $@; exit 1; }
 
+# The host/bootstrap ELF stays independently usable and inventoried. Resolve
+# its trusted host closure, then link the same target objects with fixed runtime
+# paths; never mutate a signed/inventoried binary after packaging.
+shirudo-runtime: shirudo-target tools/gen-image/shirudo-runtime-elf
+	@printf '  LD      $@ (authenticated static runtime entry)\n'
+	$(Q)$(LD) $(CFLAGS) $(TARGET_TLS_CFLAGS) $(HARDEN_STATIC_PIE_LDFLAGS) $(LDFLAGS) \
+	    -static-pie -static-libgcc -o $@ \
+	    $(MAIN_OBJ) $(BUILTIN_OBJS) $(UTIL_OBJS) $(VERSION_OBJ) \
+	    $(STATIC_LIBS) $(TARGET_TLS_STATIC_LINK_LIBS) $(TARGET_STATIC_RUNTIME_LINK_LIBS)
+	$(Q)sh .github/scripts/check-static-target.sh $@
+
 # util/loader.o has a make-level dep on every embedded bpf object.
 util/loader.o: $(BPF_OBJS)
 build/target/util/loader.o: $(BPF_OBJS)
@@ -566,7 +639,7 @@ tools/shirudo-build/shirudo-build: $(BUILD_OBJS) $(SIGN_OBJ) util/config_image.o
                                    util/upatch_rodata.o util/format.o \
                                    util/bpm_tree.o util/bpm_tree_overlap.o \
                                    util/chain_history.o util/options.o \
-                                   util/help.o util/similar.o \
+                                   util/help.o util/similar.o util/jar.o \
                                    util/kernel_release.o $(VERSION_OBJ) \
                                    $(LIBBPF_A)
 	@printf '  LD      $@\n'
@@ -578,6 +651,7 @@ tools/shirudo-build/shirudo-build: $(BUILD_OBJS) $(SIGN_OBJ) util/config_image.o
 # whatever the profile. The sanitizer runtimes do not link statically.
 PKG_CONFIG ?= pkg-config
 QUOTE_CHECK_UTIL_SRCS := util/tpm_wire.c util/crypto_openssl.c util/hex.c \
+                         util/keepalive_sign.c util/node_key.c \
                          util/json.c util/io.c util/seal.c util/log.c \
                          util/malloc.c util/string.c util/options.c \
                          util/help.c util/similar.c
@@ -630,13 +704,13 @@ systemd/shirudo-initrd.service: systemd/shirudo-initrd.service.in
 	@printf '  GEN     $@\n'
 	$(Q)sed 's|@bindir@|$(bindir)|g' $< > $@
 
-# The periodic map exporter is target-only and uses the same installed binary.
+# The periodic map exporter is target-only and runs from the runtime image.
 systemd/shirudo-map-export.service: systemd/shirudo-map-export.service.in
 	@printf '  GEN     $@\n'
 	$(Q)sed 's|@bindir@|$(bindir)|g' $< > $@
 
-# The periodic status keepalive is target-only and uses the same installed
-# binary and OTLP environment as the map exporter.
+# The periodic status keepalive is target-only and runs from the runtime image
+# with the optional OTLP environment file.
 systemd/shirudo-keepalive.service: systemd/shirudo-keepalive.service.in
 	@printf '  GEN     $@\n'
 	$(Q)sed 's|@bindir@|$(bindir)|g' $< > $@
@@ -645,8 +719,8 @@ systemd/shirudo-xdp-reconcile.service: systemd/shirudo-xdp-reconcile.service.in
 	@printf '  GEN     $@\n'
 	$(Q)sed 's|@bindir@|$(bindir)|g' $< > $@
 
-# The BPM repository refresh is target-only and uses the same installed
-# binary plus the optional BPM OCI environment file.
+# The BPM repository refresh is target-only and runs from the runtime image
+# with the optional BPM OCI environment file.
 systemd/shirudo-bpm-repo-update.service: systemd/shirudo-bpm-repo-update.service.in
 	@printf '  GEN     $@\n'
 	$(Q)sed 's|@bindir@|$(bindir)|g' $< > $@
@@ -654,6 +728,12 @@ systemd/shirudo-bpm-repo-update.service: systemd/shirudo-bpm-repo-update.service
 # The optional signed upatch tree refresh is target-only and exits cleanly
 # when /etc/shirudo/bpm/upatch-tree.conf is absent.
 systemd/shirudo-bpm-tree-sync.service: systemd/shirudo-bpm-tree-sync.service.in
+	@printf '  GEN     $@\n'
+	$(Q)sed 's|@bindir@|$(bindir)|g' $< > $@
+
+# Self-enrollment is target-only, runs from the runtime image and exits
+# cleanly when enroll.url is unset.
+systemd/shirudo-enroll.service: systemd/shirudo-enroll.service.in
 	@printf '  GEN     $@\n'
 	$(Q)sed 's|@bindir@|$(bindir)|g' $< > $@
 
@@ -671,7 +751,7 @@ install-common:
 # Target machines additionally get the reboot-persistence, periodic map
 # export, and status keepalive units. They are deliberately NOT in
 # install-operator.
-install-target: shirudo-target install-common systemd/shirudo.service \
+install-target: shirudo-target shirudo-runtime install-common systemd/shirudo.service \
 		systemd/shirudo-initrd.service \
 		systemd/shirudo-map-export.service \
 		systemd/shirudo-map-export.timer \
@@ -682,10 +762,14 @@ install-target: shirudo-target install-common systemd/shirudo.service \
 		systemd/shirudo-bpm-repo-update.service \
 		systemd/shirudo-bpm-repo-update.timer \
 		systemd/shirudo-bpm-tree-sync.service \
-		systemd/shirudo-bpm-tree-sync.timer
+		systemd/shirudo-bpm-tree-sync.timer \
+		systemd/shirudo-enroll.service
 	@printf '  INSTALL $(DESTDIR)$(bindir)/shirudo (static PIE)\n'
 	$(Q)install -d $(DESTDIR)$(bindir)
 	$(Q)install -m 0755 shirudo-target $(DESTDIR)$(bindir)/shirudo
+	@printf '  INSTALL $(DESTDIR)$(libexecdir)/shirudo/shirudo-runtime (runtime entry)\n'
+	$(Q)install -d $(DESTDIR)$(libexecdir)/shirudo
+	$(Q)install -m 0755 shirudo-runtime $(DESTDIR)$(libexecdir)/shirudo/shirudo-runtime
 	@printf '  INSTALL $(DESTDIR)$(bindir)/shirudo-gen-initrd\n'
 	$(Q)install -m 0755 tools/gen-initrd/shirudo-gen-initrd \
 	    $(DESTDIR)$(bindir)/shirudo-gen-initrd
@@ -707,26 +791,41 @@ install-target: shirudo-target install-common systemd/shirudo.service \
 	    systemd/shirudo-bpm-repo-update.timer \
 	    systemd/shirudo-bpm-tree-sync.service \
 	    systemd/shirudo-bpm-tree-sync.timer \
+	    systemd/shirudo-enroll.service \
 	    $(DESTDIR)$(systemdunitdir)/
 	@printf '  INSTALL $(DESTDIR)$(udevrulesdir)/90-shirudo-xdp-reconcile.rules\n'
 	$(Q)install -d $(DESTDIR)$(udevrulesdir)
 	$(Q)install -m 0644 systemd/90-shirudo-xdp-reconcile.rules \
 	    $(DESTDIR)$(udevrulesdir)/
 
-install-operator: install shirudo-build quote-check $(VMLINUX_H) $(BPF_LIBBPF_HEADERS) $(BPF_LIB_HEADERS)
+install-operator: install shirudo-build bpf-rs-driver quote-check $(VMLINUX_H) $(BPF_LIBBPF_HEADERS) $(BPF_LIB_HEADERS)
 	@printf '  INSTALL $(DESTDIR)$(libexecdir)/shirudo/shirudo-build\n'
 	$(Q)install -d $(DESTDIR)$(libexecdir)/shirudo
 	$(Q)install -m 0755 tools/shirudo-build/shirudo-build \
 	    $(DESTDIR)$(libexecdir)/shirudo/shirudo-build
+	$(Q)install -m 0755 vendor/bpf-rs/target/release/bpf-build $(DESTDIR)$(libexecdir)/shirudo/bpf-build
+	$(Q)install -d $(DESTDIR)$(sharedir)/shirudo/bpf/rust/src
+	$(Q)cp -R vendor/bpf-rs/bpf-progs/src/. $(DESTDIR)$(sharedir)/shirudo/bpf/rust/src/
 	@printf '  INSTALL $(DESTDIR)$(bindir)/shirudo-quote-check\n'
 	$(Q)install -m 0755 tools/quote-check/shirudo-quote-check \
 	    $(DESTDIR)$(bindir)/shirudo-quote-check
 	$(Q)install -d $(DESTDIR)$(libexecdir)/shirudo/gen-image
-	$(Q)install -m 0755 tools/gen-image/shirudo-gen-* \
+	$(Q)install -m 0755 tools/gen-image/shirudo-gen-* tools/gen-image/shirudo-runtime-elf \
 	    $(DESTDIR)$(libexecdir)/shirudo/gen-image/
 	$(Q)install -m 0644 tools/gen-image/common.sh \
 	    tools/gen-image/runtime-service*.conf.in \
 	    $(DESTDIR)$(libexecdir)/shirudo/gen-image/
+	@printf '  INSTALL $(DESTDIR)$(SHIRUDO_BACKEND_DIR)/\n'
+	$(Q)install -d $(DESTDIR)$(SHIRUDO_BACKEND_DIR)/clickhouse \
+	    $(DESTDIR)$(SHIRUDO_BACKEND_DIR)/sql
+	$(Q)install -m 0644 LICENSE VERSION \
+	    $(DESTDIR)$(SHIRUDO_BACKEND_DIR)/
+	$(Q)install -m 0644 tools/backend/clickhouse/tpm_quote_check_function.xml \
+	    $(DESTDIR)$(SHIRUDO_BACKEND_DIR)/clickhouse/
+	$(Q)install -m 0644 tools/backend/sql/*.sql \
+	    $(DESTDIR)$(SHIRUDO_BACKEND_DIR)/sql/
+	$(Q)install -m 0755 tools/backend/sql/apply-retention.sh \
+	    $(DESTDIR)$(SHIRUDO_BACKEND_DIR)/sql/
 	@printf '  INSTALL $(DESTDIR)$(sharedir)/shirudo/vmlinux.h\n'
 	$(Q)install -d $(DESTDIR)$(sharedir)/shirudo
 	$(Q)install -m 0644 $(VMLINUX_H) \
@@ -759,6 +858,7 @@ build/verity-tests/shirudo-policy-probe: \
 
 
 ifeq ($(PROFILE),target)
+VERITY_RUNTIME_DEPS := shirudo-target tools/gen-image/shirudo-runtime-elf
 VERITY_TEST_LIBS := $(TARGET_TLS_STATIC_LINK_LIBS) \
 		    $(TARGET_STATIC_RUNTIME_LINK_LIBS)
 VERITY_TEST_LDFLAGS := $(HARDEN_STATIC_PIE_LDFLAGS) -static-pie -static-libgcc
@@ -768,7 +868,7 @@ endif
 
 build/verity-tests/shirudo-image-fault: testing/helper/image-fault.c \
 		testing/helper/image-fault.h \
-		$(MAIN_OBJ) $(BUILTIN_OBJS) $(UTIL_OBJS) $(VERSION_OBJ) $(LIBBPF_A)
+		$(MAIN_OBJ) $(BUILTIN_OBJS) $(UTIL_OBJS) $(VERSION_OBJ) $(LIBBPF_A) | $(VERITY_RUNTIME_DEPS)
 	@printf '  CC      $@\n'
 	$(Q)mkdir -p $(dir $@)
 	$(Q)$(CC) $(CFLAGS) $(LDFLAGS) $(RPATH_LDFLAGS) \
@@ -790,6 +890,7 @@ TEST_HELPERS := $(VERITY_TEST_HELPERS) \
                 testing/helper/test-config-update \
                 testing/helper/test-config-attest \
                 testing/helper/test-tpm-command \
+                testing/helper/test-runtime-entry \
                 testing/helper/test-image-keys \
                 testing/helper/test-conditions \
                 testing/helper/test-config-image \
@@ -850,7 +951,7 @@ REGISTER_OBJS := util/config_attest.o util/config_update.o util/config_measure.o
                  util/hex.o util/crypto_openssl.o util/json.o util/string.o \
                  util/io.o util/seal.o util/config.o util/image_config.o \
                  util/log.o util/malloc.o \
-                 util/initrd.o util/nv_writer.o util/identity.o \
+                 util/initrd.o util/nv_writer.o util/identity.o util/register_map.o \
                  $(VERSION_OBJ) $(LIBBPF_A)
 REGISTER_LIBS := $(LIBCRYPTO_LIBS) $(LIBSSL_LIBS) $(TSS2_LIBS) \
                  $(LIBBPF_A) $(LIBELF_LIBS) $(ZLIB_LIBS)
@@ -982,7 +1083,8 @@ testing/helper/test-signed-load: testing/helper/test-signed-load.c
 testing/helper/test-otel-map: testing/helper/test-otel-map.c util/upatch_maps.o \
                         util/upatch_maps_otel.o util/curl.o util/crypto_openssl.o \
                         util/tls_openssl.o util/serializer.o util/seal.o \
-                        util/config.o util/image_config.o \
+                        util/config.o util/image_config.o util/tenant.o \
+                        util/node_token.o util/node_key.o \
                         util/upatch_decode.o util/upatch_pins.o \
                         util/upatch_resolve.o \
                         util/upatch.o util/json.o util/string.o util/log.o \
@@ -1003,7 +1105,7 @@ testing/helper/test-upatch-prog-metadata: testing/helper/test-upatch-prog-metada
 
 testing/helper/test-upatch-serializer-pages: testing/helper/test-upatch-serializer-pages.c \
                                        util/upatch_maps.o util/upatch_pins.o util/upatch_resolve.o \
-                                       util/serializer.o util/seal.o \
+                                       util/upatch.o util/serializer.o util/seal.o \
                                        util/json.o util/string.o \
                                        util/config.o util/image_config.o \
                                        util/malloc.o util/io.o util/paths.o \
@@ -1055,15 +1157,24 @@ testing/helper/test-tpm-command: testing/helper/test-tpm-command.c include/shiru
 	@printf '  CC      $@\n'
 	$(Q)$(CC) $(CFLAGS) -o $@ $<
 
+testing/helper/test-runtime-entry: testing/helper/test-runtime-entry.c util/runtime_entry.o \
+                                  testing/helper/test-runtime-entry.h \
+                                  util/runtime_entry.h include/shirudo/runtime_entry.h \
+                                  util/string.o util/malloc.o $(LIBBPF_A)
+	@printf '  CC      $@\n'
+	$(Q)$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter-out %.h,$^) \
+	    -Wl,--wrap=bpf_map_lookup_elem -Wl,--wrap=bpf_map_update_elem \
+	    -Wl,--wrap=bpf_map_freeze $(LIBELF_LIBS) $(ZLIB_LIBS)
+
 testing/helper/test-config-attest: testing/helper/test-config-attest.c \
 		util/attest.o util/upatch.o $(REGISTER_OBJS)
 	@printf '  CC      $@\n'
 	$(Q)$(CC) $(CFLAGS) -o $@ $^ $(REGISTER_LIBS)
 
 testing/helper/test-image-keys: testing/helper/test-image-keys.c \
-		util/image_keys.o util/keys.o $(REGISTER_OBJS)
+		util/image_keys.c util/keys.o $(REGISTER_OBJS)
 	@printf '  CC      $@\n'
-	$(Q)$(CC) $(CFLAGS) -o $@ $^ $(REGISTER_LIBS)
+	$(Q)$(CC) $(CFLAGS) -o $@ $(filter-out util/image_keys.c,$^) $(REGISTER_LIBS)
 
 testing/helper/test-image-config: testing/helper/test-image-config.c \
 		util/image_bootstrap.o util/hex.o util/config_measure.o \
@@ -1122,23 +1233,77 @@ $(UNIT_LIB): $(UTIL_OBJS) $(VERSION_OBJ)
 
 # The quote checker's rows are no util module: its suite links the
 # object the program is built from.
-build/unit/quote_check: UNIT_OBJS := tools/quote-check/row.o
-build/unit/quote_check: tools/quote-check/row.o
+build/unit/quote_check: UNIT_OBJS := tools/quote-check/row.o \
+	tools/quote-check/field.o
+build/unit/quote_check: tools/quote-check/row.o tools/quote-check/field.o
+build/unit/signature_check: UNIT_OBJS := tools/quote-check/signature.o \
+	tools/quote-check/field.o
+build/unit/signature_check: tools/quote-check/signature.o \
+	tools/quote-check/field.o
 
-# The same for the builder's jar check.
-build/unit/jar: UNIT_OBJS := tools/shirudo-build/jar.o
-build/unit/jar: tools/shirudo-build/jar.o
+# And for the builder's USDT note reader.
+build/unit/usdt: UNIT_OBJS := util/usdt.o
+build/unit/usdt: util/usdt.o
+
+# And for the snapshot a sealed segment leaves.
+build/unit/tree_snapshot: UNIT_OBJS := tools/shirudo-build/tree-snapshot.o
+build/unit/tree_snapshot: tools/shirudo-build/tree-snapshot.o
+
+# And for the keys of a merged tree, the classes its union takes and the
+# snapshot its next run plans from.
+build/unit/tree_merge: UNIT_OBJS := tools/shirudo-build/tree-merge.o \
+				   tools/shirudo-build/tree-classes.o \
+				   tools/shirudo-build/tree-snapshot.o
+build/unit/tree_merge: tools/shirudo-build/tree-merge.o \
+		       tools/shirudo-build/tree-classes.o \
+		       tools/shirudo-build/tree-snapshot.o
+build/unit/tree_classes: UNIT_OBJS := tools/shirudo-build/tree-classes.o
+build/unit/tree_classes: tools/shirudo-build/tree-classes.o
+
+build/unit/image_cache: CFLAGS += -pthread
+
+# Under QEMU user emulation the fake JVM must run on the runner itself
+# for /proc to show its executable mapping and SIGQUIT disposition.
+JAVA_ATTACH_JVM ?= build/unit-helpers/java-attach-jvm
+build/unit/java_attach: private CFLAGS += -DJAVA_ATTACH_JVM='"$(abspath $(JAVA_ATTACH_JVM))"'
+build/unit/java_attach: testing/helper/java-attach-jvm.h $(JAVA_ATTACH_JVM)
+
+build/unit-helpers/java-attach-jvm-host: LDFLAGS += -static
+build/unit-helpers/java-attach-jvm build/unit-helpers/java-attach-jvm-host: \
+		testing/helper/java-attach-jvm.c testing/helper/java-attach-jvm.h \
+		util/string.c include/shirudo/string.h include/shirudo/overflow.h
+	@printf '  CC      $@\n'
+	$(Q)mkdir -p $(dir $@)
+	$(Q)$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(filter %.c,$^)
 
 UNIT_COVERAGE_CFLAGS = $(if $(filter --coverage,$(CFLAGS)),-DUNIT_GCOV)
 
+# MemorySanitizer has no interceptor for scandirat(), which the code
+# calls as scandirat64(): unit.c wraps it.
+UNIT_MSAN_CFLAGS = $(if $(SANITIZE_MEMORY),-DUNIT_MSAN \
+		   -Wl$(comma)--wrap=scandirat64)
+
 build/unit/%: testing/unit/%.c testing/unit/unit.c testing/unit/unit.h \
-		$(UNIT_LIB) $(LIBBPF_A)
+		testing/unit/unit_msan.h $(UNIT_LIB) $(LIBBPF_A)
 	@printf '  CC      $@\n'
-	$(Q)$(CC) $(CFLAGS) $(UNIT_COVERAGE_CFLAGS) $(LDFLAGS) -Itesting/unit \
-		-o $@ $< testing/unit/unit.c \
+	$(Q)$(CC) $(CFLAGS) $(UNIT_COVERAGE_CFLAGS) $(UNIT_MSAN_CFLAGS) \
+		$(LDFLAGS) -Itesting/unit -o $@ $< testing/unit/unit.c \
 		$(UNIT_OBJS) $(UNIT_LIB) $(LIBBPF_A) $(DYNAMIC_LIBS)
 
 build/unit/curl: LDFLAGS += -Wl,--wrap=curl_slist_free_all
+build/unit/bpm_state: LDFLAGS += -Wl,--wrap=state_root_open
+build/unit/node_key: LDFLAGS += -Wl,--wrap=seal_open_sealed,--wrap=read_fd
+build/unit/node_key: testing/unit/node_key_test.h
+build/unit/bpm_state: testing/unit/bpm_state_test.h
+build/unit/upatch_pins: testing/unit/upatch_pins_test.h
+build/unit/upatch build/unit/bpm_install build/unit/bpm_cleanup: testing/unit/config_test.h
+build/unit/upatch_pins: LDFLAGS += -Wl,--wrap=opendir,--wrap=readdir64,--wrap=getxattr
+build/unit/image_cache: testing/unit/image_cache_test.h
+build/unit/image_cache: LDFLAGS += -Wl,--wrap=fsetxattr -Wl,--wrap=seal_label \
+				  -Wl,--wrap=dm_verity_create,--wrap=dm_verity_verify \
+				  -Wl,--wrap=dm_verity_remove,--wrap=config_image_open \
+				  -Wl,--export-dynamic-symbol,getaddrinfo -pthread
+build/unit/tpm: LDFLAGS += -Wl,--wrap=Esys_PCR_Read
 
 unit-tests: $(UNIT_TESTS)
 
@@ -1171,6 +1336,10 @@ sparse:
 		     "$$f" || exit 1; \
 	done
 
+.PHONY: coccinelle
+coccinelle:
+	$(Q)testing/coccinelle/check-coccinelle.sh $(COCCI_RULES)
+
 # ----- fuzzing ----------------------------------------------------
 
 # libFuzzer targets for the parsers of input from outside the host, built
@@ -1193,6 +1362,10 @@ FUZZ_BASE := util/json.c util/string.c util/hex.c util/malloc.c \
              testing/fuzz/log.c
 FUZZ_CONFIG := util/config.c util/image_config.c
 FUZZ_SEAL := util/seal.c $(FUZZ_CONFIG)
+FUZZ_NODE_SESSION := util/node_session.c util/node_token.c util/node_key.c \
+                     util/enroll.c util/enroll_service.c util/attest.c \
+                     util/config_attest.c util/config_measure.c \
+                     util/config_update.c util/version_id.c
 FUZZ_OCI := util/bpm_oci.c util/curl.c util/io.c $(FUZZ_SEAL) \
             util/crypto_openssl.c util/tls_openssl.c
 FUZZ_PACKAGE := util/bpm_package.c util/bpm_tree.c util/chain_history.c \
@@ -1212,6 +1385,18 @@ $(FUZZ_OUT)/fuzz-bpm-index: testing/fuzz/fuzz-bpm-index.c \
 $(FUZZ_OUT)/fuzz-tree: testing/fuzz/fuzz-tree.c $(FUZZ_BASE) \
                         util/bpm_tree.c util/chain_history.c \
                         util/upatch.c $(FUZZ_OCI)
+$(FUZZ_OUT)/fuzz-tree-merge: testing/fuzz/fuzz-tree-merge.c $(FUZZ_BASE) \
+                              tools/shirudo-build/tree-merge.c \
+                              tools/shirudo-build/tree-classes.c \
+                              util/bpm_tree.c util/bpm_tree_overlap.c \
+                              util/chain_history.c util/kernel_release.c \
+                              util/upatch.c $(FUZZ_OCI)
+$(FUZZ_OUT)/fuzz-tree-union: testing/fuzz/fuzz-tree-union.c $(FUZZ_BASE) \
+                              tools/shirudo-build/tree-merge.c \
+                              tools/shirudo-build/tree-classes.c \
+                              util/bpm_tree.c util/bpm_tree_overlap.c \
+                              util/chain_history.c util/kernel_release.c \
+                              util/upatch.c $(FUZZ_OCI)
 $(FUZZ_OUT)/fuzz-upatch: testing/fuzz/fuzz-upatch.c $(FUZZ_BASE) \
                           util/upatch.c
 $(FUZZ_OUT)/fuzz-prog-metadata: testing/fuzz/fuzz-prog-metadata.c \
@@ -1225,12 +1410,19 @@ $(FUZZ_OUT)/fuzz-bpm-tar: testing/fuzz/fuzz-bpm-tar.c $(FUZZ_BASE) \
                            $(FUZZ_PACKAGE)
 $(FUZZ_OUT)/fuzz-bpm-package: testing/fuzz/fuzz-bpm-package.c $(FUZZ_BASE) \
                                $(FUZZ_PACKAGE)
+$(FUZZ_OUT)/fuzz-java-attach: testing/fuzz/fuzz-java-attach.c $(FUZZ_BASE) \
+                              util/java_attach_wire.c
+$(FUZZ_OUT)/fuzz-java-index: testing/fuzz/fuzz-java-index.c $(FUZZ_BASE) \
+                             util/java_agent.c util/jar.c util/io.c \
+                             util/upatch.c util/crypto_openssl.c \
+                             util/paths.c $(FUZZ_SEAL)
 $(FUZZ_OUT)/fuzz-tpm-wire: testing/fuzz/fuzz-tpm-wire.c $(FUZZ_BASE) \
                             util/tpm_wire.c util/crypto_openssl.c util/io.c \
                             $(FUZZ_SEAL)
 $(FUZZ_OUT)/fuzz-attest: testing/fuzz/fuzz-attest.c $(FUZZ_BASE) \
                           util/attest.c util/chain.c util/chain_history.c \
                           util/nv_writer.c util/tpm.c \
+                          util/register_map.c \
                           util/tpm_wire.c util/eventlog.c util/timefmt.c \
                           util/crypto_openssl.c util/io.c $(FUZZ_SEAL) \
                           util/config_attest.c util/config_update.c \
@@ -1239,12 +1431,28 @@ $(FUZZ_OUT)/fuzz-attest: testing/fuzz/fuzz-attest.c $(FUZZ_BASE) \
                           $(LIBBPF_A)
 $(FUZZ_OUT)/fuzz-attest: FUZZ_CFLAGS += $(TSS2_CFLAGS) $(LIBELF_CFLAGS)
 $(FUZZ_OUT)/fuzz-attest: FUZZ_LIBS += $(TSS2_LIBS) $(LIBBPF_A) $(LIBELF_LIBS) $(ZLIB_LIBS)
+$(FUZZ_OUT)/fuzz-enroll: testing/fuzz/fuzz-enroll.c $(FUZZ_BASE) \
+                          util/enroll.c \
+                          util/attest.c util/chain.c util/chain_history.c \
+                          util/nv_writer.c util/tpm.c \
+                          util/register_map.c \
+                          util/tpm_wire.c util/eventlog.c util/timefmt.c \
+                          util/crypto_openssl.c util/io.c $(FUZZ_SEAL) \
+                          util/config_attest.c util/config_update.c \
+                          util/config_measure.c util/initrd.c util/identity.c \
+                          util/keyring.c util/version_id.c util/upatch.c \
+                          $(LIBBPF_A)
+$(FUZZ_OUT)/fuzz-enroll: FUZZ_CFLAGS += $(TSS2_CFLAGS) $(LIBELF_CFLAGS)
+$(FUZZ_OUT)/fuzz-enroll: FUZZ_LIBS += $(TSS2_LIBS) $(LIBBPF_A) $(LIBELF_LIBS) $(ZLIB_LIBS)
 $(FUZZ_OUT)/fuzz-eventlog: testing/fuzz/fuzz-eventlog.c $(FUZZ_BASE) \
                             util/eventlog.c util/timefmt.c util/upatch.c \
                             $(FUZZ_SEAL) util/io.c util/crypto_openssl.c \
                             util/identity.c testing/fuzz/chain.c $(LIBBPF_A)
 $(FUZZ_OUT)/fuzz-eventlog: FUZZ_CFLAGS += $(LIBELF_CFLAGS)
 $(FUZZ_OUT)/fuzz-eventlog: FUZZ_LIBS += $(LIBBPF_A) $(LIBELF_LIBS) $(ZLIB_LIBS)
+$(FUZZ_OUT)/fuzz-metric-path: testing/fuzz/fuzz-metric-path.c $(FUZZ_BASE) \
+                             upatches/metrics-bridge/metric_path.h
+build/unit/metric_path: upatches/metrics-bridge/metric_path.h
 $(FUZZ_OUT)/fuzz-kernel: testing/fuzz/fuzz-kernel.c $(FUZZ_BASE) \
                           util/kernel_build_id.c
 $(FUZZ_OUT)/fuzz-elf: testing/fuzz/fuzz-elf.c $(FUZZ_BASE) \
@@ -1252,7 +1460,7 @@ $(FUZZ_OUT)/fuzz-elf: testing/fuzz/fuzz-elf.c $(FUZZ_BASE) \
 $(FUZZ_OUT)/fuzz-elf: FUZZ_CFLAGS += $(LIBELF_CFLAGS)
 $(FUZZ_OUT)/fuzz-elf: FUZZ_LIBS += $(LIBBPF_A) $(LIBELF_LIBS)
 $(FUZZ_OUT)/fuzz-serializer: testing/fuzz/fuzz-serializer.c $(FUZZ_BASE) \
-                              util/upatch_maps.c util/upatch_pins.c \
+                              util/upatch_maps.c util/upatch_pins.c util/upatch.c \
                               util/upatch_resolve.c util/serializer.c $(FUZZ_SEAL) util/io.c util/paths.c \
                               util/timefmt.c $(LIBBPF_A)
 $(FUZZ_OUT)/fuzz-serializer: FUZZ_CFLAGS += $(LIBELF_CFLAGS)
@@ -1267,11 +1475,13 @@ $(FUZZ_OUT)/fuzz-decoder: FUZZ_CFLAGS += $(LUAJIT_CFLAGS) -DHAVE_LUAJIT \
 $(FUZZ_OUT)/fuzz-decoder: FUZZ_LIBS += $(LUAJIT_LIBS)
 $(FUZZ_OUT)/fuzz-otel: testing/fuzz/fuzz-otel.c $(FUZZ_BASE) \
                         util/upatch_maps_otel.c util/curl.c \
-                        util/crypto_openssl.c \
+                        util/crypto_openssl.c util/tenant.c \
+                        util/node_token.c util/node_key.c \
                         util/tls_openssl.c util/io.c util/version_id.c \
                         $(FUZZ_SEAL)
 $(FUZZ_OUT)/fuzz-beefile: testing/fuzz/fuzz-beefile.c $(FUZZ_BASE) \
-                           tools/shirudo-build/bpm-build.c $(FUZZ_PACKAGE) \
+                           tools/shirudo-build/bpm-build.c \
+                           tools/shirudo-build/uprobe-source.c $(FUZZ_PACKAGE) \
                            util/upatch.c util/timefmt.c util/paths.c \
                            util/version_id.c util/options.c util/help.c \
                            util/similar.c
@@ -1279,6 +1489,12 @@ $(FUZZ_OUT)/fuzz-oci-http: testing/fuzz/fuzz-oci-http.c $(FUZZ_BASE) \
                             $(FUZZ_OCI)
 $(FUZZ_OUT)/fuzz-oci-ref: testing/fuzz/fuzz-oci-ref.c $(FUZZ_BASE) \
                            $(FUZZ_OCI)
+$(FUZZ_OUT)/fuzz-tree-service: testing/fuzz/fuzz-tree-service.c \
+                                $(FUZZ_BASE) util/tree_service.c $(FUZZ_OCI)
+$(FUZZ_OUT)/fuzz-node-token: testing/fuzz/fuzz-node-token.c $(FUZZ_BASE) \
+                              util/node_token.c util/node_key.c \
+                              util/tenant.c util/crypto_openssl.c \
+                              util/io.c $(FUZZ_SEAL)
 $(FUZZ_OUT)/fuzz-registry-auth: testing/fuzz/fuzz-registry-auth.c \
                                  $(FUZZ_BASE) $(FUZZ_OCI)
 $(FUZZ_OUT)/fuzz-config: testing/fuzz/fuzz-config.c $(FUZZ_BASE) \
@@ -1303,24 +1519,40 @@ $(FUZZ_OUT)/fuzz-tree-state: testing/fuzz/fuzz-tree-state.c $(FUZZ_BASE) \
 $(FUZZ_OUT)/fuzz-kconfig: testing/fuzz/fuzz-kconfig.c $(FUZZ_BASE) \
                            $(FUZZ_TREE_STATE)
 $(FUZZ_OUT)/fuzz-quote-check: testing/fuzz/fuzz-quote-check.c $(FUZZ_BASE) \
-                               tools/quote-check/row.c util/tpm_wire.c \
+                               tools/quote-check/row.c \
+                               tools/quote-check/field.c util/tpm_wire.c \
                                util/crypto_openssl.c util/io.c util/seal.c
+$(FUZZ_OUT)/fuzz-signature-check: testing/fuzz/fuzz-signature-check.c \
+                                   $(FUZZ_BASE) \
+                                   tools/quote-check/signature.c \
+                                   tools/quote-check/field.c \
+                                   util/keepalive_sign.c util/node_key.c \
+                                   util/crypto_openssl.c util/io.c \
+                                   util/seal.c
+$(FUZZ_OUT)/fuzz-jar: testing/fuzz/fuzz-jar.c $(FUZZ_BASE) \
+                       util/jar.c
 $(FUZZ_OUT)/fuzz-upatch-info: testing/fuzz/fuzz-upatch-info.c $(FUZZ_BASE) \
                               testing/fuzz/output.c builtin-upatch.c \
                               builtin.h util/chain.c util/crypto_openssl.c \
                               util/curl.c util/elf_target.c util/eventlog.c \
                               util/help.c util/identity.c util/initrd.c \
-                              util/io.c util/java_agent.c util/kernel_abi.c \
+                              util/io.c util/jar.c util/java_agent.c util/java_attach.c \
+                              util/java_attach_wire.c util/kernel_abi.c \
                               util/keyring.c util/keys.c util/measured.c \
                               util/nv_writer.c \
+                              util/register_map.c \
                               util/options.c util/paths.c util/report.c \
                               util/serializer.c util/similar.c \
                               util/timefmt.c util/tls_openssl.c util/tpm.c \
                               util/tpm_wire.c util/upatch.c \
-                              util/upatch_decode.c util/upatch_maps.c \
+                              util/upatch_decode.c util/upatch_files.c \
+                              util/upatch_maps.c \
                               util/upatch_maps_otel.c util/upatch_pins.c \
+                              util/tenant.c $(FUZZ_NODE_SESSION) \
+                              util/http.c util/otel_bearer.c \
                               util/upatch_resolve.c util/upatch_table.c \
-                              util/upatch_verify.c util/version_id.c \
+                              util/upatch_usdt.c util/upatch_verify.c \
+                              util/version_id.c \
                               util/xdp.c $(FUZZ_SEAL) $(LIBBPF_A)
 # util/upatch_decode.c defines upatch_decode_map_signal(), which
 # builtin-upatch.c calls, with LuaJIT alone; upatch info runs no Lua.
@@ -1330,16 +1562,21 @@ $(FUZZ_OUT)/fuzz-upatch-info: FUZZ_LIBS += $(TSS2_LIBS) $(LIBBPF_A) \
                                            $(LIBELF_LIBS) $(LUAJIT_LIBS)
 $(FUZZ_OUT)/fuzz-bpm-info: testing/fuzz/fuzz-bpm-info.c $(FUZZ_BASE) \
                            testing/fuzz/output.c builtin-bpm.c builtin.h \
-                           $(FUZZ_PACKAGE) util/bpm_source_config.c \
+                           $(FUZZ_PACKAGE) util/bpm_cleanup.c \
+                           util/bpm_install.c util/bpm_source_config.c \
                            util/bpm_state.c util/bpm_tree_state.c \
+                           util/java_agent.c \
                            util/chain.c util/eventlog.c util/help.c \
-                           util/identity.c util/image_keys.c \
+                           util/http.c util/identity.c util/image_keys.c \
                            util/initrd.c util/kconfig.c \
                            util/kernel_build_id.c \
                            util/kernel_release.c util/keyring.c \
                            util/nv_writer.c util/options.c util/paths.c \
-                           util/similar.c util/timefmt.c util/tpm.c \
-                           util/tpm_wire.c util/upatch_pins.c \
+                           util/register_map.c \
+                           util/similar.c util/tenant.c \
+                           $(FUZZ_NODE_SESSION) util/timefmt.c \
+                           util/tpm.c util/tpm_wire.c \
+                           util/tree_service.c util/upatch_pins.c \
                            util/upatch_rodata.c util/format.c $(LIBBPF_A)
 $(FUZZ_OUT)/fuzz-bpm-info: FUZZ_CFLAGS += $(TSS2_CFLAGS) $(LIBELF_CFLAGS)
 $(FUZZ_OUT)/fuzz-bpm-info: FUZZ_LIBS += $(TSS2_LIBS) $(LIBBPF_A) $(LIBELF_LIBS)
@@ -1349,11 +1586,16 @@ $(FUZZ_OUT)/fuzz-attest-report: testing/fuzz/fuzz-attest-report.c \
                                util/chain.c util/chain_history.c \
                                util/config_attest.c util/config_measure.c \
                                util/config_update.c util/crypto_openssl.c \
-                               util/eventlog.c util/help.c util/identity.c \
+                               util/curl.c \
+                               $(FUZZ_NODE_SESSION) \
+                               util/eventlog.c util/help.c \
+                               util/http.c util/identity.c \
                                util/initrd.c util/io.c util/keyring.c \
                                util/keys.c util/measured.c util/nv_writer.c \
+                               util/register_map.c \
                                util/options.c util/paths.c util/similar.c \
-                               util/timefmt.c util/tpm.c util/tpm_wire.c \
+                               util/tenant.c util/timefmt.c \
+                               util/tls_openssl.c util/tpm.c util/tpm_wire.c \
                                util/upatch.c util/version_id.c $(FUZZ_SEAL) \
                                $(LIBBPF_A)
 $(FUZZ_OUT)/fuzz-attest-report: FUZZ_CFLAGS += $(TSS2_CFLAGS) $(LIBELF_CFLAGS)
@@ -1372,6 +1614,7 @@ $(FUZZ_OUT)/fuzz-config-update: FUZZ_INCLUDED := util/config_update.c
 $(FUZZ_OUT)/fuzz-upatch-info: FUZZ_INCLUDED := builtin-upatch.c
 $(FUZZ_OUT)/fuzz-bpm-info: FUZZ_INCLUDED := builtin-bpm.c
 $(FUZZ_OUT)/fuzz-attest-report: FUZZ_INCLUDED := builtin-attest.c
+$(FUZZ_OUT)/fuzz-jar: FUZZ_INCLUDED := util/jar.c
 
 # A target compiles its sources and links in one step, so it depends on
 # every header a source may include, and on the compiler and flags it was
@@ -1402,12 +1645,12 @@ fuzz-targets: $(FUZZ_TARGETS)
 # ----- clean ------------------------------------------------------
 
 clean:
-	$(Q)rm -f shirudo shirudo-target tools/shirudo-build/shirudo-build $(TEST_HELPERS)
+	$(Q)rm -f shirudo shirudo-target shirudo-runtime tools/shirudo-build/shirudo-build $(TEST_HELPERS)
 	$(Q)rm -f tools/quote-check/shirudo-quote-check
 	$(Q)rm -f $(MAIN_OBJ) $(BUILTIN_OBJS) $(UTIL_OBJS) \
 	          $(BUILD_OBJS) $(SIGN_OBJ) $(QUOTE_CHECK_OBJS) $(VERSION_OBJ) \
 	          util/version_id.c
-	$(Q)rm -rf build/target build/unit build/quote-check build/fuzz-afl \
+	$(Q)rm -rf build/target build/unit build/unit-helpers build/quote-check build/fuzz-afl \
 	    build/fuzz-afl-cmplog
 	$(Q)rm -f $(DEPS) testing/helper/*.d
 	$(Q)rm -f $(BPF_OBJS) $(VMLINUX_H) systemd/shirudo.service \
@@ -1415,8 +1658,13 @@ clean:
 	          systemd/shirudo-map-export.service \
 	          systemd/shirudo-keepalive.service \
 	          systemd/shirudo-bpm-repo-update.service \
-	          systemd/shirudo-bpm-tree-sync.service
+	          systemd/shirudo-bpm-tree-sync.service \
+	          systemd/shirudo-enroll.service
+	$(Q)$(MAKE) -C $(LIBBPF_VENDOR) clean
 
 distclean:
-	$(Q)$(MAKE) -C $(LIBBPF_VENDOR) clean
 	$(Q)rm -f $(VMLINUX_GEN)
+
+.PHONY: bpf-rs-driver
+bpf-rs-driver:
+	$(Q)cd vendor/bpf-rs && cargo +$(SHIRUDO_RUST_VERSION) build --offline --locked --release --manifest-path bpf-build/Cargo.toml

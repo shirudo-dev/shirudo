@@ -35,27 +35,40 @@ What a target sends
    * - ``shirudo-keepalive.timer``
      - ``shirudo status --otel``
      - One log record, ``shirudo.keepalive``: the keepalive body and its
-       TPM quote, when an OTLP endpoint is configured. Nothing otherwise.
+       TPM quote, when an OTLP endpoint is configured. No record
+       otherwise.
    * - ``shirudo-map-export.timer``
      - ``shirudo upatch map --all``
      - One record per pinned map to every destination the config names:
        JSON lines, OTLP, or both. With no destination, the dump goes to
        the journal.
 
-Both timers start their service 5 seconds after boot. The keepalive
-timer starts it again 60 seconds after each run ends, the map-export
-timer 5 seconds after. ``shirudo-map-export.service`` runs only while
+Both timers start their service 5 seconds after boot and again 60
+seconds after each run ends, each time with a random delay of up to 15
+seconds. ``shirudo-map-export.service`` runs only while
 ``/run/shirudo/bpffs/lsm_link`` exists.
+
+Figure 1 shows the path of each from the target to the collector.
+
+.. figure:: /images/background-telemetry-export.svg
+   :alt: Map snapshots pass from a BPF map through a serializer or direct
+         read and a signed decoder into OTLP JSON; the keepalive body,
+         quoted by the TPM, becomes a keepalive log; both are posted to a
+         collector.
+
+   Figure 1. Telemetry export. Two one-shot commands, each started by a
+   systemd timer, build OTLP JSON documents and post them to the collector.
+   Nothing on the target listens for connections.
 
 A keepalive and a ``bpm tree sync`` stall each other rather than run at
 once. Every target command holds the config operation lock for its whole
 run, and a sync holds it until its last operation is applied. A
 keepalive that starts during a sync waits up to 30 seconds for the lock;
-when the sync is still running then, that run fails and sends nothing,
-and the next run of the timer tries again. A sync that fetches and
-applies for minutes therefore leaves a gap of about that length in the
-node's keepalives, which a backend's threshold for a stale node must
-allow for. See :doc:`/reference/systemd-units`.
+when the sync is still running then, that run fails and sends no
+keepalive, and the next run of the timer tries again. A sync that
+fetches and applies for minutes therefore leaves a gap of about that
+length in the node's keepalives, which a backend's threshold for a stale
+node must allow for. See :doc:`/reference/systemd-units`.
 
 The keepalive record has the event name ``shirudo.keepalive``. Its body
 is a string, the keepalive body that ``shirudo status --keepalive``
@@ -66,7 +79,10 @@ the tree the target follows and the upatches it has loaded
 (:doc:`/reference/cli/status`). Its one attribute, ``shirudo.quote``, is
 the TPM quote of the SHA-256 of the body by the attestation key of
 ``shirudo attest``. A target whose TPM does not answer sends no
-keepalive. Its severity follows the verdict:
+keepalive. A target with ``tpm.mode = none`` and ``enroll.provider =
+token`` sends the signature of its node key as ``shirudo.signature`` in
+place of the quote (:doc:`/reference/formats/keepalive`). Its severity
+follows the verdict:
 
 .. list-table::
    :header-rows: 1
@@ -93,9 +109,8 @@ Before you begin
 
 - On the target, ``shirudo`` stands for the runtime image's binary,
   ``/run/shirudo/runtime/usr/bin/shirudo`` (:ref:`runtime-invocation`).
-- The keepalive and map-export services run that binary through their
-  drop-ins (:ref:`unit-drop-ins`). Without them both services fail on an
-  enforcing target and nothing is sent.
+- The keepalive and map-export services invoke that binary directly
+  (:ref:`unit-drop-ins`).
 - A collector that accepts OTLP over HTTP with JSON bodies, reachable
   from the target over TLS 1.3.
 - On the operator host, the source directory of the target's config
@@ -114,10 +129,8 @@ The destination belongs in the signed config image, in
    .. code-block:: text
 
       map_export.otel_endpoint = https://<collector-host>:4318
-      map_export.tenant_id = <tenant>
 
-   ``<collector-host>`` is the collector's DNS name. ``<tenant>`` is an
-   optional label that the target sends as the ``X-Tenant-ID`` header.
+   ``<collector-host>`` is the collector's DNS name.
 
 #. Build, sign and activate the config, as described in
    :ref:`deliver-packages-config-update`.
@@ -131,7 +144,6 @@ The destination belongs in the signed config image, in
       ...
       map_export.json_path =
       map_export.otel_endpoint =
-      map_export.tenant_id = config-boot-keys
       map_export.otel_insecure = false
       map_export.otel_retries = 3
       map_export.s3_uri =
@@ -140,7 +152,7 @@ The destination belongs in the signed config image, in
 
    The first line says that the settings come from the authenticated
    config image. This target's config names no destination yet, so
-   ``map_export.otel_endpoint`` is empty. After your update it shows
+   ``map_export.otel_endpoint`` is empty. After your update, it shows
    your collector.
 
 The config image accepts these keys:
@@ -156,14 +168,13 @@ The config image accepts these keys:
        ``/v1/metrics``. ``http://`` is allowed only to ``localhost``,
        ``127.0.0.1`` and ``[::1]``, and a URL with a user name or
        password is refused. Default: empty.
-   * - ``map_export.tenant_id``
-     - Value of the ``X-Tenant-ID`` header, 1 to 128 characters from
-       ``A-Z``, ``a-z``, ``0-9``, ``.``, ``_`` and ``-``. Default: empty,
-       no header.
    * - ``map_export.otel_insecure``
      - ``true`` allows ``http://`` to any host and turns off certificate
        and host name checks for ``https://``. The command prints a
-       warning each time. Default: ``false``.
+       warning each time. With ``tenant.token_file`` set, an export
+       that would use either fails: the tenant token is never sent where
+       it can be read or to a collector nothing verified. Default:
+       ``false``.
    * - ``map_export.otel_retries``
      - Retries after a failed request, 0 to 10. Default: 3.
    * - ``map_export.json_path``
@@ -175,10 +186,10 @@ The config image accepts these keys:
        object. Requires ``map_export.otel_endpoint``. Default: empty.
    * - ``map_export.log_record_max_bytes``
      - Largest log record, 1 to 8388608 bytes, at most
-       ``map_export.otlp_max_bytes``. Default: 1048576.
+       ``map_export.otlp_max_bytes``. Default: ``1048576``.
    * - ``map_export.otlp_max_bytes``
      - Largest request body before compression, 1 to 8388608 bytes.
-       Default: 4194304.
+       Default: ``4194304``.
 
 The only other key the config image's ``shirudo.conf`` accepts is
 ``eventlog.max_bytes``. :doc:`/reference/configuration` lists
@@ -189,29 +200,43 @@ Set credentials and TLS material
 
 Credentials, headers and certificates are environment variables, not
 configuration. systemd reads them for both services from
-``/etc/shirudo/map-export.env``.
+``etc/shirudo/map-export.env`` of the config image, mounted at
+``/run/shirudo/config``.
 
 #. Write the variables your collector needs to
-   ``/etc/shirudo/map-export.env``:
+   ``etc/shirudo/map-export.env`` in the config image's source tree:
 
    .. code-block:: text
 
       OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20<token>
-      OTEL_EXPORTER_OTLP_CERTIFICATE=/etc/shirudo/collector-ca.pem
+      OTEL_EXPORTER_OTLP_CERTIFICATE=/run/shirudo/config/etc/shirudo/collector-ca.pem
 
    ``OTEL_EXPORTER_OTLP_HEADERS`` takes comma-separated
    ``<key>=<value>`` pairs with percent-encoded values, so ``%20`` is a
    space. It refuses ``Content-Type``, ``Content-Encoding``,
    ``Content-Length``, ``Host`` and ``User-Agent``.
    ``OTEL_EXPORTER_OTLP_CERTIFICATE`` names the CA bundle that signed
-   the collector's certificate. ``<token>`` is your collector's ingest
-   token.
+   the collector's certificate. The target opens the path as written, so
+   put the bundle in ``etc/shirudo`` of the config image's source tree
+   and name it under ``/run/shirudo/config``. A path outside the image
+   names a host file that root can replace. ``<token>`` is your
+   collector's ingest token. With ``tenant.token_file`` set in
+   ``shirudo.conf``, the target sends the tenant token as the
+   ``Authorization`` header instead, and refuses an ``authorization``
+   pair here.
 
-#. Make the file readable by root alone:
+#. Make the file readable by root alone. The image keeps the owner and
+   the mode the file has in the source tree:
 
    .. code-block:: console
 
-      target# chmod 0600 /etc/shirudo/map-export.env
+      operator$ sudo chown 0:0 <config-root>/etc/shirudo/map-export.env
+      operator$ sudo chmod 0600 <config-root>/etc/shirudo/map-export.env
+
+   ``<config-root>`` is the config image's source directory.
+
+#. Build the config image and activate it on the target, as
+   :ref:`deliver-packages-config-update` says.
 
 The target also reads these variables:
 
@@ -219,7 +244,7 @@ The target also reads these variables:
   ``OTEL_EXPORTER_OTLP_CLIENT_KEY`` for mutual TLS, both or neither
 - ``OTEL_EXPORTER_OTLP_COMPRESSION``: ``none`` or ``gzip``
 - ``OTEL_EXPORTER_OTLP_TIMEOUT``: milliseconds per attempt, 1 to 120000,
-  default 10000
+  default ``10000``
 - ``OTEL_EXPORTER_OTLP_PROTOCOL``: only ``http/json`` is accepted
 - ``AWS_REGION`` or ``AWS_DEFAULT_REGION``, ``AWS_ACCESS_KEY_ID``,
   ``AWS_SECRET_ACCESS_KEY``, ``AWS_SESSION_TOKEN``,
@@ -238,21 +263,23 @@ The endpoint variables behave differently for the two services:
 - ``upatch map --all`` sends OTLP only when ``map_export.otel_endpoint``
   is set. An endpoint variable alone does not turn the map export on.
 
-``/etc/shirudo/map-export.env`` is host state outside the signed
-config, and root on the target can change it. While the signed config
-names no endpoint, the file decides where keepalives go. Set the
-endpoint in the signed config.
+Root on the target can give the services other variables with a
+drop-in. While ``map_export.otel_endpoint`` is empty, the variables
+decide where keepalives go. Set the endpoint in the config image's
+``shirudo.conf``.
 
 Set up the collector
 --------------------
 
-The target speaks OTLP/HTTP with JSON bodies and nothing else:
+The target speaks OTLP/HTTP with JSON bodies and no other protocol:
 ``POST <base>/v1/logs`` and ``POST <base>/v1/metrics`` with
-``Content-Type: application/json``, optional ``Content-Encoding: gzip``
-and ``X-Tenant-ID``. It uses TLS 1.3 with the hybrid key exchange groups
-``X25519MLKEM768`` and ``SecP256r1MLKEM768`` only. A collector that
-offers no hybrid group is refused, unless its exact DNS name is in
-``tls.classical_hosts`` in the runtime image's
+``Content-Type: application/json``, optional ``Content-Encoding: gzip``,
+and ``Authorization: Bearer`` with the tenant token when
+``tenant.token_file`` names one. It uses TLS 1.3 with the hybrid key
+exchange groups ``SecP384r1MLKEM1024``, ``X25519MLKEM768`` and
+``SecP256r1MLKEM768`` only. A collector that offers no hybrid group is
+refused, unless its exact DNS name is in ``tls.classical_hosts`` in the
+runtime image's
 ``etc/shirudo/shirudo.conf``, which takes a new runtime image and a
 reboot.
 
@@ -293,6 +320,13 @@ reboot.
    to storage: a processor that parses it into a structure or rewrites
    it breaks the quote.
 
+The target names no tenant to route by: root on the target can change
+any header it sends with a drop-in for the unit. Route by a credential
+the backend checks instead, the tenant token or a client certificate, or
+by the key that signed the record: the example backend files each
+keepalive under the tenant its attestation key enrolled into
+(:doc:`/operate/backend/index`).
+
 Any HTTPS server that accepts those two requests works as a destination.
 It answers ``200`` to accept. A ``200`` whose ``partialSuccess`` reports
 rejected records counts as a failure. The target retries timeouts,
@@ -315,15 +349,19 @@ Check the pipeline
 
       target# shirudo status --otel
 
-   The command prints nothing. When no TPM answers or the quote fails,
-   it prints ``status: quote the keepalive: <reason>; nothing is sent``
-   and exits 1. When the send fails, it prints ``status: send the
+   The command prints no output when it sends the keepalive. When no TPM
+   answers or the quote fails, it prints
+   ``status: quote the keepalive: <reason>; nothing is sent`` and
+   exits 1. When the send fails, it prints ``status: send the
    keepalive: <reason>`` and exits 1. When no endpoint is configured, it
-   sends nothing and exits 0.
+   sends no keepalive and exits 0. See
+   :ref:`Telemetry in Troubleshoot by symptom <troubleshoot-telemetry>`
+   for what each reason means.
 
 #. Check that the collector printed a record with the event name
    ``shirudo.keepalive``, a ``stringValue`` body and the one attribute
-   ``shirudo.quote``.
+   ``shirudo.quote``, or ``shirudo.signature`` from a target without a
+   TPM.
 
 #. List the maps the loaded upatches pin:
 
@@ -340,11 +378,11 @@ Check the pipeline
 
    .. code-block:: console
 
-      target# shirudo upatch map <upatch> <map> --peek
+      target# shirudo upatch map <upatch> <map>
 
-   ``<upatch>`` and ``<map>`` are names from the list. ``--peek`` asks
-   the serializer for the interval it is collecting and leaves it for
-   the timer.
+   ``<upatch>`` and ``<map>`` are names from the list. Printed on
+   standard output, a map's serializer returns the interval it is
+   collecting and leaves it for the timer.
 
 #. Check that the timers run:
 
@@ -359,14 +397,18 @@ Map export without a destination
 configured. With no ``map_export.json_path`` and no
 ``map_export.otel_endpoint``, every run reads every pinned map, drains
 the maps that have a serializer, and prints the dump to its standard
-output, which systemd writes to the journal. That happens every 5
-seconds, and drained records are gone for any later exporter.
+output, which systemd writes to the journal. That happens 60 seconds
+after each previous run, and drained records are gone for any later
+exporter.
 
-If nothing consumes map snapshots, stop the timer:
+If nothing consumes map snapshots, stop the timer and mask it:
 
 .. code-block:: console
 
-   target# systemctl disable --now shirudo-map-export.timer
+   target# systemctl mask --now shirudo-map-export.timer
+
+The ``.deb`` package enables its units again on every upgrade, and a
+masked unit stays off.
 
 Maps and decoders
 -----------------
@@ -420,6 +462,17 @@ eventlog, is read with ``shirudo status --json`` on the target.
        pass retries it at a cost to the target until the device changes
        or the upatch is unloaded. Alert on it, and end it as
        :doc:`/operate/run/read-status` describes.
+   * - ``BinariesCovered``, the eighth pair of ``cond``, at ``10``,
+       ``WARN``
+     - A file a loaded upatch labels or probes runs without it, most
+       often because an upgrade replaced the binary, or the check could
+       not run. The upatch stays loaded and its evidence unchanged, so
+       this pair and the ``degraded`` verdict are what shows it. After
+       a reboot in that state the pair stands for a upatch the boot's
+       restore left out, until the boot after. Run
+       ``shirudo status`` on the target for the file and the reason,
+       and load the upatch again as :doc:`/operate/run/read-status`
+       describes.
    * - A counter of ``tamper`` rises
      - Something on the target tried an operation the guards refused.
        The counters start at zero each boot. See
@@ -436,6 +489,13 @@ eventlog, is read with ``shirudo status --json`` on the target.
    * - Bit 2 of ``flags``, ``tree_log_mismatch``
      - The tree eventlog or the outcomes record does not agree with the
        tree state.
+   * - Bit 4 of ``flags``, ``tree_op_pending``, in several keepalives
+     - A tree operation did not complete, and the verdict is
+       ``degraded``. A sync that was killed or could not fetch the
+       artifact finishes it within a minute; a load the target refuses
+       fails again at every sync. Run ``shirudo status`` on the target
+       for the operation, ``TreeApplied``, and read
+       :doc:`/operate/run/read-status`.
    * - ``version_id`` is not the build you deployed
      - The target runs another shirudo build.
 
@@ -452,10 +512,12 @@ Limits
   image's settings and the environment. While an activation is pending,
   it uses the pending config's settings only when that config is the one
   mounted. To keep keepalives arriving in those states, also set
-  ``OTEL_EXPORTER_OTLP_ENDPOINT`` in ``/etc/shirudo/map-export.env``.
+  ``OTEL_EXPORTER_OTLP_ENDPOINT`` in the config image's
+  ``map-export.env``. systemd reads it from whichever config image is
+  mounted at ``/run/shirudo/config``.
   The map export is refused in those states.
-- The keepalive interval is 60 seconds after the previous run ends, not
-  a fixed schedule. Size the alert for a missing keepalive to several
+- The keepalive interval is 60 to 75 seconds after the previous run
+  ends, not a fixed schedule. Size the alert for a missing keepalive to several
   intervals plus the 30-second lock wait, and to the longest tree sync
   your targets run.
 

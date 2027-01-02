@@ -33,7 +33,7 @@ Comparison
    * - CI
      - Every tier on every push
      - Unit tests, ``ci-checks``, and host functional tests (``VM=0``)
-     - None
+     - Unit tests under QEMU user emulation, after each push to ``main``
    * - Test VM
      - Boots on x86-64 hosts
      - Boots on arm64 hosts; ``t1007`` checks its settings without
@@ -54,10 +54,17 @@ Comparison
      - Included in the external kernel build
      - Included in the external kernel build
    * - BPF trampolines (``lsm``, ``fentry``, ``fexit``, ``fmod_ret``)
-     - 36 programs per function
-     - 37 programs per function
-     - 38 programs per function, and only on a kernel built without
+     - As many programs per function as fit a 4 KiB image: 57 ``fentry``
+       or ``fexit`` programs, about 35 of the other two kinds
+     - As many as fit a 4 KiB image: about 33 ``lsm`` or ``fmod_ret``
+       programs
+     - As many as fit a 4 KiB image, and only on a kernel built without
        ``CONFIG_CFI``
+   * - ``fmod_ret`` on functions the kernel build tags
+       (``CONFIG_BPF_FMODRET_SCAN``)
+     - Yes
+     - Yes
+     - No, only on declared targets
    * - BPF arenas
      - Yes
      - Yes; atomic read-modify-write on arena memory needs the LSE
@@ -86,7 +93,7 @@ x86-64
 
 - Targets need upstream commit ``31ac959c915c``, which shirudo carried
   until bpf-next took it. Without it, a kernel whose functions can start
-  at an odd address, such as one built with gcc 13 and
+  at an odd address, such as one built with GCC 13 and
   ``CONFIG_CC_OPTIMIZE_FOR_SIZE=y``, can crash when a BPF trampoline is
   updated. :doc:`/operate/plan/system-requirements` says which
   kernels need it.

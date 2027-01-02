@@ -19,7 +19,7 @@
 
 #define FIXTURES	"fixtures/keepalive/"
 #define FIXTURE_BODY_MAX	1200
-#define ALL_OK		5461
+#define ALL_OK		21845
 #define STRING_MAX	255
 
 #define VERSION_ID \
@@ -35,9 +35,9 @@
 #define ONES \
 	"ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 #define ROOT_AFTER_1 \
-	"04f83540c1727aefcf3c53449a99594c8fd1cc15e1466dbdbf3168cc8f9dc136"
+	"c45f4e1a5e948ce3e2e3a81add3c9f50ebb5c25c580b29785b8d2df403ea9dbb"
 #define ROOT_AFTER_3 \
-	"154522480ff8884daa95589e80f26f20248bbf9c192dfbb3cee04e03b4f136a1"
+	"b90f96d03ebc2149e51273ac354f32defc039d78402edead0745a9f54cc811ec"
 #define SET_1_0_0 \
 	"6c9e113d02cd14646f617d7bba4a092b91bc3802dfdaae50e2fef7a01e0580aa"
 #define SET_1_1_0 \
@@ -154,19 +154,38 @@ static void cond_of_all_ok(void)
 		{ .type = "TpmMeasured", .status = "OK" },
 		{ .type = "ConfigActive", .status = "OK" },
 		{ .type = "XdpCovered", .status = "OK" },
+		{ .type = "BinariesCovered", .status = "OK" },
 	};
 	static const struct condition reordered[] = {
 		{ .type = "XdpCovered", .status = "OK" },
 		{ .type = "ChainIntact", .status = "OK" },
 		{ .type = "ConfigActive", .status = "OK" },
 		{ .type = "LsmAttached", .status = "OK" },
+		{ .type = "BinariesCovered", .status = "OK" },
 		{ .type = "TpmMeasured", .status = "OK" },
 		{ .type = "KeyringSealed", .status = "OK" },
 		{ .type = "UpatchesMeasured", .status = "OK" },
 	};
 
-	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)), 5461);
-	EXPECT_EQ(keepalive_cond(reordered, ARRAY_SIZE(reordered)), 5461);
+	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)), ALL_OK);
+	EXPECT_EQ(keepalive_cond(reordered, ARRAY_SIZE(reordered)), ALL_OK);
+}
+
+static void cond_has_no_pair_for_the_tree(void)
+{
+	static const struct condition conds[] = {
+		{ .type = "LsmAttached", .status = "OK" },
+		{ .type = "KeyringSealed", .status = "OK" },
+		{ .type = "ChainIntact", .status = "OK" },
+		{ .type = "UpatchesMeasured", .status = "OK" },
+		{ .type = "TpmMeasured", .status = "OK" },
+		{ .type = "ConfigActive", .status = "OK" },
+		{ .type = "XdpCovered", .status = "OK" },
+		{ .type = "BinariesCovered", .status = "OK" },
+		{ .type = "TreeApplied", .status = "WARN" },
+	};
+
+	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)), ALL_OK);
 }
 
 static void cond_of_a_config_warning(void)
@@ -179,9 +198,11 @@ static void cond_of_a_config_warning(void)
 		{ .type = "TpmMeasured", .status = "OK" },
 		{ .type = "ConfigActive", .status = "WARN" },
 		{ .type = "XdpCovered", .status = "OK" },
+		{ .type = "BinariesCovered", .status = "OK" },
 	};
 	static const struct condition reordered[] = {
 		{ .type = "ConfigActive", .status = "WARN" },
+		{ .type = "BinariesCovered", .status = "OK" },
 		{ .type = "XdpCovered", .status = "OK" },
 		{ .type = "TpmMeasured", .status = "OK" },
 		{ .type = "UpatchesMeasured", .status = "OK" },
@@ -190,8 +211,8 @@ static void cond_of_a_config_warning(void)
 		{ .type = "LsmAttached", .status = "OK" },
 	};
 
-	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)), 6485);
-	EXPECT_EQ(keepalive_cond(reordered, ARRAY_SIZE(reordered)), 6485);
+	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)), 22869);
+	EXPECT_EQ(keepalive_cond(reordered, ARRAY_SIZE(reordered)), 22869);
 }
 
 static void cond_leaves_a_missing_condition_at_zero(void)
@@ -203,9 +224,10 @@ static void cond_leaves_a_missing_condition_at_zero(void)
 		{ .type = "TpmMeasured", .status = "OK" },
 		{ .type = "ConfigActive", .status = "OK" },
 		{ .type = "XdpCovered", .status = "OK" },
+		{ .type = "BinariesCovered", .status = "OK" },
 	};
 
-	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)), 5461 & ~(3 << 4));
+	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)), ALL_OK & ~(3 << 4));
 	EXPECT_EQ(keepalive_cond(conds, 0), 0);
 }
 
@@ -215,11 +237,12 @@ static void cond_places_each_status_by_name(void)
 		{ .type = "XdpCovered", .status = "ALERT" },
 		{ .type = "Unknown", .status = "ALERT" },
 		{ .type = "LsmAttached", .status = "ALERT" },
+		{ .type = "BinariesCovered", .status = "WARN" },
 		{ .type = "KeyringSealed", .status = "WARN" },
 	};
 
 	EXPECT_EQ(keepalive_cond(conds, ARRAY_SIZE(conds)),
-		  (3 << 12) | (2 << 2) | 3);
+		  (2 << 14) | (3 << 12) | (2 << 2) | 3);
 }
 
 static void cond_follows_the_order_conditions_returns(void)
@@ -234,7 +257,8 @@ static void cond_follows_the_order_conditions_returns(void)
 	__u16 cond = keepalive_cond(conds, n);
 
 	ASSERT_EQ(n, CONDITIONS_MAX);
-	for (i = 0; i < n; i++)
+	EXPECT_STREQ(conds[n - 1].type, "TreeApplied");
+	for (i = 0; i < n - 1; i++)
 		EXPECT_NE((cond >> (2 * i)) & 3, 0);
 	EXPECT_EQ(cond & 3, 1);
 }
@@ -521,6 +545,23 @@ static void body_tells_an_empty_mask_from_none(void)
 	expect_member(&in, ",\"mask\":\"\",\"set_sha256\":");
 }
 
+/* Only a node that joined through a snapshot says where. */
+static void body_names_the_join_of_a_snapshot(void)
+{
+	struct keepalive_input in = node_a_at_1_0_0();
+	char body[KEEPALIVE_BODY_MAX];
+	size_t len;
+
+	ASSERT_EQ(keepalive_emit(&in, body, sizeof(body), &len), 0);
+	EXPECT_TRUE(!span_find(body, len, "join_seq"));
+	in.join_seq = 128;
+	in.mask = NULL;
+	expect_member(&in, ",\"mask\":null,\"join_seq\":128,\"set_sha256\":");
+	in.tree = false;
+	ASSERT_EQ(keepalive_emit(&in, body, sizeof(body), &len), 0);
+	EXPECT_TRUE(!span_find(body, len, "join_seq"));
+}
+
 struct key_walk {
 	size_t	n;
 	size_t	depth;
@@ -764,6 +805,7 @@ static void body_of_the_largest_values_fits(void)
 		.base_root = ONES,
 		.projection_root = ONES,
 		.mask = mask,
+		.join_seq = ~0ULL,
 		.set_sha256 = ONES,
 		.count = ~0ULL,
 		.not_ok = ~0ULL,
@@ -785,7 +827,7 @@ static void body_of_the_largest_values_fits(void)
 	in.integrity = integrity;
 
 	ASSERT_EQ(keepalive_emit(&in, body, sizeof(body), &whole), 0);
-	EXPECT_EQ(whole, 3900);
+	EXPECT_EQ(whole, 3932);
 	EXPECT_LT(whole, KEEPALIVE_BODY_MAX);
 	EXPECT_EQ(keepalive_emit(&in, body, whole, &len), -ENOSPC);
 	EXPECT_EQ(keepalive_emit(&in, body, whole + 1, &len), 0);
@@ -795,17 +837,21 @@ static void body_of_the_largest_values_fits(void)
  * A node read by a snapshot. Each state read gives the next of seqs as
  * last_seq and the last one past the end, or with no seqs a last_seq
  * that moves on every read; each pending() call gives the next of
- * pending, false past the end.
+ * pending, and each leaving() call the next of leaving, false past the
+ * end.
  */
 struct fake_node {
 	const __s64	*seqs;
 	int		n_seqs;
 	const bool	*pending;
 	int		n_pending;
+	const bool	*leaving;
+	int		n_leaving;
 	int		state_rc;
 	int		collect_ret;
 	int		reads;
 	int		pending_calls;
+	int		leaving_calls;
 	int		collects;
 };
 
@@ -813,6 +859,8 @@ struct fake_node {
 			.n_seqs = ARRAY_SIZE(((const __s64[]){ __VA_ARGS__ }))
 #define PENDING(...)	.pending = (const bool[]){ __VA_ARGS__ },	\
 			.n_pending = ARRAY_SIZE(((const bool[]){ __VA_ARGS__ }))
+#define LEAVING(...)	.leaving = (const bool[]){ __VA_ARGS__ },	\
+			.n_leaving = ARRAY_SIZE(((const bool[]){ __VA_ARGS__ }))
 
 #define MOVING_FROM	100
 
@@ -839,6 +887,14 @@ static bool fake_pending(void *ctx)
 	return call < node->n_pending && node->pending[call];
 }
 
+static bool fake_leaving(void *ctx)
+{
+	struct fake_node *node = ctx;
+	int call = node->leaving_calls++;
+
+	return call < node->n_leaving && node->leaving[call];
+}
+
 static int fake_collect(void *ctx, const struct tree_state *state,
 			int state_rc)
 {
@@ -851,6 +907,7 @@ static int fake_collect(void *ctx, const struct tree_state *state,
 static const struct keepalive_snapshot_ops fake_ops = {
 	.read_state	= fake_read_state,
 	.pending	= fake_pending,
+	.leaving	= fake_leaving,
 	.collect	= fake_collect,
 };
 
@@ -925,6 +982,24 @@ static void snapshot_tells_the_pending_operation_of_its_last_try(void)
 	EXPECT_EQ(node.pending_calls, 4);
 }
 
+/* A leave that starts or ends around the read is told, like an operation. */
+static void snapshot_sees_a_leave_before_or_after_it_reads(void)
+{
+	struct fake_node before = { SEQS(7), LEAVING(true, false) };
+	struct fake_node after = { SEQS(7), LEAVING(false, true) };
+	struct fake_node both = { SEQS(7), PENDING(true, true),
+				  LEAVING(true, true) };
+	struct fake_node earlier = { SEQS(7, 8), LEAVING(true, true) };
+	struct tree_state state;
+
+	EXPECT_UEQ(snapshot_of(&before, &state), KEEPALIVE_TREE_LEAVING);
+	EXPECT_UEQ(snapshot_of(&after, &state), KEEPALIVE_TREE_LEAVING);
+	EXPECT_UEQ(snapshot_of(&both, &state),
+		   KEEPALIVE_TREE_OP_PENDING | KEEPALIVE_TREE_LEAVING);
+	EXPECT_UEQ(snapshot_of(&earlier, &state), 0);
+	EXPECT_EQ(earlier.leaving_calls, 4);
+}
+
 static void snapshot_of_no_tree_settles(void)
 {
 	struct fake_node node = { .state_rc = -ENOENT };
@@ -957,6 +1032,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(mask_refuses_a_code_past_two_bits),
 	UNIT_CASE(mask_refuses_a_buffer_too_small),
 	UNIT_CASE(cond_of_all_ok),
+	UNIT_CASE(cond_has_no_pair_for_the_tree),
 	UNIT_CASE(cond_of_a_config_warning),
 	UNIT_CASE(cond_leaves_a_missing_condition_at_zero),
 	UNIT_CASE(cond_places_each_status_by_name),
@@ -970,6 +1046,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(body_without_a_tree_ignores_the_tree_values),
 	UNIT_CASE(body_gives_each_nullable_key_as_null),
 	UNIT_CASE(body_tells_an_empty_mask_from_none),
+	UNIT_CASE(body_names_the_join_of_a_snapshot),
 	UNIT_CASE(body_has_every_key_in_order),
 	UNIT_CASE(tamper_counters_keep_their_places),
 	UNIT_CASE(integrity_counters_keep_their_places),
@@ -985,6 +1062,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(snapshot_sees_a_pending_operation_before_it_reads),
 	UNIT_CASE(snapshot_sees_a_pending_operation_after_it_reads),
 	UNIT_CASE(snapshot_tells_the_pending_operation_of_its_last_try),
+	UNIT_CASE(snapshot_sees_a_leave_before_or_after_it_reads),
 	UNIT_CASE(snapshot_of_no_tree_settles),
 	UNIT_CASE(snapshot_stops_at_a_failed_collect),
 	{}

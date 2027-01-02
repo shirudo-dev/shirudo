@@ -3,9 +3,12 @@
 # Copyright (c) 2026 Authors of shirudo
 #
 # t9109 -- the whole keepalive pipeline on real data, with no fixture at a
-# seam. The operator builds xfs-fix 1.0.0 and 1.1.0 and appends add,
-# delete and add to a tree; the fresh edge node (role=edge) and node B
-# (role=core) sync it and send quoted keepalives through the backend's
+# seam. The operator builds xfs-fix 1.0.0 and 1.1.0 and creates a tree,
+# which the fresh edge node (role=edge) and node B (role=core) sync at seq
+# 0, then appends add, delete and add to it. The nodes sync it by a walk
+# from seq 0, not through the snapshot its head names, which only a node
+# without a state for the tree joins through, so that each has an outcome
+# for every operation, and send quoted keepalives through the backend's
 # collector; the backend's tree ingest and sbom-scan jobs load the tree
 # and the SBOM of the nodes' image; and node_status and node_vulns give
 # each node's health and exposure. A body altered in transit is refused.
@@ -51,13 +54,6 @@ node_wait edge 0 && node_wait b 0 ||
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 
-# The payload_sha256 of the upatch xfs-fix in the package of release $1.
-payload() {
-	tar -xzf "$W/pkg/$1/xfs-fix-$1.bee" -C "$W/pkg/$1" &&
-	"$S" upatch info --json "$W/pkg/$1/xfs-fix-$1/upatches/xfs-fix.upatch" |
-		python3 -c 'import json, sys; print(json.load(sys.stdin)["payload_sha256"])'
-}
-
 # Print the rows of node_status, the age of the record aside.
 status_rows() {
 	ch "SELECT ak_name, status, trust, failed_check,
@@ -77,23 +73,30 @@ test_expect_success 'the backend starts empty, with its schema loaded' '
 	test "$(ch "SELECT count() FROM shirudo.tree_ops")" = 0
 '
 
-# 1.1.0 differs from 1.0.0 in its program name, so that the two payloads
-# differ and the backend has to pick the one the node loaded.
+# The payloads of 1.0.0 and 1.1.0 differ, so that the backend has to pick
+# the one the node loaded.
 test_expect_success 'the operator builds xfs-fix 1.0.0 and 1.1.0' '
-	for v in 1.0.0 1.1.0; do
-		mkdir -p "$W/pkg/$v" &&
-		cp -R "$FIX/xfs-fix" "$W/pkg/$v/xfs-fix" &&
-		ln -s "$REPO/vendor" "$W/pkg/$v/xfs-fix/vendor" &&
-		ln -s "$REPO/bpf" "$W/pkg/$v/xfs-fix/bpf" || exit 1
-	done &&
-	sed -i "s/BPF_PROG(xfs_fix)/BPF_PROG(xfs_fix_1_1)/" \
-		"$W/pkg/1.1.0/xfs-fix/xfs-fix.bpf.c" &&
-	for v in 1.0.0 1.1.0; do
-		(cd "$W/pkg/$v" && "$S" bpm build xfs-fix --version "$v" \
-			--keys-dir "$KEYS") >&2 &&
-		payload "$v" >"$W/payload-$v" || exit 1
-	done &&
-	! cmp -s "$W/payload-1.0.0" "$W/payload-1.1.0"
+	packages_build 1.0.0/xfs-fix 1.1.0/xfs-fix &&
+	! cmp -s "$W/payload-xfs-fix-1.0.0" "$W/payload-xfs-fix-1.1.0"
+'
+
+test_expect_success 'both nodes trust the CA and reach the registry' '
+	node_reach edge &&
+	node_reach b
+'
+
+test_expect_success 'the operator creates the tree and both nodes sync it at seq 0' '
+	"$S" bpm tree create "$TREE" --tree-id pipeline --keys-dir "$KEYS" >&2 &&
+	for n in edge b; do
+		unit_ok "$n" shirudo-bpm-tree-sync.service &&
+		on "$n" cat "$STATE/state.json" >"$W/state-$n" &&
+		python3 - "$W/state-$n" <<-\PY || exit 1
+		import json, sys
+		state = json.load(open(sys.argv[1]))
+		assert (state["last_seq"], state["generation"]) == (0, 1), state
+		assert "join_seq" not in state, state
+		PY
+	done
 '
 
 test_expect_success 'the operator appends add 1.0.0, delete 1.0.0 and add 1.1.0' '
@@ -103,14 +106,15 @@ test_expect_success 'the operator appends add 1.0.0, delete 1.0.0 and add 1.1.0'
 		--keys-dir "$KEYS" --tree-id pipeline --op delete >&2 &&
 	"$S" bpm tree append "$W/pkg/1.1.0/xfs-fix-1.1.0.bee" "$TREE" \
 		--keys-dir "$KEYS" --tree-id pipeline >&2 &&
-	"$S" bpm tree show "$TREE" --cert "$KEYS/cert.der" >"$W/show.json"
+	"$S" bpm tree show "$TREE" --cert "$KEYS/cert.der" --walk >"$W/walk"
 '
 
 test_expect_success 'the ingest job loads the publication with its fixes' '
 	"$BACKEND/jobs/tree-ingest" --shirudo "$S" --cert "$KEYS/cert.der" \
 		"$TREE" >&2 &&
-	test "$(ch "SELECT tree_id, generation, head_seq FROM shirudo.tree_pubs FINAL")" = \
-		"$(printf "pipeline\t3\t3")" &&
+	printf "pipeline\t%s\t3\n" 6 7 >"$W/pubs" &&
+	ch_cmp "SELECT tree_id, generation, head_seq FROM shirudo.tree_pubs FINAL
+		ORDER BY generation" "$W/pubs" &&
 	printf "1\tadd\txfs-fix\n2\tdelete\txfs-fix\n3\tadd\txfs-fix\n" >"$W/ops" &&
 	ch_cmp "SELECT seq, op, id FROM shirudo.tree_ops FINAL
 		WHERE tree_id = '\''pipeline'\'' ORDER BY seq" "$W/ops" &&
@@ -119,17 +123,8 @@ test_expect_success 'the ingest job loads the publication with its fixes' '
 		ORDER BY seq" "$W/fixes" &&
 	ch "SELECT operation_digest FROM shirudo.tree_ops FINAL
 		WHERE tree_id = '\''pipeline'\'' ORDER BY seq" >"$W/digests" &&
-	python3 -c "import json, sys
-show = json.load(open(sys.argv[1]))
-ops = show[\"document\"][\"operations\"]
-print(\"\\n\".join(op[\"operation_digest\"].removeprefix(\"sha256:\") for op in ops))
-" "$W/show.json" >"$W/published" &&
+	python3 "$CHECKS" operations "$W/walk" | cut -f 4 >"$W/published" &&
 	diff -u "$W/published" "$W/digests" >&2
-'
-
-test_expect_success 'both nodes trust the CA and reach the registry' '
-	node_reach edge &&
-	node_reach b
 '
 
 test_expect_success 'the sync applies 01 01 01 on the edge node and 10 10 10 on node B' '
@@ -141,7 +136,8 @@ test_expect_success 'the sync applies 01 01 01 on the edge node and 10 10 10 on 
 	import json, sys
 	edge, b = (json.load(open(path)) for path in sys.argv[1:3])
 	for view in edge, b:
-	    assert view["last_seq"] == 3 and view["generation"] == 3, view
+	    assert view["last_seq"] == 3 and view["generation"] == 7, view
+	    assert view["join_seq"] == 0, view
 	assert edge["outcomes"] == [1, 1, 1], edge
 	assert b["outcomes"] == [2, 2, 2], b
 	assert b["projection_root"] == "0" * 64, b
@@ -166,6 +162,7 @@ test_expect_success 'node B keeps the attestation key its builder recorded' '
 '
 
 test_expect_success 'the operator enrolls node B from its builder'\''s records' '
+	"$BACKEND/jobs/tenants-put" acme >&2 &&
 	"$BACKEND/jobs/enroll-put" "$NODES_DIR/node-b/enroll.json" >&2 &&
 	test "$(ch "SELECT ek_name FROM shirudo.enrollments FINAL
 		WHERE ak_name = '\''$(node_builder_name b ak)'\''")" = "$(node_builder_name b ek)"
@@ -202,10 +199,10 @@ test_expect_success 'node_status shows both nodes healthy, node B enrolled, with
 	root=$(python3 -c "import json, sys; print(json.load(open(sys.argv[1]))[\"projection_root\"][:8])" \
 		"$W/view-edge") &&
 	grep -qx "4 chain: pass, root $root" "$W/log-edge" &&
-	grep -qx "5 head: pass, seq 3 of 3, generation 3" "$W/log-edge" &&
+	grep -qx "5 head: pass, seq 3 of 3, generation 7" "$W/log-edge" &&
 	grep -qx "6 set: pass, 1 loaded" "$W/log-edge" &&
 	grep -qx "4 chain: pass, root 00000000" "$W/log-b" &&
-	grep -qx "5 head: pass, seq 3 of 3, generation 3" "$W/log-b" &&
+	grep -qx "5 head: pass, seq 3 of 3, generation 7" "$W/log-b" &&
 	grep -qx "6 set: pass, 0 loaded" "$W/log-b" &&
 	test "$(ch "SELECT mask FROM shirudo.keepalive_latest FINAL
 		WHERE ak_name = '\''$(ak edge)'\''")" = VA== &&
@@ -226,7 +223,7 @@ test_expect_success 'the backend holds what each node recorded and loaded' '
 			WHERE ak_name = '\''$(ak "$n")'\'' FORMAT JSONEachRow" >"$W/latest-$n" &&
 		python3 - "$n" "$W/latest-$n" "$W/view-$n" "$W/keepalive-$n" \
 			"$W/set-$n" "$W/roots" "$W/digests" \
-			"$(cat "$W/payload-1.1.0")" <<-\PY || exit 1
+			"$(cat "$W/payload-xfs-fix-1.1.0")" <<-\PY || exit 1
 		import hashlib, json, sys
 		n = sys.argv[1]
 		latest, view, body = (json.load(open(p)) for p in sys.argv[2:5])
@@ -238,7 +235,7 @@ test_expect_success 'the backend holds what each node recorded and loaded' '
 		assert view["outcome_root"] == view["projection_root"], view
 		assert latest["mask"] == view["mask"], (latest, view)
 		assert latest["set_sha256"] == body["set_sha256"] == listed, (latest, body, listed)
-		assert (latest["last_seq"], latest["generation"]) == (3, 3), latest
+		assert (latest["last_seq"], latest["generation"]) == (3, 7), latest
 		assert view["history_root"] == history, (view, history)
 		if n == "edge":
 		    assert view["chained"] == digests, (view, digests)
@@ -275,7 +272,7 @@ test_expect_success 'the sbom-scan job reads every state of the SBOM store' '
 	    "end2end-spdx": (data, sha, "spdx-json"),
 	}
 	for name, (body, digest, sbom_format) in images.items():
-	    where = os.path.join(store, image_id, name, "-")
+	    where = os.path.join(store, "-", image_id, name, "-")
 	    os.makedirs(where)
 	    meta = {"image_id": image_id, "image_version": name, "image_root": "",
 	            "sbom_sha256": digest, "built_at": "2026-11-12T08:00:00Z"}

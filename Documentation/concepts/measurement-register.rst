@@ -47,8 +47,8 @@ Why per boot
 ------------
 
 BPF programs do not survive a reboot. At every boot, ``init`` loads the
-archived upatches again and starts the register from zero, so the register
-describes this boot's kernel and nothing older.
+archived upatches again and starts the register from zero, so the
+register describes this boot's kernel and no earlier boot.
 
 A per-boot register has a second benefit. Its value is a function of four
 inputs: the trusted certificates, the upatch set restored at boot, the
@@ -59,9 +59,8 @@ needs no history from the target.
 Who can write it
 ----------------
 
-A register is only as good as its writers. If any process could extend
-it, root could record a load that never happened, and a correct value
-would prove nothing.
+If any process could extend the register, root could record a load that
+never happened, and the operator could not trust its value.
 
 The index's write policy requires a signature from a writer key for every
 extend. ``init`` creates that key inside the TPM at boot, and the private
@@ -130,7 +129,7 @@ lists the events.
        that key signed
      - The revoked certificate's digest
 
-A revocation applied at boot is not an event of its own. The ``init``
+A revocation applied at boot is not a separate event. The ``init``
 event covers the certificates that remain trusted.
 
 Boot restore adds exactly one event, the ``init`` event, however many
@@ -186,7 +185,7 @@ passes them.
 
 Register and log advance together. A load or unload that would push the
 eventlog past the ``eventlog.max_bytes`` setting refuses with
-``eventlog_full`` before it changes anything.
+``eventlog_full`` before it loads or unloads a program.
 
 Config image activations are measured separately, into a static PCR that
 the runtime image's bootstrap settings select. :doc:`/internals/config-images`
@@ -197,9 +196,10 @@ Attestation
 
 To read the register without trusting the target, the operator chooses a
 fresh nonce and runs ``shirudo attest --nonce=<hex>`` on the target. The
-TPM produces two signed statements: a quote over a set of PCRs, by default
-0 to 7, 9 and 11 to 15, and a certification of the register's name and
-value. It signs both with its attestation key, a restricted signing key
+TPM certifies the measurement register, quotes the selected PCRs and certifies
+the register again. The two readings must agree, and each signature is
+bound to the preceding step. The default PCRs are 0 to 7, 9 and 11 to 15.
+The TPM uses its attestation key, a restricted signing key
 that it derives from its endorsement seed with a fixed template, so the
 same TPM always yields the same key. The command adds this boot's
 eventlog records and the TPM's endorsement key, and writes the evidence
@@ -250,16 +250,17 @@ What attestation does not prove
 - ``shirudo attest verify`` passes weaker checks than the ones above when
   the operator omits options. Without ``--ak-name`` it only warns that the
   signer is not pinned. Without ``--cert`` or ``--expect-chain`` it checks
-  no expected state, and ``verdict: ok`` then means that the evidence is
+  no expected state, and ``Verdict: OK`` then means that the evidence is
   consistent with itself. ``--allow-runtime-events`` accepts any events
   after boot that replay. ``--require-initrd`` reads the target's own
   record, and pinning PCR 11 with ``--expect-bind-pcr`` is what shows that
   the binding happened in the initrd. The :doc:`/security/threat-model`
   lists these among the threats to resolve.
-- It says nothing about earlier boots, because the register clears at
+- It does not cover earlier boots, because the register clears at
   every TPM reset.
-- The evidence is signed with ECDSA on P-256, a classical algorithm,
-  because TPMs implement no post-quantum signature. The artifacts it
+- The evidence is signed with ECDSA on P-384, a classical algorithm,
+  because TPM chips in deployed machines implement no post-quantum
+  signature (:doc:`/concepts/background/pqc`). The artifacts it
   describes are signed with ML-DSA-87.
 - ``shirudo status`` and the telemetry a target exports are not evidence.
   Both are the target's own account, read through the target's own

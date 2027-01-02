@@ -121,11 +121,19 @@ ignored_types() {
 
 # The C the project writes: not the vendored libbpf, not the BTF dump the
 # kernel-cve package carries and not the headers make -C
-# upatches/kernel-obs lists generates. A git command limited to it.
+# upatches/kernel-obs lists generates. A command limited to it.
 git_c() {
-	git "$@" -- '*.c' '*.h' ':(exclude)vendor/' \
+	"$@" -- '*.c' '*.h' ':(exclude)vendor/' \
 		':(exclude)upatches/kernel-cve/vmlinux.h' \
 		':(exclude)*_generated.h'
+}
+
+# git show or git diff as a plain patch: the git config can change the
+# prefixes, force color or name an external diff.
+git_patch() {
+	cmd=$1
+	shift
+	git "$cmd" --default-prefix --no-color --no-ext-diff "$@"
 }
 
 verified() {
@@ -427,13 +435,16 @@ annotate() {
 	fi
 }
 
-# Two BPF forms checkpatch does not know. A pointer into an arena carries
+# Three BPF forms checkpatch does not know. A pointer into an arena carries
 # the __arena address space, which checkpatch takes for an identifier and
-# the * after it for a multiplication; it becomes __user, an annotation
-# checkpatch parses. A BPF program names a kernel symbol or a kconfig value
-# with an extern __ksym or __kconfig declaration, which AVOID_EXTERNS
-# flags; such a declaration loses its extern, so the check stays on for
-# every other extern.
+# the * after it for a multiplication; it becomes __iomem, an annotation
+# checkpatch parses, and one as long, so that the lines continued under an
+# open parenthesis stay aligned with it. A BPF program names a kernel symbol
+# or a kconfig value with an extern __ksym or __kconfig declaration, which
+# AVOID_EXTERNS flags; such a declaration loses its extern, so the check
+# stays on for every other extern. And checkpatch takes the (void) before a
+# __ksym for a cast with a space after it; the __ksym becomes __cold, an
+# attribute it knows and as long.
 bpf_idioms() {
 	perl -ne '
 	sub flush {
@@ -455,7 +466,10 @@ bpf_idioms() {
 		flush() if /;\s*$/;
 		next;
 	}
-	s/\b__arena\b/__user/g if /^[-+ ]/ && !/^(?:\+\+\+|---) /;
+	if (/^[-+ ]/ && !/^(?:\+\+\+|---) /) {
+		s/\b__arena\b/__iomem/g;
+		s/\(void\) __ksym\b/(void) __cold/g;
+	}
 	print;
 	END { flush() if $in }
 	'
@@ -509,7 +523,7 @@ check_commits() {
 	for c in $commits; do
 		i=$((i + 1))
 		printf '[%d/%d] %s\n' "$i" "$n" "$(git log -1 --format='%h ("%s")' "$c")"
-		git_c show --format=email "$c" >"$work/raw"
+		git_c git_patch show --format=email "$c" >"$work/raw"
 		if ! grep -q '^diff --git ' "$work/raw"; then
 			{ git log -1 --format=email "$c"; fake_diff; } >"$work/raw"
 		fi
@@ -526,7 +540,7 @@ check_commits() {
 }
 
 check_diff() {
-	git_c diff HEAD >"$work/raw"
+	git_c git_patch diff HEAD >"$work/raw"
 	if ! grep -q '^diff --git ' "$work/raw"; then
 		printf 'style: no uncommitted changes to C sources\n'
 		return
@@ -552,12 +566,12 @@ list_types() {
 
 check_files() {
 	if [ $# -eq 0 ]; then
-		set -- $(git_c ls-files)
+		set -- $(git_c git ls-files)
 	fi
 	: >"$work/raw"
 	for f in "$@"; do
 		[ -f "$f" ] || die "$f: no such file"
-		git diff --no-index -- /dev/null "$f" >>"$work/raw" || :
+		git_patch diff --no-index -- /dev/null "$f" >>"$work/raw" || :
 	done
 	check_patch "$work/raw" --no-signoff || exit 1
 	printf 'style: %d files checked\n' "$#"

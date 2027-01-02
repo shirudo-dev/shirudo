@@ -27,7 +27,19 @@ enum otel_mode {
 
 struct otel_opts {
 	const char	*endpoint;
-	const char	*tenant_id;
+	/*
+	 * Sent as "Authorization: Bearer", by which the backend files what
+	 * is sent under the tenant; an Authorization header of
+	 * OTEL_EXPORTER_OTLP_HEADERS beside it is refused.
+	 */
+	const char	*bearer;
+	/*
+	 * Put another token in the buffer bearer points at once a collector
+	 * refused it with a 401; NULL where there is no other. 0 or -errno,
+	 * printed.
+	 */
+	int		(*bearer_renew)(void *ctx);
+	void		*bearer_ctx;
 	const char	*s3_uri;
 	bool		allow_insecure;
 	__u32		retries;

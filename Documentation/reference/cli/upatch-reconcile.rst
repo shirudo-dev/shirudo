@@ -20,7 +20,7 @@ Usage
 
 .. code-block:: none
 
-   shirudo upatch reconcile [--report=<path>]
+   shirudo upatch reconcile [--report <path>]
 
 Description
 -----------
@@ -39,25 +39,28 @@ device what it runs:
      - ``reconcile``
    * - This program
      - Leaves it.
-   * - Nothing
+   * - No program
      - Attaches a link and pins it as the next ``link_<n>``.
    * - Anything else
      - Leaves it. A program already on a device is never replaced.
 
-It also removes the pin of a link whose device is gone. A pass that has
-nothing to do does not take the register lock. A selected device that
-keeps refusing is not nothing to do: every pass takes the lock, checks
-the archive again, retries it and logs a warning, on each udev event
-for the device and every 60 seconds from the timer. ``status`` reports
-such a device under ``XdpCovered``, and it is for the operator to end,
-as :doc:`/operate/run/read-status` describes.
+It also removes the pin of a link whose device is gone. A pass that
+finds no device to attach to and no pin to remove does not take the
+register lock. A selected device that keeps refusing the attach makes
+every pass take the lock. Each pass then checks the archive again,
+retries the attach and logs a warning, on each udev event for the device
+and every 60 seconds from the timer. ``status`` reports such a device
+under ``XdpCovered``, and it is for the operator to end, as
+:doc:`/operate/run/read-status` describes.
 
 ``reconcile`` adds no event to the register: the measured state is the
 upatch, not the devices it reaches.
 
 Every upatch is checked before any is attached. An archive that differs
 from what the records say was loaded stops the pass with ``tampered``,
-and no upatch gets a new link until that is resolved. Pins of a load
+and no upatch gets a new link until that is resolved. A pin directory
+that cannot be read, for a reason other than its absence, stops the pass
+with ``unknown`` in ``pre_flight``. Pins of a load
 still in progress, or of one that stopped before its record, are skipped,
 as is a upatch unloaded or replaced during the pass; ``status`` reports
 a load that stopped under ``UpatchesMeasured``.

@@ -3,7 +3,7 @@
  * Copyright (c) 2026 Authors of shirudo
  *
  * Prove that tree_source_open() checks the active image's signing set
- * before tree_fetch_checked() fetches a tree with it, and that
+ * before tree_fetch_signed() fetches a tree with it, and that
  * tree_source_clear() releases the set on every path that allocates it.
  */
 
@@ -155,8 +155,8 @@ void harness(void)
 	cfg.reference[0] = 'f';
 	ret = tree_source_open(&cfg, &src);
 	if (!ret)
-		ret = tree_fetch_checked(&src, cfg.reference, &pub, manifest,
-					 sizeof(manifest));
+		ret = tree_fetch_signed(&src, cfg.reference, &pub, manifest,
+					sizeof(manifest));
 	tree_source_clear(&src);
 
 	should_check = !parse_fail && active && !alloc_fail &&

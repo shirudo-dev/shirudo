@@ -62,15 +62,15 @@ Install OpenSSL 3.5
 
 The build probe's hint names Ubuntu 26.04 and Fedora 43 as the first
 releases that ship OpenSSL 3.5. Ubuntu 24.04 ships 3.0. On an older
-distribution, build OpenSSL into a prefix of its own the way
+distribution, build OpenSSL into a separate prefix the way
 :src:`.github/scripts/vm-toolchain.sh` does for CI:
 
 1. Download and unpack the release:
 
    .. code-block:: console
 
-      $ curl -fsSLO https://github.com/openssl/openssl/releases/download/openssl-3.5.9/openssl-3.5.9.tar.gz
-      $ tar -xf openssl-3.5.9.tar.gz && cd openssl-3.5.9
+      $ curl -fsSLO https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
+      $ tar -xf openssl-3.5.10.tar.gz && cd openssl-3.5.10
 
    Compare the archive with the SHA-256 that ``vm-toolchain.sh`` pins
    before you build it.
@@ -209,9 +209,10 @@ Build the shirudo-build helper
 
 The core binary never compiles or signs. ``shirudo build``, ``shirudo
 image build``, ``shirudo image verify``, ``shirudo keys vouch`` and the
-operator ``bpm`` subcommands (``build``, ``push``, ``tree append``,
-``tree show`` and ``config update``) execute the separate ``shirudo-build`` helper, which
-is the only binary that links the signer.
+operator ``bpm`` subcommands (``build``, ``push``, ``tree create``,
+``tree append``, ``tree show`` and ``config update``) execute the
+separate ``shirudo-build`` helper, which is the only binary that links
+the signer.
 
 1. Build the helper:
 
@@ -255,9 +256,8 @@ OpenSSL, libcurl and tpm2-tss that ``make target-deps`` builds from
 source, and the distribution's static ``libelf``, ``zlib``, ``zstd``
 and LuaJIT archives.
 
-1. Install the static archives and the tools the tpm2-tss build needs.
-   CI installs ``autoconf``, ``autoconf-archive``, ``automake``,
-   ``libtool``, ``libltdl-dev`` and ``libzstd-dev`` for this on Ubuntu.
+1. Install the static archives, ``libzstd-dev`` and ``gnupg``. The
+   tpm2-tss release tarball includes its generated configure script.
 
 2. Build the dependencies and the binary:
 
@@ -266,8 +266,16 @@ and LuaJIT archives.
       $ make target
 
    ``make target`` runs ``make target-deps`` first. It builds OpenSSL
-   3.5.9, libcurl 8.18.0 and tpm2-tss 4.2.0 under ``build/target-deps``
-   and stages every archive in ``build/target-deps/lib``.
+   3.5.10, libcurl 8.24.0 and tpm2-tss 4.2.1 under ``build/target-deps``
+   and stages every archive in ``build/target-deps/lib``. The build
+   fails if a release archive does not match the SHA-256 in
+   :src:`Makefile.target-deps`, or if the tpm2-tss signature does not
+   match the pinned maintainer key. To build another version, pass its
+   hash as well, for example
+   ``make target-deps OPENSSL_VERSION=<version> OPENSSL_SHA256=<hash>``.
+   For curl and tpm2-tss the variables are ``CURL_SHA256`` and
+   ``TSS_SHA256``. The tpm2-tss signer key fingerprint is
+   ``TSS_SIGNER_FINGERPRINT``.
 
 3. Verify that the result is a static PIE without an interpreter,
    shared dependencies or library search paths:
@@ -349,16 +357,17 @@ Other make targets
        :doc:`/start/install`.
    * - ``make docs``
      - Renders the documentation and serves it on
-       ``http://127.0.0.1:8000``. See
+       ``http://127.0.0.1:8000``. Rebuilds on changes with ``fswatch`` or
+       ``inotifywait``. See
        :doc:`/contribute/documentation/writing-docs`.
    * - ``make tags``, ``make cscope``
      - Index the C sources, untracked ones and the generated
        ``vendor/linux/vmlinux.h`` included, for an editor: ``tags`` with
        ctags, ``cscope.files`` and ``cscope.out`` with cscope.
    * - ``make clean``, ``make distclean``
-     - Remove the build products, and with ``distclean`` also
-       ``config.mk``, the target dependencies and the vendored libbpf
-       build and the source indexes.
+     - Remove the build products, the vendored libbpf build among them,
+       and with ``distclean`` also ``config.mk``, the target
+       dependencies and the source indexes.
    * - ``make help``, ``make -C testing help``
      - List the targets.
 
@@ -388,7 +397,7 @@ Project layout
      - The headers more than one BPF program includes: the LSM helpers
        and verity device records of ``bpf2.c`` and ``seal.c``, and,
        shared with upatches and userspace, decoders, identity,
-       serializers, tamper and integrity counters and common helpers.
+       serializers, tamper and integrity counters, and common helpers.
    * - :src:`include/shirudo/`
      - Integer types, string and number helpers, the ``.upatch``
        container layout, TPM types and the enforcement definitions
@@ -396,9 +405,10 @@ Project layout
    * - :src:`tools/shirudo-build/`
      - The operator-only helper: compile, sign, unload directives,
        image signing, ``keys vouch``, ``bpm build``, ``push``,
-       ``tree append``, ``tree show`` and ``config update``.
+       ``tree create``, ``tree append``, ``tree show`` and ``config
+       update``.
    * - :src:`tools/quote-check/`
-     - ``shirudo-quote-check``, a program of its own that checks
+     - ``shirudo-quote-check``, a separate program that checks
        keepalive quotes with the TPM parsers of :src:`util/tpm_wire.c`.
        No other binary links it.
    * - :src:`tools/gen-image/`
@@ -419,18 +429,20 @@ Project layout
      - Vendored libbpf and BPF UAPI headers.
    * - ``vendor/linux/``
      - The generated ``vmlinux.h``. Not tracked.
-   * - :src:`testing/kernel/`
+   * - :src:`kernel/`
      - The upstream kernel pin, configuration, patches and build script
        used by CI. See :doc:`/internals/kernel-patches`.
    * - :src:`upatches/`
      - The shipped packages: ``kernel-obs`` with its Beefile, and the
        three ``kernel-cve`` detectors and the ``kernel-cve``
-       mitigation, each with its own.
+       mitigation, each with a Beefile.
    * - :src:`systemd/`
      - Unit and timer templates for the target.
    * - :src:`completion/`
-     - The bash completion. Command names come from
-       ``shirudo --list-cmds``. Option lists are maintained by hand.
+     - The bash completion. It takes the commands from ``--list-cmds``
+       and the options from ``--list-opts``, and keeps by hand only what
+       a placeholder offers, the files a command takes and the options
+       of ``image build``.
    * - :src:`packaging/`
      - The tar, deb and rpm packaging.
    * - :src:`testing/`
@@ -467,7 +479,8 @@ the commit at ``HEAD`` alone without them.
      - Checks
    * - ``check-dco.sh <range>``
      - A one-line subject, a body beyond the tags and the author's
-       ``Signed-off-by:``. See :doc:`/contribute/code/contributing`.
+       ``Signed-off-by:``, every identity a person's full name. See
+       :doc:`/contribute/code/contributing`.
    * - ``check-style.sh <range>``
      - The kernel's ``checkpatch.pl`` in strict mode over the C each
        commit touches, at its default limit of 100 columns, and over its
@@ -509,10 +522,11 @@ the commit at ``HEAD`` alone without them.
        between host order and ``__le32`` or ``__be32`` without
        ``cpu_to_le32()``, ``le32_to_cpu()`` or their kin from
        ``<shirudo/byteorder.h>``. Takes no range.
-   * - ``check-coccinelle.sh [<rule>...]``
+   * - ``make coccinelle [COCCI_RULES="<rule>..."]``
      - Every semantic patch in :src:`testing/coccinelle/`, or the rules
        named, over the C the project writes, failing on any match with
-       its file, line, rule and message. Takes no range; see
+       its file, line, rule and message. Set ``COCCI_RULES`` to select
+       rules. Takes no range; see
        `Coccinelle rules`_.
    * - ``build-commits.sh <range>``
      - Builds every commit on its own: ``make``, ``make
@@ -531,7 +545,8 @@ the commit at ``HEAD`` alone without them.
        from unstable, builds the
        binary and the helper with the BTF given, and runs the unit tests
        and ``check-operator-linkage.sh``. The ``Build`` workflow runs it
-       in a ``debian:testing`` container on arm64 and riscv64. It
+       in a ``debian:testing`` container on arm64, and on riscv64 after
+       each push to ``main``. It
        installs packages as root, so run it only in a throwaway
        container.
    * - ``check-static-target.sh <binary>``
@@ -544,16 +559,19 @@ the commit at ``HEAD`` alone without them.
        the deb and rpm operator packages install. A ``SANITIZE`` build
        fails it, because it also links the sanitizer runtimes or, with
        clang, the libraries they need.
-   * - ``check-runtime-image.sh <binary>``
+   * - ``check-runtime-image.sh <runtime> <bootstrap>``
      - That a runtime image of the default size of
        ``shirudo-gen-runtime`` holds the target binary, and how much
        space it leaves. When it fails, raise ``size=`` in
        :src:`tools/gen-image/shirudo-gen-runtime`.
-   * - ``tests.sh setup|run [unit|functional|end2end]``
+   * - ``tests.sh setup|run [unit|functional|functional-ci-N|end2end]``
      - Prepares a CI runner as the VM host and runs ``make tests``, or
        one part of it: ``unit`` runs the unit and ``ci-checks`` tests,
-       ``functional`` and ``end2end`` the tier of that name. The ``CI
-       suite`` workflow runs the three parts as checks of their own.
+       ``functional`` and ``end2end`` the tier of that name.
+       ``functional-ci-N`` runs one of the four functional shards,
+       where ``N`` is 1 through 4, two families' VMs at a time. The ``CI suite`` workflow runs
+       the unit and script checks, functional shards, and end-to-end
+       tests in parallel on x86-64.
        With ``VM=0``, setup uses the kernel CI artifact's BTF and installs
        only host test dependencies. The arm64 job uses this to run unit,
        ``ci-checks`` and host functional tests without target VMs.
@@ -573,7 +591,7 @@ the commit at ``HEAD`` alone without them.
 
 ``check-style.sh`` fetches the kernel's ``checkpatch.pl`` at a pinned
 tag into ``build/checkpatch/`` and verifies its SHA-256. It asks
-kernel.org first and then its GitHub mirror, gives each ten seconds to
+kernel.org first and then its GitHub mirror, gives each 10 seconds to
 answer, and does not ask again a source that failed once. Set
 ``CHECKPATCH=<path>`` to use a kernel tree's
 ``scripts/checkpatch.pl`` instead, for example without network access.
@@ -589,7 +607,7 @@ Before you send a change, run what CI runs on a pull request:
       $ .github/scripts/check-spdx.sh
       $ .github/scripts/check-unused.sh
       $ .github/scripts/check-sparse.sh
-      $ .github/scripts/check-coccinelle.sh
+      $ make coccinelle
       $ .github/scripts/build-commits.sh origin/main..HEAD
 
 2. Run clang's static analyzer, in a throwaway container with
@@ -618,8 +636,10 @@ Coccinelle rules
 ----------------
 
 Each semantic patch in :src:`testing/coccinelle/` describes a pattern
-the tree is kept free of, and ``check-coccinelle.sh`` fails on any
-match, in the ``Coccinelle`` job of the ``Lint`` workflow. The rules
+the tree is kept free of, and ``make coccinelle`` fails on any match,
+in the ``Coccinelle`` job of the ``Lint`` workflow. The workflow calls
+:src:`.github/scripts/check-coccinelle.sh`, which invokes the Make target.
+The target runs :src:`testing/coccinelle/check-coccinelle.sh`. The rules
 cover the C the project writes, as ``check-style.sh`` takes it: not the
 vendored libbpf, the BTF dumps or the generated headers. A rule that
 can rewrite what it finds does so with ``-D patch``:
@@ -742,10 +762,16 @@ can rewrite what it finds does so with ``-D patch``:
    * - ``local_escape``
      - The address of a local array or variable, or of a member or element
        of one, stored in an object the caller passed in, in a member at
-       any depth, an element or ``*out``, and left there on a path out,
-       where it points into a dead frame; and the address of a local of a
-       block left in a pointer declared outside it and read after the
-       block ends.
+       any depth, an element or ``*out``, in a static local or in a
+       variable of the file, and left there on a path out that does not
+       end the process, where it points into a dead frame; the same
+       address given to a function of
+       the file that keeps its argument in such an object; and the
+       address of a local of a block left in a pointer declared outside
+       it and read after the block ends. A store in a static local or a
+       variable of the file is not reported in
+       ``testing/proofs/cbmc``, where a harness hands its input to its
+       stubs that way and CBMC fails the read of a dead object.
    * - ``alloc_size``
      - An allocation sized for another type than its pointer, and a
        free of memory no allocator returned.
@@ -808,6 +834,11 @@ can rewrite what it finds does so with ``-D patch``:
    * - ``scaled_arith``
      - A ``sizeof`` added to a pointer to anything wider than a byte,
        after CERT C ARR39-C.
+   * - ``cast_arith``
+     - A pointer cast to a type of another size before it is stepped,
+       at once or through a local it is kept in: ``(struct b *)a + n``
+       counts ``struct b`` from where ``a`` points, where
+       ``(struct b *)(a + n)`` steps over ``n`` of ``a``'s own type.
    * - ``fclose_unchecked``
      - ``fclose()`` of a stream opened for writing with its result
        ignored, after CERT C ERR33-C.
@@ -857,7 +888,8 @@ tetragon. Give it a header that says why the pattern is refused, fix the
 tree in the commits before it, and add it to the table. A rule exists
 only to run in CI. Where the tree gives it no match, add a case of what
 it refuses to ``t0006-check-coccinelle``, which shows that it matches.
-``check-coccinelle.sh`` runs a rule without the headers a file includes,
+``testing/coccinelle/check-coccinelle.sh`` runs a rule without the headers
+a file includes,
 which keeps it fast but leaves the types they declare unknown. A rule
 that needs them, as ``sizeof_ptr`` needs the type of a struct member,
 names its include options on a ``#spatch`` line. A rule whose search can

@@ -1,0 +1,6 @@
+Manifest-Version: 1.0
+Shirudo-Agent-Version: 2
+Shirudo-Shield-Class: a.S
+Shirudo-Shield-Affects: ..17.0.14 18..21.0.6 22..2
+ 5.0.1
+

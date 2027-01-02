@@ -19,16 +19,12 @@ Usage
 
 .. code-block:: none
 
-   shirudo upatch map [<upatch>] [--json | --json=<path>]
-   shirudo upatch map <upatch> <map> [--json | --json=<path>] [--show-full] [--peek]
-                      [--otel [--otel-endpoint=<url>] [--tenant-id=<id>]
-                              [--otel-insecure] [--otel-retries=<retries>]
-                              [--s3-uri=<uri>]]
-   shirudo upatch map --all [--json | --json=<path>] [--show-full] [--peek]
-                      [--otel [<otlp-options>]]
+   shirudo upatch map [<upatch>] [--json[=<path>]]
+   shirudo upatch map <upatch> <map> [--json[=<path>]] [--show-full] [--peek] [--raw]
+                      [--otel]
+   shirudo upatch map --all [--json[=<path>]] [--show-full] [--peek] [--otel]
 
-``--json`` takes its path after ``=`` only. The other options with a
-value take it after ``=`` or as the next argument.
+``--json`` takes its path after ``=`` only.
 
 Description
 -----------
@@ -37,29 +33,54 @@ Listing
 ~~~~~~~
 
 Without arguments, ``map`` lists every pinned map of every loaded upatch
-with its type and maximum number of entries. With ``<upatch>``, it lists the maps of that
-upatch. ``--json`` prints the list as ``{"schema":1,"maps":[...]}`` with
+in a table of UPATCH, MAP, TYPE and MAX ENTRIES. With ``<upatch>``, it
+lists the maps of that upatch, and refuses one that is not loaded.
+``--json`` prints the list as ``{"schema":1,"maps":[...]}`` with
 ``upatch``, ``name``, ``type``, ``max_entries`` and, for a per-CPU map,
 ``n_cpus`` per map.
 
 One map
 ~~~~~~~
 
-With ``<upatch> <map>``, ``map`` reads the map:
+With ``<upatch> <map>``, ``map`` reads the map and shows what the
+map's signed Lua decoder returns (:doc:`/upatches/write/decoders`), as
+an outline of members and elements, or as one JSON line with
+``--json``. A map without a decoder, or any map with ``--raw``, is shown
+as read, in text or JSON alike:
 
-- A map is decoded through its BTF types when the build kept them
-  (``shirudo build`` compiles with ``-g``).
+- Its entries are typed from BTF when the build kept it (``shirudo
+  build`` compiles with ``-g``). The text gives the upatch, the map, its
+  type, the CPUs of a per-CPU map, the maximum and the number of entries
+  read, whether the read stopped early, the key and value types, then
+  each entry's ``Key`` and ``Value``. A per-CPU entry gives its ``Sum``,
+  ``none`` for a value that is not 1, 2, 4 or 8 bytes wide, and each CPU
+  whose value is not zero.
 - When the upatch pins a serializer program for the map, ``map`` runs it
-  and prints the pages it returns. Such a read drains the serializer:
-  records it returns are gone for the next reader, the export timer
-  included. ``--peek`` reads the interval being collected without taking
-  it.
-- The human output shows at most 256 entries unless ``--show-full``.
+  and shows the pages it returns, in hex. Printed on standard output, the
+  pages are the interval being collected, which stays for the export
+  timer. An export, to a ``--json=<path>`` file or a collector with
+  ``--otel``, drains the serializer: records it returns are gone for the
+  next reader, the export timer included. An interruption after the
+  serializer clears the records can lose the interval before the
+  command saves or sends it. ``--peek`` exports the interval being
+  collected without taking it.
+- The human output reads at most 256 entries of a map without a
+  serializer unless ``--show-full``, and a decoder then sees only those.
   JSON and OTLP output have no limit.
-- ``--json`` prints one JSON line to standard output. ``--json=<path>``
-  appends it to ``<path>``.
-- ``--otel`` sends the map to an OTLP collector. A map with a signed Lua
-  decoder is sent as the log or metric the decoder declares. A map
+- ``--json`` prints the JSON line to standard output. ``--json=<path>``
+  appends it to ``<path>``. The map as read has ``schema``, ``upatch``
+  and the keys of the undecoded body in
+  :doc:`/reference/formats/map-export`.
+- A decoder that fails prints its error, and the command exits 1.
+- ``--otel`` sends the map to an OTLP collector with the ``map_export``
+  settings (:doc:`/reference/configuration`): the endpoint, TLS, retry,
+  size and S3 settings, and the tenant token of the file
+  ``tenant.token_file`` names as
+  ``Authorization: Bearer`` when the setting is set. With
+  ``enroll.provider = token`` it sends the node token instead, renewed
+  first when that is past half of its life
+  (:doc:`/reference/formats/node-token`). A map with a signed
+  Lua decoder is sent as the log or metric the decoder declares. A map
   without one is classified by shirudo (see
   :doc:`/reference/formats/map-export`).
 
@@ -70,13 +91,19 @@ Every map
 ``map_export`` settings (:doc:`/reference/configuration`):
 ``map_export.json_path`` turns on JSON output to that file and
 ``map_export.otel_endpoint`` turns on OTLP, together with the tenant,
-TLS, retry, size and S3 settings. Options on the command line take
-precedence.
+TLS, retry, size and S3 settings, as for one map.
+
+With an OTLP destination, a run that gets no token to send stops before
+it reads a map. It writes no JSON either, exits 1, and leaves the
+records in the maps for a later run. With ``enroll.provider = token``
+that is every run while the kept node token has expired and the
+enrollment service issues no other. A map that fills up meanwhile loses
+records as its upatch handles a full map.
 
 With neither a JSON nor an OTLP destination, ``--all`` prints every map in
 full detail on standard output, draining every serializer-backed map
 unless ``--peek``. ``shirudo-map-export.timer`` runs ``upatch map --all``
-every five seconds, so without a configured destination it drains the
+every 60 seconds, so without a configured destination it drains the
 maps into the journal.
 
 Options
@@ -106,37 +133,22 @@ Options
    * - ``--peek``
      - none
      - off
-     - Read serializer-backed maps without draining them.
+     - Export serializer-backed maps, or print them with ``--all``,
+       without draining them.
+   * - ``--raw``
+     - none
+     - off
+     - Show the map as read, not what its decoder returns. Needs
+       ``<upatch> <map>`` and refuses ``--otel``.
    * - ``--otel``
      - none
      - off
-     - Export through OTLP. Without ``--all`` it needs ``<upatch>`` and
-       ``<map>``.
-   * - ``--otel-endpoint``
-     - ``<url>``
-     - ``map_export.otel_endpoint`` with ``--all``, else the
-       ``OTEL_EXPORTER_OTLP_*`` variables, else ``http://localhost:4318``
-     - OTLP base URL. The signal path is appended.
-   * - ``--tenant-id``
-     - ``<id>``, 1 to 128 of ``A-Z a-z 0-9 . _ -``
-     - ``map_export.tenant_id`` with ``--all``
-     - Send an ``X-Tenant-ID`` header.
-   * - ``--otel-insecure``
-     - none
-     - ``map_export.otel_insecure`` with ``--all``
-     - Allow cleartext OTLP to a remote host, or turn off HTTPS
-       certificate verification.
-   * - ``--otel-retries``
-     - ``<retries>``, 0 to 10
-     - 3
-     - Retries after the first attempt.
-   * - ``--s3-uri``
-     - ``<uri>``
-     - ``map_export.s3_uri`` with ``--all``
-     - Where to store an OTLP payload that is too large to send.
+     - Export through OTLP to ``map_export.otel_endpoint``, else to the
+       endpoint of the ``OTEL_EXPORTER_OTLP_*`` variables, else to
+       ``http://localhost:4318``. Without ``--all`` it needs
+       ``<upatch>`` and ``<map>``.
 
-The OTLP options require ``--otel``. ``--all``, ``--json``, ``--otel`` and
-each OTLP option may appear once.
+``--all``, ``--json`` and ``--otel`` may appear once.
 
 Exit status
 -----------
@@ -150,15 +162,18 @@ Exit status
    * - 0
      - Every map was read and exported.
    * - 1
-     - A map could not be read, written as JSON or sent. With ``--all``
-       the other maps are still handled. Also, with ``--all``, the
-       configuration cannot be loaded.
+     - ``<upatch>`` is not loaded or has no map ``<map>``, or a map
+       could not be read, decoded, written as JSON or sent. With ``--all``
+       the other maps are still handled. Also, with ``--all`` or
+       ``--otel``, the configuration cannot be loaded or its
+       ``map_export`` settings are invalid; with ``--otel``, the tenant
+       settings are invalid, the tenant token cannot be read or the
+       node gets no node token.
    * - 2
      - A usage error: an unknown or repeated option, a value missing,
        empty or invalid, positional arguments with
-       ``--all``, ``--otel`` without a map, OTLP options without
-       ``--otel``, an invalid upatch name, or with ``--all`` an invalid
-       ``map_export`` configuration.
+       ``--all``, ``--otel`` or ``--raw`` without a map, ``--raw`` with
+       ``--otel``, or an invalid upatch name.
 
 Files and environment
 ---------------------
@@ -167,7 +182,8 @@ Files and environment
 - Appends to the ``--json`` or ``map_export.json_path`` file
 - OTLP and S3: the ``OTEL_EXPORTER_OTLP_*`` and ``AWS_*`` variables (see
   :doc:`/reference/environment`). ``shirudo-map-export.service`` reads
-  them from ``/etc/shirudo/map-export.env``
+  them from ``/run/shirudo/config/etc/shirudo/map-export.env``, in the
+  config image
 
 Examples
 --------
@@ -180,18 +196,18 @@ List the pinned maps of a target without any:
    Pinned maps (0):
      none
 
-Look at a serializer-backed map without taking its records from the
+Look at a serializer-backed map, which leaves its records to the
 exporter:
 
 .. code-block:: console
 
-   target# shirudo upatch map kernel-obs exec --json --peek
+   target# shirudo upatch map kernel-obs exec --json
 
 Send one map to a collector:
 
 .. code-block:: console
 
-   target# shirudo upatch map kernel-obs exec --otel --otel-endpoint=https://collector.example:4318 --tenant-id=fleet-eu-1
+   target# shirudo upatch map kernel-obs exec --otel
 
 Related
 -------
@@ -202,3 +218,4 @@ Related
 - :doc:`/upatches/write/maps-arenas-serializers`
 - :doc:`/upatches/write/decoders`
 - :doc:`upatch-get`
+- :doc:`/reference/json-output`

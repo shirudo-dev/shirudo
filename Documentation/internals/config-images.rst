@@ -72,14 +72,15 @@ file refuses none of the runtime image's keys.
    * - ``/etc/shirudo/shirudo.conf`` in the initrd, inside the UKI
      - ``runtime.image``, the cache prefix of the runtime image, and
        ``runtime.root_hash``, its 64-character root hash
-     - ``tpm.tcti``, ``tpm.owner_auth``, and the ``config.*`` keys
+     - ``tpm.tcti``, ``tpm.owner_auth``, ``tpm.mode``, and the
+       ``config.*`` keys
    * - ``etc/shirudo/shirudo.conf`` on the runtime image
      - ``config.image``, the initial config prefix;
        ``config.verification_key``, one or more certificate paths under
        ``/run/shirudo/runtime/``; ``config.pcr``, a PCR from 0 to 15
        other than 9 and 11, or ``config.nvpcr``, the config NvPCR
-     - ``tpm.tcti``, ``tpm.owner_auth``, ``tls.classical_hosts``. Any
-       ``runtime.*`` key is refused.
+     - ``tpm.tcti``, ``tpm.owner_auth``, ``tpm.mode``,
+       ``tls.classical_hosts``. Any ``runtime.*`` key is refused.
 
 The initrd's file must exist before the runtime image is known, and the
 runtime root hash it names is known only once the runtime image is built,
@@ -92,6 +93,23 @@ file must then not be readable by group or others. The initial BPF
 certificate is not a setting: it is ``keys/cert.der`` on the runtime
 image.
 :doc:`/reference/configuration` lists every key.
+
+Figure 1 shows the chain these files form, from the UKI to the config
+image, and what authenticates each file.
+
+.. figure:: /images/reference-config-chain.svg
+   :alt: The UKI, signed for Secure Boot, carries the initrd's bootstrap
+         with runtime.image, runtime.root_hash and tpm settings. Its root
+         hash pins the runtime image, whose runtime bootstrap holds
+         config.image, config.verification_key, config.pcr and the tpm and
+         tls settings, beside the config certificates. config.image selects
+         the config image and the certificates verify its signed root; the
+         config image holds eventlog and map_export settings, repositories,
+         the upatch tree, node labels and keys. The host file and the unit
+         environment files are not authenticated.
+
+   Figure 1. Where a target's settings come from, and what authenticates
+   each file.
 
 Image files
 -----------
@@ -114,7 +132,7 @@ An image is four files with a common prefix:
     read one for the runtime image.
 
 The target parses the superblock and checks the sizes of both files
-against it; it builds no hash tree of its own. ``shirudo image build``
+against it; it builds no hash tree. ``shirudo image build``
 and ``shirudo image verify`` on the operator use ``veritysetup``.
 
 Mapping and checking an image
@@ -157,6 +175,22 @@ the platform keyring when
 ``CONFIG_DM_VERITY_VERIFY_ROOTHASH_SIG_PLATFORM_KEYRING`` is set, and the
 ``.dm-verity`` keyring last, once it is sealed and holds a key.
 
+Figure 2 shows that order beside the searches of the kernel's other
+signature checks.
+
+.. figure:: /images/background-keyring-search.svg
+   :alt: The keyrings .builtin_trusted_keys, .secondary_trusted_keys, which
+         links the builtin keyring and .machine, .platform, and .bpf and
+         .dm-verity, which init seals. A module signature searches the
+         secondary keyring; a kexec image the secondary, then the platform
+         keyring; BPF_PROG_LOAD the one keyring its keyring_id names, of
+         which lsm/bpf_prog_load admits only .bpf; a dm-verity root hash
+         the builtin or secondary keyring, then the platform keyring if
+         configured, then .dm-verity once sealed.
+
+   Figure 2. Which keyrings each of the kernel's signature checks searches,
+   in order.
+
 The runtime bootstrap lists the allowed config certificates through
 repeated ``config.verification_key`` entries, at most 16. The target
 reads them from the authenticated runtime device, requires ML-DSA-87 and
@@ -178,13 +212,15 @@ enrolled BPF signing key.
 Config contents
 ---------------
 
-A config image holds:
+A config image holds these files and directories:
 
 - ``etc/shirudo/shirudo.conf``, which must exist and may set only
-  ``eventlog.max_bytes`` and ``map_export.*`` keys;
+  ``eventlog.max_bytes``, ``map_export.*``, ``enroll.*`` and
+  ``tenant.*`` keys;
 - ``etc/shirudo/bpm/registries.d/`` and ``etc/shirudo/bpm/keys/``, the
   repositories and their certificates;
-- ``etc/shirudo/bpm/upatch-tree.conf``, the tree subscription;
+- ``etc/shirudo/bpm/upatch-tree.conf``, the tree subscription, with
+  the certificate authority of a tree service it names;
 - ``etc/shirudo/node.labels``, the labels tree selectors match;
 - ``keys/trusted/``, further BPF certificates, each with a ``.vouch``
   signature by a certificate already in the set;
@@ -192,7 +228,7 @@ A config image holds:
   ``<fingerprint>.der``.
 
 The target validates the tree before it uses it: regular files and
-directories only, all on the image's device, at most 65536 entries and 32
+directories only, all on the image's device, at most 65,536 entries and 32
 levels. It opens everything below the image root through the root
 descriptor, never through a path string.
 
@@ -206,7 +242,9 @@ Activation
 ``shirudo image update <prefix>`` copies the four files, from a local
 prefix or an ``https://`` one, into a staging directory under
 ``/var/lib/shirudo/images``, maps and checks the image there, and only
-then publishes it in the cache as ``<root hash>.img`` and its siblings.
+then renames the complete directory to ``<root hash>``. Its file prefix
+is ``<root hash>/image``. Selections recorded by older versions can still
+refer to the flat cache prefix ``<root hash>``.
 It then activates it:
 
 #. Map and check the candidate as above, require the device record,
@@ -223,7 +261,9 @@ It then activates it:
 #. Apply the revocations: unlink each revoked certificate that is in the
    ``.bpf`` keyring, extend the register with a ``key_revoke`` event,
    and purge the archived upatches the certificate signed, unloading
-   those that are loaded. Each purge checks the signer again under the
+   those that are loaded, config upatches first: a config and its base
+   share their signer, and the base's unload waits for its configs.
+   Each purge checks the signer again under the
    register lock, so a upatch an upgrade replaced in the meantime with
    one another key signed stays.
 #. Mount the candidate at ``/run/shirudo/config``.
@@ -231,25 +271,30 @@ It then activates it:
 
 At boot, ``init`` runs the same sequence as a boot event for the selected
 config, but completes it only at the end of ``init``, after the restore
-and the register binding. :doc:`boot-flow` gives the boot order. Figure 1
+and the register binding. A live update refuses a config with revocation
+records, in step 1 and again in step 6, while the archive holds a file no
+signer can be read from. A boot enrolls no revoked key and leaves such a
+file for the restore to ignore, unless a pin directory or a jar of its
+name exists, as after an ``init`` run by hand in a boot that loaded
+upatches. :doc:`boot-flow` gives the boot order. Figure 3
 shows the sequence, the two ways into it, and the span in which an
 interruption leaves the selection pending.
 
 .. figure:: /images/internals-config-activation.svg
    :alt: image stage verifies and caches a config and writes the
          next-boot record; after a reboot by hand, init at boot selects
-         the record's target or the staged one. Both init and image
+         the record's target or the staged config. Both init and image
          update run the same eight steps: verify, map, mount and check
          the candidate; read the TPM's counts and the config PCR; record
          the selection pending; extend the config PCR; read it back and
          compare; append to the events; revoke keys and mount the
          config; record it complete. A refusal before the pending record
-         records nothing. A stop or refusal from the pending record on
-         leaves the selection pending, and every command but status and
-         image status refuses until the next TPM boot, whose init records
-         a fresh boot event.
+         writes no record and extends no PCR. A stop or refusal from the
+         pending record on leaves the selection pending, and every
+         command but status and image status refuses until the next TPM
+         boot, whose init records a fresh boot event.
 
-   Figure 1. Activating a config, live or at boot.
+   Figure 3. Activating a config, live or at boot.
 
 Next-boot selection
 -------------------
@@ -269,8 +314,9 @@ It rechecks the exact root, signature, image contents and certificate
 vouches before enrollment. The normal boot event measures its activation.
 
 A live update that activates a different root removes the stage.
-Updating to the already active root preserves it. A stale stage is ignored
-with a warning. A valid stage stays on disk until full init succeeds,
+Updating to the already active root preserves it. Boot warns and ignores
+a stale stage. Image status omits it. A valid stage stays on disk until
+full init succeeds,
 including upatch restore and register binding. An interrupted init uses
 the normal pending-activation recovery rules. Staging again replaces the
 record; ``image stage --cancel`` removes it. Neither operation reboots.
@@ -278,7 +324,9 @@ record; ``image stage --cancel`` removes it. Neither operation reboots.
 The journal lives in ``/var/lib/shirudo/config-update``: ``state`` holds
 the current selection and whether it is pending, ``events`` the config
 log, and ``lock`` the lock every target command holds while it runs,
-waiting up to 30 seconds for another command to finish. The files must
+waiting up to 30 seconds for another command to finish. ``attest`` takes
+it only once it has read its input, so that one stage of a pipeline does
+not hold it while it waits for a stage that waits for it. The files must
 belong to the user running shirudo, have mode ``0600`` and one link.
 :doc:`measurement-register` gives the event digest and what attestation
 checks.
@@ -286,7 +334,7 @@ checks.
 Interrupted activation
 ----------------------
 
-An activation can stop after the pending record is on disk, as Figure 1
+An activation can stop after the pending record is on disk, as Figure 3
 shows, and shirudo does not try again within the same TPM boot. The node
 keeps running, with the guards and the loaded upatches it had; shirudo
 never reboots it.
@@ -295,14 +343,15 @@ The reboot is the recovery. At the next boot, ``init`` selects the
 config the record names, pending or not, maps and checks it again,
 records a fresh boot event in the config PCR and completes. It never
 repeats the previous boot's extension. A TPM boot is the TPM's reset
-count: a resume from suspend or a TPM restart keeps it, so neither ends a
-pending activation, and ``init`` run by hand after one records nothing.
+count: a resume from suspend or a TPM restart keeps it, so neither ends
+a pending activation, and ``init`` run by hand after one records no
+event.
 
 A pending selection is one of three states in which every target
 command except ``shirudo status`` and ``shirudo image status`` refuses,
 ``init`` too while the TPM boot is the same. The table compares them; a
-stale next-boot record is none of them, since ``init`` ignores it with a
-warning.
+stale next-boot record is not among them, because ``init`` ignores it
+with a warning.
 
 .. list-table::
    :header-rows: 1
@@ -343,15 +392,16 @@ changes. The other theorems take a TPM whose reset count changes only
 between commands and never back to a value it had, and which restarts
 without a reboot only by a resume between commands. Root can break that
 with a suspend in the middle of a command, a TPM restart or
-``TPM2_Clear`` (R4 in :doc:`/security/threat-model`); then one activation
-can be extended twice in one TPM boot, and only the journal, the mount,
-the save before each extension and ``init``'s completion stay proven.
-The model also covers which root ``init`` selects: a staged one only when
-the stage copies the completed record ``init`` starts from and was made
-in an earlier TPM boot. It does not model the signature and vouch checks
-of a staged config, which the staging tests exercise. CBMC shows that
-``event_follows()`` accepts exactly the records the model lets follow.
-The proofs are in :doc:`/contribute/testing/proof-coverage`.
+``TPM2_Clear`` (:ref:`R4 <tm-r4>` in :doc:`/security/threat-model`);
+then one activation can be extended twice in one TPM boot, and only the
+journal, the mount, the save before each extension and ``init``'s
+completion stay proven. The model also covers which root ``init``
+selects: a staged one only when the stage copies the completed record
+``init`` starts from and was made in an earlier TPM boot. It does not
+model the signature and vouch checks of a staged config, which the
+staging tests exercise. CBMC shows that ``event_follows()`` accepts
+exactly the records the model lets follow. The proofs are in
+:doc:`/contribute/testing/proof-coverage`.
 
 What can change without a reboot
 --------------------------------

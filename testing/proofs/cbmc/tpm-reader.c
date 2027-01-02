@@ -11,6 +11,36 @@
 #include "proof.h"
 #include "../../../util/tpm_wire.c"
 
+static void fixed_read(struct reader *r, __u8 *out, size_t want)
+{
+	const __u8 *start = r->p;
+	size_t left = r->left, n = 0, consumed = 0, i;
+	__u8 before;
+	int ret;
+
+	__CPROVER_assume(i < TPM_NAME_LEN);
+	before = out[i];
+	if (left >= 2) {
+		n = ((__u16)start[0] << 8) | start[1];
+		consumed = 2;
+		if (n <= left - 2 && n <= want)
+			consumed += n;
+	}
+	ret = get2b_fixed(r, out, want);
+	__CPROVER_assert(r->p == start + consumed && r->left == left - consumed,
+			 "fixed read advances through the accepted sized field");
+	__CPROVER_assert((ret == 0) ==
+			 (left >= 2 && n == want && n <= left - 2),
+			 "fixed read accepts exactly the requested size");
+	__CPROVER_assert(!ret || ret == -EINVAL, "fixed read error");
+	if (ret)
+		__CPROVER_assert(out[i] == before, "failed fixed read leaves output");
+	else if (i < want)
+		__CPROVER_assert(out[i] == start[2 + i], "fixed read copies bytes");
+	else
+		__CPROVER_assert(out[i] == before, "fixed read leaves trailing bytes");
+}
+
 void harness(void)
 {
 	size_t left, max, n, name_len;
@@ -51,8 +81,7 @@ void harness(void)
 		break;
 	case 5:
 		__CPROVER_assume(max <= TPM_NAME_LEN);
-		if (get2b_fixed(&r, name, max))
-			return;
+		fixed_read(&r, name, max);
 		break;
 	default:
 		if (get_name(&r, name, &name_len))

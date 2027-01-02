@@ -24,11 +24,12 @@ promise.
 Version string
 --------------
 
-``shirudo version`` prints the version string and the version ID
-(:doc:`/reference/cli/version`)::
+``shirudo version`` prints the version string, the release name and the
+version ID (:doc:`/reference/cli/version`)::
 
-   shirudo (<describe><extraversion>, "<release-name>")
-   version-id: <version-id>
+   Version:               <describe><extraversion>
+   Release name:          <release-name>
+   Version ID:            <version-id>
 
 .. list-table::
    :header-rows: 1
@@ -41,7 +42,7 @@ Version string
        the content of the :src:`VERSION` file, ``0.0.0-dev``, outside a git
        checkout. Without tags, describe prints the abbreviated commit,
        with ``-dirty`` for uncommitted changes. The command excludes
-       ``test-kernel-*`` tags.
+       ``test-kernel-*`` and ``rust-bpf-sysroot-*`` tags.
    * - ``<extraversion>``
      - ``EXTRAVERSION`` in the top-level ``Makefile``, ``-rc0``.
    * - ``<release-name>``
@@ -112,13 +113,14 @@ Where it appears and what checks it:
        ``--expect-version-id=<hex>``
      - Compared with the target binary's ID. A difference refuses the
        command in phase ``pre_flight`` with ``version_mismatch``
-       (``EPERM``). Without the option, or with
-       ``--no-version-check``, nothing is compared.
+       (``EPERM``). Without the option, nothing is compared.
 
 The ID keeps an operator and a target of different builds apart when the
-operator asks for it. It authenticates nothing (R5 in
-:doc:`/security/threat-model`). :doc:`/operate/maintain/upgrade` says where to
-take the expected ID from.
+operator asks for it. It does not authenticate the binary (:ref:`R5
+<tm-r5>` in :doc:`/security/threat-model`). Outside a git checkout, a
+build of changed source with the same :src:`VERSION` and ``config.mk``
+gets the same ID. :doc:`/operate/maintain/upgrade` says where to take
+the expected ID from.
 
 Format and schema numbers
 -------------------------
@@ -190,6 +192,9 @@ Documents the target writes for operators, collectors and scripts:
      - 1
      - For consumers.
 
+:doc:`/reference/json-output` lists every JSON document a command writes
+for scripts, with its ``schema``.
+
 State the target keeps for itself:
 
 .. list-table::
@@ -202,7 +207,7 @@ State the target keeps for itself:
    * - Config activation records under ``/var/lib/shirudo/config-update``
      - 1
      - Refused as malformed (``EBADMSG``). The active config can then
-       not be verified, and commands stop with ``shirudo: image state:``
+       not be verified, and commands stop with ``<command>: image state:``
        and the error.
    * - ``state.json`` and ``pending.json`` of the upatch tree and the
        lines of its ``outcomes``
@@ -249,7 +254,7 @@ target on builds of the same commit.
        map and the tamper and integrity counters that the initrd's
        ``init`` pinned and refuses maps whose layout differs from its
        own: a different identity layout stops every command with
-       ``shirudo: image state: Protocol error``.
+       ``<command>: image state: Protocol error``.
    * - Operator artifacts on a target of another build
      - Load when a key the target trusts signed them, the container and
        section versions match, and the target kernel accepts the signed
@@ -258,7 +263,8 @@ target on builds of the same commit.
    * - ``attest predict`` and ``attest verify`` against evidence from
        another build
      - Work as long as both builds compute event digests and the
-       register the same way. Nothing checks that.
+       register the same way and use the same attestation key
+       algorithm. Nothing checks the first.
    * - ``shirudo`` and the ``shirudo-build`` helper
      - ``shirudo`` runs the helper that ``SHIRUDO_BUILD`` names, else
        ``/usr/libexec/shirudo/shirudo-build`` (the compiled-in libexec
@@ -271,3 +277,4 @@ Related
 - :doc:`/reference/cli/version`
 - :doc:`/reference/formats/index`
 - :doc:`/operate/plan/system-requirements`
+- :doc:`/reference/json-output`

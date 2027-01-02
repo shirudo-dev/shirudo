@@ -4,11 +4,12 @@
 [Unit]
 Description=shirudo: export target status keepalive
 After=shirudo.service
+ConditionPathIsMountPoint=/run/shirudo/runtime
 
 [Service]
 Type=oneshot
 SyslogIdentifier=shirudo
 LimitMEMLOCK=infinity
 TimeoutStartSec=2min
-EnvironmentFile=-/etc/shirudo/map-export.env
-ExecStart=@bindir@/shirudo status --otel
+EnvironmentFile=-/run/shirudo/config/etc/shirudo/map-export.env
+ExecStart=/run/shirudo/runtime/usr/bin/shirudo status --otel

@@ -7,7 +7,13 @@ on:
     tags:
       - '*'
       - '!test-kernel-*'
+      - '!rust-bpf-sysroot-*'
   pull_request:
+  # The merge queue builds no packages: deb and rpm-target skip there, and
+  # the jobs that need them with them. The pull request and the push to
+  # main build them all.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
     inputs:
       additional_config_cert:
@@ -18,13 +24,18 @@ on:
 permissions:
   contents: read
 
-# A newer run for the same branch or pull request supersedes this one.
+# A newer push to a pull request supersedes its run. Any other run is
+# keyed on its ref and commit, so a merge never cancels another's run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: |
+    ${{ github.workflow }}
+    ${{ github.event_name }}
+    ${{ github.event.pull_request.number || format('{0}@{1}', github.ref, github.sha) }}
   cancel-in-progress: true
 
 jobs:
   deb:
+    if: github.event_name != 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
@@ -42,7 +53,7 @@ jobs:
           if [ "$REF_TYPE" = tag ]; then
             version=$REF_NAME
           else
-            version=$(git describe --tags --always --dirty --exclude 'test-kernel-*')
+            version=$(git describe --tags --always --dirty --exclude 'test-kernel-*' --exclude 'rust-bpf-sysroot-*')
           fi
           mkdir -p build
           printf '%s\n' "$version" > build/ci-version
@@ -55,19 +66,20 @@ jobs:
           key: lvh-target-deps-kind-bpf-next-20260603.072225-${{ hashFiles('.github/scripts/lvh-target-deps.sh') }}
 
       - name: Build installer tarballs and deb package in LVH VM
-        uses: cilium/little-vm-helper@c8b0bfbae3bdda7bc69fb9cd370e4b74ce84986d # v0.0.33
+        uses: ./.github/actions/lvh
         with:
           test-name: shirudo-apt
           image: kind
           image-version: bpf-next-20260603.072225
           kernel-version: bpf-next-main
           host-mount: ${{ github.workspace }}
-          images-folder-parent: ${{ github.workspace }}/../lvh
+          images-folder-parent: ${{ runner.temp }}/lvh
           install-dependencies: true
           cmd: |
             systemctl start host.mount
             cd /host
             sh .github/scripts/lvh-prepare.sh
+            export PATH="\$HOME/.cargo/bin:\$PATH"
 
             cd /host
 
@@ -76,7 +88,7 @@ jobs:
             export SHIRUDO_CI_VERSION="\$(cat build/ci-version)"
             test -n "\$SHIRUDO_CI_VERSION"
             deb_version=\$(printf '%s' "\$SHIRUDO_CI_VERSION" | \
-              sed 's/^v//; s/[^A-Za-z0-9.+:~-]/./g; /^[0-9]/!s/^/0~/')
+              sed 's/^v//; s/[^A-Za-z0-9.+:~-]/./g; /^[0-9][0-9]*\./!s/^/0~/')
             test -n "\$deb_version"
             # Each package target starts with make clean, so preserve these
             # outputs before bindeb-pkg removes them.
@@ -119,8 +131,11 @@ jobs:
             SHIRUDO_TARGET_STATIC_LIBDIR=/tmp/shirudo-target-deps/lib \
               .github/scripts/gen-sbom.sh shirudo-*.deb
 
+            make -C packaging rust-bpf-deb
+            RUST_BPF_CHECKSUM_FILE=build/rust-bpf-package/deb.sha256 .github/scripts/gen-sbom.sh shirudo-rust-bpf-*.deb
             apt-get update
-            apt-get install -y /host/shirudo-operator_*.deb
+            apt-get install -y /host/shirudo-operator_*.deb /host/shirudo-rust-bpf-*.deb
+            /usr/bin/llc-23 --version
 
             sh .github/scripts/check-operator-linkage.sh /usr/bin/shirudo \
               /usr/libexec/shirudo/shirudo-build
@@ -128,12 +143,13 @@ jobs:
               /usr/bin/shirudo-quote-check
 
             /usr/bin/shirudo genkey
+            sh .github/scripts/check-rust-bpf-package.sh
 
             # The default runtime image size must hold the static target.
             SHIRUDO=/usr/bin/shirudo \
               SHIRUDO_BUILD=/usr/libexec/shirudo/shirudo-build \
               SHIRUDO_GEN_RUNTIME=/usr/libexec/shirudo/gen-image/shirudo-gen-runtime \
-              sh .github/scripts/check-runtime-image.sh shirudo-target
+              sh .github/scripts/check-runtime-image.sh shirudo-runtime shirudo-target
 
             # Verify that shirudo build works without a local copy of vmlinux.h
             rm -rf /tmp/shirudo-smoke && mkdir -p /tmp/shirudo-smoke
@@ -172,10 +188,60 @@ jobs:
             shirudo-static.tar.gz.spdx.json
           if-no-files-found: error
 
+  publish-deb:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: deb
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      packages: write
+    steps:
+      - name: Download Debian packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shirudo-deb
+          path: ${{ runner.temp }}/shirudo-packages
+
+      - name: Prepare OCI image containing Debian packages
+        env:
+          PACKAGE_DIR: ${{ runner.temp }}/shirudo-packages
+        run: |
+          set -euo pipefail
+          image_root="${RUNNER_TEMP}/shirudo-deb-image"
+          install -d "${image_root}"
+          cp "${PACKAGE_DIR}"/*.deb "${image_root}/"
+          cp "${PACKAGE_DIR}"/*.spdx.json "${image_root}/"
+          printf 'FROM scratch\nCOPY . /\n' > "${image_root}/Dockerfile"
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Publish Debian packages to GitHub Container Registry
+        run: |
+          set -euo pipefail
+          image=ghcr.io/shirudo-dev/shirudo-deb
+          docker build \
+            --label org.opencontainers.image.source=https://github.com/shirudo-dev/shirudo \
+            --tag "${image}:${GITHUB_SHA}" \
+            --tag "${image}:main" \
+            "${RUNNER_TEMP}/shirudo-deb-image"
+          docker push "${image}:${GITHUB_SHA}"
+          docker push "${image}:main"
+
+  # The operator package depends on the libraries of Debian unstable, where
+  # the deb job builds it, so it installs only there.
   image-assets:
     needs: deb
-    runs-on: ubuntu-26.04
-    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container:
+      image: debian:unstable@sha256:b6b3b9515e9797b85ec02b3025ff043caeabc2480a985e6817687decc51ab76d
+      # build-image-assets.sh gives shirudo cap_ipc_lock, and the kernel
+      # refuses to run it where the bounding set lacks that capability.
+      options: --cap-add IPC_LOCK
 
     steps:
       - name: Check out repository
@@ -185,8 +251,8 @@ jobs:
 
       - name: Install image tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
+          apt-get update
+          apt-get install -y --no-install-recommends \
             binutils \
             ca-certificates \
             clang \
@@ -196,28 +262,28 @@ jobs:
             e2fsprogs \
             file \
             libcap2-bin \
-            libcurl4 \
-            libssl3t64 \
-            libtss2-tctildr0 \
             openssl \
             python3 \
+            sudo \
             xz-utils
 
       - name: Install clang 23
-        run: sudo sh .github/scripts/install-clang.sh
+        run: sh .github/scripts/install-clang.sh
 
       - name: Download Debian packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: shirudo-deb
-          path: ${{ runner.temp }}/shirudo-packages
+          path: shirudo-packages
 
       - name: Build image assets with a temporary signer
         env:
-          SHIRUDO_DIR: ${{ github.workspace }}
-          SHIRUDO_PACKAGE_DIR: ${{ runner.temp }}/shirudo-packages
-          OUTPUT_DIR: ${{ runner.temp }}/shirudo-image-assets
           SHIRUDO_ADDITIONAL_CONFIG_CERT_B64: ${{ github.event.inputs.additional_config_cert }}
+          # Relative to the workspace the step runs in: github.workspace
+          # names the runner's path, which the job's container does not have.
+          SHIRUDO_DIR: .
+          SHIRUDO_PACKAGE_DIR: shirudo-packages
+          OUTPUT_DIR: shirudo-image-assets
         run: .github/scripts/build-image-assets.sh
 
       - name: Upload image assets
@@ -225,12 +291,13 @@ jobs:
         with:
           name: shirudo-image-assets-${{ github.run_number }}-${{ github.run_attempt }}
           path: |
-            ${{ runner.temp }}/shirudo-image-assets/shirudo-image-assets.tar.gz
-            ${{ runner.temp }}/shirudo-image-assets/shirudo-image-assets.tar.gz.sha256
+            shirudo-image-assets/shirudo-image-assets.tar.gz
+            shirudo-image-assets/shirudo-image-assets.tar.gz.sha256
           if-no-files-found: error
           retention-days: 14
 
   rpm-target:
+    if: github.event_name != 'merge_group'
     outputs:
       version: ${{ steps.build-version.outputs.version }}
     runs-on: ubuntu-latest
@@ -251,7 +318,7 @@ jobs:
           if [ "$REF_TYPE" = tag ]; then
             version=$REF_NAME
           else
-            version=$(git describe --tags --always --dirty --exclude 'test-kernel-*')
+            version=$(git describe --tags --always --dirty --exclude 'test-kernel-*' --exclude 'rust-bpf-sysroot-*')
           fi
           mkdir -p build
           printf '%s\n' "$version" > build/ci-version
@@ -265,14 +332,14 @@ jobs:
           key: lvh-target-deps-kind-bpf-next-20260603.072225-${{ hashFiles('.github/scripts/lvh-target-deps.sh') }}
 
       - name: Build the target RPM and BPF header in LVH
-        uses: cilium/little-vm-helper@c8b0bfbae3bdda7bc69fb9cd370e4b74ce84986d # v0.0.33
+        uses: ./.github/actions/lvh
         with:
           test-name: shirudo-rpm-target
           image: kind
           image-version: bpf-next-20260603.072225
           kernel-version: bpf-next-main
           host-mount: ${{ github.workspace }}
-          images-folder-parent: ${{ github.workspace }}/../lvh
+          images-folder-parent: ${{ runner.temp }}/lvh
           install-dependencies: true
           cmd: |
             set -eu
@@ -320,12 +387,59 @@ jobs:
           path: vmlinux.h
           if-no-files-found: error
 
+  kernel-obs-preview:
+    if: github.event_name == 'pull_request'
+    needs: [deb, rpm-target]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build preview package with a temporary signer
+        uses: ./.github/actions/kernel-obs
+        with:
+          mode: preview
+          version: 0.1.${{ github.run_number }}-pr.${{ github.event.pull_request.number }}
+          artifact-name: kernel-obs-preview-pr-${{ github.event.pull_request.number }}
+
+  kernel-obs-publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [deb, rpm-target]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # bpm push rewrites the signed index, so publishes run one at a time.
+    # GitHub drops all but the newest waiting one, the greatest version.
+    concurrency:
+      group: ${{ github.workflow }}-kernel-obs-publish
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and publish BPM package
+        uses: ./.github/actions/kernel-obs
+        with:
+          mode: publish
+          version: 0.1.${{ github.run_number }}
+          artifact-name: kernel-obs-bpm
+          registry-username: ${{ github.actor }}
+          registry-token: ${{ secrets.GITHUB_TOKEN }}
+
   rpm-operator:
     needs: rpm-target
     runs-on: ubuntu-latest
     timeout-minutes: 25
     container:
-      image: fedora:45
+      image: fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
       options: --ulimit memlock=-1:-1
 
     steps:
@@ -336,12 +450,19 @@ jobs:
           dnf -q install -y gcc make pkgconf-pkg-config git python3 rpm-build \
             cryptsetup openssl openssl-devel libcurl-devel tpm2-tss-devel \
             elfutils-libelf-devel zlib-ng-compat-devel luajit-devel jq \
-            glibc-static perl
+            glibc-static perl curl zstd rustup
+          # Keep the zstd command matched to the library pulled in above.
+          dnf -q upgrade -y zstd
 
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+
+      - name: Install pinned Rust toolchain
+        run: |
+          sh .github/scripts/prepare-package-rust.sh
+          printf '%s\n' "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - name: Restore the quote checker's static OpenSSL
         id: quote-check-openssl
@@ -374,10 +495,13 @@ jobs:
             BPF_VMLINUX_H="$PWD/bpf-next/vmlinux.h" \
             PKG_RAW_VERSION="$SHIRUDO_CI_VERSION" \
             SHIRUDO_GIT_DESCRIBE='printenv SHIRUDO_CI_VERSION'
+          make -C packaging rust-bpf-rpm
           cmp bpf-next/vmlinux.h build/rpm/operator/usr/share/shirudo/vmlinux.h
           rpm -qpi shirudo-operator-*.rpm
           rpm -qp --requires shirudo-operator-*.rpm | grep -qx 'clang >= 23'
+          rpm -qp --requires shirudo-operator-*.rpm | grep -qx 'llvm >= 23'
           .github/scripts/gen-sbom.sh shirudo-operator-*.rpm
+          RUST_BPF_CHECKSUM_FILE=build/rust-bpf-package/rpm.sha256 .github/scripts/gen-sbom.sh shirudo-rust-bpf-*.rpm
 
       - name: Save the quote checker's static OpenSSL
         if: always() && steps.quote-check-openssl.outputs.cache-hit != 'true' && hashFiles('build/quote-check-openssl/lib/libcrypto.a') != ''
@@ -401,7 +525,8 @@ jobs:
             exit 1
           fi
           dnf -q remove -y shirudo-target
-          dnf -q install -y ./shirudo-operator-*.rpm
+          dnf -q install -y ./shirudo-operator-*.rpm ./shirudo-rust-bpf-*.rpm
+          /usr/bin/llc-23 --version
           rpm -q shirudo-operator clang
           rpm -qV shirudo-operator
           sh .github/scripts/check-operator-linkage.sh /usr/bin/shirudo \
@@ -409,6 +534,7 @@ jobs:
           sh .github/scripts/check-static-target.sh \
             /usr/bin/shirudo-quote-check
           shirudo genkey
+          sh .github/scripts/check-rust-bpf-package.sh
           rm -rf /tmp/shirudo-smoke && mkdir -p /tmp/shirudo-smoke
           cp testing/fixtures/basic.bpf.c /tmp/shirudo-smoke/
           cd /tmp/shirudo-smoke
@@ -425,7 +551,58 @@ jobs:
           path: |
             shirudo-operator-*.rpm
             shirudo-operator-*.rpm.spdx.json
+            shirudo-rust-bpf-*.rpm
+            shirudo-rust-bpf-*.rpm.spdx.json
           if-no-files-found: error
+
+  publish-rpm:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [rpm-target, rpm-operator]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      packages: write
+    steps:
+      - name: Download target RPM packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shirudo-rpm-target
+          path: ${{ runner.temp }}/shirudo-rpms
+
+      - name: Download operator RPM packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: shirudo-rpm-operator
+          path: ${{ runner.temp }}/shirudo-rpms
+
+      - name: Prepare OCI image containing RPM packages
+        env:
+          PACKAGE_DIR: ${{ runner.temp }}/shirudo-rpms
+        run: |
+          set -euo pipefail
+          image_root="${RUNNER_TEMP}/shirudo-rpm-image"
+          install -d "${image_root}"
+          cp "${PACKAGE_DIR}"/*.rpm "${image_root}/"
+          cp "${PACKAGE_DIR}"/*.spdx.json "${image_root}/"
+          printf 'FROM scratch\nCOPY . /\n' > "${image_root}/Dockerfile"
+
+      - name: Log in to GitHub Container Registry
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: Publish RPM packages to GitHub Container Registry
+        run: |
+          set -euo pipefail
+          image=ghcr.io/shirudo-dev/shirudo-rpm
+          docker build \
+            --label org.opencontainers.image.source=https://github.com/shirudo-dev/shirudo \
+            --tag "${image}:${GITHUB_SHA}" \
+            --tag "${image}:main" \
+            "${RUNNER_TEMP}/shirudo-rpm-image"
+          docker push "${image}:${GITHUB_SHA}"
+          docker push "${image}:main"
 
   release:
     if: github.event_name == 'push' && github.ref_type == 'tag'

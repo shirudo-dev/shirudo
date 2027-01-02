@@ -8,11 +8,11 @@
 OCI registries
 ==============
 
-shirudo delivers packages and upatch trees through OCI registries, the
-servers that also hold container images. This page explains what a
-registry stores and how a client talks to it, and then which parts of
-what ``shirudo bpm`` fetches are signed and which are only
-content-addressed.
+shirudo delivers packages and upatch trees through Open Container
+Initiative (OCI) registries, the servers that also hold container
+images. This page explains what a registry stores and how a client talks
+to it, and then which parts of what ``shirudo bpm`` fetches are signed
+and which are only content-addressed.
 
 Why a registry
 --------------
@@ -101,11 +101,16 @@ authentication instead. Container tools keep one base64
 ``user:password`` per registry host in the ``auths`` object of a
 ``config.json``.
 
+shirudo follows blob redirects to storage hosts. Only the configured
+registry's scheme, host and port may return a challenge that starts
+authentication. The registry may name a separate token service.
+
 How shirudo uses a registry
 ---------------------------
 
-The operator publishes with ``shirudo bpm push`` and
-``shirudo bpm tree append``, which run in the ``shirudo-build`` helper.
+The operator publishes with ``shirudo bpm push``, ``shirudo bpm tree
+create`` and ``shirudo bpm tree append``, which run in the
+``shirudo-build`` helper.
 A target fetches with ``shirudo bpm repo update``, ``install``,
 ``upgrade``, ``pull`` and ``tree sync``. Every object is an image
 manifest with shirudo's own media types:
@@ -140,6 +145,11 @@ manifest with shirudo's own media types:
      - ``<repository>:upatch-<id>-<hex>``
      - One ``application/vnd.shirudo.upatch.v1`` layer, a signed
        ``.upatch``. ``<hex>`` is the start of its payload SHA-256.
+   * - Unload directive of a tree's add
+     - ``<repository>:unload-<id>-<hex>``
+     - The same, for the directive that unloads a upatch a tree adds.
+       ``<hex>`` is the start of the payload SHA-256 of the load
+       artifact.
 
 The index, the tree publication and the tree artifacts use the empty
 config and set ``artifactType``.
@@ -248,11 +258,12 @@ still bind what a target loads, so this gives root the position of a
 hostile registry.
 
 On the operator host, ``shirudo bpm config update --base-package
-oci://...`` without ``--file`` downloads the base package by tag, checks it
-only against its manifest's layer digest, and runs the updater
-commands of the Beefile inside it. Whoever can move that tag can run
-commands on the operator host. Pass ``-f`` with a Beefile you control,
-or a package file you built.
+oci://...`` needs ``--base-digest``, the manifest digest ``bpm push``
+printed for the package, and refuses another manifest, so a registry that
+moves the tag cannot choose the base package. Without ``--file``, the
+command runs the updater commands of the Beefile inside that package on
+the operator host. Pass ``--file`` with a Beefile you control, or a
+package file you built.
 
 Related
 -------

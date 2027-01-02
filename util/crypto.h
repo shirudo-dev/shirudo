@@ -18,6 +18,8 @@
 #include <shirudo/misc.h>
 
 #define CRYPTO_SHA256_LEN 32
+#define CRYPTO_SHA384_LEN 48
+#define CRYPTO_P384_LEN	48
 
 struct sha256_ctx {
 	void *impl;
@@ -32,6 +34,9 @@ void sha256_free(struct sha256_ctx *ctx);
 /* Where it fails, out is all zeros. */
 int sha256_buffer(const void *data, size_t len,
 		  __u8 out[CRYPTO_SHA256_LEN]) __must_check;
+/* Where it fails, out is all zeros. */
+int sha384_buffer(const void *data, size_t len,
+		  __u8 out[CRYPTO_SHA384_LEN]) __must_check;
 /*
  * BASE64_LEN() is the length of the base64 of n bytes and BASE64_SIZE()
  * the out_sz base64_encode() needs for them, its terminator included.
@@ -42,10 +47,16 @@ int sha256_buffer(const void *data, size_t len,
 int base64_encode(const __u8 *data, size_t len,
 		  char *out, size_t out_sz) __must_check;
 
-/* 0 when valid, -EKEYREJECTED when not. */
-int ecdsa_p256_verify(const __u8 x[32], const __u8 y[32],
-		      const __u8 digest[CRYPTO_SHA256_LEN],
-		      const __u8 r[32], const __u8 s[32]) __must_check;
+/*
+ * ECDSA over SHA-384 on P-384: 0 when (r, s) is valid for digest under
+ * the point (x, y), -EKEYREJECTED when not, -EINVAL for a point off the
+ * curve.
+ */
+int ecdsa_p384_verify(const __u8 x[CRYPTO_P384_LEN],
+		      const __u8 y[CRYPTO_P384_LEN],
+		      const __u8 digest[CRYPTO_SHA384_LEN],
+		      const __u8 r[CRYPTO_P384_LEN],
+		      const __u8 s[CRYPTO_P384_LEN]) __must_check;
 
 struct cert {
 	void *impl;
@@ -59,23 +70,49 @@ int cert_pubkey_digest(const struct cert *cert,
 /* The provider's name for the cert's public key, e.g. "ML-DSA-87". */
 int cert_key_algorithm(const struct cert *cert,
 		       char *out, size_t out_sz) __must_check;
+bool cert_is_mldsa87(const struct cert *cert) __must_check;
 /* The subject on one line, "O=Example, CN=fleet", control bytes escaped. */
 int cert_subject(const struct cert *cert, char *out, size_t out_sz)
 	__must_check;
-/* The start of the validity period as a UTC date, YYYY-MM-DD. */
-int cert_not_before(const struct cert *cert, char out[11]) __must_check;
+#define CERT_TIME_SIZE	sizeof("YYYY-MM-DDThh:mm:ssZ")
+#define CERT_DATE_LEN	(sizeof("YYYY-MM-DD") - 1)
+/* The start of the validity period in UTC, to the second. */
+int cert_not_before(const struct cert *cert, char out[CERT_TIME_SIZE])
+	__must_check;
+/*
+ * 0 when signature is a detached CMS signature that cert's key made over
+ * the payload. Only an ML-DSA-87 certificate verifies one: -EKEYREJECTED
+ * for any other, whatever it signed, and -EINVAL for a signature that
+ * does not verify.
+ */
 int verify_detached(const __u8 *payload, size_t payload_len,
 		    const __u8 *signature, size_t signature_len,
 		    const struct cert *cert) __must_check;
+/* A complete CMS envelope with a nonempty set of signers. */
+int cms_check_signers(const __u8 *signature, size_t len) __must_check;
 /*
  * Whether a signer of the CMS blob names this certificate, by key id
  * or by issuer and serial: 1 when one does, 0 when none, -EINVAL when
- * the blob does not parse. Says nothing about the signature's validity.
+ * the blob does not parse. Says nothing about signature validity.
  */
 int cms_signed_by(const __u8 *signature, size_t signature_len,
 		  const struct cert *cert) __must_check;
+/*
+ * Whether the CMS blobs a and b each have one signer and the two name
+ * the same key by its key id, as shirudo-build signs: 1 when they do, 0
+ * when not, -EINVAL when either does not parse or has no signer. A blob
+ * with more signers gives 0: the kernel accepts a signature when one of
+ * them verifies and skips one whose digest it lacks, so any other
+ * signer could be the one it took. Issuer and serial do not count:
+ * genkey gives every certificate the same. Does not check that either
+ * signature is valid.
+ */
+int cms_same_signer(const __u8 *a, size_t a_len, const __u8 *b,
+		    size_t b_len) __must_check;
 
+/* An extra trust anchor: cert when it is set, else the file at path. */
 struct tls_ca {
+	const struct cert *cert;
 	const char *path;
 	void *impl;
 };
@@ -97,9 +134,14 @@ int tls_curl_policy(CURL *curl, struct tls_ca *ca) __must_check;
 int hmac_sha256(const __u8 *key, size_t key_len,
 		const void *data, size_t len,
 		__u8 out[CRYPTO_SHA256_LEN]) __must_check;
+int hmac_sha384(const __u8 *key, size_t key_len,
+		const void *data, size_t len,
+		__u8 out[CRYPTO_SHA384_LEN]) __must_check;
 
-/* AES-128 in CFB mode with a zero IV and no padding. */
+/* AES-128 and AES-256 in CFB mode with a zero IV and no padding. */
 int aes128_cfb_encrypt(const __u8 key[16], const __u8 *in,
+		       size_t len, __u8 *out) __must_check;
+int aes256_cfb_encrypt(const __u8 key[32], const __u8 *in,
 		       size_t len, __u8 *out) __must_check;
 
 /*
@@ -112,12 +154,15 @@ int rsa_oaep_encrypt(const __u8 *n, size_t n_len, __u32 e,
 		     __u8 *out, size_t cap, size_t *out_len) __must_check;
 
 /*
- * One ephemeral P-256 ECDH against the point (x, y): the ephemeral
- * public point and the shared secret's x coordinate.
+ * One ephemeral P-384 ECDH against the point (x, y): the ephemeral
+ * public point and the shared secret's x coordinate. -EINVAL for a
+ * point off the curve.
  */
-int ecdh_p256_ephemeral(const __u8 x[32], const __u8 y[32],
-			__u8 eph_x[32], __u8 eph_y[32],
-			__u8 z[32]) __must_check;
+int ecdh_p384_ephemeral(const __u8 x[CRYPTO_P384_LEN],
+			const __u8 y[CRYPTO_P384_LEN],
+			__u8 eph_x[CRYPTO_P384_LEN],
+			__u8 eph_y[CRYPTO_P384_LEN],
+			__u8 z[CRYPTO_P384_LEN]) __must_check;
 
 int base64_decode(const char *in, size_t in_len, __u8 *out,
 		  size_t cap, size_t *out_len) __must_check;
@@ -133,17 +178,23 @@ struct cert_pubkey {
 	__u8		n[512];
 	size_t		n_len;
 	__u32		e;
-	__u8		x[32];
-	__u8		y[32];
+	__u8		x[CRYPTO_P384_LEN];
+	__u8		y[CRYPTO_P384_LEN];
 };
 
+/*
+ * The certificate's RSA or P-384 public key; -EPROTONOSUPPORT for any
+ * other.
+ */
 int cert_pubkey(const struct cert *cert,
 		struct cert_pubkey *out) __must_check;
 
 /*
  * Chain the certificate to the PEM bundle of trusted issuers at path.
- * -EKEYREJECTED when it does not chain, with *reason set to libcrypto's
- * static explanation; -EINVAL when the bundle cannot be loaded.
+ * -EKEYREJECTED when it does not chain, or when a key or a signature
+ * digest in the chain has less than 112 bits of security, with *reason
+ * set to libcrypto's static explanation; -EINVAL when the bundle cannot
+ * be loaded.
  */
 int cert_verify_chain(const struct cert *cert,
 		      const char *bundle_path, const char **reason)

@@ -22,7 +22,7 @@ fi
 exec 9>"$W/.lock"
 flock 9
 case "$TLS_DIR/" in "$REPO/"*) echo 'stack private keys must be outside the checkout' >&2; exit 1 ;; esac
-command=${1:?usage: stack.sh prepare|oci|telemetry|down|enroll|sbom|shields|xtop|vm}
+command=${1:?usage: stack.sh prepare|oci|telemetry|env|down|enroll|sbom|shields|xtop|vm}
 shift
 prepare()
 {
@@ -33,11 +33,33 @@ prepare()
 	fi
 }
 
+quoted()
+{
+	printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+# What a shell needs to run the guides' commands against the stack, in a
+# file it sources: make cannot set a variable in the shell that ran it.
+write_env()
+{
+	cat >"$W/env.tmp" <<-EOF
+	export PATH=$(quoted "$REPO:$REPO/tools/shirudo-build"):"\$PATH"
+	KEYS=$(quoted "${TEST_VM_HOST_PRIVATE_DIR:?}/operator-keys/keys")
+	export BPM_OCI_CA_FILE=$(quoted "$W/ca.pem")
+	TREE=oci://$REGISTRY/shirudo/local-tree
+	export CLICKHOUSE_CLIENT='docker exec -i $STACK_NAME-clickhouse clickhouse-client'
+	EOF
+	[ "$(id -u)" != 0 ] || chown "$owner" "$W/env.tmp"
+	mv -- "$W/env.tmp" "$W/env"
+}
+
 case "$command" in
 prepare) prepare ;;
-oci) prepare; stack_oci; printf 'OCI: oci://%s (CA: %s/ca.pem)\n' "$REGISTRY" "$W" ;;
+env) prepare; write_env; printf 'Shell: . %s/env\n' "$W" ;;
+oci) prepare; write_env; stack_oci; printf 'OCI: oci://%s (CA: %s/ca.pem)\n' "$REGISTRY" "$W" ;;
 telemetry)
 	prepare
+	write_env
 	checker=$REPO/tools/quote-check/shirudo-quote-check
 	if [ -x "$checker" ]; then
 		stack_telemetry "$REPO/testing/vm/otelcol-stack.yaml" \
@@ -79,6 +101,9 @@ enroll)
 	client="docker exec -i $STACK_NAME-clickhouse clickhouse-client"
 	printf '$ cat %s\n' "$file"
 	cat "$file"
+	tenant=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["tenant"])' "$file")
+	printf "\$ CLICKHOUSE_CLIENT='%s' tools/backend/jobs/tenants-put %s\n" "$client" "$tenant"
+	CLICKHOUSE_CLIENT=$client tools/backend/jobs/tenants-put "$tenant"
 	printf "\$ CLICKHOUSE_CLIENT='%s' tools/backend/jobs/enroll-put %s\n" "$client" "$file"
 	CLICKHOUSE_CLIENT=$client tools/backend/jobs/enroll-put "$file"
 	[ $# -gt 0 ] || exit 0
@@ -89,7 +114,10 @@ sbom)
 	# Shown before they run, as for enroll: each image's SBOM into the
 	# store, then the scan that loads what Trivy finds in them, then a
 	# refresh of node_vulns, which would show them only at its next
-	# scheduled one, up to 5 minutes later.
+	# scheduled one, up to 5 minutes later. The images are those of the
+	# tenant SBOM_TENANT, of no tenant without it, and the nodes of that
+	# tenant alone read their findings.
+	tenant=${SBOM_TENANT:--}
 	[ $# -gt 0 ] && [ $(($# % 3)) -eq 0 ] ||
 		{ echo 'usage: stack.sh sbom (<image_id> <image_version> <sbom>)...' >&2; exit 2; }
 	[ "$(docker container inspect -f '{{.State.Running}}' "$STACK_NAME-clickhouse" 2>/dev/null)" = true ] ||
@@ -100,10 +128,10 @@ sbom)
 	store=file://$(realpath --relative-to="$REPO" "$W/sbom")
 	while [ $# -gt 0 ]; do
 		sbom=$(realpath --relative-to="$REPO" "$3")
-		printf '$ tools/backend/jobs/sbom-put --store %s --image-id %s --image-version %s %s\n' \
-			"$store" "$1" "$2" "$sbom"
-		tools/backend/jobs/sbom-put --store "$store" --image-id "$1" \
-			--image-version "$2" "$sbom"
+		printf '$ tools/backend/jobs/sbom-put --store %s --tenant %s --image-id %s --image-version %s %s\n' \
+			"$store" "$tenant" "$1" "$2" "$sbom"
+		CLICKHOUSE_CLIENT=$client tools/backend/jobs/sbom-put --store "$store" \
+			--tenant "$tenant" --image-id "$1" --image-version "$2" "$sbom"
 		shift 3
 	done
 	printf "\$ CLICKHOUSE_CLIENT='%s' tools/backend/jobs/sbom-scan --store %s\n" "$client" "$store"

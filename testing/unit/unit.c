@@ -6,6 +6,7 @@
  */
 
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -18,10 +19,17 @@
 #ifdef UNIT_GCOV
 #include <gcov.h>
 #endif
+#ifdef UNIT_MSAN
+#include <dirent.h>
+#include <sanitizer/msan_interface.h>
+#endif
 
 #include <shirudo/string.h>
 
 #include "unit.h"
+#ifdef UNIT_MSAN
+#include "unit_msan.h"
+#endif
 
 #define UNIT_TIMEOUT	60
 #define UNIT_SKIPPED	77
@@ -29,6 +37,26 @@
 
 static int unit_failed;
 static char *unit_reason;
+
+void unit_tmpdir_enter(struct unit_tmpdir *tmpdir, const char *prefix)
+{
+	const char *parent = getenv("TMPDIR");
+
+	ASSERT_TRUE(strsprintf(tmpdir->name, sizeof(tmpdir->name),
+			       "%s-XXXXXX", prefix) > 0);
+	ASSERT_EQ(chdir(parent && *parent ? parent : "/tmp"), 0);
+	tmpdir->parent_fd = open(".", O_PATH | O_DIRECTORY | O_CLOEXEC);
+	ASSERT_TRUE(tmpdir->parent_fd >= 0);
+	ASSERT_TRUE(mkdtemp(tmpdir->name));
+	ASSERT_EQ(chdir(tmpdir->name), 0);
+}
+
+void unit_tmpdir_leave(struct unit_tmpdir *tmpdir)
+{
+	ASSERT_EQ(fchdir(tmpdir->parent_fd), 0);
+	EXPECT_EQ(unlinkat(tmpdir->parent_fd, tmpdir->name, AT_REMOVEDIR), 0);
+	close(tmpdir->parent_fd);
+}
 
 void unit_fail(const char *file, int line, const char *fmt, ...)
 {
@@ -79,6 +107,46 @@ void unit_skip(const char *reason)
 	unit_reason[n] = '\0';
 	unit_exit(UNIT_SKIPPED);
 }
+
+#ifdef UNIT_MSAN
+/*
+ * MemorySanitizer intercepts scandir() and not scandirat(), so it takes
+ * the entries libc read there as never written. As that interceptor
+ * does, this unpoisons each entry before the caller's filter reads it,
+ * and the list before the caller does. A comparison other than libc's
+ * own would still read libc's copies of the entries poisoned.
+ */
+static scan_filter_fn scan_filter;
+
+static void dirent_unpoison(const struct dirent *e)
+{
+	__msan_unpoison(&e->d_reclen, sizeof(e->d_reclen));
+	__msan_unpoison(e, e->d_reclen);
+}
+
+static int filter_unpoisoned(const struct dirent *e)
+{
+	dirent_unpoison(e);
+	return scan_filter(e);
+}
+
+int __wrap_scandirat64(int dirfd, const char *path, struct dirent ***names,
+		       scan_filter_fn filter, scan_compar_fn compar)
+{
+	int n, i;
+
+	scan_filter = filter;
+	n = __real_scandirat64(dirfd, path, names,
+			       filter ? filter_unpoisoned : NULL, compar);
+	if (n < 0)
+		return n;
+	__msan_unpoison(names, sizeof(*names));
+	__msan_unpoison(*names, (size_t)n * sizeof(**names));
+	for (i = 0; i < n; i++)
+		dirent_unpoison((*names)[i]);
+	return n;
+}
+#endif
 
 /* A failing case's stderr comes back as TAP diagnostics. */
 static void replay(int fd)

@@ -30,6 +30,35 @@ fp_b=$(fp "$W/b/cert.der")
 fp_c=$(fp "$W/c/cert.der")
 fp_d=$(fp "$W/d/cert.der")
 
+test_expect_success 'keys check takes ML-DSA-87 certificates alone' '
+	"$SHB" keys check "$W/a/cert.der" "$W/b/cert.der" &&
+	openssl req -x509 -newkey rsa:2048 -nodes -keyout "$W/rsa.pem" \
+		-outform DER -out "$W/rsa.der" -days 1 -subj "/CN=t2004" \
+		>/dev/null 2>&1 &&
+	! "$SHB" keys check "$W/a/cert.der" "$W/rsa.der" 2>"$W/check.err" &&
+	grep -q "rsa.der is RSA; shirudo accepts only ML-DSA-87" "$W/check.err" &&
+	! "$SHB" keys check "$W/missing.der" 2>"$W/check.err" &&
+	grep -q "keys check: read .*missing.der: No such file" "$W/check.err" &&
+	rc=0 && { "$SHB" keys check 2>/dev/null || rc=$?; } && [ "$rc" -eq 2 ]
+'
+
+if openssl list -public-key-algorithms 2>/dev/null | grep -qi 'ML-DSA'; then
+	test_expect_success 'keys check names every certificate it refuses' '
+		openssl req -x509 -newkey ML-DSA-65 -nodes \
+			-keyout "$W/mldsa65.pem" -outform DER \
+			-out "$W/mldsa65.der" -days 1 -subj "/CN=t2004" \
+			>/dev/null 2>&1 &&
+		! "$SHB" keys check "$W/a/cert.der" "$W/rsa.der" \
+			"$W/mldsa65.der" 2>"$W/check.err" &&
+		grep -q "rsa.der is RSA; shirudo accepts only ML-DSA-87" \
+			"$W/check.err" &&
+		grep -q "mldsa65.der is ML-DSA-65; shirudo accepts only ML-DSA-87" \
+			"$W/check.err"
+	'
+else
+	printf '# openssl without ML-DSA (needs OpenSSL >= 3.5); ML-DSA-65 certificate not run\n'
+fi
+
 test_expect_success 'vouch writes <cert>.vouch beside the certificate and prints its fingerprint' '
 	out=$($S keys vouch "$W/b/cert.der" --keys-dir "$W/a" 2>/dev/null) &&
 	[ "$out" = "$fp_b" ] &&
@@ -49,7 +78,8 @@ test_expect_success 'add admits a certificate the primary vouched for' '
 	cmp -s "$W/b/cert.der" "$W/keys/trusted/$fp_b.der" &&
 	cmp -s "$W/b/cert.der.vouch" "$W/keys/trusted/$fp_b.vouch" &&
 	./$H load "$W/keys" | grep -qx "n=2 revoked=0 unvouched=0" &&
-	$S keys --keys-dir "$W/keys" 2>/dev/null | grep -q "vouched by $fp_a"
+	$S keys --keys-dir "$W/keys" 2>/dev/null |
+		grep -q "^  $fp_b  vouched by $(printf %.16s "$fp_a")\.\.$"
 '
 
 test_expect_success 'add is idempotent' '
@@ -80,7 +110,8 @@ test_expect_success 'a member other than the primary can vouch' '
 	$S keys vouch "$W/c/cert.der" --keys-dir "$W/b" -o "$W/c-by-b.vouch" >/dev/null 2>&1 &&
 	$S keys add "$W/c/cert.der" --vouch "$W/c-by-b.vouch" --keys-dir "$W/keys" >/dev/null 2>&1 &&
 	./$H load "$W/keys" | grep -qx "n=3 revoked=0 unvouched=0" &&
-	$S keys --keys-dir "$W/keys" 2>/dev/null | grep -q "vouched by $fp_b"
+	$S keys --keys-dir "$W/keys" 2>/dev/null |
+		grep -q "^  $fp_c  vouched by $(printf %.16s "$fp_b")\.\.$"
 '
 
 test_expect_success 'a certificate dropped in without a vouch is not a member' '
@@ -102,8 +133,22 @@ test_expect_success 'add refuses a revoked certificate however well vouched' '
 
 test_expect_success 'add needs a primary certificate to extend' '
 	mkdir -p "$W/empty" &&
-	! $S keys add "$W/b/cert.der" --vouch "$W/b/cert.der.vouch" --keys-dir "$W/empty" >/dev/null 2>&1 &&
+	! $S keys add "$W/b/cert.der" --vouch "$W/b/cert.der.vouch" --keys-dir "$W/empty" >/dev/null 2>"$W/add.err" &&
+	grep -q "install the primary certificate first" "$W/add.err" &&
 	! [ -d "$W/empty/trusted" ]
+'
+
+test_expect_success 'add names the certificate that keeps a set from loading' '
+	mkdir -p "$W/refused/trusted" &&
+	cp "$W/a/cert.der" "$W/refused/cert.der" &&
+	openssl req -x509 -newkey rsa:2048 -nodes -keyout "$W/refused/rsa.pem" \
+		-outform DER -out "$W/refused/trusted/rsa.der" -days 1 \
+		-subj "/CN=t2004" >/dev/null 2>&1 &&
+	! $S keys add "$W/b/cert.der" --vouch "$W/b/cert.der.vouch" --keys-dir "$W/refused" >/dev/null 2>"$W/add.err" &&
+	grep -q "trusted/rsa.der is RSA; shirudo accepts only ML-DSA-87" "$W/add.err" &&
+	grep -q "keys add: load the trusted set under .*/refused: Key was rejected" "$W/add.err" &&
+	! grep -q "install the primary certificate first" "$W/add.err" &&
+	! [ -e "$W/refused/trusted/$fp_b.der" ]
 '
 
 test_done

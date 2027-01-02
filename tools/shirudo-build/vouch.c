@@ -2,7 +2,8 @@
 /*
  * Copyright (c) 2026 Authors of shirudo
  *
- * `shirudo-build keys vouch`: sign a vouch for another certificate.
+ * `shirudo-build keys vouch`: sign a vouch for another certificate, and
+ * `keys check`: whether certificates hold the key a vouch takes.
  */
 
 #include <errno.h>
@@ -59,33 +60,14 @@ static const struct help vouch_help = {
 		      "[--cert <cert.der>]",
 	.summary    = "Sign a vouch for another operator's certificate with "
 		      "this operator's key,\nfor `shirudo keys add --vouch` on "
-		      "the targets that enrol this key.\nPrints the vouched "
-		      "certificate's fingerprint.",
+		      "the targets that enroll this key.\nPrints the vouched "
+		      "certificate's fingerprint. Runs on the operator host.",
 	.sections   = vouch_sections,
 	.n_sections = ARRAY_SIZE(vouch_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo keys vouch second-operator.der "
+		      "--keys-dir ~/shirudo-keys",
 };
-
-static int cert_algorithm_ok(const __u8 *der, size_t der_sz,
-			     const char *what)
-{
-	struct cert cert = {};
-	char name[64] = {};
-	int ret;
-
-	ret = cert_read_der(der, der_sz, &cert);
-	if (ret) {
-		pr_err("%s is not a certificate", what);
-		return ret;
-	}
-	ret = cert_key_algorithm(&cert, name, sizeof(name));
-	cert_free(&cert);
-	if (ret || strcmp(name, "ML-DSA-87")) {
-		pr_err("%s is %s; shirudo accepts only ML-DSA-87", what,
-		       ret ? "of an unknown algorithm" : name);
-		return -EKEYREJECTED;
-	}
-	return 0;
-}
 
 static int write_file(const char *path, const void *data, size_t len)
 {
@@ -191,10 +173,10 @@ int build_keys_vouch(int argc, const char **argv)
 	}
 	ret = keys_digest_der(der, der_sz, sha, fp);
 	if (ret) {
-		pr_err("keys vouch: %s is not a certificate", input);
+		pr_err("keys vouch: %s is not a DER certificate", input);
 		goto out;
 	}
-	ret = cert_algorithm_ok(der, der_sz, input);
+	ret = keys_require_mldsa87(der, der_sz, input);
 	if (ret)
 		goto out;
 	ret = keys_read_der(cert, &own, &own_sz);
@@ -204,7 +186,7 @@ int build_keys_vouch(int argc, const char **argv)
 	}
 	ret = keys_digest_der(own, own_sz, sha, own_fp);
 	if (ret) {
-		pr_err("keys vouch: %s is not a certificate", cert);
+		pr_err("keys vouch: %s is not a DER certificate", cert);
 		goto out;
 	}
 	hex_encode(fp, 32, fp_hex);
@@ -245,4 +227,45 @@ out:
 	xfree(own, own_sz);
 	xfree(der, der_sz);
 	return ret ? 1 : 0;
+}
+
+/*
+ * What the image generators call for the certificates they put in an
+ * image: a target refuses any that is not ML-DSA-87, and then at boot.
+ */
+int build_keys_check(int argc, const char **argv)
+{
+	bool refused = false;
+	size_t der_sz, n = 0;
+	struct opt_parser p;
+	int opt, ret;
+	__u8 *der;
+
+	opt_init(&p, "keys check", NULL, 0, NULL, argc, argv, 1);
+	for (opt = opt_next(&p); opt != OPT_END; opt = opt_next(&p)) {
+		switch (opt) {
+		case OPT_ARG:
+			n++;
+			ret = keys_read_der(p.value, &der, &der_sz);
+			if (ret) {
+				pr_err("keys check: read %s: %s", p.value,
+				       strerror(-ret));
+				refused = true;
+				break;
+			}
+			if (keys_require_mldsa87(der, der_sz, p.value))
+				refused = true;
+			xfree(der, der_sz);
+			break;
+		case OPT_DONE:
+			return 0;
+		default:
+			return EXIT_USAGE;
+		}
+	}
+	if (!n) {
+		opt_usage(&p, "takes <cert.der>...");
+		return EXIT_USAGE;
+	}
+	return refused ? 1 : 0;
 }

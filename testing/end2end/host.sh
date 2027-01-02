@@ -10,10 +10,22 @@
 # collector and node B. A fresh edge node boots in node A's place and t9109,
 # t9110 and t9112 run here against it and node B. A second fresh edge node
 # and node B then take their place, on a registry that holds no tree, and
-# t9111 runs against them. On x86-64, which the java-base64 shield
+# t9111 runs against them, then t9121 against that edge node and a tree
+# service the test starts here. On x86-64, which the java-base64 shield
 # selects, a third fresh edge node takes theirs, the registry empty again,
-# and t9113 runs against it. A last fresh edge node and an empty registry
-# are for t9114.
+# and t9113 runs against it, then t9127 against the same node and tree.
+# A fourth fresh edge node and an empty registry are for t9114, a fifth
+# for t9122 and the tree service it starts, a third pair of an edge node
+# and node B for t9123, a fourth pair for t9124, a fifth for t9125, a
+# sixth for t9126, an edge node without a TPM for t9131, an edge
+# node for t9132 and the services it starts, an edge node with
+# tpm.mode = none for t9134, an edge node moved off its TPM for t9135, and
+# on x86-64, which tls-pqc-kex is written for, a sixth edge node for t9115.
+# The trees shard runs t9122 to t9125 with its own registry and nodes.
+# The java shard, which all leaves out, runs t9128 against a lone edge
+# node, at the scale TEST_JAVA_FULL_SHIELDS and TEST_JAVA_FULL_JVMS set,
+# and t9129 against the same node after it, then t9130 against another
+# lone edge node, which enrolled a third signer at boot.
 
 set -eu
 
@@ -85,7 +97,9 @@ node_run_dir() {
 # Boot node $1, b with the core role or edge with the edge role, prepared
 # like node A but without tests, and record in $NODES_DIR/node-$1 how to
 # reach it, the key names its vTPM's builder recorded before it booted and
-# the CA of its vTPM's endorsement certificate.
+# the CA of its vTPM's endorsement certificate. With TEST_VM_TPM=0
+# or none the node has no TPM, and so no builder, and with leave no test
+# reads the records.
 node_boot() {
 	run=$(node_run_dir "$1")
 	mkdir -p "$NODES_DIR/node-$1"
@@ -94,9 +108,9 @@ node_boot() {
 		TEST_VM_CPUS=2 TEST_VM_MEMORY="${TEST_VM_NODE_MEMORY:-2G}" \
 		>"$W/node-$1$NODE_ROUND.log" 2>&1 &&
 	   cp "$run/ssh.port" "$NODES_DIR/node-$1/port" &&
-	   cp "$run/tpm-names" "$NODES_DIR/node-$1/tpm-names" &&
-	   cp "$run/enroll.json" "$NODES_DIR/node-$1/enroll.json" &&
-	   cp "$run/ek-ca.pem" "$NODES_DIR/node-$1/ek-ca.pem" &&
+	   { [ "${TEST_VM_TPM:-1}" != 1 ] ||
+	     cp "$run/tpm-names" "$run/enroll.json" "$run/ek-ca.pem" \
+		"$NODES_DIR/node-$1/"; } &&
 	   install -m 0600 "$run/ssh/id_ed25519" "$NODES_DIR/node-$1/key"; then
 		: >"$NODES_DIR/node-$1/ready"
 	else
@@ -165,16 +179,17 @@ host_test() {
 	! grep -q '^1\.\.0 # SKIP' "$log" || die "${1%%-*} was skipped"
 }
 
-# Boot the second pair of nodes for t9111, a fresh edge node and a fresh
-# node B with TPMs of their own, once the first pair has stopped, so that
-# two guests run at most. Their config images name the tree t9109 and
-# t9110 grew, so the registry starts again without it, and holds no tree.
-second_pair() {
-	NODE_ROUND=-2
+# Boot another pair of nodes in round $1, called the $2 one, a fresh edge
+# node and a fresh node B with TPMs of their own, once the nodes before
+# them have stopped, so that two guests run at most. Their config images
+# name the tree the tests before grew, so the registry starts again
+# without it, and holds no tree.
+fresh_pair() {
+	NODE_ROUND=$1
 	rm -rf -- "$NODES_DIR/node-edge" "$NODES_DIR/node-b"
 	docker rm -fv "$STACK_NAME-registry" >/dev/null 2>&1 || :
 	stack_oci || die "the registry did not come up again"
-	say "a second fresh edge node and node B, in $E2E_VM$NODE_ROUND-end2end-edge and -b"
+	say "a $2 fresh edge node and node B, in $E2E_VM$NODE_ROUND-end2end-edge and -b"
 	node_boot edge &
 	NODE_EDGE_PID=$!
 	node_boot b &
@@ -186,12 +201,12 @@ second_pair() {
 	for n in edge b; do
 		node_wait "$n" 0 || {
 			tail -n 40 "$W/node-$n$NODE_ROUND.log" >&2
-			die "node $n of the second pair did not boot; see $W/node-$n$NODE_ROUND.log"
+			die "node $n of the $2 pair did not boot; see $W/node-$n$NODE_ROUND.log"
 		}
 	done
 	[ "$(node_sh edge cat /run/shirudo/config/etc/shirudo/node.labels)" = role=edge ] &&
 	[ "$(node_sh b cat /run/shirudo/config/etc/shirudo/node.labels)" = role=core ] ||
-		die "the second pair is not labelled role=edge and role=core"
+		die "the $2 pair is not labelled role=edge and role=core"
 }
 
 # Boot a fresh edge node alone, in round $1 and called the $2 one, once
@@ -209,6 +224,34 @@ lone_node() {
 		tail -n 40 "$W/node-edge$NODE_ROUND.log" >&2
 		die "the $2 edge node did not boot; see $W/node-edge$NODE_ROUND.log"
 	}
+}
+
+tree_tests() {
+	lone_node -5 fifth
+	host_test t9122-tree-snapshots
+	node_down edge ""
+	node_clean edge
+
+	fresh_pair -7 third
+	host_test t9123-tree-merge
+	node_down edge ""
+	node_clean edge
+	node_down b ""
+	node_clean b
+
+	fresh_pair -8 fourth
+	host_test t9124-tree-merge-update
+	node_down edge ""
+	node_clean edge
+	node_down b ""
+	node_clean b
+
+	fresh_pair -9 fifth
+	host_test t9125-tree-head-segments
+	node_down edge ""
+	node_clean edge
+	node_down b ""
+	node_clean b
 }
 
 # Publish the example tree of the keepalive fixtures, signed with the
@@ -272,7 +315,8 @@ if [ $# -eq 1 ]; then
 	operator "$OPERATOR_SH" publish
 	operator cat "$OPERATOR_OUT/nonce" >"$W/nonce"
 	mkdir -p "$W/shield"
-	for jar in java-base64.jar badDecoder.jar; do
+	for jar in java-agent.jar java-agent-next.jar java-base64.jar java-pqc-tls.jar java-sql-inj.jar \
+		badDecoder.jar pqcTlsProbe.jar pqcTlsServer.jar javaShields.jar; do
 		operator cat "$OPERATOR_OUT/shield/$jar" >"$W/shield/$jar"
 	done
 	say "the keepalive backend of tools/backend loads the example tree"
@@ -302,6 +346,12 @@ if [ $# -eq 1 ]; then
 fi
 [ $# -eq 0 ] || die "usage: $0"
 
+shard=${END2END_SHARD:-all}
+case "$shard" in
+all|main|trees|java) ;;
+*) die "END2END_SHARD must be all, main, trees or java" ;;
+esac
+
 command -v docker >/dev/null 2>&1 || die "docker is required"
 [ -x "$CHECKER" ] || die "no quote checker: $CHECKER; run make quote-check"
 private_dir="$(realpath -m "$HOST_PRIVATE_DIR")"
@@ -320,6 +370,28 @@ install -d -m 0755 "$TLS_DIR"
 trap down EXIT
 
 stack_prepare
+if [ "$shard" = trees ]; then
+	tree_tests
+	say "ok"
+	exit 0
+fi
+if [ "$shard" = java ]; then
+	lone_node -11 java
+	host_test t9128-java-full
+	host_test t9129-java-revocation
+	node_down edge ""
+	node_clean edge
+	# A node that enrolls the bundle's live signer too, at boot.
+	export TEST_VM_BOOT_CONFIG=config-live-new-key
+	lone_node -12 "second java"
+	unset TEST_VM_BOOT_CONFIG
+	host_test t9130-java-revocation-two
+	node_down edge ""
+	node_clean edge
+	say "ok"
+	exit 0
+fi
+
 say "the registry, collector and ClickHouse"
 stack_oci || die "the registry did not come up"
 stack_telemetry || die "the telemetry stack did not come up"
@@ -361,14 +433,15 @@ python3 -c 'import json, sys
 evidence = json.load(open(sys.argv[1]))
 assert not [r for r in evidence["eventlog"] if r["type"] == "upatch_load"]' \
 	"$W/node-b-evidence.json" ||
-	die "node B loaded an upatch while it was prepared"
+	die "node B loaded a upatch while it was prepared"
 # The names come from the builder, never from the node.
 ak_b=$(node_builder_name b ak)
 ek_b=$(node_builder_name b ek)
 "$S" attest verify --evidence="$W/node-b-evidence.json" \
 	--nonce="$(cat "$W/nonce")" --ak-name="$ak_b" --ek-name="$ek_b" \
+	--require-p384-ek \
 	--allow-runtime-events --require-initrd >"$W/node-b-verify.out" 2>&1 &&
-	grep -qx 'verdict: ok' "$W/node-b-verify.out" || {
+	grep -qx 'Verdict: *OK' "$W/node-b-verify.out" || {
 	cat "$W/node-b-verify.out" >&2
 	die "the evidence of node B does not verify against its builder's names"
 }
@@ -403,8 +476,9 @@ node_down edge ""
 node_clean edge
 node_down b ""
 node_clean b
-second_pair
+fresh_pair -2 second
 host_test t9111-pipeline-segments
+host_test t9121-tree-service-retry
 node_down edge ""
 node_clean edge
 node_down b ""
@@ -413,6 +487,7 @@ node_clean b
 if [ "$(uname -m)" = x86_64 ]; then
 	lone_node -3 third
 	host_test t9113-shield-rollout
+	host_test t9127-java-shields
 	node_down edge ""
 	node_clean edge
 fi
@@ -421,5 +496,49 @@ lone_node -4 fourth
 host_test t9114-app-sandbox
 node_down edge ""
 node_clean edge
+
+if [ "$shard" = all ]; then
+	tree_tests
+fi
+
+fresh_pair -10 sixth
+host_test t9126-peer-join-classes
+node_down edge ""
+node_clean edge
+node_down b ""
+node_clean b
+
+export TEST_VM_TPM=0
+lone_node -13 "TPM-less"
+unset TEST_VM_TPM
+host_test t9131-no-tpm
+node_down edge ""
+node_clean edge
+
+lone_node -14 "node-token"
+host_test t9132-node-token
+node_down edge ""
+node_clean edge
+
+export TEST_VM_TPM=none
+lone_node -15 "tpm.mode = none"
+unset TEST_VM_TPM
+host_test t9134-tpm-mode-none
+node_down edge ""
+node_clean edge
+
+export TEST_VM_TPM=leave
+lone_node -16 "TPM-leaving"
+unset TEST_VM_TPM
+host_test t9135-tpm-left
+node_down edge ""
+node_clean edge
+
+if [ "$(uname -m)" = x86_64 ]; then
+	lone_node -6 sixth
+	host_test t9115-tls-pqc-kex
+	node_down edge ""
+	node_clean edge
+fi
 
 say "ok"

@@ -8,12 +8,13 @@
 Attest a target
 ===============
 
-In this tutorial you enroll the test target's TPM and then verify what the
-target runs. You take a first piece of evidence and record the TPM's
-attestation key from it. A credential challenge then proves that this key
-lives in the same TPM as the endorsement key the evidence names. With the
-key pinned, you predict the target's measurement register and verify
-evidence against the prediction.
+In this tutorial you enroll the test target's Trusted Platform Module
+(TPM) and then verify what the target runs. You take a first piece of
+evidence and record the TPM's attestation key from it. A credential
+challenge then proves that this key lives in the same TPM as the
+endorsement key the evidence names. With the key pinned, you predict the
+target's measurement register and verify evidence against the
+prediction.
 
 The target's TPM signs the evidence, and you check it on the operator
 host against values you compute yourself from your certificates and
@@ -31,12 +32,14 @@ Before you begin
   directory and ``PAYLOAD`` holding the payload digest of
   ``basic.upatch``.
 - ``jq`` and the ``openssl`` command on the operator host.
-- A root shell on the target (``make -C testing vm-ssh
-  VM_NAME=quickstart``) in which ``shirudo`` runs the runtime binary:
+- A root shell on the target, in which ``shirudo`` runs the runtime
+  binary:
+
+  .. guide-check: skip
 
   .. code-block:: console
 
-     target# alias shirudo=shirudo-runtime
+     operator$ make vm-ssh VM_NAME=quickstart
 
 Take the first evidence
 -----------------------
@@ -98,11 +101,13 @@ Challenge the attestation key
       operator$ shirudo attest challenge --evidence="$RESULT/first.json" --ak-name="$AK" --trust-presented-ek --output="$RESULT/challenge.json"
         OK    attestation key: the pinned key
         OK    endorsement key: name matches its public area
-        OK    endorsement key: TCG default template under the endorsement policy
+        OK    endorsement key: TCG high-range P-384 template under the endorsement policy
+        OK    endorsement key: on P-384
         OK    endorsement certificate: describes the endorsement key
         NOTE  endorsement certificate: not checked against an issuer bundle (--ek-ca)
-      challenge: .../vms/quickstart/result/challenge.json
-      credential: b17d3f29447eaf539bcffa2556b010082a7a10e2b7ab60746c485d176b7a40cc
+      Verdict:               OK
+      Challenge:             .../vms/quickstart/result/challenge.json
+      Credential:            b17d3f29447eaf539bcffa2556b010082a7a10e2b7ab60746c485d176b7a40cc
 
    The challenge holds a random credential, encrypted to the endorsement
    key and bound to the attestation key's name. Only the TPM that holds
@@ -175,7 +180,8 @@ Verify the enrollment
         OK    attestation key: name matches its public area
         OK    attestation key: the pinned key
         OK    endorsement key: name matches its public area
-        OK    endorsement key: TCG default template under the endorsement policy
+        OK    endorsement key: TCG high-range P-384 template under the endorsement policy
+        OK    endorsement key: on P-384
         OK    endorsement key: the pinned key
         OK    attestation key: activated the credential made for it under the endorsement key
       ...
@@ -187,7 +193,7 @@ Verify the enrollment
         NOTE  event after boot: upatch_load basic
         NOTE  event after boot: upatch_unload basic
       ...
-      verdict: ok
+      Verdict:               OK
 
    The credential proves that the attestation key sits in the same TPM
    as the endorsement key. ``--cert`` gives every certificate the target
@@ -207,9 +213,13 @@ Predict the register
    .. code-block:: console
 
       operator$ shirudo attest predict --cert="$KEYS/cert.der" --cert="$OWN"
-      set_digest: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-      init_event: cb206abf8e514bc714fc69f372d464d2c7512f1489431aed2319551c5ed34b9a
-      register_at_boot: d1bdb80f7c0cfc1560f0a5a0b974d282bfd05fc95852b7649d59a054b450aa51
+      Set digest:            e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+      Init event:            cb206abf8e514bc714fc69f372d464d2c7512f1489431aed2319551c5ed34b9a
+      Register at boot:      d1bdb80f7c0cfc1560f0a5a0b974d282bfd05fc95852b7649d59a054b450aa51
+      Register after events: none
+      NV name:               none
+      Anchor:                none
+      PCR after anchor:      none
 
    Your values differ, because the bundle generated your keys. The boot
    event covers the digest of the whole enrolled set. With one
@@ -218,9 +228,13 @@ Predict the register
    .. code-block:: console
 
       operator$ shirudo attest predict --cert="$KEYS/cert.der"
-      set_digest: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-      init_event: 1014642f2d76b1eb10b4872c4299a70e191be0eb2958de65a7098bfe92a93124
-      register_at_boot: 33ec2c3ed20693c2e40131e693a11b169b91efd8f7438f86313c915e512121e5
+      Set digest:            e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+      Init event:            1014642f2d76b1eb10b4872c4299a70e191be0eb2958de65a7098bfe92a93124
+      Register at boot:      33ec2c3ed20693c2e40131e693a11b169b91efd8f7438f86313c915e512121e5
+      Register after events: none
+      NV name:               none
+      Anchor:                none
+      PCR after anchor:      none
 
    Verifying against that set fails with ``FAIL  state: init event
    covers the expected certificate, set and tree root``.
@@ -232,12 +246,15 @@ Predict the register
    .. code-block:: console
 
       operator$ shirudo attest predict --cert="$KEYS/cert.der" --cert="$OWN" --event=load:basic="$PAYLOAD" --event=unload:basic="$PAYLOAD"
-      set_digest: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
-      init_event: cb206abf8e514bc714fc69f372d464d2c7512f1489431aed2319551c5ed34b9a
-      register_at_boot: d1bdb80f7c0cfc1560f0a5a0b974d282bfd05fc95852b7649d59a054b450aa51
-      register_after_events: fe7bd139c02aca0d6e5efc3940c1cd902adbe676b7875be4c73c878b3f5212b8
+      Set digest:            e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+      Init event:            cb206abf8e514bc714fc69f372d464d2c7512f1489431aed2319551c5ed34b9a
+      Register at boot:      d1bdb80f7c0cfc1560f0a5a0b974d282bfd05fc95852b7649d59a054b450aa51
+      Register after events: fe7bd139c02aca0d6e5efc3940c1cd902adbe676b7875be4c73c878b3f5212b8
+      NV name:               none
+      Anchor:                none
+      PCR after anchor:      none
 
-   ``register_after_events`` is the register value after the load and the
+   ``Register after events`` is the register value after the load and the
    unload: the value the unload printed in the quickstart, and the
    ``Chain`` that ``shirudo status`` shows on the target. If you followed
    other quick guides on this VM, the target measured their loads and
@@ -264,7 +281,7 @@ Verify evidence
 
 3. Verify it with the pinned key and the predicted register:
 
-   .. guide-check: match ^verdict: ok$
+   .. guide-check: match ^Verdict:\s+OK$
 
    .. code-block:: console
 
@@ -278,16 +295,15 @@ Verify evidence
         NOTE  event after boot: upatch_load basic
         NOTE  event after boot: upatch_unload basic
       ...
-      verdict: ok
+      Verdict:               OK
 
    ``<register-after-events>`` is the last value of the prediction.
 
 ``attest verify`` requires only ``--evidence`` and ``--nonce``. Without
-``--ak-name`` it warns ``attest verify: no --ak-name; the signer is not
-pinned``. Without a state expectation it checks no state at all, yet
-still reports ``verdict: ok``:
+``--ak-name`` its report notes ``attestation key not pinned``. Without a state expectation it checks no state at all, yet
+still reports ``Verdict: OK``:
 
-.. guide-check: match ^verdict: ok$
+.. guide-check: match ^Verdict:\s+OK$
 
 .. code-block:: console
 
@@ -297,7 +313,7 @@ still reports ``verdict: ok``:
      NOTE  no expected state given; the register value is 52764aa4e68b762c7e5bbacf1261bd3242b44a0b66876f34c89c5b8d57da7177
      NOTE  event after boot: upatch_load basic
    ...
-   verdict: ok
+   Verdict:               OK
 
 That verdict says only that the pinned TPM signed some state. Always give
 ``--ak-name`` and a state expectation: ``--expect-chain``, or ``--cert``

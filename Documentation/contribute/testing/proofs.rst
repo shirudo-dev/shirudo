@@ -8,32 +8,12 @@
 Prove code with CBMC and Lean 4
 ===============================
 
-A test checks the inputs someone thought of, and a fuzz target the ones it
-happens to find. shirudo's proofs check all of them, in two ways that
-complement each other:
-
-- `CBMC <https://www.cprover.org/cbmc/>`_ proves properties of the C
-  itself. The proofs under :src:`testing/proofs/cbmc/` turn shirudo's C
-  and a harness into a formula and ask a SAT solver for an input that
-  breaks a property; when none exists, the property holds for every input
-  within the harness's bounds.
-- `Lean 4 <https://lean-lang.org/>`_ proves properties of a model of an
-  algorithm. The proofs under :src:`testing/proofs/lean4/` state the
-  algorithm in Lean and prove it meets its specification for every input,
-  of any length, without a bound. Lean does not read shirudo's C: a CBMC
-  proof checks the C against the model within its bounds, where one does.
-
-A CBMC proof states two kinds of property. CBMC adds the first to every
-proof: no read or write outside an object, no null or dangling pointer,
-no signed overflow, no shift past the width of a type, no division by
-zero, no conversion that changes a value, and no loop that runs longer
-than the harness allows. The harness states the second: what the code
-must do, such as that a parser accepts exactly the well-formed inputs and
-that every offset it returns lies inside the input. A CBMC proof covers
-every input up to the bound its harness names. Where the format itself
-bounds what the code reads, as a fixed-size header does, the proof covers
-every input of any size; elsewhere it covers every input up to the stated
-length, and :doc:`proof-coverage` says which is which.
+:doc:`proofs-overview` describes what CBMC and Lean 4 prove.
+The steps below show how to run those proofs and how to add a harness
+or model when the code changes.
+A CBMC harness calls the C code with symbolic inputs and asserts the
+expected behavior, and a Lean model defines the algorithm or protocol
+whose properties the theorems prove.
 
 Before you begin
 ----------------
@@ -95,19 +75,41 @@ Run the proofs
    check: the input that breaks it and the steps that lead there. Lean
    prints the theorem and the goal it could not close.
 
+4. See whether some input reaches each assertion of a harness:
+
+   .. code-block:: console
+
+      $ testing/proofs/cbmc/run.sh -r upatch-prog-uprobes
+
+   An assertion that no input reaches holds whatever the code does, as
+   when a harness runs only at a length at which the code refuses every
+   input. ``-r`` proves no assertion. It has CBMC look for an input that
+   reaches each assertion the harness files state, and prints
+   ``UNREACHED`` with the file, the line, the function and the assertion
+   for one that has none. It leaves out an assertion whose condition is
+   ``false``, which says that nothing gets there, and the ones
+   :src:`testing/proofs/cbmc/unreached.list` names, each with why; an
+   entry of that list that is reached after all fails the run too. A
+   proof you name brings along every proof that compiles one of its
+   harness files, because an assertion of such a file counts as reached
+   when one of them reaches it. ``proofs: <n> assertions reached, <m>
+   unreachable as stated`` ends a run that found none. Without a name
+   ``-r`` runs every proof, which takes hours of CPU; CI does not run
+   it.
+
 Run the proofs as CI does
 -------------------------
 
-The ``Proofs`` workflow, :src:`.github/workflows/proofs.yml`, runs after
-every push to main, never on a pull request, so the run before you send
-a change is the only one it gets before it lands. Its ``Lean4`` job runs
+The ``Proofs`` workflow, :src:`.github/workflows/proofs.yml`, runs every
+night on main, never on a pull request, so the run before you send a
+change is the only one it gets before it lands. Its ``Lean4`` job runs
 ``make proofs-lean4`` with the toolchain ``lean-toolchain`` names. Its
 ``CBMC`` job runs in eight shards: shard ``<k>`` takes every eighth proof
 of :src:`testing/proofs/cbmc/proofs.list` from the ``<k>``-th and runs
-each alone, under a cap of 6 GB and 60 minutes, so a proof you add has
+each alone, under a cap of 14 GB and 60 minutes, so a proof you add has
 to fit both on a runner. CI pins CBMC 5.95.1 and elan in
 :src:`.github/scripts/proofs.sh`, and installs the headers of libcurl,
-OpenSSL and zlib that the harnesses include with its
+libelf, OpenSSL, tpm2-tss and zlib that the harnesses include with its
 ``install-headers``, which a host that builds shirudo already has.
 
 1. Install the same CBMC into ``build/cbmc``, without root, and put it
@@ -156,7 +158,7 @@ Write a CBMC proof
 2. State what the code must do from its contract, not from its code: an
    accepted string is a number of the right digits, an accepted file has
    every section inside it. A check that restates the implementation
-   proves nothing about it.
+   cannot find a bug in it.
 
 3. Add the proof to :src:`testing/proofs/cbmc/proofs.list` with its CBMC
    options:
@@ -173,7 +175,8 @@ Write a CBMC proof
 
 4. Check that the proof can fail: break the code it proves, for instance
    a loop that reads one byte too many, run it and see it fail, then
-   restore the code.
+   restore the code. Then run it with ``-r``, as above: some input has
+   to reach each of its assertions, at one of the lengths it runs at.
 
 5. Add a row to :doc:`proof-coverage`, and take a file the harness is
    the first to read off that page's list of files without a proof.
@@ -229,7 +232,7 @@ Limits
 
 A CBMC proof is about the code CBMC sees: the C of the files the harness
 includes, with ``-funsigned-char`` as the build sets it, against a model
-of the libc functions it calls. It says nothing about the kernel, the
+of the libc functions it calls. It does not cover the kernel, the
 compiler's code generation, time, or other threads, and it holds only
 within its bounds. A Lean 4 proof holds for every input, but of the model:
 it carries over to the C as far as the model matches the C, and its

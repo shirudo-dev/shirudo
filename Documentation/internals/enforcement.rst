@@ -20,7 +20,7 @@ A signature gate on program loads is not enough on its own. Root could
 leave the gate in place and remove what makes it work: unlink the pin
 that keeps a link attached, unmount the bpffs that holds the pins, write
 a map that a guard reads, unlink the certificate from the keyring, extend
-the measurement register with an event of its own choosing, trace the
+the measurement register with an event it chooses, trace the
 process that holds authority, or boot another kernel by kexec with this
 boot's TPM state. Each of these is an ordinary system call that root is
 allowed to make.
@@ -55,17 +55,23 @@ The objects share eight maps, which ``init`` hands from ``bpf2`` to
    * - ``shirudo_bpffs_sb``
      - ``identity``
      - The record ``init`` freezes: device numbers of the private bpffs
-       and of ``/run/shirudo``, the runtime root hash, the ``.bpf``
+       and of ``/run/shirudo``, the state root device and inode, the runtime
+       root hash, the ``.bpf``
        keyring serial and kind, the serials of the enrolled keys, the
        ``.dm-verity`` keyring and key serials, the NV index, the NV
-       writer's public modulus and seed, and the ECC endorsement key
-       name used to salt authenticated sessions. Created with
+       writer's public modulus and seed, and the name of the session
+       key used to salt authenticated sessions. Created with
        ``BPF_F_RDONLY_PROG``, so the verifier refuses any BPF program
        that writes it; only ``init``'s one update before the freeze
        populates it.
    * - ``shirudo_tasks``
      - ``task_authority``
      - Task storage with each task's mark and exec candidate.
+   * - ``shirudo_unlink_grant``
+     - ``unlink_grant``
+     - Task storage for the inode number of one open upatch directory
+       in the private bpffs. A grant lasts until release, removal of
+       that directory, successful exec or task exit.
    * - ``shirudo_task_policy``
      - ``task_policy``
      - Task storage with committed policy bits and the exec candidate.
@@ -126,6 +132,39 @@ executable. Root has all of those, and a path can be replaced.
 What the hooks guard
 --------------------
 
+Figure 1 sorts the routes by which root could reach what shirudo
+protects into the areas of the list below it, with the hook that guards
+each route and the object behind it. The list says whom each hook
+refuses and what it lets through, and the hook reference at the end of
+the page gives every program.
+
+.. figure:: /images/internals-enforcement-routes.svg
+   :alt: Three columns: what root does, the hook that guards it, and the
+         protected object, in nine bands. The BPF system call: program
+         loads, map, run, link and pin commands go through lsm/bpf and
+         lsm/bpf_prog_load to loaded BPF code. Descriptors and pins:
+         lsm/bpf, lsm/bpf_map, lsm/bpf_prog, lsm/file_open and
+         lsm/file_ioctl guard shirudo's maps and links. The private
+         bpffs and /run/shirudo: the inode hooks and the mount hooks
+         guard the pins and the bpffs mount. Keyrings and the register:
+         lsm/key_permission guards the keyrings and keys,
+         lsm/tpm_command the measurement register. Images and device
+         mapper: lsm.s/bdev_setintegrity, lsm/file_ioctl and the mount
+         hooks guard the runtime and config images. Exec and processes:
+         ptrace, perf, rlimit, signal, exec, prctl and mapping hooks
+         guard tasks with authority. Kexec: lsm/kernel_load_data and
+         lsm/kernel_read_file guard this boot's evidence. Lockdown:
+         lsm/locked_down and lsm/file_open guard the running kernel.
+         Writable state: seal's lsm.s/file_open and inode hooks and
+         lsm/file_ioctl guard /var/lib/shirudo.
+
+   Figure 1. Routes to what shirudo protects, and the hooks on them.
+   ``<operation>`` stands for each operation its row names, so
+   ``lsm/inode_<operation>`` is ``lsm/inode_unlink``,
+   ``lsm/inode_rmdir`` and so on. ``lsm/file_ioctl`` stands for
+   ``lsm/file_ioctl_compat`` too. Hooks that only record state, such
+   as ``lsm/task_alloc``, are not drawn.
+
 The BPF system call
     ``lsm/bpf`` admits a userspace ``BPF_PROG_LOAD`` only for a
     ``BPF_PROG_TYPE_SYSCALL`` program with a signature, and
@@ -162,13 +201,12 @@ Descriptors and pins
 The private bpffs and /run/shirudo
     The pins are the only reference that keeps the enforcement links and
     the upatch links attached once ``init`` exits. The inode hooks of
-    ``bpf2`` refuse unlink, rmdir, mkdir, symlink, hard link, rename and
-    extended attribute changes in the private bpffs and in the
-    ``/run/shirudo`` tmpfs to tasks without runtime authority. The mount
-    hooks refuse to every caller, shirudo included, the unmount, move,
-    remount and mount-over of the bpffs, and any unmount that would take
-    the recorded bpffs mount down with it, through its subtree or through
-    mount propagation.
+    ``bpf2`` refuse the operations of Figure 1 in the private bpffs and
+    in the ``/run/shirudo`` tmpfs to tasks without runtime authority.
+    The mount hooks refuse to every caller, shirudo included, the
+    unmount, move, remount and mount-over of the bpffs, and any unmount
+    that would take the recorded bpffs mount down with it, through its
+    subtree or through mount propagation.
 
 Keyrings and the register
     ``lsm/key_permission`` refuses write, setattr, unlink and
@@ -206,8 +244,8 @@ Lockdown
     lockdown in integrity mode refuses, the ways root has to change the
     running kernel, and ``/proc/kcore``, which that mode leaves
     readable, an unsigned module among them. The hibernation check is
-    refused without a count, as every read of ``/sys/power/state`` makes
-    one, and ``lsm/file_open`` refuses a write of the
+    refused without a count, because every read of ``/sys/power/state``
+    makes one, and ``lsm/file_open`` refuses a write of the
     ``HibernateLocation`` EFI variable, from which the next boot's
     initrd would resume. The kernel's lockdown LSM, where it runs,
     decides first, and covers the boot before ``init``.
@@ -271,23 +309,22 @@ guards attached so far stay until the next reboot.
 Order at run time
 -----------------
 
-The order in which programs run on one hook is the reverse of the order
-in which they attached. The kernel's BPF trampoline puts a new program at
-the head of the list, and for an LSM hook that returns a value, a
-non-zero return ends the list. Where ``bpf2`` and ``seal`` share a hook
-(``bprm_check_security``, ``file_open``, ``inode_unlink``,
-``inode_rmdir``, ``inode_rename``, ``inode_setxattr``,
+The programs on one hook run in the reverse of the order in which they
+attached. When one returns an error, the BPF trampoline runs none of the
+programs after it, and the hook returns that error, as :ref:`Figure 1 of
+BPF LSM <bpf-lsm-order-figure>` shows for one ``open()``. Where ``bpf2``
+and ``seal`` share a hook (``bprm_check_security``, ``file_open``,
+``inode_unlink``, ``inode_rmdir``, ``inode_rename``, ``inode_setxattr``,
 ``inode_removexattr``, ``inode_mkdir``, ``inode_symlink``,
-``inode_link``), the ``seal``
-program runs first, and when it refuses, its errno and counter are the
-ones the caller sees. A traced exec of a runtime file, for example, fails with
-``EACCES`` from ``seal`` rather than ``EPERM`` from ``bpf2``.
+``inode_link``), the ``seal`` program runs first, and when it refuses,
+its errno and counter are the ones the caller sees. A traced exec of a
+runtime file, for example, fails with ``EACCES`` from ``seal`` rather
+than ``EPERM`` from ``bpf2``. A upatch's ``lsm`` program attaches after
+both and runs before them.
 
-The BPF LSM is one LSM among those the kernel runs. The kernel stops at
-the first LSM that refuses, and each shirudo program returns an earlier
-refusal unchanged. shirudo's verdicts can only add refusals to those of
-SELinux, AppArmor, Smack or Yama; they never turn one of their refusals
-into a permission.
+The BPF LSM is one LSM among those the kernel runs. shirudo's verdicts
+can only add refusals to those of SELinux, AppArmor, Smack or Yama; they
+never turn one of their refusals into a permission.
 
 Counters
 --------
@@ -330,7 +367,7 @@ Hooks in bpf2
        ``TASK_FD_QUERY``.
      - ``EACCES``: ``LoadNotLoader``, ``LoadUnsigned``,
        ``MapCreate``, ``MapWrite``, ``ProgRun``, ``ProgAttach``,
-       ``ObjPin``, ``ObjGet``, ``BpfCommand``
+       ``ObjPin``, ``ObjGet``, ``BpfCommand``.
      - Closed: unclassified commands are refused.
    * - ``lsm/bpf_prog_load``
      - A userspace load the kernel did not verify, verified against
@@ -338,17 +375,17 @@ Hooks in bpf2
        serial other than the frozen one. Allows ``kernel`` true.
      - ``EACCES``: ``LoadUnverified``, ``LoadKeyringKind``,
        ``LoadKeyring`` (never reached: the kernel records serial 0 for
-       ``.bpf``)
+       ``.bpf``).
      - Closed: no frozen keyring serial refuses every load, uncounted.
    * - ``lsm/bpf_map``
      - Every map descriptor to a task without authority.
      - ``EACCES``: ``MapFdWrite`` (writable), ``ObjGet``
-       (read-only)
+       (read-only).
      - Closed.
    * - ``lsm/bpf_prog``
      - An XDP program descriptor to a task without authority, including
        acquisition by program ID. Other program types stay allowed.
-     - ``EACCES``: ``ObjGet``
+     - ``EACCES``: ``ObjGet``.
      - Closed.
    * - ``lsm/file_open``
      - Opening a non-directory inode of the private bpffs, through any
@@ -356,7 +393,7 @@ Hooks in bpf2
        when the bootstrap task opens its root. Opening a
        ``HibernateLocation`` EFI variable for writing, to every caller.
      - ``EACCES``: ``ObjGet``. ``EPERM`` for the EFI variable:
-       ``HibernateLocation``
+       ``HibernateLocation``.
      - Closed.
    * - ``lsm/file_ioctl``, ``lsm/file_ioctl_compat``
      - ``PERF_EVENT_IOC_SET_BPF`` on any file,
@@ -368,7 +405,7 @@ Hooks in bpf2
        ``DM_GET_TARGET_VERSION`` on the control device (10:236), to a
        task without authority.
      - ``EACCES``: ``PerfAttach``, ``XattrHandle``. ``EPERM``
-       for DM, uncounted
+       for DM, uncounted.
      - Closed: unknown DM commands are refused.
    * - ``lsm/inode_unlink``, ``lsm/inode_rmdir``, ``lsm/inode_mkdir``,
        ``lsm/inode_symlink``, ``lsm/inode_link``, ``lsm/inode_rename``,
@@ -380,36 +417,59 @@ Hooks in bpf2
        it, which the kernel would detach or move in every namespace.
      - ``EPERM``. In the bpffs: ``PinUnlink``, ``PinEntry``
        (mkdir, symlink, link), ``PinRename``, ``PinXattr``. A mount
-       point: ``BpffsUmountAbove``. Rmdir and ``/run/shirudo``
-       uncounted
-     - Closed for those two file systems.
+       point: ``BpffsUmountAbove``. Rmdir by a runtime task outside its
+       grant counts as ``PinUnlink``.
+     - On the private bpffs a runtime task also needs a per-task grant
+       to unlink or remove a upatch directory or its children. The
+       ioctl hooks issue and release the grant on the open directory.
+       Removing that directory or committing an exec clears it.
+       Renames are refused after bootstrap.
    * - ``lsm/sb_umount``
      - To every caller: unmounting the bpffs, an unmount whose subtree or
        propagation reaches the recorded bpffs mount, unmounting
        ``/run/shirudo``, unmounting the runtime image. Unmounting a
        config image to a task without authority.
      - ``EPERM``: ``BpffsUmount``, ``BpffsUmountAbove``; image
-       and ``/run/shirudo`` refusals uncounted
-     - Closed: a walk beyond 1024 mounts, 32 levels or 4 masters is
-       refused.
+       and ``/run/shirudo`` refusals uncounted.
+     - Host PID 1 may detach the recorded initrd root once a matching
+       bpffs mount survives on the target root. A walk beyond 1024
+       mounts, 32 levels or 4 masters is refused.
+   * - ``lsm/sb_pivotroot``
+     - To every caller: a pivot in the namespace containing the recorded
+       bpffs. Host PID 1 may pivot from the recorded initrd root to the
+       recorded target root. That exception ends with the handoff, and
+       PID 1's later pivots are refused like any other: a return to
+       ``/run/initramfs`` at shutdown and a soft reboot into
+       ``/run/nextroot``, see :doc:`/operate/plan/interoperability`.
+     - ``EPERM`` and ``BpffsUmountAbove``.
+     - A pivot in another mount namespace proceeds.
    * - ``lsm/move_mount``
      - To every caller: moving the bpffs, the ``/run/shirudo`` mount or
        the runtime image, or moving a mount onto the bpffs or the runtime
-       image. Moving a mount onto a path in ``/run/shirudo``, and moving
-       a config image or onto one, to a task without authority.
-     - ``EPERM``: ``BpffsMount``; others uncounted
+       image. Moving a mount above the bpffs, which takes the bpffs
+       along, to every caller but host PID 1 on the initrd root. Moving
+       a mount onto a path in ``/run/shirudo``, and moving a config
+       image or onto one, to a task without authority.
+     - ``EPERM``: ``BpffsMount``; others uncounted.
      - Closed.
    * - ``lsm/sb_mount``
-     - To every caller: a mount onto the bpffs or the runtime image, and
-       a propagation change of the ``/run/shirudo`` mount. A mount onto a
+     - A mount onto the bpffs or runtime image. A legacy propagation
+       change on the bpffs or its ancestry other than to shared, which
+       every caller may request, with the host PID 1 exception for the
+       initrd handoff. A legacy ``MS_MOVE`` onto any mount of the
+       recorded bpffs's mount namespace, which reaches the hook without
+       its source, with the same PID 1 exception; ``move_mount(2)``
+       moves a mount there. After the handoff the exception is over, and
+       PID 1's request to make ``/`` private at shutdown or for a soft
+       reboot is refused. A mount onto a
        path in ``/run/shirudo`` or on a config image to a task without
-       authority. The source of a bind or legacy move is not checked.
-     - ``EPERM``: ``BpffsMount``; others uncounted
+       authority. The source of a bind is not checked.
+     - ``EPERM``: ``BpffsMount``; others uncounted.
      - Closed.
    * - ``lsm/sb_remount``
      - Remounting the bpffs, ``/run/shirudo`` or a recorded image, to
        every caller.
-     - ``EPERM``: ``BpffsMount``; others uncounted
+     - ``EPERM``: ``BpffsMount``; others uncounted.
      - Closed.
    * - ``lsm.s/bdev_setintegrity``
      - Records a dm-verity device as runtime when its SHA-256 root equals
@@ -417,11 +477,11 @@ Hooks in bpf2
        authorized task staged for this mapping; the staged root is used
        once. Refuses a second record for a recorded device, a root it
        cannot read, disk sequence 0 and a full record map.
-     - ``EPERM``, ``EACCES``, ``ENOMEM``, uncounted
+     - ``EPERM``, ``EACCES``, ``ENOMEM``, uncounted.
      - Other mappings get no record and so no authority.
    * - ``lsm/bdev_free_security``
      - Removes the device record.
-     - None
+     - None.
      - The kernel can skip this call; lookups also compare the device
        number and disk sequence.
    * - ``lsm/key_permission``
@@ -430,36 +490,36 @@ Hooks in bpf2
        its key, and the keys enrolled in ``.bpf``, to a task without
        authority. Allows view, read, link and possessed search, and every
        other key.
-     - ``EACCES``: ``KeyringWrite``
+     - ``EACCES``: ``KeyringWrite``.
      - Open before ``init`` records a keyring serial.
    * - ``lsm/tpm_command``
      - ``TPM2_NV_Extend`` of shirudo's NV index to a task without
        authority. A command shorter than 10 bytes, an ``NV_Extend``
        shorter than 18 bytes, or one it cannot read, to every caller.
        Allows every other command.
-     - ``EACCES``: ``TpmExtend``
+     - ``EACCES``: ``TpmExtend``.
      - Closed for malformed commands.
    * - ``lsm/task_prctl``
      - ``PR_SET_MM`` with ``PR_SET_MM_EXE_FILE`` or ``PR_SET_MM_MAP`` to
        a task without authority. Answers the enforcement probe, option
        ``0x53520001``, with errno 1002.
-     - ``EPERM``: ``ExeIdentity``
+     - ``EPERM``: ``ExeIdentity``.
      - Closed.
    * - ``lsm/bprm_check_security``
      - Sets secure-exec for every exec of a runtime file, and refuses a
        traced one. The ``seal`` program on this hook runs first.
-     - ``EPERM``: ``ExecTraced``
+     - ``EPERM``: ``ExecTraced``.
      - A file not recorded as runtime gets no secure-exec, and no mark.
    * - ``lsm/kernel_load_data``, ``lsm/kernel_read_file``
      - Every kexec kernel image and initramfs, by either system call, to
        every caller.
-     - ``EPERM``: ``Kexec``
+     - ``EPERM``: ``Kexec``.
      - Unconditional.
    * - ``lsm/locked_down``
      - Every lockdown reason of integrity mode, an unsigned module
        included, and ``LOCKDOWN_KCORE``, to every caller.
      - ``EPERM``: the integrity counter of the reason;
-       hibernation uncounted
+       hibernation uncounted.
      - Unconditional; the kernel's lockdown LSM decides first.
 
 Hooks in seal
@@ -495,7 +555,7 @@ Hooks in seal
      - ``EACCES``, uncounted
      - Failed exec leaves committed policy unchanged.
    * - ``lsm/socket_post_create``
-     - Copies nonzero committed task policy bits into socket storage.
+     - Copies non-zero committed task policy bits into socket storage.
        ``BPF_F_CLONE`` carries listener storage to accepted sockets.
      - ``ENOMEM``, uncounted
      - No storage is needed when the task has no policy bits.
@@ -512,8 +572,8 @@ Hooks in seal
        next command undoes what it left.
      - None; counts ``SealSignal``
      - Which signal is an attack: a stop by root and one by systemd
-       count alike (R2). The kernel's own signals and the freezer pass
-       no hook.
+       count alike (:ref:`R2 <tm-r2>`). The kernel's own signals and the
+       freezer pass no hook.
    * - ``lsm/task_setrlimit``
      - A change of a marked task's resource limits by another task
        without authority, ``prlimit``, which could have the kernel
@@ -628,9 +688,9 @@ The hooks decide only what reaches them. These paths do not:
   ``lsm/file_ioctl`` refuse the ``bpf()`` attach commands and the perf
   ioctl to tasks without authority; other kernel interfaces that take a
   program descriptor are not hooked here.
-- ``mount_setattr(2)`` has no LSM hook, ``pivot_root(2)`` is not hooked,
-  and ``lsm/sb_mount`` does not check the source of a bind or legacy
-  move.
+- On the pinned kernel, propagation changes through ``mount_setattr(2)``
+  have no LSM hook. The source of a bind or legacy move is absent from
+  ``lsm/sb_mount``, which refuses the legacy move for that reason.
 - A perf event bound to a task before that task execs the runtime image
   survives the exec, and CPU-wide events and probes on the runtime
   binary are not checked.

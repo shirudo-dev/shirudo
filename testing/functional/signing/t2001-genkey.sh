@@ -39,7 +39,7 @@ test_expect_success 'genkey has no algorithm option' '
 
 if [ "$have_mldsa" = 1 ]; then
 	test_expect_success 'genkey produces an ML-DSA-87 key and certificate' '
-		"$SHIRUDO" genkey --keys-dir "$tmp/keys" >"$tmp/genkey.out" 2>&1 &&
+		SHIRUDO_KEYS_DIR="$tmp/keys" "$SHIRUDO" genkey >"$tmp/genkey.out" 2>&1 &&
 		grep -q "ML-DSA-87" "$tmp/genkey.out" &&
 		cert_text "$tmp/keys/cert.der" | grep -q "Public Key Algorithm: ML-DSA-87" &&
 		cert_text "$tmp/keys/cert.der" | grep -q "Signature Algorithm: ML-DSA-87"
@@ -70,11 +70,39 @@ if [ "$have_mldsa" = 1 ]; then
 
 	test_expect_success 'keys reports ML-DSA-87 and a matching key/cert pair' '
 		"$SHIRUDO" keys --keys-dir "$tmp/keys" >"$tmp/keys.out" 2>&1 &&
-		grep -q "Public key: *ML-DSA-87" "$tmp/keys.out" &&
-		grep -q "Algorithm: *ML-DSA-87" "$tmp/keys.out" &&
-		grep -q "Issued: *20[0-9][0-9]-" "$tmp/keys.out" &&
+		test "$(grep -c "Algorithm: *ML-DSA-87" "$tmp/keys.out")" = 2 &&
+		grep -q "Not before: *20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$" "$tmp/keys.out" &&
 		! grep -Eq "Valid until|Expires in" "$tmp/keys.out" &&
+		! grep -q "Certificate sha256" "$tmp/keys.out" &&
 		grep -q "Matches cert: *yes" "$tmp/keys.out"
+	'
+
+	test_expect_success 'keys --json gives the certificate hash and the time to the second' '
+		"$SHIRUDO" keys --json --keys-dir "$tmp/keys" >"$tmp/keys.json" &&
+		python3 -c "import json, re, sys
+c = json.load(open(sys.argv[1]))[\"cert\"]
+assert re.fullmatch(\"[0-9a-f]{64}\", c[\"cert_sha256\"]), c
+assert re.fullmatch(\"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z\",
+                    c[\"not_before\"]), c" "$tmp/keys.json"
+	'
+
+	test_expect_success 'keys --json keeps cert and signing_key it cannot read' '
+		mkdir "$tmp/bad" &&
+		printf garbage >"$tmp/bad/cert.der" &&
+		! "$SHIRUDO" keys --json --keys-dir "$tmp/bad" \
+			>"$tmp/bad.json" 2>/dev/null &&
+		python3 -c "import json, sys
+d = json.load(open(sys.argv[1]))
+assert d[\"cert\"] is None and d[\"signing_key\"] is None, d" \
+			"$tmp/bad.json" &&
+		cp "$tmp/keys/cert.der" "$tmp/bad/cert.der" &&
+		printf garbage >"$tmp/bad/signing_key.pem" &&
+		! "$SHIRUDO" keys --json --keys-dir "$tmp/bad" \
+			>"$tmp/bad.json" 2>/dev/null &&
+		python3 -c "import json, sys
+d = json.load(open(sys.argv[1]))
+assert d[\"cert\"][\"path\"] and d[\"signing_key\"] is None, d" \
+			"$tmp/bad.json"
 	'
 
 	test_expect_success 'genkey refuses to overwrite without --force' '
@@ -95,6 +123,45 @@ if [ "$have_mldsa" = 1 ]; then
 		mv "$tmp/old.der" "$tmp/keys/cert.der" &&
 		"$SHIRUDO" keys --keys-dir "$tmp/keys" >"$tmp/keys.out" 2>&1 &&
 		grep -q "Matches cert: *yes" "$tmp/keys.out"
+	'
+
+	test_expect_success 'genkey finishes a replacement interrupted between renames' '
+		"$SHIRUDO" genkey --keys-dir "$tmp/replacement" >/dev/null 2>&1 &&
+		cp "$tmp/keys/signing_key.pem" "$tmp/keys/signing_key.pem.old" &&
+		cp "$tmp/replacement/signing_key.pem" "$tmp/keys/signing_key.pem" &&
+		cp "$tmp/replacement/cert.der" "$tmp/keys/cert.der.new" &&
+		"$SHIRUDO" genkey --keys-dir "$tmp/keys" --force >/dev/null 2>&1 &&
+		cmp "$tmp/replacement/signing_key.pem" "$tmp/keys/signing_key.pem" &&
+		cmp "$tmp/replacement/cert.der" "$tmp/keys/cert.der" &&
+		! test -e "$tmp/keys/signing_key.pem.old" &&
+		! test -e "$tmp/keys/cert.der.new"
+	'
+
+	test_expect_success 'genkey finishes an interrupted first generation' '
+		mkdir "$tmp/first" &&
+		cp "$tmp/replacement/signing_key.pem" "$tmp/first/signing_key.pem" &&
+		cp "$tmp/replacement/cert.der" "$tmp/first/cert.der.new" &&
+		"$SHIRUDO" genkey --keys-dir "$tmp/first" >/dev/null 2>&1 &&
+		cmp "$tmp/replacement/signing_key.pem" "$tmp/first/signing_key.pem" &&
+		cmp "$tmp/replacement/cert.der" "$tmp/first/cert.der" &&
+		! test -e "$tmp/first/cert.der.new"
+	'
+
+	test_expect_success 'genkey resumes after linking the first key without replacing a certificate' '
+		"$SHIRUDO" genkey --keys-dir "$tmp/unrelated" >/dev/null 2>&1 &&
+		mkdir "$tmp/linked" &&
+		cp "$tmp/replacement/signing_key.pem" "$tmp/linked/signing_key.pem.new" &&
+		cp "$tmp/replacement/cert.der" "$tmp/linked/cert.der.new" &&
+		ln "$tmp/linked/signing_key.pem.new" "$tmp/linked/signing_key.pem" &&
+		cp "$tmp/unrelated/cert.der" "$tmp/linked/cert.der" &&
+		! "$SHIRUDO" genkey --keys-dir "$tmp/linked" >/dev/null 2>&1 &&
+		cmp "$tmp/unrelated/cert.der" "$tmp/linked/cert.der" &&
+		rm "$tmp/linked/cert.der" &&
+		"$SHIRUDO" genkey --keys-dir "$tmp/linked" >/dev/null 2>&1 &&
+		cmp "$tmp/replacement/signing_key.pem" "$tmp/linked/signing_key.pem" &&
+		cmp "$tmp/replacement/cert.der" "$tmp/linked/cert.der" &&
+		! test -e "$tmp/linked/signing_key.pem.new" &&
+		! test -e "$tmp/linked/cert.der.new"
 	'
 else
 	test_expect_success 'genkey refuses with an upgrade hint on an OpenSSL without ML-DSA' '

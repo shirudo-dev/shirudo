@@ -9,10 +9,13 @@
 #include <fcntl.h>
 #include <ftw.h>
 #include <limits.h>
+#include <linux/magic.h>
+#include <sys/vfs.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/random.h>
 #include <sys/types.h>
 #include <sys/xattr.h>
 #include <unistd.h>
@@ -276,6 +279,74 @@ static int seal_open_dir(const char *path, bool create, mode_t mode)
 	return dfd;
 }
 
+/* The initrd may bind the state root itself across file systems. */
+int seal_open_state_root(void)
+{
+	char label[SEAL_LABEL_LEN];
+	struct statfs fs;
+	ssize_t len;
+	int fd, ret;
+
+	fd = seal_open_dir(VAR_LIB, false, 0);
+	if (fd < 0)
+		return fd;
+	if (fstatfs(fd, &fs)) {
+		ret = -errno;
+	} else if (fs.f_type == BPF_FS_MAGIC) {
+		ret = -EXDEV;
+	} else {
+		len = seal_fget(fd, label);
+		if (len == SEAL_LABEL_LEN && !memcmp(label, SEAL_LABEL, sizeof(label)))
+			return fd;
+		ret = len < 0 ? (int)len : -EPERM;
+	}
+	close(fd);
+	return ret;
+}
+
+static bool is_child_name(const char *name)
+{
+	return name && *name && !strchr(name, '/') && strcmp(name, ".") && strcmp(name, "..");
+}
+
+int seal_open_child(int parent, const char *name, int flags)
+{
+	int fd, ret;
+
+	if (!is_child_name(name))
+		return -EINVAL;
+	fd = open_beneath_same_mount(parent, name, flags);
+	if (fd < 0)
+		return fd;
+	ret = seal_same(parent, fd);
+	if (ret) {
+		close(fd);
+		return ret;
+	}
+	return fd;
+}
+
+int seal_mkdir_child(int parent, const char *name, mode_t mode, bool exclusive)
+{
+	bool created;
+	int fd, ret;
+
+	if (!is_child_name(name))
+		return -EINVAL;
+	created = !mkdirat(parent, name, mode);
+	if (!created && (errno != EEXIST || exclusive))
+		return -errno;
+	fd = open_beneath_same_mount(parent, name, O_RDONLY | O_DIRECTORY);
+	if (fd < 0)
+		return fd;
+	ret = created ? seal_inherit(parent, fd) : seal_same(parent, fd);
+	if (ret) {
+		close(fd);
+		return ret;
+	}
+	return fd;
+}
+
 static int seal_open_parent(const char *path, const char **name)
 {
 	const char *slash = strrchr(path, '/');
@@ -476,6 +547,85 @@ static bool same_inode(const struct stat *a, const struct stat *b)
 	return a->st_dev == b->st_dev && a->st_ino == b->st_ino;
 }
 
+int seal_output_stage(struct seal_output *out, const char *path, mode_t mode)
+{
+	struct stat st;
+	__u32 random[3];
+	const char *name;
+	int dfd, fd, ret;
+	ssize_t got;
+
+	got = getrandom(random, sizeof(random), 0);
+	if (got < 0)
+		return -errno;
+	if (got != sizeof(random))
+		return -EIO;
+	if (strsprintf(out->staged, sizeof(out->staged), ".shirudo-pull-%08x%08x%08x",
+		       random[0], random[1], random[2]) < 0)
+		return -ENAMETOOLONG;
+	dfd = seal_open_parent(path, &name);
+	if (dfd < 0)
+		return dfd;
+	ret = seal_fsealed(dfd);
+	if (ret) {
+		close(dfd);
+		return ret < 0 ? ret : -EPERM;
+	}
+	if (!fstatat(dfd, name, &st, AT_SYMLINK_NOFOLLOW)) {
+		close(dfd);
+		return -EEXIST;
+	}
+	if (errno != ENOENT) {
+		ret = -errno;
+		close(dfd);
+		return ret;
+	}
+	fd = openat(dfd, out->staged, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, mode);
+	if (fd < 0) {
+		ret = -errno;
+		close(dfd);
+		return ret;
+	}
+	out->fd = fd;
+	out->dfd = dfd;
+	out->name = name;
+	return 0;
+}
+
+int seal_output_publish(const struct seal_output *out, bool allow_proc)
+{
+	char proc[64];
+	int ret, err;
+
+	ret = seal_fsealed(out->dfd);
+	if (ret)
+		return ret < 0 ? ret : -EPERM;
+	if (fsync(out->fd))
+		return -errno;
+	if (!linkat(out->fd, "", out->dfd, out->name, AT_EMPTY_PATH))
+		return fsync(out->dfd) ? -errno : 0;
+	err = errno;
+	if (err != ENOENT || !allow_proc)
+		return -err;
+	if (strsprintf(proc, sizeof(proc), "/proc/self/fd/%d", out->fd) < 0)
+		return -ENAMETOOLONG;
+	if (linkat(AT_FDCWD, proc, out->dfd, out->name, AT_SYMLINK_FOLLOW))
+		return -errno;
+	return fsync(out->dfd) ? -errno : 0;
+}
+
+void seal_output_close(const struct seal_output *out)
+{
+	struct stat opened, named;
+
+	if (!fstat(out->fd, &opened) &&
+	    !fstatat(out->dfd, out->staged, &named, AT_SYMLINK_NOFOLLOW) &&
+	    same_inode(&opened, &named))
+		unlinkat(out->dfd, out->staged, 0);
+	close(out->fd);
+	close(out->dfd);
+}
+
 int seal_output_commit(struct seal_output *out, const void *buf, size_t len)
 {
 	struct stat wrote, named;
@@ -530,6 +680,34 @@ int seal_open(const char *path, int flags, mode_t mode)
 			       "sealed state); refusing", path);
 	}
 	close(dfd);
+	if (ret) {
+		if (fd >= 0)
+			close(fd);
+		return ret;
+	}
+	return fd;
+}
+
+int seal_create_child(int parent, const char *name, int flags, mode_t mode)
+{
+	int fd, ret;
+
+	if (!is_child_name(name))
+		return -EINVAL;
+	fd = open_beneath_same_mount(parent, name, O_NONBLOCK |
+				     (flags & ~(O_CREAT | O_EXCL | O_TRUNC)));
+	if (fd >= 0) {
+		ret = flags & O_EXCL ? -EEXIST : seal_regular(fd);
+		if (!ret)
+			ret = seal_same(parent, fd);
+		if (!ret && (flags & O_TRUNC) && ftruncate(fd, 0))
+			ret = -errno;
+	} else if (fd == -ENOENT && (flags & O_CREAT)) {
+		fd = create_beneath_same_mount(parent, name, flags, mode);
+		ret = fd < 0 ? fd : seal_inherit(parent, fd);
+	} else {
+		ret = fd;
+	}
 	if (ret) {
 		if (fd >= 0)
 			close(fd);
@@ -604,9 +782,14 @@ bool seal_owns(const char *path)
 	return true;
 }
 
+int seal_mkdir_open(const char *path, mode_t mode)
+{
+	return seal_open_dir(path, true, mode);
+}
+
 int seal_mkdir_p(const char *path, mode_t mode)
 {
-	int fd = seal_open_dir(path, true, mode);
+	int fd = seal_mkdir_open(path, mode);
 
 	if (fd < 0)
 		return fd;
@@ -614,27 +797,11 @@ int seal_mkdir_p(const char *path, mode_t mode)
 	return 0;
 }
 
-static int write_file(const char *path, const void *data, size_t len,
-		      mode_t mode, bool exact)
+static int commit_file(int dfd, const char *name, const char *tmp, int fd,
+		       const void *data, size_t len, mode_t mode, bool exact)
 {
-	char tmp[NAME_MAX + 1];
-	const char *name;
-	int dfd, fd, ret;
+	int ret;
 
-	dfd = seal_open_parent(path, &name);
-	if (dfd < 0)
-		return dfd;
-	if (strsprintf(tmp, sizeof(tmp), "%s.tmp", name) < 0) {
-		close(dfd);
-		return -ENAMETOOLONG;
-	}
-	fd = openat(dfd, tmp, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC |
-		    O_NOFOLLOW, mode);
-	if (fd < 0) {
-		ret = -errno;
-		close(dfd);
-		return ret;
-	}
 	ret = seal_inherit(dfd, fd);
 	if (!ret && exact && fchmod(fd, mode))
 		ret = -errno;
@@ -650,6 +817,47 @@ static int write_file(const char *path, const void *data, size_t len,
 		ret = -errno;
 	if (ret)
 		unlinkat(dfd, tmp, 0);
+	return ret;
+}
+
+static int write_file_at(int dfd, const char *name, const void *data, size_t len,
+			 mode_t mode, bool exact, bool exclusive)
+{
+	char tmp[NAME_MAX + 1];
+	int fd, flags = O_TRUNC;
+
+	if (strsprintf(tmp, sizeof(tmp), "%s.tmp", name) < 0)
+		return -ENAMETOOLONG;
+	if (exclusive) {
+		/* The caller holds the lock. Discard an interrupted write. */
+		if (unlinkat(dfd, tmp, 0) && errno != ENOENT)
+			return -errno;
+		flags = O_EXCL;
+	}
+	fd = openat(dfd, tmp, O_WRONLY | O_CREAT | O_CLOEXEC | O_NOFOLLOW | flags, mode);
+	if (fd < 0)
+		return -errno;
+	return commit_file(dfd, name, tmp, fd, data, len, mode, exact);
+}
+
+int seal_replace_locked_at(int parent, const char *name, const void *data, size_t len,
+			   mode_t mode)
+{
+	if (!is_child_name(name))
+		return -EINVAL;
+	return write_file_at(parent, name, data, len, mode, false, true);
+}
+
+static int write_file(const char *path, const void *data, size_t len,
+		      mode_t mode, bool exact)
+{
+	const char *name;
+	int dfd, ret;
+
+	dfd = seal_open_parent(path, &name);
+	if (dfd < 0)
+		return dfd;
+	ret = write_file_at(dfd, name, data, len, mode, exact, false);
 	close(dfd);
 	return ret;
 }

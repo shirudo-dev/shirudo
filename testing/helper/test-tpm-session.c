@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 #include "tpm_internal.h"
 
@@ -15,6 +17,8 @@
 #include "chain.h"
 #include "crypto.h"
 #include "eventlog.h"
+#include "hex.h"
+#include "io.h"
 #include "json.h"
 #include "malloc.h"
 #include "paths.h"
@@ -185,8 +189,7 @@ static void restore(void)
 	proxy.context = NULL;
 }
 
-static int activate(struct tpm *t, const struct tpm_key *ak,
-		    bool rsa)
+static int activate(struct tpm *t, const struct tpm_key *ak)
 {
 	TPM2B_DIGEST credential = { .size = 32, .buffer = { 7 } };
 	TPM2B_ENCRYPTED_SECRET *secret = NULL;
@@ -197,7 +200,7 @@ static int activate(struct tpm *t, const struct tpm_key *ak,
 	size_t length = 0;
 	int ret = 1;
 
-	CHECK(!tpm_ek_create(t, rsa, &ek));
+	CHECK(!tpm_ek_create(t, false, &ek));
 	name.size = ak->name_len;
 	memcpy(name.name, ak->name, name.size);
 	CHECK(Esys_MakeCredential(t->esys, ek.handle, t->session, ESYS_TR_NONE,
@@ -270,6 +273,163 @@ out:
 	return ret;
 }
 
+/*
+ * The attestation key is on P-384 and signs with SHA-384, and the TPM
+ * gives the same key each time. A quote by it is what the verifier
+ * takes: a signature over SHA-384 and the SHA-384 of the PCR it selects.
+ */
+static int attestation_key_case(struct tpm *t)
+{
+	__u8 value[32], digest[CRYPTO_SHA384_LEN], nonce[32] = { 5 };
+	struct tpm_key ak = {}, again = {};
+	struct tpm_attestation quote;
+	struct tpm_ecc_public pub;
+	struct tpm_attest parsed;
+	bool signer = false;
+	int ret = 1;
+
+	CHECK(!tpm_ak_create(t, &ak));
+	CHECK(!tpm_ecc_public_parse(ak.public, ak.public_len, &pub));
+	CHECK(pub.curve == TPM_ECC_NIST_P384 && pub.hash == TPM_ALG_SHA384);
+	CHECK(!tpm_quote(t, &ak, nonce, sizeof(nonce), 1u << CHAIN_PCR,
+			 &quote));
+	CHECK(quote.signature_len == TPM_ECDSA_SIGNATURE_LEN);
+	CHECK(get_be16(quote.signature + 2) == TPM_ALG_SHA384);
+	CHECK(!tpm_attest_verify(quote.attest, quote.attest_len,
+				 quote.signature, quote.signature_len,
+				 pub.x, pub.y));
+	CHECK(!tpm_attest_parse(quote.attest, quote.attest_len, &parsed));
+	CHECK(!tpm_attest_signer(&parsed, ak.name, &signer) && signer);
+	CHECK(!tpm_pcr_read(t, CHAIN_PCR, value));
+	CHECK(!sha384_buffer(value, sizeof(value), digest));
+	CHECK(!memcmp(parsed.pcr_digest, digest, sizeof(digest)));
+	CHECK(!tpm_ak_create(t, &again));
+	CHECK(again.public_len == ak.public_len &&
+	      !memcmp(again.public, ak.public, ak.public_len));
+	ret = 0;
+out:
+	tpm_key_flush(t, &ak);
+	tpm_key_flush(t, &again);
+	return ret;
+}
+
+/*
+ * attest verify passes the key and signature checks of the evidence
+ * attest collects from this TPM, and fails them once a signature is
+ * another's.
+ */
+static int evidence_verifies(void)
+{
+	static const char * const passed[] = {
+		"  OK    attestation key: restricted, fixed to this TPM\n",
+		"  OK    quote: ECDSA signature by the attestation key\n",
+		"  OK    quote: PCR digest matches the listed values\n",
+		"  OK    register: ECDSA signature by the attestation key\n",
+	};
+	static char report[ATTEST_REPORT_MAX];
+	__u8 nonce[16] = { 6 };
+	struct attest_expect expect = {
+		.nonce		= nonce,
+		.nonce_len	= sizeof(nonce),
+	};
+	char *doc = NULL, *sig;
+	size_t len, cap, i;
+	int ret = 1;
+
+	CHECK(!attest_evidence_config(nonce, sizeof(nonce), 1u << CHAIN_PCR,
+				      NULL, NULL, &doc, &len, &cap));
+	attest_verify(doc, len, &expect, report, sizeof(report));
+	for (i = 0; i < ARRAY_SIZE(passed); i++) {
+		if (!str_contains(report, passed[i])) {
+			fputs(report, stderr);
+			CHECK(!"a key or signature check failed");
+		}
+	}
+	sig = span_find(doc, len, "\"signature\":\"");
+	CHECK(sig);
+	sig += strlen("\"signature\":\"") + 20;
+	*sig = *sig == '0' ? '1' : '0';
+	attest_verify(doc, len, &expect, report, sizeof(report));
+	CHECK(!str_contains(report, passed[1]) ||
+	      !str_contains(report, passed[3]));
+	ret = 0;
+out:
+	xfree(doc, cap);
+	return ret;
+}
+
+/* A file that holds doc, for a reader that takes a path. */
+static int file_of(const char *doc, size_t len, char path[64])
+{
+	int fd = memfd_create("challenge", MFD_CLOEXEC);
+
+	if (fd < 0)
+		return -1;
+	if (write_complete(fd, doc, len) ||
+	    strsprintf(path, 64, "/proc/self/fd/%d", fd) < 0) {
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
+/*
+ * The evidence attest collects carries the endorsement key on P-384,
+ * which attest challenge takes with --require-p384-ek too. attest
+ * answers the challenge with its credential. The same challenge under
+ * the name of another endorsement key still holds a blob the TPM would
+ * take, so that it is refused shows the name was compared.
+ */
+static int credential_comes_back(void)
+{
+	struct attest_challenge_policy pol = {
+		.trust_presented = true,
+		.require_p384_ek = true,
+	};
+	char *doc = NULL, *made = NULL, *answer = NULL;
+	char hex[2 * TPM_CREDENTIAL_LEN + 1], path[64];
+	size_t len, cap = 0, made_len, made_cap = 0;
+	static char report[ATTEST_REPORT_MAX];
+	__u8 credential[TPM_CREDENTIAL_LEN];
+	struct attest_challenge challenge;
+	size_t answer_len, answer_cap = 0;
+	__u8 nonce[16] = { 8 };
+	int fd = -1, ret = 1;
+
+	CHECK(!attest_evidence_config(nonce, sizeof(nonce), 1u << CHAIN_PCR,
+				      NULL, NULL, &doc, &len, &cap));
+	CHECK(!attest_challenge_make(doc, len, &pol, credential, &made,
+				     &made_len, &made_cap, report,
+				     sizeof(report)));
+	CHECK(str_contains(report, "  OK    endorsement key: on P-384\n"));
+	fd = file_of(made, made_len, path);
+	CHECK(fd >= 0);
+	CHECK(!attest_challenge_read(path, &challenge));
+	CHECK(!challenge.ek_rsa && challenge.ek_name_len == TPM_EK_NAME_LEN);
+	CHECK(!attest_evidence_config(nonce, sizeof(nonce), 1u << CHAIN_PCR,
+				      &challenge, NULL, &answer, &answer_len,
+				      &answer_cap));
+	hex_encode(credential, sizeof(credential), hex);
+	CHECK(str_contains(answer, hex));
+	xfree(answer, answer_cap);
+	answer = NULL;
+	answer_cap = 0;
+	challenge.ek_name[challenge.ek_name_len - 1] ^= 1;
+	CHECK(attest_evidence_config(nonce, sizeof(nonce), 1u << CHAIN_PCR,
+				     &challenge, NULL, &answer, &answer_len,
+				     &answer_cap) == -EKEYREJECTED);
+	ret = 0;
+out:
+	if (fd >= 0)
+		close(fd);
+	memzero_explicit(credential, sizeof(credential));
+	memzero_explicit(hex, sizeof(hex));
+	xfree(answer, answer_cap);
+	xfree(made, made_cap);
+	xfree(doc, cap);
+	return ret;
+}
+
 int main(int argc, char **argv)
 {
 	__u8 branch_written[32], branch_init[32], policy[32], values[64];
@@ -280,6 +440,7 @@ int main(int argc, char **argv)
 	bool register_defined = false;
 	struct tpm_nv_info info;
 	const char *log_setting;
+	__u8 ak_name[TPM_NAME_LEN];
 	struct tpm_key ak = {};
 	__u32 reset, restart;
 	bool defined = false;
@@ -293,8 +454,8 @@ int main(int argc, char **argv)
 	log_setting = getenv("TSS2_LOG");
 	CHECK(log_setting && !strcmp(log_setting, "all+none"));
 	CHECK(!getenv("TSS2_LOGFILE"));
-	tpm_ek_name(t, identity.ek_name);
-	CHECK(identity.ek_name[1] == TPM2_ALG_SHA256);
+	tpm_session_key_name(t, identity.session_key_name);
+	CHECK(identity.session_key_name[1] == TPM2_ALG_SHA256);
 	tpm_close(t);
 	t = NULL;
 	enforcing = 1;
@@ -308,9 +469,11 @@ int main(int argc, char **argv)
 	CHECK(!tpm_pcr_read(t, 9, values));
 	CHECK(!tpm_pcr_read(t, 11, values + 32));
 	CHECK(!tpm_ak_create(t, &ak));
+	CHECK(!tpm_ak_name(t, ak_name));
+	CHECK(ak.name_len == sizeof(ak_name) &&
+	      !memcmp(ak.name, ak_name, sizeof(ak_name)));
 	CHECK(!tpm_quote(t, &ak, event, sizeof(event), 1u << 9, &attestation));
-	CHECK(!activate(t, &ak, false));
-	CHECK(!activate(t, &ak, true));
+	CHECK(!activate(t, &ak));
 	tpm_key_flush(t, &ak);
 	CHECK(!tpm_writer_create(t, seed, public));
 	CHECK(!tpm_nv_set_writer(t, seed, public));
@@ -397,16 +560,35 @@ int main(int argc, char **argv)
 		tpm_close(t);
 		t = NULL;
 		CHECK(!evidence_cases(event));
+	} else if (!strcmp(argv[1], "keys")) {
+		CHECK(!attestation_key_case(t));
+		CHECK(!tpm_nv_define(t, NV_INDEX, policy, NULL, 0));
+		register_defined = true;
+		CHECK(!tpm_nv_extend_first(t, NV_INDEX, CHAIN_PCR_MASK,
+					   branch_written, branch_init, event));
+		tpm_close(t);
+		t = NULL;
+		CHECK(!evidence_verifies());
+		puts("the attestation key on P-384 signs with SHA-384, and attest verify takes its evidence");
+	} else if (!strcmp(argv[1], "challenge")) {
+		CHECK(!tpm_nv_define(t, NV_INDEX, policy, NULL, 0));
+		register_defined = true;
+		CHECK(!tpm_nv_extend_first(t, NV_INDEX, CHAIN_PCR_MASK,
+					   branch_written, branch_init, event));
+		tpm_close(t);
+		t = NULL;
+		CHECK(!credential_comes_back());
+		puts("attest answers a challenge for its endorsement key, and none for another");
 	} else {
 		CHECK(!strcmp(argv[1], "identity"));
 		tpm_close(t);
 		t = NULL;
-		identity.ek_name[2] ^= 1;
+		identity.session_key_name[2] ^= 1;
 		CHECK(tpm_open(&other) == -EACCES && !other);
-		identity.ek_name[2] ^= 1;
-		identity.ek_name[1] = 0;
+		identity.session_key_name[2] ^= 1;
+		identity.session_key_name[1] = 0;
 		CHECK(tpm_open(&other) == -EACCES && !other);
-		identity.ek_name[1] = TPM2_ALG_SHA256;
+		identity.session_key_name[1] = TPM2_ALG_SHA256;
 		identity_error = -ENOENT;
 		CHECK(tpm_open(&other) == -ENOENT && !other);
 		identity_error = 0;
@@ -423,7 +605,7 @@ out:
 	tpm_close(other);
 	enforcing = 1;
 	identity_error = 0;
-	identity.ek_name[1] = TPM2_ALG_SHA256;
+	identity.session_key_name[1] = TPM2_ALG_SHA256;
 	if (defined) {
 		t = NULL;
 		if (tpm_open(&t) || tpm_nv_undefine(t, TEST_INDEX, NULL, 0) ||

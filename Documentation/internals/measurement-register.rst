@@ -19,12 +19,12 @@ operator's verifier computes, the separate config PCR, and the limits.
 Problem
 -------
 
-The operator needs to know which upatches a target runs. The target's
-own report is worth nothing against root, which can make ``shirudo
-status`` print anything. A file log is root's to edit. What is needed is
-a record that only grows, that resets only when the machine starts over,
-that only shirudo's own successful operations can extend, and that a key
-root cannot use signs.
+The operator needs to know which upatches a target runs. Root can make
+``shirudo status`` print anything, so the operator cannot rely on the
+target's own report. Root can also edit a file log. What is needed is a
+record that only grows, that resets only when the machine starts over,
+that only shirudo's own successful operations can extend, and that is
+signed by a key root cannot use.
 
 Why the obvious approaches fail
 -------------------------------
@@ -37,7 +37,7 @@ use. Their write policy lets any process append, though. For shirudo
 that is not enough: a public append lets root measure a load that never
 happened, and evidence would then vouch for a state the kernel is not in.
 
-We use an NV extend index like systemd does, and add an authorized
+shirudo uses an NV extend index, as systemd does, and adds an authorized
 writer: an extension needs a signature from a TPM-held key, and the
 kernel refuses the extension command itself to every task without
 runtime authority.
@@ -118,16 +118,61 @@ A new host boot chooses new input and so a new key. A TPM reset within
 the same host boot keeps the input, and so the key. A TPM clear changes
 the owner seed, and the frozen key can no longer be recreated.
 
+TPM command authority
+~~~~~~~~~~~~~~~~~~~~~
+
+The kernel ``tpm_command`` LSM hook runs after the TPM driver copies a
+userspace command into its buffer and before it submits the command, so
+the BPF guard checks every write to the raw and resource-manager
+devices, including writes through a descriptor another task opened. It
+does not inspect kernel-internal TPM commands.
+:src:`include/shirudo/tpm_command.h` classifies the commands; the BPF
+program and the unit test include the same code.
+
+The policy is frozen during authenticated initialization:
+
+- Only the full shirudo task role may mutate the measurement register
+  ``0x01818E00``: definition, deletion, extension, writes, increments,
+  bit changes, authorization changes and read/write locks.
+- Only the full role may extend, reset or change the authorization of
+  the configured config PCR.
+- systemd defines its NvPCRs in the UAPI.19 Linux range (``0x01D10200``
+  to ``0x01D105FF``) from the initrd, before the guards attach, and
+  anchors each in PCR 9. Afterwards it only extends them. Extensions
+  stay available; every other mutation of an index in that range needs
+  the full role, so no root process can delete and recreate an NvPCR
+  that its anchor names.
+- The guard leaves every other PCR to the platform: systemd's
+  ``systemd-pcrmachine`` and ``systemd-pcrfs`` extend PCR 15 as root,
+  for example.
+- Every mutation of the config NvPCR ``0x01818E04``, extensions
+  included, needs the full role. When shirudo uses it, it extends no
+  config PCR, and PCR 13 is left to systemd-stub.
+- Hierarchy changes, clear, global write locks, shutdown and other
+  measurement-affecting administration need the full role, as do unknown
+  and vendor commands. ``TPM2_Startup`` stays available: systemd probes
+  a TPM that the firmware already initialized. Malformed headers and
+  handle encodings are refused.
+- Known read, attestation, session and cryptographic commands stay
+  available. Unrelated NV indices keep their normal TPM authorization.
+
+Denials increment ``TpmWrite`` in the tamper counters. ABI pre-flight
+rejects a kernel without the hook.
+:src:`testing/helper/test-tpm-command.c` covers the classifier and
+:src:`testing/fuzz/fuzz-tpm-command.c` fuzzes it.
+
 Authenticated TPM sessions
 --------------------------
 
 ``init`` in the initrd trusts the TPM it finds there, trust on first use,
-and freezes the name of its endorsement key in the identity map.
+and freezes the name of its session key in the identity map.
 
-Every TPM connection creates the standard ECC P-256 endorsement key
-(EK) to transport a secret salt via ECDH to calculate an HMAC session key.
-This salted HMAC session binds communication to the enrolled TPM.
-Successful responses contain HMACs that shirudo verifies.
+Every TPM connection creates the session key, a primary in the
+endorsement hierarchy from the ECC endorsement key template on P-384,
+and transports a secret salt to it with ECDH to
+calculate an HMAC session key. This salted HMAC session binds
+communication to the enrolled TPM. Successful responses contain HMACs
+that shirudo verifies.
 
 The session's audit flag allows shirudo to authenticate responses even from
 commands that require no authorization, such as PCR and clock reads.
@@ -135,11 +180,11 @@ NV extensions use separately salted policy sessions with the existing
 command-bound writer authorization. An intermediary that suppresses an
 extension cannot invent or replay a successful response.
 
-A TPM whose endorsement key has another name, or an identity map
-without a frozen name, fails the connection, ``tpm: not the TPM init
-bound``, and the command fails with ``tpm_error``. ``init`` compares
-nothing while enforcement is not yet active, since that is when it
-records the name.
+A TPM whose session key has another name, or an identity map without a
+frozen name, fails the connection, ``tpm: not the TPM init bound``, and
+the command fails with ``tpm_error``. ``init`` does not compare the name
+while enforcement is not yet active, because that is when it records the
+name.
 
 Binding at boot
 ---------------
@@ -166,7 +211,7 @@ carries the writer's signature for that one extension.
 .. figure:: /images/internals-register-binding.svg
    :alt: Before the guards attach, init creates the endorsement key and
          the NV writer and freezes their names in the identity map.
-         After the restore it reads the TPM's reset count, which decides
+         After the restore, it reads the TPM's reset count, which decides
          whether this boot's register is already bound, reads PCRs 9
          and 11, computes the policy, the index's two names and the
          anchor, defines the index, satisfies the init branch with
@@ -180,13 +225,18 @@ carries the writer's signature for that one extension.
 
 The binding takes these steps:
 
-#. Open a salted session using the EK whose name ``init`` froze in the
-   identity map. The session authenticates the TPM's successful replies.
-#. Read the TPM's reset count. When this boot's eventlog already holds an
-   ``init`` record for that count, the register was bound: if the index
-   is written under the recorded name, ``init`` reuses it and adds no
-   event; if it is gone, unwritten or renamed, ``init`` refuses with
-   ``tampered`` and binds nothing before the next TPM reset.
+#. Open a salted session using the endorsement key (EK) whose name
+   ``init`` froze in the identity map. The session authenticates the
+   TPM's successful replies.
+#. Read the TPM's reset count. When this boot's eventlog already holds
+   an ``init`` record for that count, the register was bound: if the
+   index is written under the recorded name, ``init`` reuses it and adds
+   no event; if it is gone, unwritten or renamed, ``init`` refuses with
+   ``tampered`` and does not bind the register again before the next TPM
+   reset. A run that finds enforcement up and no such record refuses a
+   written index the same way: the TPM says that a register was bound
+   since its last reset, so the record is hidden from that run or was
+   never written.
 #. Otherwise read PCR 9 and PCR 11 (``pcr_before``, ``phase_before``),
    compute both policy branches, the policy digest and the two names in
    software, and define the index with the owner authorization,
@@ -253,18 +303,24 @@ the formulas, ``\0`` is the NUL that ends the tag.
      - ``upatch load``, ``bpm`` installs
    * - ``upatch_unload``
      - ``SHA256("shirudo-unload\0" || payload_sha256 || name)``
-     - ``upatch unload``, ``bpm`` removals, revocation purges
+     - ``upatch unload``, ``bpm`` removals, revocation purges, the
+       leave of a upatch tree
    * - ``java_load``
      - ``SHA256("shirudo-java\0" || payload_sha256 || name)``
      - ``upatch load`` and ``bpm`` installs of a Java upatch
    * - ``java_unload``
      - ``SHA256("shirudo-java-unload\0" || payload_sha256 || name)``
-     - ``upatch unload``, ``bpm`` removals and revocation purges of a
-       Java upatch
+     - ``upatch unload``, ``bpm`` removals, revocation purges and the
+       leave of a upatch tree, of a Java upatch
    * - ``tree_op``
      - ``SHA256("shirudo-tree\0" || seq || operation_digest)``, ``seq``
        as eight big-endian bytes
      - ``bpm tree sync``
+   * - ``tree_leave``
+     - ``SHA256("shirudo-tree-leave\0" || last_seq || projection_root ||
+       tree_id)``, ``last_seq`` as eight big-endian bytes
+     - ``bpm tree sync``, when the node leaves its upatch tree for
+       another one
    * - ``key_revoke``
      - ``SHA256("shirudo-key-revoke\0" || cert_sha256)``
      - live config activation that revokes an enrolled key
@@ -282,13 +338,23 @@ Boot restore is one event however many upatches it restores, and the
 root file system's ``init`` adds none. Every operation after that is its
 own event. A live revocation extends ``key_revoke`` after it unlinks the
 key and before it purges what the key signed; each loaded upatch it
-purges follows as an ``upatch_unload`` with the reason ``key_revoke``.
+purges follows as a ``upatch_unload`` with the reason ``key_revoke``.
 Revocations a config carries at boot are not individual events; the
-``init`` event's trust set reflects them.
+``init`` event's trust set reflects them. A upatch boot restore leaves
+out, because its uprobe target is missing or another build, is no event
+either: the ``init`` event's set is without it.
+
+A node that leaves its upatch tree for another one unloads what the
+tree loaded, each unload a ``upatch_unload`` or a ``java_unload`` with
+the reason ``tree_leave``, and then extends ``tree_leave`` with the
+cursor and the projection root it left the tree at. The ``tree_op``
+events after it are the new tree's, numbered from its first operation,
+and the next boot's ``init`` event carries the new tree's root.
 
 Lean 4 proves that these encodings tell every two events apart, a Java
 event from a BPF one included, for upatch names of every length ``upatch_name_valid()`` takes, load and
-unload names of 1 to 256 bytes as ``attest predict`` takes them, and
+unload names of 1 to 256 bytes as ``attest predict`` takes them, tree
+IDs of up to 127 bytes and
 every sequence number, and that the ``init`` listing spells one set of
 distinct names whatever order ``qsort()`` leaves. With the register's
 fold, equal registers then come from the same events in the same order
@@ -325,7 +391,7 @@ live register. Readers load the whole log and the pending record into
 memory and refuse a total above 8 MiB. ``eventlog.max_bytes`` in the
 config image, unlimited by default, makes ``upatch load`` and ``upatch
 unload``, and the installs and removals of ``bpm`` and of a tree
-operation, refuse with ``eventlog_full`` before they load anything or
+operation, refuse with ``eventlog_full`` before they load a program or
 touch the TPM. ``init`` checks it only when it binds the register, after
 it has extended the config PCR and restored the archived upatches. The
 ``key_revoke`` and ``tree_op`` events do not check it.
@@ -336,29 +402,29 @@ Lock between extend and append
 ------------------------------
 
 The register and the eventlog advance together only while one process at
-a time extends and appends. Two measuring commands that each held a lock
-of their own could interleave extend, extend, append, append, and leave a
-log that replays the events in the other order. Every measuring command,
-a upatch load or unload, a live revocation and a tree operation,
-therefore holds the register lock at least from its extension to its
-append: an ``flock`` on the root of the private bpffs,
+a time extends and appends. Two measuring commands that each held a
+separate lock could interleave extend, extend, append, append, and leave
+a log that replays the events in the other order. Every measuring
+command, a upatch load or unload, a live revocation and a tree
+operation, therefore holds the register lock at least from its extension
+to its append: an ``flock`` on the root of the private bpffs,
 ``/run/shirudo/bpffs``. That directory is the same inode in every mount
 namespace, and root can neither mount over it nor add an entry to it,
-where a lock file beside the eventlog is root's to cover with another
-labeled inode in a namespace of its own. A command opens the directory,
+whereas root could cover a lock file beside the eventlog with another
+labeled inode in a namespace it creates. A command opens the directory,
 reads the identity record pinned in it and checks that the directory
-lies on the device the record names before it locks. Figure 3 shows the three that change the
-loaded set, which hold it longer, the order of their steps and what a
-failure or a stop between two of them leaves.
+lies on the device the record names before it locks. Figure 3 shows the
+three that change the loaded set, which hold it longer, the order of
+their steps and what a failure or a stop between two of them leaves.
 
 .. figure:: /images/internals-register-lock.svg
    :alt: Three lanes. A upatch load takes the lock, undoes what the
          records do not cover, loads and attaches, pins, archives,
          extends the register and appends to the eventlog, then lets
          the lock go. An unload undoes, verifies its directive, compares
-         the payload, extends, appends and only then removes the pins
+         the payload, extends, appends, and only then removes the pins
          and the archive. A revocation's purge reads the archive, checks
-         its signer, extends, appends and removes the pins and the
+         its signer, extends, appends, and removes the pins and the
          archive. Markers show that a load stopped before its extend
          leaves pins the next command undoes, that a failed archive or
          extend undoes the load, that a failure between extend and
@@ -367,6 +433,10 @@ failure or a stop between two of them leaves.
 
    Figure 3. The steps of a load, an unload and a purge, the span each
    holds the register lock, and what an interruption leaves.
+
+The eventlog reader decodes each payload digest and gives the measured set
+its lowercase spelling. A pin and a log record with the same digest bytes
+therefore agree even when a record uses uppercase hex digits.
 
 A load changes the target before it measures, and an unload or a purge
 measures before it changes it. A load that fails before its event can
@@ -387,7 +457,7 @@ revocation's scan with one another key signed leaves it in place.
 
 The undo removes what the records do not cover, so the records it reads
 must be the register's and nobody else's. The boot ID and the eventlog
-are paths, which root binds over in a mount namespace of its own. The
+are paths, which root binds over in a mount namespace it creates. The
 undo therefore takes the boot from the TPM, the last ``init`` record
 whose ``nv_name`` and ``tpm_reset_count`` are the live index's name and
 the TPM's reset count, derives every record's digest from its fields,
@@ -410,7 +480,8 @@ holds two links, every name the records hold runs with that payload,
 this boot's upatch records are the register's upatch events in order
 but for appends that failed after their extension, and an ``init`` whose
 every restore succeeds restores exactly the archives, of those its
-config's revocations left, whose last record is their load. The model
+config's revocations and its restore left, whose last record is their
+load. The model
 takes the lock to exclude and ``init`` to run as one step, which the
 gate that refuses every command until ``init`` completes justifies. It
 leaves out the boot in which enforcement never came up, where the gate
@@ -431,31 +502,41 @@ activation that enrollment adds.
    :alt: The operator runs attest predict and sends a nonce, with a
          credential challenge at enrollment. The target has the TPM create
          the attestation key from its fixed template, activate the
-         credential when there is a challenge, quote the PCRs and certify
-         the register with the nonce. It returns an evidence document with
-         this boot's eventlog, and the operator runs attest verify.
+         credential when there is a challenge, certify the register with
+         the nonce, quote the PCRs over the opening signatures and certify
+         the register again over the quote signature. It returns an
+         evidence document with this boot's eventlog, the EK and the logs,
+         and the operator runs attest verify.
 
-   Figure 4. Collecting evidence. The operator holds no TPM; the nonce,
-   the challenge and the document travel by whatever channel the operator
-   uses to reach the target.
+   Figure 4. Collecting evidence, signed by the attestation key (AK) and
+   carrying the endorsement key (EK). The operator holds no TPM; the
+   nonce, the challenge and the document travel by whatever channel the
+   operator uses to reach the target.
 
 The attestation key is a primary under the endorsement hierarchy with a
-fixed template: ECC NIST P-256, ECDSA with SHA-256, ``restricted`` and
+fixed template: ECC NIST P-384, ECDSA with SHA-384, ``restricted`` and
 ``sign``, no authorization value and no policy. A primary with a fixed
 template is derived from the endorsement seed, so the same TPM always
 yields the same key and the same name. ``restricted`` means the key signs
 only structures the TPM itself produced.
 
+The TPM hashes what the key signs with the hash of its scheme, and the
+PCR values a quote selects as well. A quote therefore carries the
+SHA-384 of those values, 48 bytes, although the values come from the
+SHA-256 bank, and a signature is 104 bytes. ``attest verify`` refuses a
+quote with a PCR digest of another size.
+
 The evidence document carries:
 
-- a ``TPM2_Quote`` over the SHA-256 bank of the selected PCRs, by default
-  0 to 7, 9 and 11 to 15, plus the config PCR, with the verifier's nonce;
-- a ``TPM2_NV_Certify`` of the register's 32 bytes with the same nonce,
-  which names the index and so binds the value to its public area;
+- a TPM quote of the selected SHA-256 PCRs, by default 0 to 7, 9 and
+  11 to 15, plus the config PCR when selected;
+- two certifications of the measurement register, one before the PCR quote
+  and one after it. In config NvPCR mode, the TPM certifies that index
+  on both sides of the same quote as well;
 - the attestation key's public area and name, and the endorsement key's
   public area and name;
 - this boot's eventlog records;
-- the endorsement certificate from NV ``0x01C0000A`` (ECC) or
+- the endorsement certificate from NV ``0x01C00016`` (P-384) or
   ``0x01C00002`` (RSA) when the TPM holds one;
 - the credential the TPM recovered, when the request carried a
   challenge;
@@ -463,20 +544,35 @@ The evidence document carries:
   replay the PCRs it pins;
 - the config history (see below).
 
+The evidence binds the readings in this order. The opening certifications
+carry the verifier's nonce. The quote carries the SHA-256 digest of two
+32-byte values concatenated in order. The first is the SHA-256 digest
+of the measurement register's opening signature. The second is the digest of
+the config NvPCR's opening signature, or 32 zero bytes when absent.
+Each closing certification carries the SHA-256 digest of the quote
+signature. All signature digests cover the binary TPMT_SIGNATURE.
+
+For each index the verifier checks the same Name, 32-byte value and TPM
+boot on both sides. The indices can only extend during that boot, so the
+certified values held when the TPM quoted the PCRs. If a register changes
+during collection, collect again.
+
 Credential activation
 ~~~~~~~~~~~~~~~~~~~~~
 
-A signature by a key name proves nothing until the name is tied to a
-TPM. ``shirudo attest challenge`` on the operator takes the endorsement
-key from an evidence document, checks that it is the TCG default template
-under the endorsement policy and, when vouched for by ``--ek-ca``,
-``--ek-name`` or explicitly by ``--trust-presented-ek``, computes in
-software what ``TPM2_MakeCredential`` computes: a random 32-byte
-credential protected for the endorsement key and bound to the
-attestation key's name. ``shirudo attest --challenge`` on the target has
-the TPM run ``TPM2_ActivateCredential`` under a ``PolicySecret`` session
-on the endorsement hierarchy; the TPM releases the credential only when
-the attestation key it loaded has the name the challenge was made for.
+A signature by a key name does not show that a TPM made it until the
+name is tied to one. ``shirudo attest challenge`` on the operator
+takes the endorsement key from an evidence document, checks that it is
+the TCG template of its type under the endorsement policy and, when
+vouched for by ``--ek-ca``, ``--ek-name`` or explicitly by
+``--trust-presented-ek``, computes in software what
+``TPM2_MakeCredential`` computes: a random 32-byte credential protected
+for the endorsement key and bound to the attestation key's name.
+``shirudo attest --challenge`` on the target has the TPM run
+``TPM2_ActivateCredential`` with the P-384 endorsement key's empty
+authorization, or under a ``PolicySecret`` session on the endorsement
+hierarchy for an RSA one; the TPM releases the credential only when the
+attestation key it loaded has the name the challenge was made for.
 ``shirudo attest verify --expect-credential`` checks the value. Together
 with the signature checks, this shows that the key that signed is a
 restricted key in the TPM that holds the endorsement key.
@@ -500,7 +596,9 @@ checks evidence the same way after either.
          keys in the TPM before handover and records their names. Both
          paths end in the inventory every later verify pins.
 
-   Figure 5. Two ways to learn the attestation key's name.
+   Figure 5. Two ways to learn the name of the attestation key (AK):
+   credential activation with the endorsement key (EK), or the builder's
+   records.
 
 On the builder path the name is trusted because the builder saw the key
 created, not because the TPM proved anything to the operator. The
@@ -535,11 +633,12 @@ It checks, in this order:
    the pinned name; the endorsement key's template and name, and with
    ``--ek-name`` and ``--expect-credential`` the pinned key and the
    credential;
-#. the quote: signature, signer, nonce, that it covers exactly the listed
-   PCRs, and that the listed values hash to the quoted digest;
-#. the register certification: signature, signer, nonce, the certified
-   name and value equal to the listed ones, and the same TPM reset count
-   and firmware version as the quote;
+#. the quote's signature and signer, its commitment to the opening
+   certifications, the PCR selection and the digest of the listed values;
+#. both register certifications, including the request nonce on the
+   opening reading and the commitment to the signed quote on the closing
+   one. Both must certify the listed name and value and share the quote's
+   reset count, restart count and firmware version;
 #. with ``--expect-config-root`` and ``--expect-config-pcr``, the config
    history;
 #. the binding: this boot has an ``init`` record, the document names the
@@ -562,12 +661,107 @@ It checks, in this order:
    with events after boot, ``--allow-runtime-events`` decides; each
    ``--expect-pcr`` matches the quote.
 
-``predict`` prints ``set_digest``, ``init_event`` and
-``register_at_boot`` from the certificates, the artifacts and the tree
-root, using the target's own functions, and ``register_after_events``
-for ``--event`` arguments. With ``--bind-pcr=9=<hex>``,
-``--bind-pcr=11=<hex>`` and ``--writer-public=<hex>`` it also prints the
-register's name, the anchor string and ``pcr9_after_anchor``.
+The report below comes from the test VM, with the keys, the binding
+PCRs, the certificates, the register and the config pinned. The test VM
+boots its kernel and initrd without a UKI, so PCRs 9 and 11 held 64
+zeros when ``init`` bound the register, and ``<pcr9>`` and ``<pcr11>``
+are those zeros:
+
+.. code-block:: console
+
+   operator$ shirudo attest verify --evidence=ev.json --nonce=$NONCE \
+       --ak-name=<ak-name> --ek-name=<ek-name> \
+       --expect-bind-pcr=9=<pcr9> --expect-bind-pcr=11=<pcr11> \
+       --require-initrd --strict-anchor --cert=cert.der --cert=own.der \
+       --expect-chain=<register> \
+       --expect-config-root=<config-root> --expect-config-pcr=14
+     OK    nonce matches the request
+     OK    attestation key: restricted, fixed to this TPM
+     OK    attestation key: name matches its public area
+     OK    attestation key: the pinned key
+     OK    endorsement key: name matches its public area
+     OK    endorsement key: TCG high-range P-384 template under the endorsement policy
+     OK    endorsement key: on P-384
+     OK    endorsement key: the pinned key
+     OK    quote: ECDSA signature by the attestation key
+     OK    quote: signed by the key as an endorsement primary
+     OK    quote: carries the nonce
+     OK    quote: covers the PCRs the document lists
+     OK    quote: PCR digest matches the listed values
+     OK    register: ECDSA signature by the attestation key
+     OK    register: signed by the key as an endorsement primary
+     OK    register: carries the nonce
+     OK    register: certification names the listed index
+     OK    register: certified contents match the listed value
+     OK    quote and certification are of one TPM boot
+     OK    register after quote: ECDSA signature by the attestation key
+     OK    register after quote: signed by the key as an endorsement primary
+     OK    register after quote: carries the nonce
+     OK    register after quote: same index and value on both sides of the PCR quote
+     OK    config: config root history matches the quoted PCR
+     NOTE  config records a selection; operation completion depends on trusted runtime guards
+     OK    eventlog: this boot has an init record
+     OK    register: the document names index 0x01818E00 and PCRs 9 and 11
+     OK    register: public area is bound to PCRs 9 and 11 as recorded
+     OK    binding: PCR 9 held the expected value
+     OK    binding: PCR 11 held the expected value
+     OK    binding: made while the initrd ran
+     OK    eventlog: one init record for this TPM reset (1 this boot)
+     OK    register: init record is of the TPM's current reset count
+     OK    eventlog: 1 record replay to the certified value
+     OK    anchor: record digest matches the index name
+     OK    anchor: PCR 9 equals the recorded value extended by the anchor
+     OK    state: init event covers the expected certificate, set and tree root
+     OK    state: register equals the expected value
+   Verdict:               OK
+
+Each check of the list above prints these lines:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Check
+     - Lines
+   * - 1, the nonce
+     - ``nonce matches the request``
+   * - 2, the keys
+     - The four ``attestation key:`` and the four ``endorsement key:``
+       lines. ``--expect-credential`` adds ``attestation key: activated
+       the credential made for it under the endorsement key``.
+   * - 3, the quote
+     - The five ``quote:`` lines.
+   * - 4, the register certifications
+     - The five ``register:`` lines of the opening certification, ``quote
+       and certification are of one TPM boot`` and the four ``register
+       after quote:`` lines.
+   * - 5, the config history
+     - ``config: config root history matches the quoted PCR`` and the
+       note after it, which makes no check.
+   * - 6, the binding
+     - ``eventlog: this boot has an init record``, the ``register:``
+       lines on the index and its public area, and the ``binding:``
+       lines, one for each ``--expect-bind-pcr`` and one for
+       ``--require-initrd``.
+   * - 7, the reset
+     - ``eventlog: one init record for this TPM reset`` and ``register:
+       init record is of the TPM's current reset count``.
+   * - 8, the replay
+     - ``eventlog: 1 record replay to the certified value``. The target
+       had added no event to the register since boot, so the replay
+       folds the ``init`` record alone.
+   * - 9, the anchor
+     - The two ``anchor:`` lines.
+   * - 10, the expected state
+     - The two ``state:`` lines. Each event after boot adds an ``event
+       after boot:`` note that names it.
+
+``predict`` prints the set digest, the init event and the register at
+boot from the certificates, the artifacts and the tree root, using the
+target's own functions, and the register after events for ``--event``
+arguments. With ``--bind-pcr 9=<hex>``, ``--bind-pcr 11=<hex>`` and
+``--writer-public <hex>`` it also prints the register's NV name, the
+anchor string and PCR 9 after the anchor.
 :doc:`/reference/cli/attest-verify` and
 :doc:`/reference/cli/attest-predict` list the options.
 
@@ -596,8 +790,8 @@ root_hash)``, with the kind as a big-endian 32-bit number, 1 for the boot
 event and 2 for a live update, and the 32-byte binary root hash. The
 first event of a TPM boot records the PCR's value before it as
 ``initial_pcr``; the journal under ``/var/lib/shirudo/config-update``
-records the sequence, the TPM's reset and restart counts and the root of
-each event. :doc:`config-images` explains activation.
+records the sequence, the TPM's reset and restart counts, and the root
+of each event. :doc:`config-images` explains activation.
 
 Evidence includes the config PCR in the quote and the config history:
 the events of the TPM's reset count, which a resume or a TPM restart
@@ -609,11 +803,88 @@ expected root as the selection. The restart count the history carries is
 not compared.
 With the config NvPCR (``config.nvpcr``) the evidence includes, instead of
 the config PCR, a ``config_nvpcr`` object: the index's name and an
-AK-signed ``TPM2_NV_Certify`` of its contents under the same nonce.
-``verify`` requires that certification from the quote's TPM boot, a history
+AK-signed certification of its contents on each side of the quote.
+``verify`` requires both certifications from the quote's TPM boot, a history
 that starts at ``SHA256(0^64)``, and a replay that reaches the certified
 contents; ``--expect-config-nvpcr=<name>`` pins the index's name, which the
 platform computes from its PCR public key.
+
+.. _register-map:
+
+Register without a TPM
+----------------------
+
+A target whose bootstrap settings say ``tpm.mode = none`` keeps the
+register in the BPF map ``shirudo_register``, pinned as ``register`` in
+the private bpffs. It folds the same events in the same order, so
+``status``, the undo pass and the eventlog's replay work as they do with
+a TPM. :src:`util/register_map.c` is the reference.
+
+``init`` creates the map with ``BPF_F_RDONLY_PROG`` and seeds it before
+the guards attach. After that the gates on ``bpf()`` give a descriptor of
+it to tasks with runtime authority only. The one entry holds:
+
+- the epoch, 32 random bytes that name this boot's register as the TPM
+  name does the index: the ``init`` record carries them as
+  ``register_epoch``, and a record of another epoch is another boot's
+- the register's value and whether the init event is in it
+- the value before the last event, until that event is in the eventlog
+- the config register, which stands in for the config PCR and starts at
+  the epoch, and a boot count above any a TPM reports, so that an
+  activation record of another boot never matches
+- the number of the last keepalive ``status --otel`` signed in this
+  boot, which it raises under the eventlog's lock before each signature
+
+A TPM's extend cannot be undone, so a command killed between the extend
+and the append leaves a register the eventlog does not reach until the
+next boot. The map needs no such stop. A later command replays the
+eventlog, and where the replay gives the value before the last event, it
+reads the register without that event, which the next extend then drops.
+Right after a command has appended its record it drops the earlier value,
+so a record that disappears later is drift, ``tampered``, as it is with a
+TPM.
+
+A command killed between the append and that write leaves the earlier
+value in the map until the next extend. The event is then logged and can
+still be taken back: by a later load or unload that reads another
+eventlog, one without the record, as root could arrange in a mount
+namespace (:ref:`R22 <tm-r22>`). The target's own eventlog keeps the
+record, so ``status`` outside that namespace then reads ``tampered``.
+
+Nothing signs the map. ``attest`` refuses, and the target enrolls with a
+node key (:doc:`/reference/formats/node-token`). That key signs the
+keepalive of ``status --otel`` where a TPM quotes it, with the boot
+count and the keepalive's number from the map, which order the records
+of one node key as a quote's reset count and clock do
+(:doc:`/reference/formats/keepalive`). The signature is the target's
+word, since root reads the node key. :ref:`R31 <tm-r31>` and
+:ref:`R32 <tm-r32>` give the consequences.
+
+Every ``init`` that binds a TPM's register leaves two traces: it writes
+``nv_name`` to the eventlog, and the index ``0x01818E00`` stays defined
+in the TPM, although its value clears at every TPM reset. When ``init``
+runs with ``tpm.mode = none``, it looks for such a record, of any boot,
+and asks a TPM that answers on ``tpm.tcti`` whether it holds the index.
+That one read is all a target without a TPM asks of one. Either trace
+means the target was moved off its TPM. ``init`` attaches the guards and
+restores the upatches as usual, so that the workload stays protected,
+and freezes the finding for the boot: ``status`` reports ``tampered``,
+and every other command but ``image status`` refuses. The way out is to
+boot with ``tpm.mode = required``. A target may go from ``none`` to
+``required`` at any boot.
+
+The index is the trace root does not reach on a target whose register is
+bound. The TPM guard refuses a task without runtime authority its
+deletion and a clear of the TPM in either mode (`TPM command
+authority`_), and ``init`` replaces a written index only in the run that
+brings enforcement up (`Limits`_), while the eventlog is in a ``/var``
+root chooses for the next boot. A machine that is to run without a TPM
+from now on has the index removed before its first such boot, from an
+installer or a rescue system, where no guard is attached:
+
+.. code-block:: console
+
+   rescue# tpm2_nvundefine 0x01818E00
 
 Limits
 ------
@@ -627,14 +898,25 @@ The first TPM contact must be trusted.
     a bootstrap already controlled by an attacker. The operator's
     enrollment and attestation checks remain necessary.
 
-Rebinding depends on the record.
+Only the first run binds over a written index.
     ``init`` decides that the register is already bound this boot from
     the eventlog, which it reads through the caller's view of the file
-    system. Without a record for the current reset count, it binds the
-    register again, with a warning when the index was already written,
-    and PCR 9 then carries both anchors. A verifier that pins both
-    binding PCRs to their initrd values with ``--expect-bind-pcr``
-    rejects such evidence.
+    system, and root arranges that view for a run it starts. The run
+    that brings enforcement up binds the register whatever it finds,
+    with a warning when the index was already written, and PCR 9 then
+    carries both anchors. A later run without a record for the current
+    reset count refuses a written index, and binds an unwritten one from
+    the root file system: after a TPM reset in the same boot, or after a
+    run that failed before it bound the register. A verifier that pins
+    both binding PCRs to their initrd values with ``--expect-bind-pcr``
+    rejects the evidence of either binding.
+
+Binding replaces the index in two commands.
+    The policy of the index names the boot's PCR values and writer key,
+    so ``init`` deletes the index of the boot before and defines its
+    own. A run stopped between the two commands leaves the TPM without
+    the index until the next ``init`` binds: a power loss in the initrd,
+    or root stopping a later run that binds an unwritten index.
 
 Owner authorization can remove the register.
     A process with the owner authorization, empty on many TPMs, can
@@ -653,7 +935,7 @@ The verifier checks what it is asked to check.
 A config PCR is a shared register.
     The guard reserves the configured PCR, but it is also a PCR other
     software may expect to own, and its value at the first event is
-    whatever it held. The config NvPCR is Shirudo's alone and starts at a
+    whatever it held. The config NvPCR is shirudo's alone and starts at a
     known value.
 
 PCR 11 needs a measured UKI boot.
@@ -662,7 +944,7 @@ PCR 11 needs a measured UKI boot.
     only the anchor in PCR 9 to tell an initrd binding from a later one.
 
 The evidence is classical.
-    TPMs sign with ECDSA P-256 and the writer is RSA-3072, while the
+    TPMs sign with ECDSA P-384 and the writer is RSA-3072, while the
     artifacts the evidence describes are signed with ML-DSA-87.
 
 Related
@@ -673,43 +955,5 @@ Related
 - :doc:`/concepts/measurement-register` for the concept
 - :doc:`/operate/run/attest` for attesting a target
 - :doc:`/reference/eventlog` for the eventlog format
-
-TPM command authority
-======================
-
-The kernel ``tpm_command`` LSM hook runs after the TPM driver copies a
-userspace command into its buffer and before it submits the command. The BPF
-guard therefore checks every write to the raw and resource-manager devices,
-including writes through a descriptor another task opened. It does not inspect
-kernel-internal TPM commands. The classifier is ``include/shirudo/tpm_command.h``;
-the BPF program and the unit test include the same code.
-
-The policy is frozen during authenticated initialization:
-
-* Only the full Shirudo task role may mutate the measurement register
-  ``0x01818E00``: definition, deletion, extension, writes, increments, bit
-  changes, authorization changes and read/write locks.
-* Only the full role may extend, reset or change the authorization of the
-  configured config PCR.
-* systemd defines its NvPCRs in the UAPI.19 Linux range
-  (``0x01D10200`` to ``0x01D105FF``) from the initrd, before the guards attach,
-  and anchors each in PCR 9. Afterwards it only extends them. Extensions stay
-  available; every other mutation of an index in that range needs the full
-  role, so no root process can delete and recreate an NvPCR that its anchor
-  names.
-* Every other PCR stays the platform's. systemd's ``systemd-pcrmachine`` and
-  ``systemd-pcrfs`` extend PCR 15 as root, for example.
-* The config NvPCR ``0x01818E04`` is Shirudo's: every mutation, extensions
-  included, needs the full role. With it, the config PCR is free, so PCR 13
-  is systemd-stub's again.
-* Hierarchy changes, clear, global write locks, shutdown and other
-  measurement-affecting administration need the full role, as do unknown and
-  vendor commands. ``TPM2_Startup`` stays available: systemd probes a TPM that
-  the firmware already initialized. Malformed headers and handle encodings are
-  refused.
-* Known read, attestation, session and cryptographic commands stay available.
-  Unrelated NV indices keep their normal TPM authorization.
-
-Denials increment ``TpmWrite`` in the tamper counters. ABI pre-flight rejects a
-kernel without the hook. ``testing/helper/test-tpm-command`` covers the
-classifier and ``testing/fuzz/fuzz-tpm-command`` fuzzes it.
+- :doc:`/internals/upatch-trees` for how a tree sync measures its
+  operations and completes a stopped one

@@ -10,9 +10,10 @@ shirudo documentation
 shirudo (Japanese シールド, pronounced "shee-roo-doh") means "shield".
 
 shirudo is a BPF-based security platform: Linux targets run only the BPF
-their operator signed, every change is measured into the TPM, and
-functionality ships as signed :doc:`upatches <upatches/learn/concepts>`
-that targets pull from OCI registries.
+their operator signed, every change is measured into the Trusted
+Platform Module (TPM), and functionality ships as signed :doc:`upatches
+<upatches/learn/concepts>` that targets pull from Open Container
+Initiative (OCI) registries.
 
 Use cases
 ---------
@@ -26,22 +27,22 @@ developers write on top of shirudo.
 
    .. container::
 
-      Live patching for kernel and userspace
+      :doc:`Live patching for kernel and userspace <start/guides/live-patching>`
 
       Security mitigations that block vulnerable code paths. They
       complement traditional kernel live patching with a faster rollout
-      and bridge kernel and userspace deployment cycles.
+      and cover the time until a fixed kernel or application is deployed.
 
    .. container::
 
-      System hardening
+      :doc:`System hardening <start/guides/system-hardening>`
 
       Sandboxes for containers, Kubernetes Pods and LLM agents, and
       kernel hardening implemented as upatches.
 
    .. container::
 
-      Runtime security and observability
+      :doc:`Runtime security and observability <start/guides/runtime-observability>`
 
       For kernel and userspace applications, LLM agents included.
       Data is collected and aggregated in BPF maps and pushed over
@@ -67,8 +68,8 @@ Properties
   kernel verifies before it runs
 - Measured: a TPM-backed register records every operation on upatches,
   and the TPM signs it for a remote verifier
-- Lightweight core: shirudo protects its own assets and nothing else.
-  Everything else ships as upatches
+- Lightweight core: shirudo protects only its own assets. Protection for
+  a device or a workload ships as upatches
 - Plain BPF C: upatches are small BPF C programs that engineers and
   agents can read, generate and maintain. Commands take and produce
   structured data
@@ -77,6 +78,8 @@ Properties
 
 The :doc:`security/threat-model` states where each of these mechanisms
 stops.
+
+.. _defense-in-depth:
 
 Defense in depth
 ----------------

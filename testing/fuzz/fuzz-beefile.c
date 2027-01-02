@@ -18,6 +18,9 @@
 #include "tools/shirudo-build/vmlinux.h"
 
 /* What bpm build does with a parsed Beefile is out of reach from here. */
+const char *build_cmd = "bpm build";
+bool build_cmd_reports;
+
 int build_bpm_push(int argc, const char **argv)
 {
 	return -ENOSYS;
@@ -34,8 +37,30 @@ int build_check_keys(const char *pkey, const char *cert)
 }
 
 int build_compile(const char *source, const char *output,
-		  const char *vmlinux_h, const char *extra_cflags,
-		  const char *shirudo_bpf_incdir)
+		  const char *vmlinux_h, const char *extra_cflags)
+{
+	return -ENOSYS;
+}
+
+int build_find_rust(struct build_rust_toolchain *toolchain, const char *sysroot)
+{
+	return -ENOSYS;
+}
+
+int build_compile_rust(const char *source, const char *output,
+		       const struct build_rust_toolchain *toolchain)
+{
+	return -ENOSYS;
+}
+
+int build_core_versions(char **clang, char **opt, char **link)
+{
+	return -ENOSYS;
+}
+
+int build_compile_rust_core(const char *source, const char *output,
+			    const char *rustc, const char *sysroot,
+			    const char *vmlinux_h)
 {
 	return -ENOSYS;
 }
@@ -48,7 +73,8 @@ const char *build_locate_vmlinux(const char *override)
 int build_package_load(const char *bpf_o, const char *src_path,
 		       const char *out_upatch, const char *upatch_name,
 		       const struct upatch_policy_label_entry *policies,
-		       __u32 nr_policies,
+		       __u32 nr_policies, const struct upatch_config *config,
+		       struct uprobe_source *uprobe_src,
 		       const char *pkey_path, const char *cert_path)
 {
 	return -ENOSYS;

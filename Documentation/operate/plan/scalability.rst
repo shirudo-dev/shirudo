@@ -36,12 +36,15 @@ Registry requests
        and its signature, each downloaded in full. There is no
        conditional request, and the cached index is not consulted.
    * - ``bpm tree sync``
-     - Every minute with a tree configured: the tree's manifest, payload
-       and signature, in full. A target that is behind the segment the
-       reference names also fetches each sealed segment back to the one
-       its last applied operation lies in, twice: once on the walk back,
-       once to apply it. A upatch the tree adds is fetched once,
-       manifest and blob, and cached by its layer digest.
+     - Every minute with a tree configured: the manifest, payload and
+       signature of the head the reference names, in full. A target that
+       is behind the head also fetches the open segment and each sealed
+       segment back to the one its last applied operation lies in,
+       twice: once on the walk back, once to apply it. A target that
+       joins fetches the open segment and the snapshot it names in
+       place of the earlier segments, a manifest and one blob of at
+       most 4096 operations and 8 MiB. A upatch the tree adds is fetched once, manifest and blob,
+       and cached by its layer digest.
    * - ``bpm upgrade``
      - Nothing until the cached index lists a newer version of an
        installed package. Then the package manifest and the whole
@@ -54,7 +57,7 @@ or runs. Every request opens a new connection with its own TLS 1.3
 handshake.
 
 N targets that follow R repositories and a tree therefore send a registry
-about N × (3R + 3) requests per minute, three times that with token
+about N(3R + 3) requests per minute, three times that with token
 authentication, and download the indexes, the tree payload and their
 signatures N times a minute. An index holds at most 512 entries and has
 to parse within 8 MiB.
@@ -64,10 +67,11 @@ Timing and failures
 
 - ``shirudo-bpm-repo-update.timer`` starts the update at boot and 60
   seconds after each run ends. ``shirudo-bpm-tree-sync.timer`` starts
-  the sync 60 seconds after boot and every 60 seconds after that.
-  Neither timer sets a random delay, so targets spread over the minute
-  only as far as their boot times and run times differ. Targets that
-  boot together, after a power cut for example, poll together.
+  the sync 60 seconds after boot and every 60 seconds after that. Both
+  add a random delay of 0 to 15 seconds to every run, the first after
+  boot included, so targets that boot together, after a power cut for
+  example, spread their polls over 15 seconds instead of polling in the
+  same second.
 - A version pushed to an index reaches every target that follows the
   repository within about a minute, and every target that has the
   package installed downloads the whole archive, up to 256 MiB, in that
@@ -94,12 +98,22 @@ Staged rollouts
   Its reference can be a tag other than ``stable``. A target moves past
   an operation that does not select it for good, so labels changed later
   do not apply operations it skipped before.
-- A tree publication, a segment, holds at most 512 operations.
-  ``bpm tree append`` seals the segment when it holds ``--segment-ops``
-  operations, 64 by default, or when the new ones would not fit, and
-  starts one that names it by digest. A target that is behind fetches
-  the sealed segments back to its position, up to the walk limit of
-  :ref:`upatch-tree-limits`.
+- A segment of a tree holds at most 512 operations.
+  ``bpm tree append`` seals the open segment when it holds
+  ``--segment-ops`` operations, 64 by default, or when the new ones
+  would not fit, and starts one that names it by digest and names the
+  snapshot of the operations still in effect at its base. Every append
+  also publishes a head, which the reference names. A target that is
+  behind fetches the open segment and the sealed segments back to its
+  position, up to the walk limit of :ref:`upatch-tree-limits`; one that
+  joins loads the open segment's snapshot and that segment's
+  operations, so the cost of a join follows the upatches in effect and
+  the segment size, not the tree's age.
+- A tree holds at most 4096 operations in effect. ``bpm tree append``
+  refuses an ``add`` past that and always takes a ``delete``. Their
+  snapshot is one document of at most 8 MiB, about 2 KiB an operation
+  at that count; operations with long selectors fill it sooner, and
+  the append refuses the one that would pass it.
 
 :doc:`/operate/run/deliver-packages` sets up repositories and the tree.
 
@@ -108,17 +122,16 @@ Collectors
 
 With an endpoint configured, every target sends one keepalive a minute
 after the previous one ends, and one request per map of every loaded
-upatch 5 seconds after the previous export ends, about 12 a minute. A
-collector serves N targets with M exported maps each about
-N × (12 × M + 1) requests a minute. A request
-waits 10 seconds by default and is retried 3 times. See
-:doc:`/operate/run/telemetry`.
+upatch 60 seconds after the previous export ends, about one a minute.
+A collector serves N targets with M exported maps each about N(M + 1)
+requests a minute. A request waits 10 seconds by default and is retried
+3 times. See :doc:`/operate/run/telemetry`.
 
 One target
 ----------
 
-shirudo sets no limit on the number of upatches a target loads. The limits
-below decide how far one target goes.
+A target holds at most 4096 loaded upatches. The time of a load and the
+limits below decide how far one target goes before that.
 
 shirudo limits
 ~~~~~~~~~~~~~~
@@ -130,6 +143,20 @@ shirudo limits
    * - Item
      - Limit
      - When it is reached
+   * - Loaded upatches
+     - 4096 at once.
+     - A load of one more refuses ``upatches_full`` before it changes
+       anything, and ``bpm tree sync`` stops at that operation.
+   * - Load time
+     - No limit. A load that ``bpm tree sync`` applies took 2.84 s with
+       no upatch loaded and 2.89 s with 700 loaded, in a guest of 2
+       CPUs with a software TPM: about 5 minutes for 100 upatches and
+       47 minutes for 1000. The guest was about 90% idle meanwhile: a
+       load is about 460 TPM commands, most of them the context swaps
+       of the kernel's resource manager around each command shirudo
+       sends. No figure exists for a hardware TPM.
+     - A node that joins a tree applies its operations one at a time
+       under the bpm lock.
    * - Boot restore
      - The init record of a boot grows with the restored set: about
        1.9 KiB, plus 95 bytes and the name for every restored upatch, in
@@ -138,32 +165,33 @@ shirudo limits
    * - Eventlog
      - Readers accept at most 8 MiB, across all boots, and the log is never
        rotated. A load or an unload adds about 330 bytes plus the name,
-       and every boot adds its init record. 100 upatches with 20-character
-       names fill 8 MiB in about 600 boots.
+       and every boot adds its init record. With 100 upatches of
+       20-character names, the log fills 8 MiB in about 600 boots.
      - A load is undone as unmeasured (``tpm_error``), ``init`` stops,
        and status, replay and attestation fail. With
        ``eventlog.max_bytes`` set, loads, unloads and ``init`` refuse
-       ``eventlog_full`` first. See U6 in the
+       ``eventlog_full`` first. See :ref:`U6 <tm-u6>` in the
        :doc:`/security/threat-model`.
    * - ``upatch list --json``
-     - 64 KiB, 162 bytes plus the name per upatch: about 360 upatches with
-       20-character names.
-     - ``upatch list: json encode failed``, exit status 1. The text
-       listing has no limit.
+     - 8 MiB, about 170 bytes plus the name per upatch: some 44,000
+       upatches with 20-character names, more than the packages below
+       can hold.
+     - ``upatch list: cannot encode the JSON: <error>``, exit status 1.
+       The text listing has no limit.
    * - ``shirudo status --json``
-     - 8 MiB
+     - 8 MiB.
      - ``status: json encode failed``
    * - Installed packages
-     - 256, and at most 128 upatches per package
+     - 256, and at most 128 upatches per package.
      - ``bpm install`` refuses a 257th package. A package with more
        upatches fails to install or upgrade.
    * - BPF signers
      - 16, the runtime primary and the certificates the config vouches
-       for
+       for.
      - ``image stage``, ``image update`` and ``init`` refuse a config
        image whose signer set exceeds it.
    * - Node labels
-     - 64, with keys and values shorter than 256 bytes
+     - 64, with keys and values shorter than 256 bytes.
      - ``bpm tree sync`` stops at the first operation that selects on
        labels.
 
@@ -184,23 +212,26 @@ without ``CAP_BPF``. What bounds a target is the attach point.
      - Limit
      - Constant
    * - ``fentry``, ``fexit``, ``fmod_ret``, ``lsm``
-     - 36 programs per kernel function on x86-64, 37 on arm64 and 38 on
-       riscv64, counted together for all four kinds. An ``lsm`` program
-       counts on the hook's ``bpf_lsm_<hook>`` function, which shirudo's
-       own programs share.
-     - ``BPF_MAX_TRAMP_LINKS`` in ``include/linux/bpf.h``
+     - As many programs per kernel function as fit its trampoline image
+       of 4 KiB, all four kinds together. On x86-64 that is 57 ``fentry``
+       or ``fexit`` programs or about 35 ``fmod_ret`` or ``lsm``
+       programs, on arm64 about 33 of the latter. The attach of one
+       more fails with ``E2BIG``. An ``lsm`` program counts on the
+       hook's ``bpf_lsm_<hook>`` function, which shirudo's own programs
+       share.
+     - ``BPF_TRAMP_IMAGE_MAX_SIZE`` in ``include/linux/bpf.h``
    * - ``tp_btf``
-     - No limit per tracepoint
+     - No limit per tracepoint.
      -
    * - ``kprobe``, ``kretprobe``, ``uprobe``, ``uretprobe``
-     - No limit per site; every attachment is a perf event of its own
+     - No limit per site; every attachment is one more perf event.
      -
    * - ``uprobe.multi``, ``uretprobe.multi``
-     - 1,048,576 offsets per link, which shirudo also enforces
+     - 1,048,576 offsets per link, which shirudo also enforces.
      - ``MAX_UPROBE_MULTI_CNT`` in ``kernel/trace/bpf_trace.c``
    * - ``cgroup_skb``
      - 64 programs per direction on ``/sys/fs/cgroup``, shared with any
-       other software that attaches there
+       other software that attaches there.
      - ``BPF_CGROUP_MAX_PROGS`` in ``kernel/bpf/cgroup.c``
    * - ``netfilter``
      - One program. shirudo attaches every ``netfilter`` program at
@@ -243,7 +274,7 @@ One upatch
        64 maps (``MAX_USED_MAPS``), 256 subprograms (``BPF_MAX_SUBPROGS``)
        and one arena.
    * - Arena
-     - 4 GiB (``kernel/bpf/arena.c``)
+     - 4 GiB (``kernel/bpf/arena.c``).
    * - Name
      - 255 characters from ``A-Z``, ``a-z``, ``0-9``, ``.``, ``_`` and
        ``-``, each ``.`` counting as two, not starting with ``.``.
@@ -251,7 +282,7 @@ One upatch
      - :doc:`/upatches/write/maps-arenas-serializers` and
        :doc:`/upatches/write/decoders` give the serializer and decoder limits.
    * - Package
-     - 128 upatches, 4096 archive entries and 256 MiB
+     - 128 upatches, 4096 archive entries and 256 MiB.
 
 Related
 -------

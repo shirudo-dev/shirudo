@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: BSD-2-Clause
+# Copyright (c) 2026 Authors of shirudo
+
+[package]
+name = "bpf-shim"
+version = "0.1.0"
+edition = "2024"
+license = "BSD-2-Clause"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "bpf-shim"
+path = "src/main.rs"
+
+[lints]
+workspace = true

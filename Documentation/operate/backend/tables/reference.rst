@@ -10,8 +10,8 @@ Reference
 
 What the checks compare a record against, and what the operator says of a
 node. nodes fills itself from accepted records; tree-ingest loads the tree
-tables; labels-put loads label_sets; enroll-put loads enrollments and
-raises trust in nodes; the operator writes builds, manual fixes and
+tables; labels-put loads label_sets; tenants-put adds tenants;
+enroll-put loads enrollments and raises trust in nodes; the operator writes node keys, builds, manual fixes and
 settings.
 
 Schema: :src:`tools/backend/sql/20-reference.sql`
@@ -22,20 +22,27 @@ Views, functions and jobs
 ``shirudo.nodes_mv``
    materialized view, on insert.
 
-   checked → nodes for accepted rows, grouped by ak_name.
+   Writes the accepted rows of checked to nodes, grouped by ak_name.
 
 ``jobs/tree-ingest``
    external job.
 
-   Runs shirudo bpm tree show --walk and loads every verified segment not
-   yet loaded into tree_pubs, tree_ops and upatch_fixes (source fixes). All
-   or nothing on a conflict.
+   Runs shirudo bpm tree show --walk --snapshots and loads every verified
+   segment not yet loaded into tree_pubs, tree_ops and upatch_fixes (source
+   fixes), and every snapshot not yet loaded into tree_snapshots. All or
+   nothing on a conflict.
 
 ``jobs/labels-put``
    external job.
 
    Checks a file of label sets and loads it into label_sets in one insert,
    all or nothing, each row with one put_at later than any before.
+
+``jobs/tenants-put``
+   external job.
+
+   Adds the tenants it is given to tenants, each once. The jobs that
+   file rows under a tenant refuse one tenants does not hold.
 
 ``jobs/enroll-put``
    external job.
@@ -50,14 +57,16 @@ shirudo.nodes
 .. clickhouse-table:: shirudo.nodes
    :kind: ref
    :written-by: the operator, to relabel a node
-   :row-size: ~0.5 KB (estimate: ak_public dominates).
+   :row-size: About 0.5 KB (estimate: ak_public dominates).
    :scale: Every key ever seen. No TTL: a reprovisioned TPM adds a row and the
       old one stays.
-   :reference: 10,000 rows ≈ 5 MB
+   :reference: 10,000 rows, about 5 MB
    :bytes: 5e+06
 
    One row per attestation key: its public area, a human label, when it was
-   first seen and its trust level.
+   first seen and its trust level. A node key whose keepalive was
+   accepted has a row too, under its ID, with the key as ak_public. It
+   stays untrusted, as no TPM holds it.
 
    - Read through aggregates: argMinMerge(node_id), max(ak_public),
      min(first_seen), max(trust), GROUP BY ak_name.
@@ -77,13 +86,43 @@ shirudo.nodes
    :first_seen: First accepted record.
    :trust: untrusted by default, enrolled once the operator records the key.
 
+shirudo.node_keys
+-----------------
+
+.. clickhouse-table:: shirudo.node_keys
+   :kind: ref
+   :written-by: the operator, or an enrollment service that takes node keys
+   :row-size: About 3.6 KB (estimate: the key in base64 dominates and
+      does not compress).
+   :scale: Every node key the backend takes keepalives of. No TTL.
+   :reference: 1,000 rows, about 3.6 MB
+   :bytes: 3.6e+06
+
+   The node keys of targets with ``tpm.mode = none``, whose keepalives
+   a node key signs. checked_signed_mv checks a signed keepalive
+   against the key here and files it under the key's ID and tenant. A
+   record of a key without a row is refused as unknown_key.
+
+   - Read with FINAL. A later row for an ID replaces the earlier one.
+   - No TPM vouches for such a key, so it has no row in enrollments and
+     its trust in nodes stays untrusted.
+   - The backend has no service that takes node keys. Its operator
+     inserts the row, see :doc:`/operate/backend/run/maintain`.
+
+   :node_key: The ID of the key: the SHA-256 of its DER SubjectPublicKeyInfo, 64
+      lowercase hex digits.
+   :public_key: That DER encoding in standard base64 with padding, as the
+      public_key of the node's enrollment request gives it.
+   :tenant: The tenant the node belongs to.
+   :put_at: When the row was written.
+
 shirudo.expected_builds
 -----------------------
 
 .. clickhouse-table:: shirudo.expected_builds
    :kind: ref
    :written-by: the operator, or tools/put-shirudo-build
-   :row-size: ~100 B (estimate).
+   :row-size: About 100 B (estimate).
    :scale: Builds you allow.
    :reference: tens of rows, negligible
    :bytes: 1000
@@ -101,16 +140,17 @@ shirudo.tree_pubs
 .. clickhouse-table:: shirudo.tree_pubs
    :kind: ref
    :written-by: :src:`tools/backend/jobs/tree-ingest`, from the verified output of ``shirudo bpm
-      tree show --walk``: the newest publication and every sealed segment
-      before it, back to seq 0
-   :row-size: ~450 B (estimate: six 64-hex digests and roots).
-   :scale: Publications (segments) per tree. Not per node.
+      tree show --walk --snapshots``: the head the tag names and every segment before
+      it, back to seq 0
+   :row-size: About 450 B (estimate: six 64-hex digests and roots).
+   :scale: Publications (segments and heads) per tree. Not per node.
    :reference: hundreds of rows, negligible
    :bytes: 100000
 
    One row per publication of a upatch tree. A publication is a segment of
-   the tree holding the operations past segment_base_seq. Gives each tree's
-   head for check 5 and the time a node's stuck clock starts.
+   the tree holding the operations past segment_base_seq, or a head, which
+   holds none and has head_seq equal to segment_base_seq. Gives each
+   tree's head for check 5 and the time a node's stuck clock starts.
 
    - published_at is when ingest loaded the row, not when the operator
      published. Ingest lag delays the stuck clock by the same amount.
@@ -118,17 +158,28 @@ shirudo.tree_pubs
    - The job holds every segment against what is loaded before inserting
      anything. One generation already loaded under a different manifest
      digest refuses the whole run, and nothing loads.
+   - A tree is a tenant's: the same tree_id in two tenants is two trees,
+     and a node is held only against the tree of its tenant, here, in
+     tree_ops, in upatch_fixes and in tree_snapshots.
 
+   :tenant: The tenant the job loaded the tree for, empty for none; the
+      first key of the sort, here, in tree_ops, in upatch_fixes and in
+      tree_snapshots.
    :tree_id: Tree name.
    :generation: Publication number within the tree.
    :manifest_digest: OCI manifest of this publication.
    :parent_manifest_digest: Previous publication's manifest; empty for the first.
-   :head_seq: Seq of the last operation in this publication.
-   :segment_base_seq: The segment holds the operations after this seq. 0 for the first
-      segment.
-   :segment_manifest_digest: The sealed segment before this one; empty for the first.
+   :head_seq: Seq of the last operation in this publication; for a head,
+      the seq where the open segment it names ends.
+   :segment_base_seq: The segment holds the operations after this seq; 0
+      for the first segment.
+   :segment_manifest_digest: The segment before this one, for a head the
+      open segment it names; empty for the first.
    :history_root: The tree's history root at segment_base_seq; 64 zeros for the first
       segment.
+   :snapshot_manifest_digest: The manifest of the snapshot the publication
+      names at segment_base_seq, whether or not tree_snapshots holds it;
+      empty when it names none.
    :published_at: Load time, default now64(3).
 
 shirudo.tree_ops
@@ -137,9 +188,9 @@ shirudo.tree_ops
 .. clickhouse-table:: shirudo.tree_ops
    :kind: ref
    :written-by: :src:`tools/backend/jobs/tree-ingest`, from every segment of the tree
-   :row-size: ~350 B (estimate: four 64-hex digests, selector JSON).
+   :row-size: About 350 B (estimate: four 64-hex digests, selector JSON).
    :scale: Operations across all trees. Not per node.
-   :reference: 65,000 rows ≈ 23 MB
+   :reference: 65,000 rows, about 23 MB
    :bytes: 2.3e+07
 
    One row per operation of a tree. Operations never change once published,
@@ -148,16 +199,47 @@ shirudo.tree_ops
    - selector is stored as JSON text and never evaluated. Whether it matched
      is read from the node's mask, where code 2 means it did not.
 
+   :tenant: As in tree_pubs.
    :tree_id: Tree name.
    :seq: Position in the tree, from 1.
    :op: Load or remove a upatch.
-   :id: Upatch id the operation acts on.
+   :id: upatch id the operation acts on.
    :selector: Which nodes it targets, as JSON. Read with JSONExtract for display.
    :repository: OCI repository of the payload.
    :manifest_digest: Payload manifest.
    :layer_digest: Payload layer.
    :payload_sha256: Hash of the payload. Feeds the set hash in check 6.
    :operation_digest: Hash of the operation. Folded into the chain root in check 4.
+
+shirudo.tree_snapshots
+----------------------
+
+.. clickhouse-table:: shirudo.tree_snapshots
+   :kind: ref
+   :written-by: :src:`tools/backend/jobs/tree-ingest`, from the snapshot each segment of the
+      tree names
+   :row-size: About 100 B and 8 B per operation of the snapshot, at most
+      4096 of them (estimate).
+   :scale: Segments past the first, per tree. Not per node.
+   :reference: hundreds of rows, negligible
+   :bytes: 100000
+
+   One row per snapshot of a tree: the operations of the tree that are
+   still in effect at seq, where the segment that names the snapshot
+   starts. A node that joins the tree there processes these operations in
+   place of every operation up to seq.
+
+   - A snapshot never changes once published. The job refuses another
+     manifest digest for a seq that is loaded.
+   - A snapshot that the registry no longer held when the job first read
+     its segment has no row until a run reads it.
+
+   :tenant: As in tree_pubs.
+   :tree_id: Tree name.
+   :seq: The base seq of the segment that names the snapshot.
+   :manifest_digest: OCI manifest of the snapshot, as the segment names it.
+   :ops: The seq of each operation the snapshot holds, in rising order,
+      none above seq. Empty when no operation is in effect there.
 
 shirudo.upatch_fixes
 --------------------
@@ -166,20 +248,23 @@ shirudo.upatch_fixes
    :kind: ref
    :written-by: :src:`tools/backend/jobs/tree-ingest` (source ``fixes``, from the operation's fixes
       key); the operator (source ``manual``)
-   :row-size: ~60 B (estimate).
+   :row-size: About 60 B (estimate).
    :scale: Advisory links across all operations.
    :reference: negligible
    :bytes: 100000
 
-   Which advisory an operation's upatch shields against. This is what turns
-   a vulnerability into shielded, pending or withdrawn in node_vulns.
+   Which advisory an operation's upatch shields against. node_vulns marks
+   a vulnerability shielded, pending or withdrawn from it.
 
    - When both exist for the same operation, fixes (signed in the
      publication) ranks above manual.
+   - An operator's manual row names the tenant of the tree, or it links
+     no operation to an advisory.
 
+   :tenant: As in tree_pubs.
    :tree_id: Tree name.
    :seq: The add operation that carries the shield.
-   :id: Upatch id.
+   :id: upatch id.
    :advisory: Vulnerability id, matching sbom_vulns / kernel_vulns vuln_id.
    :source: Where the link came from.
 
@@ -190,7 +275,7 @@ shirudo.settings
    :kind: ref
    :written-by: the operator; seeded once by :src:`tools/backend/sql/20-reference.sql` if empty
    :queried-by: :src:`tools/backend/sql/apply-retention.sh`
-   :row-size: ~50 B.
+   :row-size: About 50 B.
    :scale: Always one row (more until a merge).
    :reference: negligible
    :bytes: 50
@@ -221,13 +306,14 @@ shirudo.label_sets
 .. clickhouse-table:: shirudo.label_sets
    :kind: ref
    :written-by: jobs/labels-put
-   :row-size: ~200 B (estimate: a few short labels).
+   :row-size: About 200 B (estimate: a few short labels).
    :scale: Every node and key ever labeled, each put once more until a merge.
-   :reference: 10,000 rows ≈ 2 MB
+   :reference: 10,000 rows, about 2 MB
    :bytes: 2e+06
 
-   The labels the operator gives a node out of band, one set per node_id,
-   ak_name or config_root. Not what the node's node.labels holds: tree
+   The labels the operator gives a node out of band, one set per tenant
+   and node_id, ak_name or config_root. A set reaches only the nodes of
+   its tenant, as node_tenants gives it. Not what the node's node.labels holds: tree
    sync matches selectors against that file, and nothing here reaches the
    node; a set by config_root is the one place they can agree.
 
@@ -236,6 +322,7 @@ shirudo.label_sets
    - An empty map clears the set. A node's labels are the union of its
      sets in node_labels; label_conflicts lists the keys they disagree on.
 
+   :tenant: The tenant the file named; the first key of the sort.
    :by: Whether node names a node_id, an ak_name, or the config_root of the nodes that booted that config image.
    :node: The node_id, ak_name or config_root.
    :labels: The whole set, key to value.
@@ -247,7 +334,8 @@ shirudo.shield_catalog
 .. clickhouse-table:: shirudo.shield_catalog
    :kind: ref
    :written-by: jobs/shields-put, from what tools/put-shields --catalog wrote
-   :row-size: ~500 B (estimate: a reference, a 64-hex digest, selector JSON).
+   :row-size: About 500 B (estimate: a reference, a 64-hex digest, selector
+      JSON).
    :scale: Every version of every shield pushed. Not per node.
    :reference: thousands of rows, negligible
    :bytes: 1000000
@@ -269,26 +357,49 @@ shirudo.shield_catalog
    :description: The package's description.
    :put_at: When shields-put loaded it; the version ReplacingMergeTree keeps the newest of.
 
+shirudo.tenants
+---------------
+
+.. clickhouse-table:: shirudo.tenants
+   :kind: ref
+   :written-by: jobs/tenants-put
+   :row-size: About 40 B (estimate: a tenant's name).
+   :scale: One row per tenant. No TTL.
+   :reference: 1000 rows, about 40 KB
+   :bytes: 4.0e+04
+
+   The tenants the backend knows. enroll-put, labels-put, tree-ingest
+   and sbom-put refuse a tenant this table does not hold.
+
+   - Read with FINAL. No job or view removes a tenant.
+
+   :tenant: The tenant's name.
+   :put_at: When tenants-put added it.
+
 shirudo.enrollments
 -------------------
 
 .. clickhouse-table:: shirudo.enrollments
    :kind: ref
    :written-by: jobs/enroll-put
-   :row-size: ~250 B (estimate: two TPM names, a node_id and a source).
+   :row-size: About 250 B (estimate: two TPM names, a node_id and a
+      source).
    :scale: Every key a builder enrolled. No TTL.
-   :reference: 10,000 rows ≈ 2.5 MB
+   :reference: 10,000 rows, about 2.5 MB
    :bytes: 2.5e+06
 
    The attestation keys a builder created in a TPM, as it recorded them:
-   what enrolled each key, where nodes only keeps that it is.
+   what enrolled each key and into which tenant, where nodes only keeps
+   that it is.
 
-   - Read with FINAL. A key's binding is written once; enroll-put refuses
-     another.
+   - Read with FINAL. A key's binding is written once; enroll-put
+     refuses another, in another tenant too.
+   - tenant is where a node's tenant comes from.
    - The row may come before the node's first record.
 
    :ak_name: The attestation key's name.
-   :ek_name: The endorsement key's name the builder saw beside it, empty when it gave none. Nothing checks against it; attest verify --ek-name does.
+   :ek_name: The endorsement key's name the builder saw beside it, empty when it gave none. Only shirudo attest verify --ek-name compares a key with it.
    :node_id: The name the builder gave the node, empty when it gave none.
    :source: The builder, as the file named it.
+   :tenant: The tenant the node belongs to.
    :put_at: When enroll-put loaded it.

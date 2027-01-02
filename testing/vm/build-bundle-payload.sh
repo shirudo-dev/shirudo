@@ -15,6 +15,9 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=testing/vm/arch.sh
 . "${REPO_ROOT}/testing/vm/arch.sh"
 PACKAGE_CERT="${TEST_VM_PACKAGE_CERT:-}"
+# The container is given TEST_VM_COVERAGE alone, so that only the target
+# is instrumented there; a build in the checkout follows the host's.
+COVERAGE="${TEST_VM_COVERAGE:-${COVERAGE:-0}}"
 
 log()
 {
@@ -54,7 +57,9 @@ FIXTURE_WORK="$2"
 for dependency in \
 	"make:make:make" "cc:gcc:gcc" "python3:python3:python3" \
 	"openssl:openssl:openssl" "veritysetup:cryptsetup-bin:cryptsetup" \
-	"mkfs.ext4:e2fsprogs:e2fsprogs"; do
+	"mkfs.ext4:e2fsprogs:e2fsprogs" \
+	"javac:openjdk-25-jdk-headless:java-25-openjdk-devel" \
+	"jar:openjdk-25-jdk-headless:java-25-openjdk-devel"; do
 	IFS=: read -r command_name deb_package rpm_package <<<"$dependency"
 	require_command "$command_name" "$deb_package" "$rpm_package"
 done
@@ -74,11 +79,29 @@ make -C "$REPO_ROOT/testing" -j"$jobs" test-helpers
 # t7108 reaches the tree walk limits: the guest runs a target that walks
 # 4 operations back from a cursor past 0 and 6 from 0. t7110 reaches past
 # the keepalive window, which the target lowers to the last 7 operations.
-make -C "$REPO_ROOT" -j"$jobs" \
-	TREE_LIMIT_CFLAGS="-DTREE_MAX_WALK_OPS=4 -DTREE_MAX_JOIN_OPS=6 -DKEEPALIVE_WINDOW_OPS=7" \
-	DESTDIR="$TMP_DIR/root" install-target
+# t7123 fills the target, which holds 104 upatches in place of 4096, and
+# t3127 too, with java-agent and up to 103 shields: more than any other
+# family loads, and few enough to load in minutes.
+upatch_limit=104
+tree_limits="-DTREE_MAX_WALK_OPS=4 -DTREE_MAX_JOIN_OPS=6 -DKEEPALIVE_WINDOW_OPS=7"
+tree_limits="$tree_limits -DMEASURED_MAX=$upatch_limit"
+make -C "$REPO_ROOT" -j"$jobs" TREE_LIMIT_CFLAGS="$tree_limits" \
+	COVERAGE="$COVERAGE" DESTDIR="$TMP_DIR/root" install-target
+# shirudo-image-fault links the objects of the target as they are: other
+# options would compile some again, and under gcov a guest would then have
+# two builds of one object write over each other's counters.
 make -C "$REPO_ROOT" -j"$jobs" -f Makefile.shirudo \
+	TREE_LIMIT_CFLAGS="$tree_limits" COVERAGE="$COVERAGE" \
 	PROFILE=target CONFIG_MK=config-target.mk verity-test-helpers
+if [[ "$COVERAGE" == 1 ]]; then
+	# A guest's counters name the objects by the path they were built
+	# at, and gcov reads them beside the notes of that build.
+	install -d "$TMP_DIR/coverage"
+	(cd "$REPO_ROOT" && find build/target build/verity-tests \
+		-name '*.gcno' -print0 |
+		tar --null --files-from=- -cf "$TMP_DIR/coverage/gcno.tar")
+	printf '%s\n' "$REPO_ROOT" >"$TMP_DIR/coverage/srcdir"
+fi
 
 install -d "$TMP_DIR/test-helpers/testing/helper" \
 	"$TMP_DIR/test-helpers/testing/fixtures" \
@@ -116,18 +139,21 @@ testing/end2end/exec-paths
 testing/end2end/policy-exec
 testing/helper/otel-mock.py
 testing/helper/test-oci-registry.py
+testing/helper/enroll-mock.py
+testing/helper/tree-mock.py
 EOF
 # The backend's quote checker, a static PIE, checks the quotes of t4104.
 install -m 0755 "$REPO_ROOT/tools/quote-check/shirudo-quote-check" \
 	"$TMP_DIR/test-helpers/testing/helper/shirudo-quote-check"
 
-# A second TPM for t6125: the host's emulator and the libraries of its own.
+# A second TPM for t6125: the host's emulator and the libraries of its own,
+# with json-glib, which swtpm 0.10 links and the guest image does not carry.
 if swtpm="$(command -v swtpm)"; then
 	install -d "$TMP_DIR/test-helpers/swtpm"
 	install -m 0755 "$swtpm" "$TMP_DIR/test-helpers/swtpm/"
 	while IFS= read -r lib; do
 		install -m 0644 "$lib" "$TMP_DIR/test-helpers/swtpm/"
-	done < <(ldd "$swtpm" | awk '/libtpms|libswtpm/ { print $3 }')
+	done < <(ldd "$swtpm" | awk '/libtpms|libswtpm|libjson-glib/ { print $3 }')
 fi
 
 wait_fixture_jobs()
@@ -156,6 +182,7 @@ build_fixture()
 	local source="$1"
 	local name="$2"
 	local keys_dir="$3"
+	local cflags="${4:-}"
 
 	(
 		cd "$REPO_ROOT"
@@ -163,10 +190,38 @@ build_fixture()
 			"$REPO_ROOT/testing/fixtures/$source" \
 			-o "$TMP_DIR/fixtures/$name.upatch" \
 			--name "$name" --vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
-			--extra-cflags "-I$REPO_ROOT/vendor/libbpf" \
+			--extra-cflags "-I$REPO_ROOT/vendor/libbpf${cflags:+ $cflags}" \
 			--key "$keys_dir/signing_key.pem" \
 			--cert "$keys_dir/cert.der"
 	)
+}
+
+# An unsigned BPF object of `shirudo build --bpf`, which a target refuses.
+build_plain_bpf_fixture()
+{
+	(
+		cd "$REPO_ROOT"
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" --bpf \
+			"$REPO_ROOT/testing/fixtures/basic.bpf.c" \
+			-o "$TMP_DIR/fixtures/shirudo-test-plain-bpf.upatch" \
+			--name shirudo-test-plain-bpf \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--extra-cflags "-I$REPO_ROOT/vendor/libbpf"
+	)
+}
+
+build_rust_fixture()
+{
+	local name=$1 dest="$TMP_DIR/fixtures/rust" digest
+	local helper="$REPO_ROOT/tools/shirudo-build/shirudo-build"
+
+	cd "$FIXTURE_WORK/rust-objects"
+	"$helper" "$name.bpf.o" --name "$name" --keys-dir "$FIXTURE_WORK/trusted" \
+		-o "$dest/$name.upatch"
+	digest=$("$REPO_ROOT/shirudo" upatch info --json "$dest/$name.upatch" |
+		python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')
+	"$helper" --unload "$name" --payload-sha256 "$digest" --keys-dir "$FIXTURE_WORK/trusted" \
+		-o "$dest/$name.unload.upatch"
 }
 
 build_many_fixture()
@@ -191,6 +246,63 @@ build_many_fixture()
 		--cert "$FIXTURE_WORK/trusted/cert.der" >/dev/null
 }
 
+# A config upatch for slot $2 of the base, or of base $4, signed with the
+# key in $3.
+build_config_fixture()
+{
+	local name="$1" key="$2" keys_dir="$3"
+	local base="${4:-shirudo-test-config-base}"
+
+	(
+		cd "$REPO_ROOT"
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			"$REPO_ROOT/testing/fixtures/config.bpf.c" \
+			-o "$TMP_DIR/fixtures/$name.upatch" \
+			--name "$name" --vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--extra-cflags "-I$REPO_ROOT/vendor/libbpf" \
+			--config-base "$base" \
+			--config-map config_slots --config-key "$key" \
+			--key "$keys_dir/signing_key.pem" \
+			--cert "$keys_dir/cert.der" >/dev/null
+	)
+}
+
+# The base, a config for each of its first two slots, a second config for
+# slot 0, one with another enrolled signer, one for a key past the end of
+# the base's map and one whose base is a config, and their directives. Then
+# a base whose uprobe target the bpm family's VM lacks, with a config,
+# for the tree.
+build_config_fixtures()
+{
+	local name payload
+
+	build_fixture config-base.bpf.c shirudo-test-config-base \
+		"$FIXTURE_WORK/trusted" >/dev/null
+	build_fixture config-base.bpf.c shirudo-test-config-absent \
+		"$FIXTURE_WORK/trusted" -DCONFIG_BASE_UPROBE >/dev/null
+	build_config_fixture shirudo-test-config-absent-a 0 \
+		"$FIXTURE_WORK/trusted" shirudo-test-config-absent
+	build_config_fixture shirudo-test-config-a 0 "$FIXTURE_WORK/trusted"
+	build_config_fixture shirudo-test-config-b 0 "$FIXTURE_WORK/trusted"
+	build_config_fixture shirudo-test-config-c 1 "$FIXTURE_WORK/trusted"
+	build_config_fixture shirudo-test-config-own 2 "$FIXTURE_WORK/own"
+	build_config_fixture shirudo-test-config-far 4 "$FIXTURE_WORK/trusted"
+	build_config_fixture shirudo-test-config-nested 0 \
+		"$FIXTURE_WORK/trusted" shirudo-test-config-a
+	for name in shirudo-test-config-base shirudo-test-config-a \
+		    shirudo-test-config-b shirudo-test-config-c \
+		    shirudo-test-config-absent shirudo-test-config-absent-a; do
+		payload="$($REPO_ROOT/shirudo upatch info \
+			"$TMP_DIR/fixtures/$name.upatch" --json |
+			python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" --unload \
+			"$name" --payload-sha256 "$payload" \
+			-o "$TMP_DIR/fixtures/$name.unload.upatch" \
+			--key "$FIXTURE_WORK/trusted/signing_key.pem" \
+			--cert "$FIXTURE_WORK/trusted/cert.der" >/dev/null
+	done
+}
+
 build_tree_test_registry()
 {
 	local registry_dir="$TMP_DIR/fixtures/tree-oci"
@@ -211,7 +323,13 @@ build_tree_test_registry()
 		"$tree_skip_unload_payload" "$uprobe_payload" \
 		"$TMP_DIR/fixtures/shirudo-test-java.upatch" \
 		"$TMP_DIR/fixtures/shirudo-test-java.unload.upatch" \
-		"$java_payload" "$java_unload_payload" <<'PY'
+		"$java_payload" "$java_unload_payload" \
+		"$TMP_DIR/fixtures/shirudo-test-config-absent.upatch" \
+		"$TMP_DIR/fixtures/shirudo-test-config-absent-a.upatch" \
+		"$config_absent_payload" "$config_absent_a_payload" \
+		"$TMP_DIR/fixtures/shirudo-test-java-watch.upatch" \
+		"$TMP_DIR/fixtures/shirudo-test-java-watch-other.upatch" \
+		"$java_watch_payload" "$java_watch_other_payload" <<'PY'
 import hashlib
 import json
 import pathlib
@@ -224,6 +342,10 @@ skip_unload_path, absent_path = map(pathlib.Path, sys.argv[10:12])
 skip_unload_payload, absent_payload = sys.argv[12:14]
 java_path, java_unload_path = map(pathlib.Path, sys.argv[14:16])
 java_payload, java_unload_payload = sys.argv[16:18]
+config_absent_path, config_absent_a_path = map(pathlib.Path, sys.argv[18:20])
+config_absent_payload, config_absent_a_payload = sys.argv[20:22]
+shield_path, shield_other_path = map(pathlib.Path, sys.argv[22:24])
+shield_payload, shield_other_payload = sys.argv[24:26]
 
 def digest(body):
     return "sha256:" + hashlib.sha256(body).hexdigest()
@@ -261,18 +383,19 @@ def artifact(repository, path, title, payload_sha256):
         "payload_sha256": "sha256:" + payload_sha256,
     }
 
-# fixes, when given, goes where a publisher writes it: after the artifact,
-# outside the digest.
+# The digest is of the RFC 8785 form, keys sorted; fixes, when given, goes
+# where a publisher writes it: after seq, outside the digest.
 def operation(seq, name, selector, artifact_info, op="add", fixes=None):
     unsigned = {
-        "seq": seq,
-        "op": op,
-        "id": name,
-        "selector": selector,
         "artifact": artifact_info,
+        "id": name,
+        "op": op,
+        "selector": selector,
+        "seq": seq,
     }
-    operation_digest = digest(json.dumps(unsigned, separators=(",", ":"))
-                              .encode())
+    operation_digest = digest(json.dumps(unsigned, sort_keys=True,
+                                         separators=(",", ":"),
+                                         ensure_ascii=False).encode())
     published = dict(unsigned)
     if fixes is not None:
         published["fixes"] = fixes
@@ -297,6 +420,15 @@ java_artifact = artifact("shirudo/tree-java", java_path,
 java_unload_artifact = artifact("shirudo/tree-java-unload", java_unload_path,
                                 "shirudo-test-java.unload.upatch",
                                 java_unload_payload)
+# A base whose uprobe target the VM lacks, and a config of it.
+config_absent_artifact = artifact("shirudo/tree-config-absent",
+                                  config_absent_path,
+                                  "shirudo-test-config-absent.upatch",
+                                  config_absent_payload)
+config_absent_a_artifact = artifact("shirudo/tree-config-absent-a",
+                                    config_absent_a_path,
+                                    "shirudo-test-config-absent-a.upatch",
+                                    config_absent_a_payload)
 
 this_node = {"architecture": [node_arch], "labels": {"env": ["tree-test"]}}
 other_node = {"architecture": [node_arch],
@@ -347,11 +479,16 @@ operations = [
     operation(23, "shirudo-test-java", this_node, java_artifact),
     operation(24, "shirudo-test-java", this_node, java_unload_artifact,
               op="delete"),
+    # t7127: a base the node skips for its uprobe target, then its config.
+    operation(25, "shirudo-test-config-absent", this_node,
+              config_absent_artifact),
+    operation(26, "shirudo-test-config-absent-a", this_node,
+              config_absent_a_artifact),
 ]
 heads = {"stable": 2, "updated": 3, "deleted": 4, "restored": 5,
          "kconfig": 6, "reloaded": 7, "outcomes": 10, "stopped": 12,
          "fetched": 13, "fixes": 16, "keepalive": 19, "unmatched": 22,
-         "java-added": 23, "java-deleted": 24}
+         "java-added": 23, "java-deleted": 24, "config-skipped": 26}
 for generation, (reference, head) in enumerate(heads.items(), start=1):
     publication = {
         "schema": 1,
@@ -364,11 +501,63 @@ for generation, (reference, head) in enumerate(heads.items(), start=1):
     payloads.with_name(payloads.name + "-" + reference + ".json") \
         .write_bytes(json.dumps(publication, separators=(",", ":"))
                      .encode())
+
+# A second tree, which t7118 has a node leave the first one for: its one
+# operation loads what the first tree loads at seq 3 and nothing else.
+moved = {
+    "schema": 1,
+    "tree_id": "shirudo-test-move",
+    "generation": 1,
+    "base": {"seq": 0},
+    "operations": [operation(1, "shirudo-test-tree-skip", this_node,
+                             skip_artifact)],
+    "head": {"seq": 1},
+}
+payloads.with_name(payloads.name + "-move-stable.json") \
+    .write_bytes(json.dumps(moved, separators=(",", ":")).encode())
+
+# Its next generation accepts the nodes of the first tree, so t7119 has a
+# tree service move a node to it.
+accepting = {
+    "schema": 1,
+    "tree_id": "shirudo-test-move",
+    "generation": 2,
+    "accepts": ["shirudo-test-tree"],
+    "base": {"seq": 0},
+    "operations": moved["operations"],
+    "head": {"seq": 1},
+}
+payloads.with_name(payloads.name + "-move-accepting.json") \
+    .write_bytes(json.dumps(accepting, separators=(",", ":")).encode())
+
+# A third tree of two Java shields, which t7128 has a node join and then
+# leave for the second one.
+shield_artifact = artifact("shirudo/tree-java-shield", shield_path,
+                           "shirudo-test-java-watch.upatch", shield_payload)
+shield_other_artifact = artifact("shirudo/tree-java-shield-other",
+                                 shield_other_path,
+                                 "shirudo-test-java-watch-other.upatch",
+                                 shield_other_payload)
+shields = {
+    "schema": 1,
+    "tree_id": "shirudo-test-java-tree",
+    "generation": 1,
+    "base": {"seq": 0},
+    "operations": [
+        operation(1, "shirudo-test-java-watch", this_node, shield_artifact),
+        operation(2, "shirudo-test-java-watch-other", this_node,
+                  shield_other_artifact),
+    ],
+    "head": {"seq": 2},
+}
+payloads.with_name(payloads.name + "-java-tree-stable.json") \
+    .write_bytes(json.dumps(shields, separators=(",", ":")).encode())
 PY
 
 	for reference in stable updated deleted restored kconfig reloaded \
 			 outcomes stopped fetched fixes keepalive unmatched \
-			 java-added java-deleted; do
+			 java-added java-deleted config-skipped move-stable \
+			 move-accepting java-tree-stable; do
 		openssl cms -sign -binary -md sha512 \
 			-in "$payloads-$reference.json" \
 			-signer "$FIXTURE_WORK/trusted/cert.der" \
@@ -384,7 +573,6 @@ import pathlib
 import sys
 
 registry, payloads = map(pathlib.Path, sys.argv[1:3])
-repo = registry / "shirudo" / "upatch-tree"
 
 def digest(body):
     return "sha256:" + hashlib.sha256(body).hexdigest()
@@ -396,10 +584,20 @@ def write(path, body):
 # The manifest in the form bpm tree append writes, which a target takes
 # and no other: the same keys in the same order, with the empty config.
 empty_config = b"{}"
-write(repo / "blobs" / digest(empty_config), empty_config)
 for reference in ("stable", "updated", "deleted", "restored", "kconfig",
                   "reloaded", "outcomes", "stopped", "fetched", "fixes",
-                  "keepalive", "unmatched", "java-added", "java-deleted"):
+                  "keepalive", "unmatched", "java-added", "java-deleted",
+                  "config-skipped", "move-stable", "move-accepting",
+                  "java-tree-stable"):
+    # The second and the third tree have a repository each.
+    repo = registry / "shirudo" / "upatch-tree"
+    tag = reference
+    for prefix, name in (("move-", "upatch-tree-move"),
+                         ("java-tree-", "upatch-tree-java")):
+        if reference.startswith(prefix):
+            repo = registry / "shirudo" / name
+            tag = reference[len(prefix):]
+    write(repo / "blobs" / digest(empty_config), empty_config)
     stem = payloads.name + "-" + reference
     payload = payloads.with_name(stem + ".json").read_bytes()
     signature = payloads.with_name(stem + ".sig").read_bytes()
@@ -421,23 +619,301 @@ for reference in ("stable", "updated", "deleted", "restored", "kconfig",
              "digest": signature_digest, "size": len(signature)},
         ],
     }
-    write(repo / "manifests" / reference,
-          json.dumps(manifest, separators=(",", ":")).encode())
+    write(repo / "manifests" / tag,
+          json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode())
 PY
+}
+# keep_publication <repo> <k>: what the reference stable of the test
+# registry's repository <repo> names, a head, as g<k>, and the segment that
+# head names, or the publication itself where it holds its operations, as
+# s<k>.
+keep_publication()
+{
+	local segment
+
+	cp "$1/manifests/stable" "$1/manifests/g$2" &&
+	segment=$(python3 "$REPO_ROOT/testing/helper/tree_head.py" "$1") &&
+	cp "$segment" "$1/manifests/s$2"
+}
+
+# java_package <work> <name> <jar> [<version>]: the package
+# <work>/<name>-<version>.bee, 1.0.0 by default, of the Java upatch <name>,
+# the jar <jar>, which every node selects.
+java_package()
+{
+	local work="$1" name="$2" jar="$3" version="${4:-1.0.0}"
+
+	mkdir -p "$work/$name" &&
+	cp "$jar" "$work/$name/$name.jar" &&
+	cat >"$work/$name/Beefile" <<-EOF &&
+	[package]
+	name = "$name"
+	description = "A Java upatch of the bpm-java tests"
+	license = "BSD-2-Clause"
+	authors = ["Authors of shirudo"]
+
+	[[upatches]]
+	type = "java"
+	source = "$name.jar"
+
+	[upatches.tree]
+	id = "$name"
+	EOF
+	(
+		cd "$work"
+		SHIRUDO_BUILD="$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			"$REPO_ROOT/shirudo" bpm build "$work/$name" --version "$version" \
+			--keys-dir "$FIXTURE_WORK/trusted" >/dev/null
+	)
+}
+
+# build_java_trees <work> <port> <bpm tree command...>: the trees of
+# Java upatches the bpm-java tests follow, in the segment registry, with
+# what each append leaves kept as g<k> by keep_publication. Each shield
+# is a shield of fixtures/java-many, so a JVM says "idle shield many-<n>
+# installed" and "uninstalled".
+#
+# java-ops, one segment, for t7129: java-agent after a shield, three
+# adds, two deletes, an add and a delete of one shield, java-agent
+# deleted with an add after it, java-agent again, then two adds of which
+# the test serves the second's artifact no more.
+#
+#   seq  1 jops-1 add   2 java-agent add
+#        3 jops-2 add   4 jops-3 add   5 jops-4 add
+#        6 jops-2 del   7 jops-3 del
+#        8 jops-5 add   9 jops-5 del
+#       10 java-agent del  11 jops-6 add
+#       12 java-agent add
+#       13 jops-7 add  14 jops-8 add
+#
+# java-seg, --segment-ops 2, so a seal after every second operation and
+# a snapshot where each sealed segment ends, for t7130 to t7132:
+#
+#   seg 1: 1 java-agent add  2 jseg-1 add
+#   seg 2: 3 jseg-2 add      4 jseg-3 add
+#   seg 3: 5 jseg-4 add      6 jseg-4 del
+#   seg 4: 7 jseg-5 add      8 jseg-2 del
+#   seg 5: 9 jseg-5 del     10 jseg-6 add
+#
+# java-empty, a tree bpm tree create published without operations, which
+# t7132 has the node leave java-seg for.
+#
+# java-late, one segment, the shields many-021 to many-025. t7134 starts
+# JVMs during the loads of its first five operations, and t7135 runs a
+# JVM without the agent through a delete alone, then an add and a delete:
+#
+#   seq  1 java-agent add  2 jlate-1 add  3 jlate-2 add
+#        4 jlate-3 add     5 jlate-4 add
+#        6 jlate-1 del
+#        7 jlate-5 add     8 jlate-2 del
+#
+# java-stop, one segment, the shields many-026 and many-027. t7136 kills
+# the sync of the two deletes after its first unload:
+#
+#   seq  1 java-agent add  2 jstop-1 add  3 jstop-2 add
+#        4 jstop-1 del     5 jstop-2 del
+#
+# and stops the sync of the next four once java-agent is loaded again:
+#
+#   seq  6 jstop-1 add     7 java-agent del
+#        8 java-agent add  9 jstop-2 add
+#
+# The package shirudo-test-jup in the package source jsrc, for t7133:
+# release 1.0.0 is the shield many-017 and 2.0.0 the shield many-018,
+# each pushed with the index bpm push signs, kept as i1 and i2 in
+# jsrc/bpm-index. config-tree-java-seg names the source.
+build_java_trees()
+{
+	local work="$1/java-trees" port="$2" many="$FIXTURE_WORK/java-many"
+	local registry="$TMP_DIR/fixtures/segments-oci" name n k op ops
+	shift 2
+
+	mkdir -p "$work" || return 1
+	java_package "$work" java-agent "$TMP_DIR/fixtures/java-agent.jar" ||
+		return 1
+	for n in 1 2 3 4 5 6 7 8; do
+		java_package "$work" "shirudo-test-jops-$n" \
+			"$many/00$n.jar" || return 1
+	done
+	for n in 1 2 3 4 5 6; do
+		java_package "$work" "shirudo-test-jseg-$n" \
+			"$many/01$n.jar" || return 1
+	done
+	for n in 1 2 3 4 5; do
+		java_package "$work" "shirudo-test-jlate-$n" \
+			"$many/02$n.jar" || return 1
+	done
+	for n in 1 2; do
+		java_package "$work" "shirudo-test-jstop-$n" \
+			"$many/02$((5 + n)).jar" || return 1
+	done
+	ops="jops-1:add java-agent:add jops-2:add jops-3:add jops-4:add
+	     jops-2:delete jops-3:delete jops-5:add jops-5:delete
+	     java-agent:delete jops-6:add java-agent:add jops-7:add jops-8:add"
+	k=0
+	for op in $ops; do
+		k=$((k + 1))
+		name=${op%%:*}
+		[ "$name" = java-agent ] || name=shirudo-test-$name
+		"$@" append "$work/$name-1.0.0.bee" \
+			"oci://127.0.0.1:$port/shirudo/java-ops" \
+			--keys-dir "$FIXTURE_WORK/trusted" \
+			--tree-id shirudo-test-java-ops --op "${op#*:}" \
+			>/dev/null || return 1
+		keep_publication "$registry/shirudo/java-ops" "$k" || return 1
+	done
+
+	ops="java-agent:add jseg-1:add jseg-2:add jseg-3:add jseg-4:add
+	     jseg-4:delete jseg-5:add jseg-2:delete jseg-5:delete jseg-6:add"
+	k=0
+	for op in $ops; do
+		k=$((k + 1))
+		name=${op%%:*}
+		[ "$name" = java-agent ] || name=shirudo-test-$name
+		"$@" append "$work/$name-1.0.0.bee" \
+			"oci://127.0.0.1:$port/shirudo/java-seg" \
+			--keys-dir "$FIXTURE_WORK/trusted" \
+			--tree-id shirudo-test-java-seg --op "${op#*:}" \
+			--segment-ops 2 >/dev/null || return 1
+		keep_publication "$registry/shirudo/java-seg" "$k" || return 1
+	done
+
+	ops="java-agent:add jlate-1:add jlate-2:add jlate-3:add jlate-4:add
+	     jlate-1:delete jlate-5:add jlate-2:delete"
+	k=0
+	for op in $ops; do
+		k=$((k + 1))
+		name=${op%%:*}
+		[ "$name" = java-agent ] || name=shirudo-test-$name
+		"$@" append "$work/$name-1.0.0.bee" \
+			"oci://127.0.0.1:$port/shirudo/java-late" \
+			--keys-dir "$FIXTURE_WORK/trusted" \
+			--tree-id shirudo-test-java-late --op "${op#*:}" \
+			>/dev/null || return 1
+		keep_publication "$registry/shirudo/java-late" "$k" || return 1
+	done
+
+	ops="java-agent:add jstop-1:add jstop-2:add jstop-1:delete jstop-2:delete
+	     jstop-1:add java-agent:delete java-agent:add jstop-2:add"
+	k=0
+	for op in $ops; do
+		k=$((k + 1))
+		name=${op%%:*}
+		[ "$name" = java-agent ] || name=shirudo-test-$name
+		"$@" append "$work/$name-1.0.0.bee" \
+			"oci://127.0.0.1:$port/shirudo/java-stop" \
+			--keys-dir "$FIXTURE_WORK/trusted" \
+			--tree-id shirudo-test-java-stop --op "${op#*:}" \
+			>/dev/null || return 1
+		keep_publication "$registry/shirudo/java-stop" "$k" || return 1
+	done
+
+	"$@" create "oci://127.0.0.1:$port/shirudo/java-empty" \
+		--keys-dir "$FIXTURE_WORK/trusted" \
+		--tree-id shirudo-test-java-empty >/dev/null || return 1
+	keep_publication "$registry/shirudo/java-empty" 1 || return 1
+
+	# The command ends in "bpm tree"; push is "bpm push".
+	for k in 1 2; do
+		java_package "$work" shirudo-test-jup "$many/01$((6 + k)).jar" \
+			"$k.0.0" &&
+		"${@:1:$#-1}" push "$work/shirudo-test-jup-$k.0.0.bee" \
+			"oci://127.0.0.1:$port/jsrc/shirudo-test-jup" \
+			--keys-dir "$FIXTURE_WORK/trusted" \
+			$([ "$k" = 2 ] || echo --new-index) >/dev/null &&
+		cp "$registry/jsrc/bpm-index/manifests/stable" \
+			"$registry/jsrc/bpm-index/manifests/i$k" || return 1
+	done
+}
+
+# build_tree_limit <work> <port> <builder> <bpm tree command...>: one
+# operation more than the target of the bundle holds upatches, and the
+# unload directive of the first upatch, which the test unloads by hand.
+# The appends that fill the target are tagged g01 and up and the one past
+# it comes last; appends says how many there are and cap what the target
+# holds.
+build_tree_limit()
+{
+	local work="$1/limit" port="$2" builder="$3"
+	local repo="$TMP_DIR/fixtures/segments-oci/shirudo/limit"
+	local n=0 pkg=0 name payload k size tag
+	shift 3
+
+	mkdir -p "$work"
+	"$builder" "$REPO_ROOT/testing/fixtures/status-many.bpf.c" \
+		-o "$work/one.upatch" --name one --emit-artifacts \
+		--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+		--extra-cflags "-I$REPO_ROOT/vendor/libbpf" \
+		--keys-dir "$FIXTURE_WORK/trusted" >/dev/null || return 1
+	while [ "$n" -le "$upatch_limit" ]; do
+		pkg=$((pkg + 1))
+		tag=$(printf '%02d' "$pkg")
+		size=$((upatch_limit - n))
+		[ "$size" -le 128 ] || size=128
+		[ "$size" -gt 0 ] || size=1
+		mkdir "$work/limit-$tag"
+		cat >"$work/limit-$tag/Beefile" <<-EOF
+		[package]
+		name = "limit-$tag"
+		description = "The upatches of the tree that t7123 follows past the limit of loaded upatches"
+		license = "GPL-2.0 OR BSD-2-Clause"
+		authors = ["Authors of shirudo"]
+		EOF
+		for k in $(seq "$size"); do
+			n=$((n + 1))
+			name=$(printf 'shirudo-test-limit-%04d' "$n")
+			cp "$work/one.o" "$work/limit-$tag/$name.bpf.o"
+			cat >>"$work/limit-$tag/Beefile" <<-EOF
+
+			[[upatches]]
+			source = "$name.bpf.o"
+
+			[upatches.tree]
+			id = "$name"
+			EOF
+		done
+		(
+			cd "$work"
+			SHIRUDO_BUILD="$builder" "$REPO_ROOT/shirudo" bpm build \
+				"$work/limit-$tag" --version 1.0.0 \
+				--keys-dir "$FIXTURE_WORK/trusted" >/dev/null
+		) || return 1
+		"$@" append "$work/limit-$tag-1.0.0.bee" \
+			"oci://127.0.0.1:$port/shirudo/limit" \
+			--keys-dir "$FIXTURE_WORK/trusted" \
+			--tree-id shirudo-test-limit --op add >/dev/null || return 1
+		keep_publication "$repo" "$tag"
+	done
+	echo "$pkg" >"$repo/appends"
+	echo "$upatch_limit" >"$repo/cap"
+	# A payload covers its upatch's name, so the directive takes the
+	# digest of a build under the name the package gave the first one.
+	"$builder" "$work/one.o" -o "$work/first.upatch" \
+		--name shirudo-test-limit-0001 \
+		--keys-dir "$FIXTURE_WORK/trusted" >/dev/null || return 1
+	payload=$("$REPO_ROOT/shirudo" upatch info "$work/first.upatch" --json |
+		python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])') ||
+		return 1
+	"$builder" --unload shirudo-test-limit-0001 --payload-sha256 "$payload" \
+		-o "$TMP_DIR/fixtures/shirudo-test-limit-0001.unload.upatch" \
+		--keys-dir "$FIXTURE_WORK/trusted" >/dev/null
 }
 
 # The tree t7108 walks: one operation per append with --segment-ops 2, so
 # segments of two, published by bpm tree append to a registry on the
-# loopback. Each generation's manifest stays as g<k>, and the test moves the
-# reference the target follows from one to the next. Its artifacts name the
-# registry's port, so the guest serves the copy on the same one.
+# loopback. The head each append leaves stays as g<k> and the segment it
+# names as s<k>, and the test moves the reference the target follows from
+# one head to the next. Its artifacts name the registry's port, so the
+# guest serves the copy on the same one.
 build_tree_segments_registry()
 {
 	local work="$FIXTURE_WORK/segments"
 	local registry="$TMP_DIR/fixtures/segments-oci"
 	local repo="$registry/shirudo/segments"
 	local builder="$REPO_ROOT/tools/shirudo-build/shirudo-build"
-	local pid port pkg op k
+	local empty="$registry/shirudo/empty"
+	local pid port pkg op k into tag
+	local -a tree
 
 	mkdir -p "$work"
 	for pkg in match other; do
@@ -480,8 +956,52 @@ build_tree_segments_registry()
 			--keys-dir "$FIXTURE_WORK/trusted" --tree-id shirudo-test-segments \
 			--segment-ops 2 --op "$op" >/dev/null ||
 			{ kill "$pid"; die "bpm tree append $k of the segment tree failed"; }
-		cp "$repo/manifests/stable" "$repo/manifests/g$k"
+		keep_publication "$repo" "$k"
 	done
+	# The tree t7120 follows, in a repository of its own: bpm tree create
+	# publishes it without operations, and two appends add and delete
+	# the upatch this node takes. What create and each append leave stays
+	# as g1 to g3, and the segment each names as s1 to s3. Two appends
+	# more add it again and, with --segment-ops 3, delete it after a seal:
+	# s5 starts at seq 3 and names the snapshot there, which holds the
+	# add, as a publisher without heads left a tree, for t7126.
+	tree=(env -u BPM_OCI_CA_FILE -u BPM_OCI_USERNAME -u BPM_OCI_PASSWORD
+	      BPM_OCI_SCHEME=http REGISTRY_AUTH_FILE="$work/absent-auth.json"
+	      NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 SHIRUDO_BUILD="$builder"
+	      "$REPO_ROOT/shirudo" bpm tree)
+	"${tree[@]}" create "oci://127.0.0.1:$port/shirudo/empty" \
+		--keys-dir "$FIXTURE_WORK/trusted" \
+		--tree-id shirudo-test-empty >/dev/null ||
+		{ kill "$pid"; die "bpm tree create of the empty tree failed"; }
+	keep_publication "$empty" 1
+	k=1
+	for op in add delete; do
+		k=$((k + 1))
+		"${tree[@]}" append "$work/seg-match-1.0.0.bee" \
+			"oci://127.0.0.1:$port/shirudo/empty" \
+			--keys-dir "$FIXTURE_WORK/trusted" \
+			--tree-id shirudo-test-empty --op "$op" >/dev/null ||
+			{ kill "$pid"; die "bpm tree append $op to the empty tree failed"; }
+		keep_publication "$empty" "$k"
+	done
+	for op in add delete; do
+		k=$((k + 1))
+		"${tree[@]}" append "$work/seg-match-1.0.0.bee" \
+			"oci://127.0.0.1:$port/shirudo/empty" \
+			--keys-dir "$FIXTURE_WORK/trusted" \
+			--tree-id shirudo-test-empty --op "$op" --segment-ops 3 \
+			>/dev/null ||
+			{ kill "$pid"; die "bpm tree append $op to the empty tree failed"; }
+		keep_publication "$empty" "$k"
+	done
+	# The tree t7123 follows, in a repository of its own: one upatch
+	# more than the target of this bundle holds, each an add every node
+	# selects. The one program is compiled once and packaged under up
+	# to 128 names at a time.
+	build_tree_limit "$work" "$port" "$builder" "${tree[@]}" ||
+		{ kill "$pid"; die "the tree past the limit of loaded upatches was not built"; }
+	build_java_trees "$work" "$port" "${tree[@]}" ||
+		{ kill "$pid"; die "the trees of Java upatches were not built"; }
 	# The guest has no shirudo-build: t7108 checks what bpm tree show
 	# --walk printed of the whole tree here against the copy it serves.
 	env -u BPM_OCI_CA_FILE -u BPM_OCI_USERNAME -u BPM_OCI_PASSWORD \
@@ -525,41 +1045,256 @@ def document(ref):
 def with_digest(op):
     canonical = {k: v for k, v in op.items()
                  if k not in ("operation_digest", "fixes")}
-    body = json.dumps(canonical, separators=(",", ":")).encode()
+    body = json.dumps(canonical, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False).encode()
     return dict(canonical, operation_digest=digest(body))
 
 
-g20, g22, g24 = document("g20"), document("g22"), document("g24")
-pred = {"schema": 1, "tree_id": g20["tree_id"], "generation": 21,
-        "parent_manifest_digest": digest(manifest("g20")),
+# s<k> is the segment the head g<k> names, of generation 2k - 1: the
+# documents below stand in such a segment at the reference, as a node
+# takes one, each of the generation of the segment it replaces.
+s20, s22, s24 = document("s20"), document("s22"), document("s24")
+pred = {"schema": 1, "tree_id": s20["tree_id"], "generation": 43,
+        "parent_manifest_digest": digest(manifest("g21")),
         "base": {"seq": 20,
-                 "segment_manifest_digest": digest(manifest("g18")),
+                 "segment_manifest_digest": digest(manifest("s20")),
                  "history_root": "ab" * 32},
-        "operations": g22["operations"], "head": {"seq": 22}}
-forked = dict(g20["operations"][0], selector={"labels": {"env": ["forked"]}})
+        "operations": s22["operations"], "head": {"seq": 22}}
+forked = dict(s20["operations"][0], selector={"labels": {"env": ["forked"]}})
 docs = {
     # A predecessor that starts from another history than the node's.
     "fork-pred": pred,
-    # The current segment, its first operation not the one nodes took.
-    "fork-prefix": {"schema": 1, "tree_id": g20["tree_id"], "generation": 21,
+    # The segment the node is in, its first operation not the one nodes
+    # took, the direct successor of the head g20.
+    "fork-prefix": {"schema": 1, "tree_id": s20["tree_id"], "generation": 41,
                     "parent_manifest_digest": digest(manifest("g20")),
-                    "base": g20["base"],
-                    "operations": [with_digest(forked), g20["operations"][1],
-                                   g22["operations"][0]],
+                    "base": s20["base"],
+                    "operations": [with_digest(forked), s20["operations"][1],
+                                   s22["operations"][0]],
                     "head": {"seq": 21}},
     # A segment that names a sealed one ending a step before its base.
-    "head-gap": {"schema": 1, "tree_id": g20["tree_id"], "generation": 23,
-                 "parent_manifest_digest": digest(manifest("g22")),
+    "head-gap": {"schema": 1, "tree_id": s20["tree_id"], "generation": 47,
+                 "parent_manifest_digest": digest(manifest("g23")),
                  "base": {"seq": 23,
-                          "segment_manifest_digest": digest(manifest("g22")),
+                          "segment_manifest_digest": digest(manifest("s22")),
                           "history_root": "cd" * 32},
-                 "operations": [g24["operations"][1]], "head": {"seq": 24}},
+                 "operations": [s24["operations"][1]], "head": {"seq": 24}},
 }
 for name, doc in docs.items():
     (work / (name + ".json")).write_bytes(
         json.dumps(doc, separators=(",", ":")).encode())
 PY
-	for name in fork-pred fork-prefix head-gap fork-base; do
+	# legacy-g<k>: the tree as a publisher that wrote no snapshot and no
+	# head left it, segment s<k> at the reference with the generation of
+	# the head g<k>, each naming the one before, for a join by a walk, and
+	# legacy-g5 naming legacy-g4 as its parent, one generation on, for a
+	# node whose state names that one.
+	# named-g5, named-g6 and named-g8: the heads g5, g6 and g8 naming the
+	# snapshot at their seq, as a publisher that gave every head one left
+	# them, for a join through the snapshot the reference names. The
+	# snapshot at an even seq k is the one s<k+1> names, whose segment
+	# starts there; the one at seq 5 is written here. named-g5 takes
+	# generation 9, one below g5: s6, of generation 11, names g5 as its
+	# parent, which a node that joined through named-g5 at generation 10
+	# would hold s6 to as its direct successor.
+	# miscount-g5: named-g5 saying of its snapshot that it holds one
+	# operation more than it does. legacy-g3 of the empty tree: its
+	# segment s3, which holds both of its operations from seq 0, with the
+	# generation of the head g3, for a node that left the tree at that
+	# head to come back to by a walk. old-s2: the segment s2 signed, as a
+	# publisher that signed every segment left it at the reference. old-s5
+	# and old-g5 of the empty tree: its segment s5 signed the same way,
+	# and the head g5 naming that copy.
+	for name in fork-pred fork-prefix head-gap fork-base \
+		legacy-g4 legacy-g5 legacy-g6 legacy-g8 legacy-g9 \
+		named-g5 named-g6 named-g8 miscount-g5 empty-legacy-g3 old-s2 empty-old-s5 empty-old-g5; do
+		into=$repo tag=$name
+		case $name in
+		old-*|empty-old-*)
+			[ "$name" = "${name#empty-}" ] || into=$empty
+			tag=${name#empty-}
+			python3 - "$into" "$work" "$name" "$tag" <<'PY'
+import hashlib
+import json
+import pathlib
+import sys
+
+repo, work = map(pathlib.Path, sys.argv[1:3])
+name, tag = sys.argv[3:5]
+DOC = "application/vnd.shirudo.upatch.tree.v1+json"
+
+
+def document(ref):
+    layers = json.loads((repo / "manifests" / ref).read_bytes())["layers"]
+    blob = [layer for layer in layers if layer["mediaType"] == DOC][0]
+    return json.loads((repo / "blobs" / blob["digest"]).read_bytes())
+
+
+doc = document(tag[len("old-"):])
+if tag == "old-g5":
+    copy = (repo / "manifests" / "old-s5").read_bytes()
+    copy = "sha256:" + hashlib.sha256(copy).hexdigest()
+    doc["parent_manifest_digest"] = copy
+    doc["base"]["segment_manifest_digest"] = copy
+(work / (name + ".json")).write_bytes(
+    json.dumps(doc, separators=(",", ":")).encode())
+PY
+			;;
+		empty-legacy-g3)
+			into=$empty tag=legacy-g3
+			python3 - "$empty" "$work" <<'PY'
+import json
+import pathlib
+import sys
+
+empty, work = map(pathlib.Path, sys.argv[1:3])
+DOC = "application/vnd.shirudo.upatch.tree.v1+json"
+
+
+def document(ref):
+    layers = json.loads((empty / "manifests" / ref).read_bytes())["layers"]
+    blob = [layer for layer in layers if layer["mediaType"] == DOC][0]
+    return json.loads((empty / "blobs" / blob["digest"]).read_bytes())
+
+
+doc = document("s3")
+doc["generation"] = document("g3")["generation"]
+(work / "empty-legacy-g3.json").write_bytes(
+    json.dumps(doc, separators=(",", ":")).encode())
+PY
+			;;
+		named-g*)
+			python3 - "$repo" "$work" "${name#named-g}" <<'PY'
+import hashlib
+import json
+import pathlib
+import sys
+
+repo, work = map(pathlib.Path, sys.argv[1:3])
+k = int(sys.argv[3])
+DOC = "application/vnd.shirudo.upatch.tree.v1+json"
+SNAP = "application/vnd.shirudo.upatch.tree.snapshot.v1"
+
+
+def digest(body):
+    return "sha256:" + hashlib.sha256(body).hexdigest()
+
+
+def document(ref, media=DOC):
+    layers = json.loads((repo / "manifests" / ref).read_bytes())["layers"]
+    blob = [layer for layer in layers if layer["mediaType"] == media][0]
+    return json.loads((repo / "blobs" / blob["digest"]).read_bytes())
+
+
+def snapshot(ref):
+    return document(document(ref)["base"]["snapshot"]["manifest_digest"],
+                    SNAP + "+json")
+
+
+def advance(snap, ops, root):
+    """What is in effect after ops: a delete drops the adds of its id."""
+    kept = list(snap["operations"])
+    for op in ops:
+        if op["op"] == "add":
+            kept.append(op)
+        else:
+            kept = [o for o in kept if o["id"] != op["id"]]
+    return dict(snap, seq=ops[-1]["seq"], history_root=root,
+                operations=kept)
+
+
+def put(body, media):
+    config = b"{}"
+    for blob in (body, config):
+        (repo / "blobs" / digest(blob)).write_bytes(blob)
+    manifest = json.dumps({
+        "schemaVersion": 2,
+        "mediaType": "application/vnd.oci.image.manifest.v1+json",
+        "artifactType": SNAP,
+        "config": {"mediaType": "application/vnd.oci.empty.v1+json",
+                   "digest": digest(config), "size": len(config)},
+        "layers": [{"mediaType": media, "digest": digest(body),
+                    "size": len(body)}],
+    }, sort_keys=True, separators=(",", ":")).encode()
+    name = digest(manifest)
+    (repo / "manifests" / name).write_bytes(manifest)
+    (repo / "manifests" / ("snapshot-" + name[7:])).write_bytes(manifest)
+    return name, len(manifest)
+
+
+head = document("g%d" % k)
+if k % 2 == 0:
+    named = document("s%d" % (k + 1))["base"]["snapshot"]
+else:
+    # Segments of 2 start at even seqs: seq 4 to 6 is one segment, whose
+    # snapshot at seq 4 s5 names and at seq 6 s7 names. The rule that
+    # makes seq 5 from seq 4 has to make seq 6 as the publisher did.
+    at4, at6, ops = snapshot("s5"), snapshot("s7"), document("s6")["operations"]
+    made = advance(at4, ops, at6["history_root"])
+    assert made == at6, ("snapshot rule", made, at6)
+    at5 = advance(at4, ops[:1], head["base"]["history_root"])
+    name, _ = put(json.dumps(at5, separators=(",", ":")).encode(),
+                  SNAP + "+json")
+    named = {"manifest_digest": name, "operations": len(at5["operations"])}
+assert head["base"]["seq"] == head["head"]["seq"] == k, head
+head["base"]["snapshot"] = named
+if k == 5:
+    head["generation"] -= 1
+(work / ("named-g%d.json" % k)).write_bytes(
+    json.dumps(head, separators=(",", ":")).encode())
+PY
+			;;
+		miscount-g5)
+			python3 - "$work" <<'PY'
+import json
+import pathlib
+import sys
+
+work = pathlib.Path(sys.argv[1])
+doc = json.loads((work / "named-g5.json").read_bytes())
+doc["base"]["snapshot"]["operations"] += 1
+(work / "miscount-g5.json").write_bytes(
+    json.dumps(doc, separators=(",", ":")).encode())
+PY
+			;;
+		legacy-*)
+			python3 - "$repo" "$work" "${name#legacy-g}" <<'PY'
+import hashlib
+import json
+import pathlib
+import sys
+
+repo, work = map(pathlib.Path, sys.argv[1:3])
+k = int(sys.argv[3])
+DOC = "application/vnd.shirudo.upatch.tree.v1+json"
+
+
+def manifest(ref):
+    return (repo / "manifests" / ref).read_bytes()
+
+
+def digest(body):
+    return "sha256:" + hashlib.sha256(body).hexdigest()
+
+
+layers = json.loads(manifest("s%d" % k))["layers"]
+blob = [layer for layer in layers if layer["mediaType"] == DOC][0]
+doc = json.loads((repo / "blobs" / blob["digest"]).read_bytes())
+del doc["base"]["snapshot"]
+doc["generation"] = 2 * k
+# s2 starts at seq 0 and names no snapshot as it is.
+before = {4: "s2", 5: "legacy-g4", 6: "legacy-g4", 8: "legacy-g6",
+          9: "legacy-g8"}[k]
+doc["base"]["segment_manifest_digest"] = digest(manifest(before))
+if k == 5:
+    doc["parent_manifest_digest"] = digest(manifest("legacy-g4"))
+    before_doc = json.loads((work / "legacy-g4.json").read_bytes())
+    doc["generation"] = before_doc["generation"] + 1
+(work / ("legacy-g%d.json" % k)).write_bytes(
+    json.dumps(doc, separators=(",", ":")).encode())
+PY
+			;;
+		esac
 		if [ "$name" = fork-base ]; then
 			python3 - "$repo" "$work" <<'PY'
 import hashlib
@@ -570,20 +1305,20 @@ import sys
 repo, work = map(pathlib.Path, sys.argv[1:3])
 pred_manifest = (repo / "manifests" / "fork-pred").read_bytes()
 pred = json.loads((work / "fork-pred.json").read_bytes())
-for layer in json.loads((repo / "manifests" / "g24").read_bytes())["layers"]:
+for layer in json.loads((repo / "manifests" / "s24").read_bytes())["layers"]:
     if layer["mediaType"] == "application/vnd.shirudo.upatch.tree.v1+json":
-        g24 = json.loads((repo / "blobs" / layer["digest"]).read_bytes())
+        s24 = json.loads((repo / "blobs" / layer["digest"]).read_bytes())
 root = bytes.fromhex(pred["base"]["history_root"])
 for op in pred["operations"]:
     root = hashlib.sha256(b"shirudo-tree-history\0" + root +
                           bytes.fromhex(op["operation_digest"][7:])).digest()
 pred_digest = "sha256:" + hashlib.sha256(pred_manifest).hexdigest()
 # The segment after the forked predecessor, consistent with it.
-doc = {"schema": 1, "tree_id": pred["tree_id"], "generation": 23,
+doc = {"schema": 1, "tree_id": pred["tree_id"], "generation": 47,
        "parent_manifest_digest": pred_digest,
        "base": {"seq": 22, "segment_manifest_digest": pred_digest,
                 "history_root": root.hex()},
-       "operations": g24["operations"], "head": {"seq": 24}}
+       "operations": s24["operations"], "head": {"seq": 24}}
 (work / "fork-base.json").write_bytes(
     json.dumps(doc, separators=(",", ":")).encode())
 PY
@@ -593,14 +1328,14 @@ PY
 			-inkey "$FIXTURE_WORK/trusted/signing_key.pem" \
 			-outform DER -out "$work/$name.sig" \
 			-nosmimecap -nocerts -keyid
-		python3 - "$repo" "$work" "$name" <<'PY'
+		python3 - "$into" "$work" "$name" "$tag" <<'PY'
 import hashlib
 import json
 import pathlib
 import sys
 
 repo, work = map(pathlib.Path, sys.argv[1:3])
-name = sys.argv[3]
+name, tag = sys.argv[3:5]
 
 
 def digest(body):
@@ -625,16 +1360,16 @@ manifest = json.dumps({
         {"mediaType": "application/vnd.shirudo.upatch.tree.signature.v1",
          "digest": digest(signature), "size": len(signature)},
     ],
-}, separators=(",", ":")).encode()
-for ref in (name, digest(manifest)):
+}, sort_keys=True, separators=(",", ":")).encode()
+for ref in (tag, digest(manifest)):
     (repo / "manifests" / ref).write_bytes(manifest)
 PY
 	done
 }
 
-# A Java agent jar, a load and an unload of it, a BPF unload directive
+# A Java shield jar, a load and an unload of it, a BPF unload directive
 # that names its payload, and a load of it that a key the target does not
-# enrol signed.
+# enroll signed.
 build_java_fixture()
 {
 	local builder="$REPO_ROOT/tools/shirudo-build/shirudo-build"
@@ -649,8 +1384,9 @@ import zipfile
 
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     z.writestr("META-INF/MANIFEST.MF",
-               "Manifest-Version: 1.0\nPremain-Class: shirudo.test.Agent\n\n")
-    z.writestr("shirudo/test/Agent.class", b"\xca\xfe\xba\xbe")
+               "Manifest-Version: 1.0\nShirudo-Shield-Class: shirudo.test.Shield\n"
+               "Shirudo-Agent-Version: 2\n\n")
+    z.writestr("shirudo/test/Shield.class", b"\xca\xfe\xba\xbe")
 PY
 	cp "$jar" "$out.jar"
 	"$builder" "$jar" -o "$out.upatch" --name shirudo-test-java \
@@ -666,6 +1402,157 @@ PY
 	"$builder" "$jar" -o "$out-foreign.upatch" --name shirudo-test-java-foreign \
 		--key "$FIXTURE_WORK/foreign/signing_key.pem" \
 		--cert "$FIXTURE_WORK/foreign/cert.der"
+}
+
+# java_load JAR NAME OUT: a load of JAR as the Java upatch NAME into
+# OUT.upatch and its unload into OUT.unload.upatch.
+java_load()
+{
+	local builder="$REPO_ROOT/tools/shirudo-build/shirudo-build"
+	local trusted="$FIXTURE_WORK/trusted"
+	local jar="$1" name="$2" out="$3"
+	local payload
+
+	"$builder" "$jar" -o "$out.upatch" --name "$name" \
+		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+	payload="$("$REPO_ROOT/shirudo" upatch info "$out.upatch" --json |
+		python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+	"$builder" --unload "$name" --java --payload-sha256 "$payload" \
+		-o "$out.unload.upatch" \
+		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+}
+
+# The agent of upatches/java-agent as the Java upatch java-agent, and a
+# later release of it that differs by an entry "release".
+build_java_agent_fixture()
+{
+	local work="$FIXTURE_WORK/java-agent"
+	local out="$TMP_DIR/fixtures"
+
+	rm -rf "$work"
+	mkdir -p "$work/next"
+	cp -r "$REPO_ROOT/upatches/java-agent/." "$work/src"
+	"$work/src/build.sh" --jar-only
+	cp "$work/src/java-agent.jar" "$out/java-agent.jar"
+	java_load "$out/java-agent.jar" java-agent "$out/java-agent"
+	cp "$work/src/java-agent.jar" "$work/java-agent-next.jar"
+	printf '2\n' >"$work/next/release"
+	jar --update --file "$work/java-agent-next.jar" -C "$work/next" release
+	java_load "$work/java-agent-next.jar" java-agent "$out/java-agent-next"
+}
+
+# idle_shield_jar JAR RELEASE: the shield of testing/fixtures/java-agent,
+# as that release of it, with the main class that sleeps.
+idle_shield_jar()
+{
+	local jar="$1" release="$2"
+	local work="$FIXTURE_WORK/idle-shield"
+
+	if [[ ! -d "$work/classes" ]]; then
+		mkdir -p "$work/api" "$work/classes"
+		javac --release 8 -Xlint:-options -d "$work/api" \
+			"$REPO_ROOT"/upatches/java-agent/src/com/shirudo/agent/api/v1/*.java
+		javac --release 8 -Xlint:-options -cp "$work/api" -d "$work/classes" \
+			"$REPO_ROOT"/testing/fixtures/java-agent/shirudo/test/*.java
+	fi
+	printf '%s\n' 'Main-Class: shirudo.test.Sleep' \
+		'Shirudo-Shield-Class: shirudo.test.Idle' \
+		'Shirudo-Agent-Version: 2' >"$work/manifest"
+	mkdir -p "$work/$release"
+	printf '%s\n' "$release" >"$work/$release/release"
+	jar --create --file "$jar" --manifest "$work/manifest" \
+		-C "$work/classes" . -C "$work/$release" release
+}
+
+# The java-watch upatch of upatches/java-watch and its unload, and a Java
+# shield that does nothing, whose jar is also a JVM to watch, in two
+# releases.
+build_java_watch_fixture()
+{
+	local builder="$REPO_ROOT/tools/shirudo-build/shirudo-build"
+	local trusted="$FIXTURE_WORK/trusted"
+	local out="$TMP_DIR/fixtures"
+	local agent=shirudo-test-java-watch
+	local payload
+
+	(
+		cd "$REPO_ROOT"
+		"$builder" upatches/java-watch/java-watch.bpf.c \
+			-o "$out/java-watch.upatch" --name java-watch \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--extra-cflags "-I$REPO_ROOT/vendor/libbpf" \
+			--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+	)
+	payload="$("$REPO_ROOT/shirudo" upatch info "$out/java-watch.upatch" --json |
+		python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+	"$builder" --unload java-watch --payload-sha256 "$payload" \
+		-o "$out/java-watch.unload.upatch" \
+		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+
+	idle_shield_jar "$out/idle-shield.jar" 1
+	java_load "$out/idle-shield.jar" "$agent" "$out/$agent"
+	java_load "$out/idle-shield.jar" "$agent-other" "$out/$agent-other"
+	# The shield under the same name with another payload, as a later
+	# release of it is.
+	idle_shield_jar "$FIXTURE_WORK/idle-shield-next.jar" 2
+	java_load "$FIXTURE_WORK/idle-shield-next.jar" "$agent" "$out/$agent-next"
+}
+
+# As many Java shields as the test target holds upatches,
+# shirudo-test-java-many-001 to -104, and their unloads under
+# fixtures/java-many: each the shield of testing/fixtures/java-agent,
+# whose release says its number. The jars go there too, as 001.jar to
+# 104.jar, which t9128 signs into packages on the host. fixtures/
+# upatch-limit says how many upatches the target holds, for t3127 to fill
+# it with java-agent and the first 103.
+build_java_many_fixture()
+{
+	local work="$FIXTURE_WORK/java-many"
+	local out="$TMP_DIR/fixtures/java-many"
+	local i n
+
+	rm -rf "$work"
+	mkdir -p "$work/api" "$work/classes" "$out"
+	javac --release 8 -Xlint:-options -d "$work/api" \
+		"$REPO_ROOT"/upatches/java-agent/src/com/shirudo/agent/api/v1/*.java
+	javac --release 8 -Xlint:-options -cp "$work/api" -d "$work/classes" \
+		"$REPO_ROOT"/testing/fixtures/java-agent/shirudo/test/*.java
+	printf '%s\n' 'Shirudo-Shield-Class: shirudo.test.Idle' \
+		'Shirudo-Agent-Version: 2' >"$work/manifest"
+	echo "$upatch_limit" >"$TMP_DIR/fixtures/upatch-limit"
+	for i in $(seq 1 "$upatch_limit"); do
+		n=$(printf '%03d' "$i")
+		mkdir -p "$work/$n"
+		printf 'many-%s\n' "$n" >"$work/$n/release"
+		jar --create --file "$work/$n.jar" --manifest "$work/manifest" \
+			-C "$work/classes" . -C "$work/$n" release
+		java_load "$work/$n.jar" "shirudo-test-java-many-$n" \
+			"$out/shirudo-test-java-many-$n"
+		cp "$work/$n.jar" "$out/$n.jar"
+	done
+}
+
+# The metrics-bridge upatch of upatches/metrics-bridge and its unload.
+build_metrics_bridge_fixture()
+{
+	local builder="$REPO_ROOT/tools/shirudo-build/shirudo-build"
+	local trusted="$FIXTURE_WORK/trusted"
+	local out="$TMP_DIR/fixtures"
+	local payload
+
+	(
+		cd "$REPO_ROOT"
+		"$builder" upatches/metrics-bridge/metrics-bridge.bpf.c \
+			-o "$out/metrics-bridge.upatch" --name metrics-bridge \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--extra-cflags "-I$REPO_ROOT/vendor/libbpf" \
+			--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
+	)
+	payload="$("$REPO_ROOT/shirudo" upatch info "$out/metrics-bridge.upatch" --json |
+		python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+	"$builder" --unload metrics-bridge --payload-sha256 "$payload" \
+		-o "$out/metrics-bridge.unload.upatch" \
+		--key "$trusted/signing_key.pem" --cert "$trusted/cert.der"
 }
 
 build_obs_fixture()
@@ -798,6 +1685,51 @@ build_policy_labels_fixture()
 		>"$TMP_DIR/fixtures/shirudo-test-policy-labels.unload.upatch"
 }
 
+# The uprobe target lies on the root disk, where a reboot keeps it.
+build_root_targets_fixture()
+{
+	local source_dir="$FIXTURE_WORK/root-targets"
+	local package="$FIXTURE_WORK/root-targets-1.0.0.bee"
+
+	mkdir -p "$source_dir"
+	cp "$REPO_ROOT/testing/fixtures/root-targets/Beefile" \
+		"$REPO_ROOT/testing/fixtures/root-targets/root-targets.bpf.c" \
+		"$source_dir/"
+	ln -s "$REPO_ROOT/vendor" "$source_dir/vendor"
+	ln -s "$REPO_ROOT/bpf" "$source_dir/bpf"
+	(
+		cd "$FIXTURE_WORK"
+		SHIRUDO_BUILD="$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			"$REPO_ROOT/shirudo" bpm build "$source_dir" \
+			--version 1.0.0 --keys-dir "$FIXTURE_WORK/trusted" \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--uprobe-file /usr/local/lib/shirudo-test/uprobe-target=/tmp/shirudo-test-uprobe-target
+	)
+	tar -xOf "$package" \
+		root-targets-1.0.0/upatches/root-targets.upatch \
+		>"$TMP_DIR/fixtures/shirudo-test-root-targets.upatch"
+	tar -xOf "$package" \
+		root-targets-1.0.0/upatches/root-targets.unload.upatch \
+		>"$TMP_DIR/fixtures/shirudo-test-root-targets.unload.upatch"
+}
+
+# Its uprobe target lies on the root disk as well, at a path of its own.
+build_uprobe_root_fixture()
+{
+	(
+		cd "$REPO_ROOT"
+		"$REPO_ROOT/tools/shirudo-build/shirudo-build" \
+			"$REPO_ROOT/testing/fixtures/uprobe-root.bpf.c" \
+			-o "$TMP_DIR/fixtures/shirudo-test-uprobe-root.upatch" \
+			--name shirudo-test-uprobe-root \
+			--vmlinux "$REPO_ROOT/vendor/linux/vmlinux.h" \
+			--extra-cflags "-I$REPO_ROOT/vendor/libbpf" \
+			--key "$FIXTURE_WORK/trusted/signing_key.pem" \
+			--cert "$FIXTURE_WORK/trusted/cert.der" \
+			--uprobe-file /usr/local/lib/shirudo-test-other/uprobe-target=/tmp/shirudo-test-uprobe-target
+	)
+}
+
 build_policy_exec_graph_fixture()
 {
 	local source_dir="$FIXTURE_WORK/policy-exec-graph"
@@ -837,8 +1769,17 @@ mkdir -p "$TMP_DIR/fixtures/decoders" "$FIXTURE_WORK/trusted" \
 "${CC:-cc}" -O0 -g -Wl,--build-id=sha1 \
 	-o /tmp/shirudo-test-uprobe-target \
 	"$REPO_ROOT/testing/fixtures/uprobe-target.c"
+"${CC:-cc}" -O2 -g -Wl,--build-id=sha1 \
+	-o /tmp/shirudo-test-usdt-target \
+	"$REPO_ROOT/testing/fixtures/usdt-target.c"
 
 pids=()
+if [[ -d "$FIXTURE_WORK/rust-objects" ]]; then
+	for object in "$FIXTURE_WORK"/rust-objects/*.bpf.o; do
+		name=${object##*/}
+		queue_fixture build_rust_fixture "${name%.bpf.o}"
+	done
+fi
 queue_fixture build_fixture basic.bpf.c shirudo-test-basic "$FIXTURE_WORK/trusted"
 queue_fixture build_fixture basic.bpf.c shirudo-test-lifecycle "$FIXTURE_WORK/trusted"
 queue_fixture build_fixture basic.bpf.c shirudo-test-tree-match "$FIXTURE_WORK/trusted"
@@ -855,6 +1796,22 @@ queue_fixture build_fixture uprobe.bpf.c shirudo-test-uprobe "$FIXTURE_WORK/trus
 queue_fixture build_fixture uretprobe.bpf.c shirudo-test-uretprobe "$FIXTURE_WORK/trusted"
 queue_fixture build_fixture kprobe-multi.bpf.c shirudo-test-kprobe-multi "$FIXTURE_WORK/trusted"
 queue_fixture build_fixture kprobe-multi-missing.bpf.c shirudo-test-kprobe-multi-missing "$FIXTURE_WORK/trusted"
+queue_fixture build_fixture fentry-fexit.bpf.c shirudo-test-fentry-fexit "$FIXTURE_WORK/trusted"
+queue_fixture build_fixture fmod-ret.bpf.c shirudo-test-fmod-ret "$FIXTURE_WORK/trusted"
+queue_fixture build_fixture fmod-ret-tagged.bpf.c shirudo-test-fmod-ret-tagged "$FIXTURE_WORK/trusted"
+queue_fixture build_fixture fmod-ret-unlisted.bpf.c shirudo-test-fmod-ret-unlisted "$FIXTURE_WORK/trusted"
+# The entry point of a system call carries the architecture in its name.
+case "$TEST_VM_ARCH" in
+aarch64) fixture_arch=arm64 ;;
+*) fixture_arch=x86 ;;
+esac
+queue_fixture build_fixture sleepable.bpf.c shirudo-test-sleepable "$FIXTURE_WORK/trusted" \
+	"-D__TARGET_ARCH_$fixture_arch"
+# usdt.bpf.h reads the instruction pointer through bpf_tracing.h.
+queue_fixture build_fixture usdt.bpf.c shirudo-test-usdt "$FIXTURE_WORK/trusted" \
+	"-D__TARGET_ARCH_$fixture_arch"
+queue_fixture build_fixture usdt-sleepable.bpf.c shirudo-test-usdt-sleepable "$FIXTURE_WORK/trusted" \
+	"-D__TARGET_ARCH_$fixture_arch"
 queue_fixture build_fixture scope-netfilter.bpf.c shirudo-test-scope-netfilter "$FIXTURE_WORK/trusted"
 queue_fixture build_fixture scope-cgroup.bpf.c shirudo-test-scope-cgroup "$FIXTURE_WORK/trusted"
 queue_fixture build_fixture scope-kprobe.bpf.c shirudo-test-scope-kprobe "$FIXTURE_WORK/trusted"
@@ -863,13 +1820,21 @@ queue_fixture build_fixture xdp-virtual.bpf.c shirudo-test-xdp-conflict "$FIXTUR
 queue_fixture build_fixture xdp-vm.bpf.c shirudo-test-xdp-vm "$FIXTURE_WORK/trusted"
 queue_fixture build_fixture basic.bpf.c shirudo-test-foreign "$FIXTURE_WORK/foreign"
 queue_fixture build_fixture basic.bpf.c shirudo-test-own-keyring "$FIXTURE_WORK/own"
+queue_fixture build_plain_bpf_fixture
 queue_fixture build_policy_labels_fixture
 queue_fixture build_policy_exec_graph_fixture
+queue_fixture build_root_targets_fixture
+queue_fixture build_uprobe_root_fixture
 queue_fixture build_obs_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_af_alg_block_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_alg_splice_block_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_copyfail_detector_fixture "$FIXTURE_WORK/trusted"
 queue_fixture build_java_fixture
+queue_fixture build_java_watch_fixture
+queue_fixture build_config_fixtures
+queue_fixture build_java_agent_fixture
+queue_fixture build_metrics_bridge_fixture
+queue_fixture build_java_many_fixture
 wait_fixture_jobs
 
 basic_payload="$($REPO_ROOT/shirudo upatch info \
@@ -893,6 +1858,12 @@ tree_skip_payload="$($REPO_ROOT/shirudo upatch info \
 uprobe_payload="$($REPO_ROOT/shirudo upatch info \
 	"$TMP_DIR/fixtures/shirudo-test-uprobe-multi.upatch" --json |
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+config_absent_payload="$($REPO_ROOT/shirudo upatch info \
+	"$TMP_DIR/fixtures/shirudo-test-config-absent.upatch" --json |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+config_absent_a_payload="$($REPO_ROOT/shirudo upatch info \
+	"$TMP_DIR/fixtures/shirudo-test-config-absent-a.upatch" --json |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
 uretprobe_payload="$($REPO_ROOT/shirudo upatch info \
 	"$TMP_DIR/fixtures/shirudo-test-uretprobe-multi.upatch" --json |
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
@@ -902,11 +1873,32 @@ uprobe_sleepable_payload="$($REPO_ROOT/shirudo upatch info \
 uprobe_single_payload="$($REPO_ROOT/shirudo upatch info \
 	"$TMP_DIR/fixtures/shirudo-test-uprobe.upatch" --json |
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+uprobe_root_payload="$($REPO_ROOT/shirudo upatch info \
+	"$TMP_DIR/fixtures/shirudo-test-uprobe-root.upatch" --json |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+usdt_payload="$($REPO_ROOT/shirudo upatch info \
+	"$TMP_DIR/fixtures/shirudo-test-usdt.upatch" --json |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+usdt_sleepable_payload="$($REPO_ROOT/shirudo upatch info \
+	"$TMP_DIR/fixtures/shirudo-test-usdt-sleepable.upatch" --json |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
 uretprobe_single_payload="$($REPO_ROOT/shirudo upatch info \
 	"$TMP_DIR/fixtures/shirudo-test-uretprobe.upatch" --json |
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
 kprobe_multi_payload="$($REPO_ROOT/shirudo upatch info \
 	"$TMP_DIR/fixtures/shirudo-test-kprobe-multi.upatch" --json |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+fentry_fexit_payload="$($REPO_ROOT/shirudo upatch info \
+	"$TMP_DIR/fixtures/shirudo-test-fentry-fexit.upatch" --json |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+sleepable_payload="$($REPO_ROOT/shirudo upatch info \
+	"$TMP_DIR/fixtures/shirudo-test-sleepable.upatch" --json |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+fmod_ret_payload="$($REPO_ROOT/shirudo upatch info \
+	"$TMP_DIR/fixtures/shirudo-test-fmod-ret.upatch" --json |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+fmod_ret_tagged_payload="$($REPO_ROOT/shirudo upatch info \
+	"$TMP_DIR/fixtures/shirudo-test-fmod-ret-tagged.upatch" --json |
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
 otel_backend_payload="$($REPO_ROOT/shirudo upatch info \
 	"$TMP_DIR/fixtures/shirudo-test-otel-backend.upatch" --json |
@@ -989,8 +1981,15 @@ shirudo-test-uprobe-multi $uprobe_payload shirudo-test-uprobe-multi.unload.upatc
 shirudo-test-uretprobe-multi $uretprobe_payload shirudo-test-uretprobe-multi.unload.upatch
 shirudo-test-uprobe-multi-sleepable $uprobe_sleepable_payload shirudo-test-uprobe-multi-sleepable.unload.upatch
 shirudo-test-uprobe $uprobe_single_payload shirudo-test-uprobe.unload.upatch
+shirudo-test-uprobe-root $uprobe_root_payload shirudo-test-uprobe-root.unload.upatch
 shirudo-test-uretprobe $uretprobe_single_payload shirudo-test-uretprobe.unload.upatch
+shirudo-test-usdt $usdt_payload shirudo-test-usdt.unload.upatch
+shirudo-test-usdt-sleepable $usdt_sleepable_payload shirudo-test-usdt-sleepable.unload.upatch
 shirudo-test-kprobe-multi $kprobe_multi_payload shirudo-test-kprobe-multi.unload.upatch
+shirudo-test-fentry-fexit $fentry_fexit_payload shirudo-test-fentry-fexit.unload.upatch
+shirudo-test-sleepable $sleepable_payload shirudo-test-sleepable.unload.upatch
+shirudo-test-fmod-ret $fmod_ret_payload shirudo-test-fmod-ret.unload.upatch
+shirudo-test-fmod-ret-tagged $fmod_ret_tagged_payload shirudo-test-fmod-ret-tagged.unload.upatch
 EOF
 wait_fixture_jobs
 
@@ -1006,11 +2005,19 @@ java_payload="$($REPO_ROOT/shirudo upatch info \
 java_unload_payload="$($REPO_ROOT/shirudo upatch info \
 	"$TMP_DIR/fixtures/shirudo-test-java.unload.upatch" --json |
 	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+java_watch_payload="$($REPO_ROOT/shirudo upatch info \
+	"$TMP_DIR/fixtures/shirudo-test-java-watch.upatch" --json |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
+java_watch_other_payload="$($REPO_ROOT/shirudo upatch info \
+	"$TMP_DIR/fixtures/shirudo-test-java-watch-other.upatch" --json |
+	python3 -c 'import json,sys; print(json.load(sys.stdin)["payload_sha256"])')"
 build_tree_test_registry
 build_tree_segments_registry
 
 mv /tmp/shirudo-test-uprobe-target \
 	"$TMP_DIR/fixtures/shirudo-test-uprobe-target"
+mv /tmp/shirudo-test-usdt-target \
+	"$TMP_DIR/fixtures/shirudo-test-usdt-target"
 
 cp "$REPO_ROOT/upatches/kernel-cve/sources/cve-2026-31431-crypto-algif-aead-copy-fail/reproducer/cve-2026-31431-repro.py" \
 	"$TMP_DIR/fixtures/cve-2026-31431-repro.py"

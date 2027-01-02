@@ -15,8 +15,8 @@ task without authority, which no hook refuses. The counters live in
 the array map ``shirudo_tamper``, which ``init`` creates, freezes and
 pins at ``/run/shirudo/bpffs/tamper`` at every boot, so they count this
 boot's refusals. No task resets them from userspace; only the hooks add
-to them. Threat T10 of the :doc:`threat-model` explains their purpose.
-Refusals of changes to the running kernel count apart, as
+to them. Threat :ref:`T10 <tm-t10>` of the :doc:`threat-model` explains
+their purpose. Refusals of changes to the running kernel count apart, as
 :doc:`integrity-counters`.
 
 Counters
@@ -56,9 +56,9 @@ counter.
    * - ``LoadKeyring``
      - program signed against a keyring that is not the anchor
      - ``lsm/bpf_prog_load``: a keyring serial other than the frozen
-       one, every userspace caller. The kernel records serial 0 for
-       ``.bpf``, which the hook does not compare, so this counter does
-       not move on the target kernel.
+       one, every userspace caller (never reached on the target kernel:
+       the kernel records serial 0 for ``.bpf``, which the hook does not
+       compare)
      - ``EACCES``
    * - ``MapCreate``
      - map creation by another executable
@@ -119,17 +119,22 @@ counter.
      - ``lsm/sb_umount``: the bpffs superblock, every caller
      - ``EPERM``
    * - ``BpffsUmountAbove``
-     - unmount of a mount above the private bpffs
+     - unmount of a mount above the private bpffs or a refused host pivot
      - ``lsm/sb_umount``: an unmount whose subtree or propagation
        reaches the recorded bpffs mount, or a tree the walk cannot
-       finish, every caller; ``lsm/inode_rmdir``,
+       finish, with the checked initrd handoff exception.
+       ``lsm/sb_pivotroot`` counts a refused pivot in the protected
+       namespace, one by host PID 1 after the initrd handoff
+       included. ``lsm/inode_rmdir``,
        ``lsm/inode_unlink``, ``lsm/inode_rename``: the removal or rename
        of the mount point of that mount or of one above it, which
        detaches or moves the mounts on it in every namespace, to a task
        without authority
      - ``EPERM``
    * - ``BpffsMount``
-     - move, mount over or remount of the private bpffs
+     - move, mount over or remount of the private bpffs, or a refused
+       legacy propagation change on its mount ancestry, which systemd
+       requests at every shutdown
      - ``lsm/move_mount``, ``lsm/sb_mount``, ``lsm/sb_remount``, every
        caller
      - ``EPERM``
@@ -269,7 +274,7 @@ counter.
      - ``EPERM``
 
 Unless the row says every caller, a task with runtime authority is
-not refused and moves nothing.
+not refused and moves no counter.
 
 .. note::
 
@@ -338,9 +343,9 @@ Reading the counters
 --------------------
 
 Read the counters with ``shirudo status`` started from the runtime
-image, the way the drop-in that ``shirudo-gen-runtime --unit-output``
-generates starts ``init``. A binary outside the runtime image cannot
-open the counter map, and its attempt moves ``ObjGet``.
+image, the way the shipped units start their commands. A binary outside
+the runtime image cannot open the counter map, and its attempt moves
+``ObjGet``.
 
 ``shirudo status`` prints the section ``Tamper attempts (this
 boot):`` with one line per counter that is not zero: its name, its
@@ -375,7 +380,7 @@ library it maps.
 
 A non-zero counter does not mean:
 
-- That the target is compromised. A refused attempt is an attempt.
+- That the target is compromised. A guard stopped the attempt.
 - That root made the attempt. ``lsm/bpf`` runs before the kernel checks
   capabilities, so an unprivileged process moves the counters of
   ``bpf()`` commands.
@@ -396,5 +401,6 @@ Related
 -------
 
 - :doc:`integrity-counters` for the attempts on the running kernel
-- :doc:`threat-model`, threat T10, for the purpose and the limits
+- :doc:`threat-model`, threat :ref:`T10 <tm-t10>`, for the purpose and
+  the limits
 - :doc:`/internals/enforcement` for the hooks

@@ -13,4 +13,4 @@ drift-pending	healthy	0	5 head: behind, seq 3 of 4, generation 3	6 set: sync in 
 drift-unsettled	healthy	0	5 head: behind, seq 3 of 4, generation 3	6 set: snapshot unsettled, 1 loaded
 pending	healthy	0	5 head: behind, seq 3 of 4, generation 3	6 set: sync in progress, 1 loaded
 caught up
-clean	healthy	0	4 chain: pass, root 3babcd63	5 head: pass, seq 4 of 4, generation 4	6 set: pass, 2 loaded
+clean	healthy	0	4 chain: pass, root afa74f4c	5 head: pass, seq 4 of 4, generation 4	6 set: pass, 2 loaded

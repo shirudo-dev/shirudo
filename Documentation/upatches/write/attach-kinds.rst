@@ -34,7 +34,8 @@ the link against the metadata and pins it.
      - tracing
      - ``BPF_LINK_CREATE``, ``BPF_MODIFY_RETURN``
      - ``CONFIG_FUNCTION_ERROR_INJECTION`` for functions marked for error
-       injection
+       injection, ``CONFIG_BPF_FMODRET_SCAN`` for functions the kernel
+       build tags
    * - ``lsm/<hook>``, ``lsm.s/<hook>``
      - LSM
      - ``BPF_LINK_CREATE``, ``BPF_LSM_MAC``
@@ -81,6 +82,11 @@ the link against the metadata and pins it.
      - kprobe
      - as ``uprobe.multi``, with ``BPF_F_UPROBE_MULTI_RETURN``
      - ``CONFIG_UPROBE_EVENTS``
+   * - ``usdt/<path>:<provider>:<name>``,
+       ``usdt.s/<path>:<provider>:<name>``
+     - kprobe
+     - as ``uprobe.multi``, with a cookie and a semaphore offset per site
+     - ``CONFIG_UPROBE_EVENTS``
    * - ``cgroup_skb/ingress``, ``cgroup_skb/egress``
      - cgroup skb
      - ``BPF_LINK_CREATE`` on ``/sys/fs/cgroup``,
@@ -103,16 +109,18 @@ the link against the metadata and pins it.
      - not attached, run once at load
      - the base requirements
 
-The base requirements are the kernel options shirudo itself needs, listed
-in :doc:`/operate/plan/system-requirements`. They include BPF trampolines, BTF
-and the BPF LSM, which is why the BTF-based kinds need nothing more.
+The base requirements are the kernel options shirudo itself needs,
+listed in :doc:`/operate/plan/system-requirements`. They include BPF
+trampolines, BTF and the BPF LSM, which is why the BTF-based kinds need
+no other kernel option.
 
 Every attached program becomes one link pinned at
 ``/run/shirudo/bpffs/upatches/<name>/link`` when the upatch has one attach
 program, and at ``link_0``, ``link_1`` and so on, in the order of the
 object, when it has several. ``<name>`` has every ``.`` written as ``~d``.
-A upatch containing XDP always uses ``link_0``, ``link_1`` and so on,
-because one program can attach to several interfaces.
+A upatch with an eXpress Data Path (XDP) program always uses ``link_0``,
+``link_1`` and so on, because one program can attach to several
+interfaces.
 
 fentry and fexit
 ----------------
@@ -131,8 +139,9 @@ often because the compiler inlined it, fails inside the loader, as
 attach step.
 
 ``fentry.s`` and ``fexit.s`` declare sleepable programs. The kernel admits
-them only on functions it allows to sleep in, such as those on its
-error-injection list.
+them only on functions it allows to sleep in: system call entry points
+and, with ``CONFIG_FUNCTION_ERROR_INJECTION``, the functions marked for
+error injection that may sleep.
 
 fmod_ret
 --------
@@ -143,11 +152,44 @@ shield that refuses a call before the vulnerable code runs.
 
 shirudo attaches with ``BPF_LINK_CREATE`` and attach type
 ``BPF_MODIFY_RETURN``, without a fallback. The kernel admits ``fmod_ret``
-only on ``security_*`` hooks, on system call entry points and on
-functions marked for error injection or return modification. The
-error-injection marks take effect only with
-``CONFIG_FUNCTION_ERROR_INJECTION``. On any other function the load fails
-in phase ``payload_load``. ``fmod_ret.s`` declares the sleepable variant.
+on two sets of functions:
+
+- Declared targets: ``security_*`` hooks, system call entry points and
+  functions marked for error injection or return modification. The
+  error-injection marks take effect only with
+  ``CONFIG_FUNCTION_ERROR_INJECTION``. The kernel does not check the
+  value the program returns.
+- Functions the kernel build tagged with the errors they return, on an
+  x86-64 or arm64 kernel built with ``CONFIG_BPF_FMODRET_SCAN``. The
+  program returns 0 or an error of the function's list, each as a
+  constant. For a function that returns ``long``, declare the program
+  ``long BPF_PROG(...)``. A program that returns anything else fails to
+  load.
+
+On any other function the load fails in phase ``payload_load``.
+``fmod_ret.s`` declares the sleepable variant, which the kernel admits
+on the functions that take ``fentry.s``, and not on a function that is
+a target by its tag alone.
+
+The tag is a ``DECL_TAG`` in the kernel's BTF that points at the
+function. Print the function's id, then the tag with that id. ``<btf>``
+is the BTF of the target's kernel, ``/sys/kernel/btf/vmlinux`` on the
+target or a copy of that file. The ids and the list differ from kernel
+to kernel. These are the test VM's:
+
+.. code-block:: console
+
+   $ bpftool btf dump file <btf> format raw | \
+       grep -F "FUNC 'vfs_fallocate'"
+   [97236] FUNC 'vfs_fallocate' type_id=41205 linkage=static
+   $ bpftool btf dump file <btf> format raw | \
+       grep 'bpf_fmodret_retval:.* type_id=97236 '
+   [57548] DECL_TAG 'bpf_fmodret_retval:-95,-29,-27,-22,-21,-19,-9,-1' type_id=97236 component_idx=-1
+
+A function without such a line is not tagged, and a ``vmlinux.h`` does
+not show the tags. :doc:`/concepts/background/fmod-ret` explains how the
+build finds the functions and their errors, and what a skipped call can
+break.
 
 The kernel skips a run of an ``fmod_ret`` program that is already running
 on the CPU, and the call then goes through. :doc:`pitfalls` says when, and
@@ -159,11 +201,12 @@ lsm
 
 ``lsm/<hook>`` attaches a program to the LSM hook ``security_<hook>``
 calls, for example ``lsm/file_open`` or ``lsm/socket_connect``. The
-program receives the hook's arguments and the return value of the BPF LSM
-programs that ran before it on the same hook. A non-zero return on a hook
-that returns ``int`` refuses the operation. ``lsm.s/<hook>`` declares a
-sleepable program, which the kernel admits only on hooks it lists as
-sleepable.
+program receives the hook's arguments and one more, ``ret``. A non-zero
+return on a hook that returns ``int`` refuses the operation. The kernel
+then runs no later BPF LSM program on the hook and returns that value,
+so ``ret`` is ``0`` in every program that runs
+(:ref:`bpf-lsm-order-figure`). ``lsm.s/<hook>`` declares a sleepable
+program, which the kernel admits only on hooks it lists as sleepable.
 
 shirudo attaches with ``BPF_LINK_CREATE`` and ``BPF_LSM_MAC``. Every
 target that runs shirudo has the BPF LSM active, because shirudo's own
@@ -228,6 +271,14 @@ probes that file offset in the binary, for code no symbol names. The
 program reads its arguments and, in a ``uretprobe``, the return value from
 ``struct pt_regs``, as a ``kprobe`` does.
 
+A ``uprobe`` program may also write the registers of the task in
+``struct pt_regs``: the general-purpose registers, the stack pointer and
+the instruction pointer. When it changed the instruction pointer, the
+kernel continues the task there and does not run the probed instruction.
+The ``tls-pqc-kex`` package (:doc:`/upatches/learn/examples`) returns
+from a function that way, with a result it chooses. The kernel refuses
+a ``kprobe`` program that writes a register.
+
 The builder resolves the function as libbpf does, refusing a name that
 matches no symbol or several at different addresses, adds the offset and
 records the one file offset it gets with the binary's GNU build ID in the
@@ -244,6 +295,12 @@ at the recorded offset. The kernel resolves that path to the inode
 shirudo checked, not to whatever ``<path>`` names later. shirudo attaches
 the program to the event with ``BPF_LINK_CREATE`` and ``BPF_PERF_EVENT``.
 
+The kernel reports the descriptor path as the file of the link, so the
+load records ``<path>`` on the pin directory. ``status`` and ``upatch
+get`` show a upatch whose first program is such a probe at
+``uprobe/<path>+0x<offset>`` or ``uretprobe/<path>+0x<offset>``, with
+the file offset in hexadecimal.
+
 ``uprobe.s`` and ``uretprobe.s`` declare sleepable programs, as the
 ``.s`` forms of ``uprobe.multi`` do, with the same attach kinds, 10 and 11.
 
@@ -258,21 +315,50 @@ The glob has libbpf's syntax: ``*`` matches any sequence and ``?`` one
 character. A return program reads the return value with
 ``PT_REGS_RC()``; by then the registers no longer hold the arguments.
 
-These kinds are resolved on the operator host. The builder opens the binary
-at ``<path>``, matches the glob against its function symbols, converts the
-matches to sorted file offsets and records them with the binary's GNU
-build ID in the signed metadata. It refuses a glob that matches nothing
-and a binary without a build ID.
+These kinds are resolved on the operator host. The builder opens the
+binary at ``<path>``, matches the glob against its function symbols,
+converts the matches to sorted file offsets and records them with the
+binary's GNU build ID in the signed metadata. It refuses a glob that
+matches no function symbol and a binary without a build ID. With
+``--sysroot`` or ``--uprobe-file``, it reads a copy of the target's
+binary in place of the one at ``<path>`` on the operator host
+(:doc:`/reference/cli/build`), and still records ``<path>``.
 
 On the target, shirudo opens ``<path>``, requires a regular file, opens it
 again through ``/proc/self/fd`` and compares device and inode, checks that
 every offset lies inside the file, and compares the build ID. A different
 binary fails with ``binary_mismatch`` in phase ``target_verify``, before
-any BPF is loaded. shirudo keeps that descriptor open and attaches with
+any BPF is loaded, and the journal names both builds:
+
+.. code-block:: text
+
+   upatch: uprobe target <path> has build ID <hex>, the upatch was built for <hex>
+   upatch: uprobe target verification failed (binary_mismatch): Stale file handle
+
+shirudo keeps that descriptor open and attaches with
 ``BPF_LINK_CREATE``, ``BPF_TRACE_UPROBE_MULTI`` and
 ``BPF_F_UPROBE_MULTI_PATH_FD``, and ``BPF_F_UPROBE_MULTI_RETURN`` for
 ``uretprobe.multi``, so the probes land in the inode it checked, not in
 whatever the path names later. There is no path fallback.
+
+A binary that a package upgrade or a reinstall replaces after the load
+is another inode, without the probes: what starts from the path runs
+unprobed while the upatch stays loaded. ``status`` names the file under
+``BinariesCovered`` and gives the verdict ``degraded`` until the upatch
+is loaded again; :doc:`/operate/run/read-status` gives each reason.
+
+Boot restore runs in the initrd and opens ``<path>`` in the root file
+system below ``/sysroot``, with the same checks. When the binary is
+gone, lies on a file system the initrd does not mount, or has another
+build ID than at the load, as after a package upgrade, the restore
+leaves the upatch out and removes its archive: the target boots without
+it, ``status`` lists it under ``BinariesCovered`` until the next boot,
+and it stays unloaded until someone loads it again. Unload a upatch
+before you upgrade a binary it probes, and load one built for the new
+binary afterwards. A upatch for a binary on a file system the initrd
+does not mount does not survive a reboot: keep such a binary on the
+root file system. A tree sync does not load the upatch again, because it
+applies an operation once.
 
 ``uprobe.multi.s`` and ``uretprobe.multi.s`` declare sleepable programs,
 which may call ``bpf_copy_from_user()`` and fault in the user memory they
@@ -294,6 +380,81 @@ target attaches them as it does the others.
      - 1 to 1,048,576
    * - glob
      - one pattern, without ``,`` or ``|`` alternation
+
+usdt
+----
+
+``usdt/<path>:<provider>:<name>`` attaches to every site of a statically
+defined tracepoint (USDT) in a userspace binary, in every process, for
+example ``SEC("usdt//usr/bin/example:example:request")``. ``<path>`` is
+absolute. The program is written with libbpf's ``usdt.bpf.h``: it
+declares its arguments with ``BPF_USDT()`` or reads them with
+``bpf_usdt_arg()``, and defines the ``__TARGET_ARCH_*`` macro for
+``bpf_tracing.h``, as a kprobe does.
+
+.. code-block:: c
+
+   #define __TARGET_ARCH_x86
+   #include "vmlinux.h"
+   #include <bpf/bpf_helpers.h>
+   #include <bpf/usdt.bpf.h>
+
+   SEC("usdt//usr/bin/example:example:request")
+   int BPF_USDT(on_request, int id, long size)
+   {
+           return 0;
+   }
+
+The builder reads the binary's ``.note.stapsdt`` notes on the operator
+host. For each site of ``<provider>:<name>`` it records the file offset of
+the probe, the file offset of the semaphore if the probe has one, and the
+argument spec, where each argument is a constant, a register, or memory at
+a register plus an offset, and on x86-64 also at a base register plus a
+scaled index register. It reads the argument strings of x86-64, arm64 and
+riscv64 binaries, records the binary's machine and GNU build ID, and
+refuses a probe that is not there, a binary without a build ID, a binary
+of another machine, an argument form it cannot read and two usdt programs
+of one upatch on binaries of different machines.
+
+Every usdt program of a upatch shares libbpf's ``__bpf_usdt_specs`` map.
+The builder gives each distinct spec of the upatch an id, refuses more
+specs than the map holds, which ``BPF_USDT_MAX_SPEC_CNT`` sets before
+``usdt.bpf.h`` is included, and creates the map and
+``__bpf_usdt_ip_to_spec_id`` with ``BPF_F_RDONLY_PROG``, because no program
+writes them.
+
+On the target, shirudo checks the binary as it does for
+``uprobe.multi``, every semaphore offset included, and refuses a upatch
+built for binaries of another machine than its own with
+``binary_mismatch``. After the loader has run, it writes each spec into
+``__bpf_usdt_specs`` with its registers at their offsets in this kernel's
+``struct pt_regs``, and freezes the map. It then attaches with
+``BPF_TRACE_UPROBE_MULTI`` through the checked descriptor, with each
+site's spec id as the BPF cookie that ``usdt.bpf.h`` reads, and each
+site's semaphore offset, so that the kernel counts the semaphore up while
+the link exists and the application runs the code behind its probe.
+
+``usdt.s`` declares a sleepable program and takes the same attach kind,
+14.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Limit
+     - Value
+   * - path
+     - absolute, shorter than 4096 bytes
+   * - ``<provider>:<name>``
+     - both present, no other ``:``, shorter than 128 bytes together
+   * - build ID
+     - 1 to 64 bytes
+   * - sites per program
+     - 1 to 1,048,576
+   * - arguments per site
+     - 12
+   * - distinct specs per upatch
+     - 4096, and no more than ``__bpf_usdt_specs`` holds
 
 cgroup_skb
 ----------
@@ -331,7 +492,7 @@ and whenever a device appears.
 Mask and classes
 ~~~~~~~~~~~~~~~~
 
-The mask is mandatory, nonzero and contains only the bits below. For
+The mask is mandatory, non-zero and contains only the bits below. For
 example, ``SEC("xdp/3")`` selects network ports and virtual devices;
 ``SEC("xdp/27")`` selects all classes. Bare ``xdp``, ``xdp.frags``,
 devmap and cpumap sections are refused; ``xdp/<decimal-mask>`` already
@@ -463,7 +624,7 @@ device runs, and checks each link before it pins it. `Outcomes`_ gives
 what each condition does; this section adds what the table cannot.
 
 Links use ``XDP_FLAGS_DRV_MODE``. Generic XDP, which runs in the stack
-after the socket buffer is built, is not supported, as it filters too
+after the socket buffer is built, is not supported, because it filters too
 late to be of use, so a driver without native XDP is not covered. A
 device that runs a generic or offloaded program, which shirudo never
 attaches, holds its XDP slot: it is occupied like one running another
@@ -479,14 +640,15 @@ from a veth with fewer rx queues than its peer has tx queues, and
 ``ERANGE`` from a driver whose MTU is too large. The journal names the
 driver's own errno.
 
-An XDP program with no device to attach to still loads: a pin of its
-own, ``xdp_prog_<i>``, keeps it. Boot restore attaches the same way:
+An XDP program with no device to attach to still loads: a program pin,
+``xdp_prog_<i>``, keeps it. Boot restore attaches the same way:
 it skips what a load skips and fails where a load fails, and ``init``
 then stops with the register unbound. A device that a upatch restored
 before this one holds fails the restore like any other, also one that
 reconcile only warned about before the reboot.
-A setting root makes after boot is the reconcile pass's to meet, which
-leaves the device unattached, warns, and lets ``status`` list it.
+When root makes such a setting after boot, the reconcile pass finds it
+instead, leaves the device unattached, warns, and lets ``status`` list
+it.
 
 Device classification and peer identity are rechecked around
 attachment, and the returned link's ifindex is checked before pinning.
@@ -539,10 +701,11 @@ These drivers report multi-buffer XDP in Linux bpf-next at 53435562a725:
      - When every slave supports it
 
 The list is a guide. What counts is what the device reports when it is
-attached, and that can depend on its configuration: a ``veth`` with fewer
-rx queues than its peer has tx queues reports nothing. ``ena``, ``gve``,
-``mana``, ``netvsc``, ``vmxnet3``, ``xen-netfront``, ``igb``, ``igc``,
-``ixgbe`` and ``mlx4`` have native XDP without multi-buffer.
+attached, and that can depend on its configuration: a ``veth`` with
+fewer rx queues than its peer has tx queues reports no XDP feature.
+``ena``, ``gve``, ``mana``, ``netvsc``, ``vmxnet3``, ``xen-netfront``,
+``igb``, ``igc``, ``ixgbe`` and ``mlx4`` have native XDP without
+multi-buffer.
 
 Reconcile
 ~~~~~~~~~
@@ -582,55 +745,55 @@ a reconcile pass exits 1.
      - ``status``
    * - No native XDP, such as a bridge
      - none
-     - ``XDP: skipping <device> (ifindex <n>, class <c>): native XDP
+     - ``xdp: skipping <device> (ifindex <n>, class <c>): native XDP
        unsupported``
      - Skipped
      - Skipped
      - ``degraded``, ``no native XDP``
    * - No multi-buffer support
      - ``xdp_multibuf_unsupported``
-     - ``XDP: attach <device> (ifindex <n>): the device does not report
-       multi-buffer XDP support``
+     - ``xdp: cannot attach to <device> (ifindex <n>): the device does
+       not report multi-buffer XDP support``
      - Failed
      - Skipped, with a warning on every pass
      - ``degraded``, ``no multi-buffer XDP``
    * - The driver refuses in its current settings
      - ``xdp_driver_refused``
-     - ``XDP: the driver of <device> refused the program: <error>``
+     - ``xdp: the driver of <device> refused the program: <error>``
      - Failed
      - Skipped, with a warning on every pass
      - ``degraded``, ``not attached``
    * - Another XDP program on the device, in any mode
      - ``xdp_device_occupied``
-     - ``XDP: attach <device> (ifindex <n>): the device runs another XDP
-       program``
+     - ``xdp: cannot attach to <device> (ifindex <n>): the device runs
+       another XDP program``
      - Failed
      - Skipped, without a warning
      - ``degraded``, ``another XDP program attached``
    * - A link on another device, or a run outside the initial network
        namespace
      - ``attach_scope_mismatch``
-     - ``XDP: attach <device> (ifindex <n>): the link is not on the
-       device it was made for``
+     - ``xdp: cannot attach to <device> (ifindex <n>): the link is not on
+       the device it was made for``
      - Failed
      - Failed
-     - No condition of its own
+     - No separate condition
    * - The device changed or went away during the attach
      - none
-     - ``XDP: skipping <device> (ifindex <n>): <reason>``
+     - ``xdp: skipping <device> (ifindex <n>): <reason>``
      - Skipped
      - Skipped
      - None
    * - The driver name or devlink port cannot be read
      - none
-     - ``XDP: cannot classify <device> (ifindex <n>), it sits out:
+     - ``xdp: cannot classify <device> (ifindex <n>), it sits out:
        <error>``
      - Skipped
      - Skipped
      - ``degraded``, ``not classified: <error>``
    * - No device matches the mask
      - none
-     - ``XDP: no attachable interface matches signed class mask <n> yet``
+     - ``xdp: no attachable interface matches signed class mask <n> yet``
      - Loads and waits
      - Attaches when a device appears
      - ``ok``, location ``xdp (waiting for a device)``
@@ -659,8 +822,8 @@ a reconcile pass exits 1.
        link``
      - Not checked
      - Failed, ``lsm_denied``
-     - The verdict does not change. The tamper counters count a refusal
-       by shirudo's own guards.
+     - No change to the verdict (the tamper counters count a refusal
+       by shirudo's own guards)
    * - The pin cannot be opened for lack of descriptors or memory
      - not a load failure
      - The same line
@@ -724,7 +887,7 @@ it generates a loader.
        twice``
    * - ``kprobe.multi`` or ``kretprobe.multi`` with an empty name, a
        space, ``|``, a control or a non-ASCII byte in a name, a name of
-       512 bytes or more, or more than 1048576 names
+       512 bytes or more, or more than 1,048,576 names
      - ``invalid kprobe multi section '<section>'; expected a
        comma-separated list of 1 to 1048576 function names of at most
        511 bytes``
@@ -744,6 +907,31 @@ it generates a loader.
        of the function``
    * - ``uretprobe`` or ``uretprobe.s`` with ``+<offset>``
      - ``uretprobe offsets are unsupported in section '<section>'``
+   * - ``usdt`` without a probe and other ``usdt.*`` forms
+     - ``unsupported usdt section '<section>'; use
+       usdt[.s]//absolute/path:provider:name``
+   * - ``usdt`` or ``usdt.s`` with a relative path, or without a provider
+       or a name
+     - ``invalid usdt section '<section>'; expected
+       usdt[.s]//absolute/path:provider:name``
+   * - ``usdt`` on a probe the binary does not have
+     - ``usdt probe '<provider>:<name>' not found in <path> (or the ELF
+       has no GNU build ID)``
+   * - ``usdt`` on a binary of another machine, or with an argument the
+       builder cannot read
+     - ``usdt probe '<provider>:<name>' in <path>: the binary's machine or
+       an argument form is unsupported``
+   * - usdt programs on binaries of two machines
+     - ``usdt section '<section>': <path> is built for another machine
+       than the binaries of the other usdt programs``
+   * - usdt programs with more distinct specs than ``__bpf_usdt_specs``
+       holds
+     - ``the usdt programs need <n> argument specs; define
+       BPF_USDT_MAX_SPEC_CNT to at least that before including
+       usdt.bpf.h``
+   * - usdt programs without ``usdt.bpf.h``
+     - ``usdt programs need map __bpf_usdt_specs; include usdt.bpf.h and
+       read arguments with bpf_usdt_arg()``
    * - ``sk_skb``, ``sk_skb/*``
      - ``unsupported sk_skb section '<section>'; supported network packet
        sections are cgroup_skb/ingress, cgroup_skb/egress, and netfilter``
@@ -761,7 +949,8 @@ it generates a loader.
      - ``unsupported section '<section>'; supported are fentry, fexit,
        fmod_ret, lsm, tp_btf, kprobe, kretprobe, kprobe.multi,
        kretprobe.multi, uprobe[.s], uretprobe[.s], uprobe.multi[.s],
-       uretprobe.multi[.s], cgroup_skb, netfilter and xdp/<mask>``
+       uretprobe.multi[.s], usdt[.s], cgroup_skb, netfilter and
+       xdp/<mask>``
    * - ``syscall`` with another program name
      - ``SEC("syscall") program '<name>' must be named shirudo_test__<id>``
 
@@ -800,6 +989,9 @@ signed metadata:
    * - ``uprobe.multi``, ``uretprobe.multi``
      - a uprobe multi link with as many offsets as recorded and the same
        direction
+   * - ``usdt``
+     - a uprobe multi link for entry with the recorded offsets, semaphore
+       offsets and cookies, site by site
    * - ``fmod_ret``
      - a tracing link with attach type ``BPF_MODIFY_RETURN``
    * - ``fentry``, ``fexit``, ``lsm``, ``tp_btf``
@@ -815,9 +1007,9 @@ Missing attach targets
 ``attach_target_missing`` reports a site that does not exist on this
 target: a ``kprobe`` symbol that kallsyms does not list, often because the
 module that holds it is not loaded, a kernel without the kprobe PMU, a
-missing ``/sys/fs/cgroup``, or the binary of a uprobe, uretprobe or
-their multi forms that is not there. ``shirudo upatch load`` exits with status 2 for
-it, not 1.
+missing ``/sys/fs/cgroup``, or the binary of a uprobe, uretprobe, their
+multi forms or a usdt program that is not there. ``shirudo upatch load``
+exits with status 1 for it, as for any other refusal.
 
 The BTF-based kinds never report it. ``fentry``, ``fexit``, ``fmod_ret``,
 ``lsm`` and ``tp_btf`` targets are looked up inside the signed loader, and

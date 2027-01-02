@@ -5,11 +5,11 @@
  * What tree_parse() of util/bpm_tree.c keeps of a publication from a
  * registry, as its parser hands it over: a kconfig or label key only once,
  * with a value and below its limit, and an operation only whole, with a
- * positive seq, no empty selector list and room in the publication. And
- * the publications tree_publication_check() then accepts: a parent that is
- * none or a "sha256:" digest, a base at 0 without the segment keys, past 0
- * with an operation, a "sha256:" digest and a root of 64 hex digits each,
- * and operations that run from the base to the head.
+ * positive seq, no empty selector list and room in the publication.
+ * tree_publication_check() uses modeled decoder results for the parent,
+ * segment and snapshot digests and the history root. The hex and
+ * hex-digest proofs check decoding. A tree ID is one byte here.
+ * bpm_package_name_ok() is a stub. bpm-names checks the name grammar.
  */
 
 /* util/malloc.c and util/string.c behind a file that includes their headers. */
@@ -17,12 +17,13 @@
 #define STRING_INTERNAL
 
 #include "proof.h"
-#include "../../../util/hex.c"
 #include "../../../util/bpm_tree.c"
 #include "../../../util/malloc.c"
 #include "../../../util/string.c"
 
 #define TEXT_MAX	3
+#define MODEL_TAGGED_DIGEST	'd'
+#define MODEL_HEX_ROOT		'r'
 
 static void map_pair(void)
 {
@@ -32,14 +33,14 @@ static void map_pair(void)
 	int n = LEN, n_pair = r->n_pair, max;
 	char *key = any_bytes(TEXT_MAX + 1);
 	bool known = false;
-	size_t i, j;
+	size_t i;
 	int ret;
 
 	m.n = &n;
 	m.max = max;
 	__CPROVER_assume(max >= 0 && n_pair >= 0 &&
 			 n_pair <= TREE_MAX_SELECTOR_VALUES && !key[TEXT_MAX] &&
-			 i < TREE_STRING_MAX && j < TREE_MAX_SELECTOR_VALUES);
+			 i < sizeof(r->pair));
 	if (LEN) {
 		kvs = __CPROVER_allocate(sizeof(*kvs), 0);
 		__CPROVER_assume(kvs && !kvs[0].key[TEXT_MAX]);
@@ -57,7 +58,9 @@ static void map_pair(void)
 			 "a new key with a value, below the limit");
 	__CPROVER_assert(n == LEN + 1 && !strcmp(kvs[LEN].key, key) &&
 			 kvs[LEN].n_values == n_pair &&
-			 kvs[LEN].values[j][i] == r->pair[j][i] && !r->n_pair,
+			 (i >= (size_t)n_pair * TREE_STRING_MAX ||
+			  ((const char *)kvs[LEN].values)[i] == ((const char *)r->pair)[i]) &&
+			 !r->n_pair,
 			 "the key with its values, the next pair empty");
 }
 
@@ -75,6 +78,7 @@ static void take_operation(void)
 	int ret;
 
 	r->pub = &pub;
+	r->max_operations = TREE_MAX_OPS;
 	r->lists = lists;
 	o->selector.kconfig = NULL;
 	o->selector.n_kconfig = 0;
@@ -87,7 +91,11 @@ static void take_operation(void)
 		__CPROVER_assume(pub.operations);
 	}
 	__CPROVER_assume(s->n_kernel_release_prefix >= 0 &&
-			 s->n_kernel_build_id >= 0 && s->n_architecture >= 0 &&
+			 s->n_kernel_release_prefix <= TREE_MAX_SELECTOR_VALUES &&
+			 s->n_kernel_build_id >= 0 &&
+			 s->n_kernel_build_id <= TREE_MAX_SELECTOR_VALUES &&
+			 s->n_architecture >= 0 &&
+			 s->n_architecture <= TREE_MAX_SELECTOR_VALUES &&
 			 i < sizeof(o->id));
 	id = o->id[i];
 	whole = o->id[0] && o->op[0] && seq > 0 && o->operation_digest[0] &&
@@ -115,19 +123,50 @@ static void take_operation(void)
 			 "the next operation read into a cleared one");
 }
 
-static bool hex_digits(const char *s)
+/*
+ * The reader distinguishes an absent field from a rejected one and
+ * uses the decoder's return code. Any bytes can come back on success.
+ * Use distinct markers so the proof checks which decoder it calls.
+ */
+static int model_decode(const char *text, char valid, __u8 out[32])
 {
-	for (int i = 0; i < 64; i++)
-		if (!((s[i] >= '0' && s[i] <= '9') ||
-		      (s[i] >= 'a' && s[i] <= 'f') ||
-		      (s[i] >= 'A' && s[i] <= 'F')))
-			return false;
-	return !s[64];
+	if (text[0] != valid)
+		return -EINVAL;
+	memcpy(out, any_bytes(32), 32);
+	return 0;
 }
 
-static bool sha256_named(const char *s)
+int hex_decode(const char *hex, __u8 *out, size_t n)
 {
-	return str_skip_prefix(&s, "sha256:") && hex_digits(s);
+	__CPROVER_assert(n == 32, "the tree reader decodes a SHA-256 root");
+	return model_decode(hex, MODEL_HEX_ROOT, out);
+}
+
+int sha256_digest_decode(const char *digest, __u8 out[32])
+{
+	return model_decode(digest, MODEL_TAGGED_DIGEST, out);
+}
+
+bool bpm_package_name_ok(const char *s)
+{
+	return s[0] && s[0] != '!';
+}
+
+/* Each a tree ID, not the publication's own, and none twice. */
+static bool accepts_distinct(const struct tree_publication *pub)
+{
+	const char *own = pub->tree_id, *a = pub->accepts[0];
+	const char *b = pub->accepts[1];
+	int n = pub->n_accepts;
+
+	if (n < 0 || n > TREE_MAX_ACCEPTS)
+		return false;
+	if (n >= 1 && (!bpm_package_name_ok(a) || a[0] == own[0]))
+		return false;
+	if (n >= 2 && (!bpm_package_name_ok(b) || b[0] == own[0] ||
+		       b[0] == a[0]))
+		return false;
+	return true;
 }
 
 /* LEN operations, any parent, any base and head, the first at any seq. */
@@ -135,11 +174,17 @@ static void check(void)
 {
 	struct tree_operation *op = any_bytes(sizeof(*op));
 	struct tree_publication pub;
-	bool named, keys, runs, parent;
+	bool named, keys, runs, parent, snapshot;
 	__s64 base, head, first;
-	int ret;
+	int ret, n_accepts;
 
 	__CPROVER_assume(base >= 0 && base < INT64_MAX);
+	__CPROVER_assume(n_accepts == -1 || n_accepts == TREE_MAX_ACCEPTS + 1 ||
+			 (n_accepts >= 0 && n_accepts <= 2));
+	pub.n_accepts = n_accepts;
+	pub.tree_id[1] = '\0';
+	pub.accepts[0][1] = '\0';
+	pub.accepts[1][1] = '\0';
 	pub.base_seq = base;
 	pub.operations = op;
 	pub.n_operations = LEN;
@@ -151,20 +196,31 @@ static void check(void)
 	pub.segment_manifest_digest[sizeof(pub.segment_manifest_digest) - 1] =
 		'\0';
 	pub.history_root[sizeof(pub.history_root) - 1] = '\0';
+	pub.snapshot_manifest_digest[sizeof(pub.snapshot_manifest_digest) - 1] =
+		'\0';
 	ret = tree_publication_check(&pub);
+	snapshot = pub.snapshot_manifest_digest[0] ?
+		   base &&
+		   pub.snapshot_manifest_digest[0] == MODEL_TAGGED_DIGEST &&
+		   pub.snapshot_operations >= 0 &&
+		   pub.snapshot_operations <= TREE_MAX_LIVE_OPS :
+		   !pub.snapshot_operations;
 	parent = !pub.parent_manifest_digest[0] ||
-		 sha256_named(pub.parent_manifest_digest);
+		 pub.parent_manifest_digest[0] == MODEL_TAGGED_DIGEST;
 	keys = pub.segment_manifest_digest[0] || pub.history_root[0];
-	named = sha256_named(pub.segment_manifest_digest) &&
-		hex_digits(pub.history_root);
+	named = pub.segment_manifest_digest[0] == MODEL_TAGGED_DIGEST &&
+		pub.history_root[0] == MODEL_HEX_ROOT;
 	runs = LEN ? first == base + 1 && head == first : head == base;
 	__CPROVER_assert(ret == 0 || ret == -EINVAL, "0 or -EINVAL");
-	__CPROVER_assert(!ret == (parent && runs &&
-				  (base ? LEN && named : !keys)),
-			 "a parent that is none or a digest, the first segment "
-			 "without the segment keys, a later one with an "
-			 "operation and both keys well formed, and operations "
-			 "from the base to the head");
+	__CPROVER_assert(!ret == (parent && runs && accepts_distinct(&pub) &&
+				  snapshot && (base ? named : !keys)),
+			 "a parent that is none or a digest, accepted trees "
+			 "that are tree IDs of other trees, each once, the "
+			 "first segment without the segment keys, a later one "
+			 "with both keys accepted, a snapshot "
+			 "only past the first with an accepted digest and a "
+			 "valid operation count, and "
+			 "operations from the base to the head");
 }
 
 void harness(void)

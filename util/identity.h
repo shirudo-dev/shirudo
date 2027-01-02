@@ -20,6 +20,13 @@
 /* The most keys the anchor keyring holds; util/keys.h bounds the set. */
 #define IDENTITY_KEYS_MAX	16u
 
+/* Whether the target measures into a TPM, fixed by the images it boots. */
+enum tpm_mode {
+	TPM_MODE_REQUIRED,
+	TPM_MODE_NONE,
+	TPM_MODE_COUNT,
+};
+
 /* The frozen ABI shared with bpf/lib/identity.h. */
 struct identity {
 	__u32	sb_dev;
@@ -31,12 +38,16 @@ struct identity {
 	__u8	runtime_root[32];
 	__u8	nv_writer_seed[32];
 	__u8	nv_writer_public[TPM_NV_RSA_BYTES];
-	__u8	ek_name[TPM_NAME_LEN];
+	__u8	session_key_name[TPM_NAME_LEN];
 	__s32	dm_verity_ring;
 	__u32	n_dm_verity_keys;
 	__s32	dm_verity_keys[IDENTITY_KEYS_MAX];
 	__u32	nv_index;
 	__u32	config_pcr;
+	__u64	state_dev;
+	__u64	state_ino;
+	__u32	tpm_mode;
+	__u32	tpm_rollback;	/* tpm.mode = none on a target that had a TPM */
 };
 
 #define TASK_TRUSTED	1
@@ -75,15 +86,18 @@ struct task_policy {
 
 BUILD_BUG_ON(sizeof(struct device_authority) != 48);
 BUILD_BUG_ON(sizeof(struct task_authority) != 8);
-BUILD_BUG_ON(sizeof(struct identity) != 648);
+BUILD_BUG_ON(sizeof(struct identity) != 672);
 BUILD_BUG_ON(sizeof(struct task_policy) != 16);
 
 /* The bpffs mount init made, which the unmount guard keeps mounted. */
 struct mount_record {
 	__u64	mount;
+	__u64	mount_ns;
+	__u64	initrd_root_id;
+	__u64	sysroot_id;
 };
 
-BUILD_BUG_ON(sizeof(struct mount_record) != 8);
+BUILD_BUG_ON(sizeof(struct mount_record) != 32);
 
 enum guard_map_index {
 	GUARD_IDENTITY,
@@ -94,6 +108,9 @@ enum guard_map_index {
 	GUARD_POLICY,
 	GUARD_SOCKET_POLICY,
 	GUARD_INTEGRITY,
+	GUARD_UNLINK_GRANT,
+	GUARD_RUNTIME_ENTRY,
+	GUARD_REGISTER,
 	GUARD_MAP_COUNT,
 };
 
@@ -142,5 +159,8 @@ int identity_read_at(int dirfd, const char *name, struct identity *out);
  * not on that bpffs, another -errno when it cannot be opened or read.
  */
 int bpffs_root_open(void);
+/* The sealed state directory whose device and inode init froze this boot. */
+int state_root_open(void);
+int identity_check_state_root(const struct identity *id, int fd);
 
 #endif /* SHIRUDO_UTIL_IDENTITY_H */

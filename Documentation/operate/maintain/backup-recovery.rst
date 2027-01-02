@@ -8,10 +8,10 @@
 Back up, recover and decommission a target
 ==========================================
 
-shirudo refuses to paper over a state it cannot vouch for, so several
-failures have one way out: a reboot. One has no way out in place. This
-page lists what to back up, how to get a target out of each state that
-blocks it, and how to take a target out of service.
+shirudo refuses to go on from a state it cannot verify, so a reboot is
+the only way out of several failures, and one failure has no way out in
+place. This page lists what to back up, how to get a target out of each
+state that blocks it, and how to take a target out of service.
 
 Every procedure here works with shirudo as it is. Where no recovery
 exists, the page says so.
@@ -35,8 +35,8 @@ What to back up
    * - Item
      - Why it matters
    * - ``/var/lib/shirudo/eventlog``
-     - The target's measurement history across boots. Nothing else holds
-       it, so it is evidence you cannot recreate.
+     - The target's measurement history across boots. The target keeps no
+       other copy of it, so it is evidence you cannot recreate.
    * - ``/var/lib/shirudo/config-update/``
      - The config activation journal: each activation with its TPM reset
        and restart counts. Evidence, tied to this target's TPM.
@@ -47,9 +47,8 @@ What to back up
      - The upatch archive that ``init`` restores at boot, the installed
        packages and the tree state. The registry holds the packages.
    * - ``/etc/shirudo/``
-     - Host files: ``bpm/environment``, ``map-export.env``, and
-       ``shirudo.conf`` when the dracut module takes the initrd's
-       bootstrap file from there.
+     - Host files: ``bpm/environment`` and, when the dracut module
+       takes the initrd's bootstrap file from there, ``shirudo.conf``.
    * - ``/etc/systemd/system/shirudo*.d/``
      - The runtime drop-ins of the shirudo units.
    * - On the operator host
@@ -99,7 +98,9 @@ into a running target. Rebuild a lost target instead:
 Do not copy an eventlog, an activation journal or the tree state
 ``/var/lib/shirudo/bpm/upatch-tree/`` onto another target. The tree
 state records how far its own target got in the tree, and another
-target would skip every operation up to that point.
+target would skip every operation up to that point. The same holds for
+``/var/lib/shirudo/bpm/tree-left.json``, the trees a target left: on
+another target it would refuse publications that target never saw.
 
 Plan for eventlog growth
 ------------------------
@@ -108,7 +109,7 @@ The eventlog grows by one record for each boot, upatch load and unload,
 key revocation and tree operation. shirudo never rotates or truncates
 it, has no command to, and the seal stops root from doing it. In the
 test VM, the init record of a target with two certificates takes about
-2 KB and a load adds a few hundred bytes:
+2 KiB and a load adds a few hundred bytes:
 
 .. code-block:: console
 
@@ -118,13 +119,13 @@ test VM, the init record of a target with two certificates takes about
    ...
 
 Every command that reads the eventlog reads all of it, plus the pending
-record of the initrd, and refuses when the two exceed 8 MiB (8388608
+record of the initrd, and refuses when the two exceed 8 MiB (8,388,608
 bytes). ``eventlog.max_bytes`` in the signed config sets a lower cap: at
 the cap, ``upatch load`` and ``upatch unload``, and the package and tree
 commands built on them, refuse with ``eventlog_full``.
 ``init`` checks the same cap and the same read limit before it binds the
 register, so a target whose eventlog reaches either one fails ``init`` at
-every boot (:ref:`backup-recovery-init-failed`). At about 2 KB per boot,
+every boot (:ref:`backup-recovery-init-failed`). At about 2 KiB per boot,
 that takes a few thousand boots with no other events, and fewer with
 loads and tree operations.
 
@@ -139,6 +140,32 @@ images with the ``--size`` option of ``shirudo-gen-image``.
 Recover a target
 ----------------
 
+Figure 1 shows the states a target can be in after a failure, the step
+that brings each back to ``ok``, and the two states that end only in
+provisioning the target again. This page covers the pending activation,
+the failed restore and the lost state. :ref:`status-degraded` covers
+``degraded`` and
+:doc:`/operate/troubleshoot/incident-tampered` covers ``tampered``.
+Replace a bad config with ``image update``, or with ``image stage`` and
+a reboot when the config revoked a key you need again
+(:doc:`/reference/cli/image`). A target that lost its TPM fails ``init``
+at boot and reports ``lsm-off`` (:ref:`status-lsm-off`); with a new TPM it
+boots, and its new attestation key needs a new enrollment
+(:doc:`/reference/cli/attest-enroll`).
+
+.. figure:: /images/operate-recovery-states.svg
+   :alt: Eight states around ok. reboot-pending returns to ok with a
+         reboot, or at the next boot becomes boot-restore fails, which
+         returns when you boot the previous kernel and remove the
+         upatch, and ends in provisioning again when no kernel loads it.
+         tampered returns after you keep the evidence, verify and
+         reboot; degraded after a reconcile, a sync, a reload or a
+         reboot; a bad config image after an image update, or a stage
+         and a reboot; a lost or replaced TPM after a reboot and a new
+         enrollment. A lost /var/lib/shirudo ends in provisioning again.
+
+   Figure 1. Recovery states across boots.
+
 Find the state from what the target shows, then follow its section.
 
 .. list-table::
@@ -148,9 +175,9 @@ Find the state from what the target shows, then follow its section.
    * - What you see
      - State
      - Way out
-   * - ``reboot-pending``, ``Pending: yes`` from ``image status``, and
-       ``shirudo: image state: Operation now in progress`` from other
-       commands
+   * - ``reboot-pending``, ``Activation pending: yes`` from ``image
+       status``, and ``<command>: image state: Operation now in
+       progress`` from other commands
      - `A config activation is pending`_
      - Reboot.
    * - The same, with ``init: boot-restore failed`` or ``init:
@@ -159,10 +186,11 @@ Find the state from what the target shows, then follow its section.
      - Fix the cause and reboot.
    * - ``boot-restore: failed to apply <file>`` at every boot
      - :ref:`boot-restore-lockout`
-     - Boot the previous kernel, remove the upatch, boot the new one. If
-       no kernel loads it, decommission.
+     - Boot the previous kernel, remove the upatch, boot the new one.
+       For a uprobe on an upgraded binary, install the previous build
+       and reboot. If nothing loads it, decommission.
    * - ``tampered`` with ``the config activation record does not belong
-       to this TPM boot``, and ``shirudo: image state: Stale file
+       to this TPM boot``, and ``<command>: image state: Stale file
        handle``
      - `TPM reset or restarted without a reboot`_
      - Reboot if you know the TPM was reset; otherwise handle an
@@ -175,8 +203,8 @@ Symptoms:
 
 - ``shirudo status`` reports ``reboot-pending`` with the reason ``a
   config activation is pending until the next reboot``.
-- ``shirudo image status`` prints ``Pending: yes`` and exits 1.
-- Every other command prints ``shirudo: image state: Operation now in
+- ``shirudo image status`` prints ``Activation pending: yes``.
+- Every other command prints ``<command>: image state: Operation now in
   progress`` and exits 1.
 
 Cause: ``shirudo image update`` stopped after it saved the pending
@@ -193,7 +221,7 @@ selection, or ``init`` failed after it recorded this boot's activation
    the node keeps running in this state with enforcement up.
 
 #. Check after the reboot that ``shirudo status`` reports ``ok`` and
-   ``shirudo image status`` prints ``Pending: no`` and
+   ``shirudo image status`` prints ``Activation pending: no`` and
    ``Consistent: yes``.
 
 At the next boot, ``init`` verifies the pending selection, records a
@@ -208,7 +236,7 @@ init failed after it recorded the boot's activation
 
 ``init`` records the boot's config activation before it restores the
 archived upatches and binds the TPM register. A failure in either step
-leaves the activation pending. The journal shows one of:
+leaves the activation pending. The journal shows one of these lines:
 
 .. code-block:: text
 
@@ -250,18 +278,18 @@ Symptoms:
 - The journal shows ``boot-restore: failed to apply <file>`` before the
   ``init`` lines above.
 - ``shirudo status`` reports ``reboot-pending``, and commands other than
-  ``status`` and ``image status`` fail with ``shirudo: image state:
+  ``status`` and ``image status`` fail with ``<command>: image state:
   Operation now in progress``.
 
-Cause: ``init`` restores the archive in name order and stops at the
-first upatch that fails, without unloading what it already loaded. The
-usual cause is a new kernel on which the upatch fails with
-``verifier_rejected``, ``attach_target_missing`` or
-``kernel_abi_unsupported``. For an XDP upatch, a line ``XDP: attach
-<device>`` before it names a device whose driver refused the program: a
-NIC added since the load, or a setting that survived the reboot, in the
-NIC's firmware or the hypervisor, such as LRO, header-data split or a
-device without multi-buffer XDP.
+Cause: ``init`` restores the archive in name order, config upatches
+after the others, and stops at the first upatch that fails, without
+unloading what it already loaded. The usual cause is a new kernel on
+which the upatch fails with ``verifier_rejected``,
+``attach_target_missing`` or ``kernel_abi_unsupported``. For an XDP
+upatch, a line ``xdp: the driver of <device> refused the program``
+before it names that device: a NIC added since the load, or a setting
+that survived the reboot, in the NIC's firmware or the hypervisor, such
+as LRO, header-data split or a device without multi-buffer XDP.
 
 ``init`` restores the same archive at every boot, so a reboot fails the
 same way. These do not work:
@@ -295,7 +323,11 @@ loads:
    ``shirudo bpm uninstall <package>``, unload it with its unload
    directive (:doc:`/reference/cli/upatch-unload`), or, for a upatch
    from the tree, publish a ``delete`` operation and let the tree sync
-   apply it.
+   apply it. The ``delete`` reaches every target of the tree that its
+   selector matches. To leave the other targets as they are, move this
+   target to a tree without the upatch instead, which unloads every
+   upatch of its old tree on it, as :ref:`upgrade-kernel-tree`
+   describes.
 
 #. Boot the new kernel's UKI and check init as described in
    :doc:`/operate/deploy/initialize`.
@@ -305,14 +337,26 @@ Decommission the target and provision it again. To avoid the state,
 make sure every archived upatch loads on a new kernel before you reboot
 into it (:doc:`/operate/maintain/upgrade`).
 
+A uprobe target does not bring this state about. When the binary or
+library a upatch probes is gone, lies on a file system the initrd does
+not mount below ``/sysroot``, or was replaced with another build by a
+package upgrade, no boot loads the upatch until the old file is back.
+The restore leaves it out, removes its archive and goes on, and the
+journal has ``boot-restore: <name> is not restored and its archive is
+removed, its uprobe target <path> is missing`` or ``is another build``.
+The target comes up without that upatch, and ``status`` says so until
+the next boot, see :ref:`status-degraded`. Load a upatch built for the
+binary that is there.
+
 TPM reset or restarted without a reboot
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The activation journal records the TPM's reset count, which only a TPM
-reset or ``TPM2_Clear`` changes. When it changes while the system runs:
+reset or ``TPM2_Clear`` changes. When it changes while the system runs,
+the following happens:
 
 - Every command that reads target state, except ``status`` and
-  ``image``, prints ``shirudo: image state: Stale file handle`` and
+  ``image``, prints ``<command>: image state: Stale file handle`` and
   exits 1. ``init``, ``genkey``, ``build``, ``help`` and ``version``
   skip that check.
 - ``shirudo status`` reports ``tampered`` with the reason ``the selected
@@ -321,7 +365,7 @@ reset or ``TPM2_Clear`` changes. When it changes while the system runs:
 - The register can be gone, which ``ChainIntact`` reports as a warning.
 
 A TPM restart, as a resume from hibernation does, keeps the reset count
-but clears the config PCR and the register: commands print ``shirudo:
+but clears the config PCR and the register: commands print ``<command>:
 image state: Structure needs cleaning``, and ``ConfigActive`` reads
 ``the config PCR, activation records and mounted config disagree``. A
 resume from suspend to RAM keeps both, and the target runs on; a config
@@ -330,7 +374,7 @@ activation it finds pending stays pending until the next reboot.
 If you know the TPM was reset or restarted, reboot. Do not run ``init``
 again: after a TPM reset it binds the register from the root file
 system, which a verifier that pins PCR 11 rejects, and after a restart
-it records nothing and refuses to bind. If you do not know why the
+it records no event and refuses to bind. If you do not know why the
 counts changed, handle the target as in
 :doc:`/operate/troubleshoot/incident-tampered` before you reboot.
 :doc:`/operate/plan/hardening` covers turning hibernation off.
@@ -390,8 +434,8 @@ service is a reboot into a boot path without shirudo.
    boot entry. Without the module, ``shirudo-initrd.service`` does not
    run. Without the parameters, the kernel seals the ``.bpf`` and
    ``.dm-verity`` keyrings empty at boot. Regenerating the initrd on the
-   target alone changes nothing a UKI boots. If the shirudo installer
-   added the parameters, it wrote them through ``grubby``, to
+   target alone does not change the initrd a UKI carries. If the shirudo
+   installer added the parameters, it wrote them through ``grubby``, to
    ``/etc/default/grub.d/shirudo.cfg`` or to ``/etc/kernel/cmdline``;
    remove them there too.
 
@@ -419,7 +463,10 @@ service is a reboot into a boot path without shirudo.
 The register's NV index ``0x01818E00`` stays defined in the TPM. If the
 TPM goes to another use, remove the index with the owner hierarchy's
 authorization, for example with ``tpm2_nvundefine 0x01818E00`` from
-tpm2-tools.
+tpm2-tools. Remove it as well before the machine boots images with
+``tpm.mode = none``: ``init`` locks a target of that mode whose TPM
+holds the index (:ref:`register-map`). Run the command from a boot
+without shirudo, as the TPM guard refuses it on a target.
 
 Next steps
 ----------

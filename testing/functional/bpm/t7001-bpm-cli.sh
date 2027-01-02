@@ -23,16 +23,29 @@ test_expect_success 'bpm exposes native subcommands to completion' '
 
 test_expect_success 'bpm help describes the target package workflow' '
 	out=$($SHIRUDO bpm --help 2>&1) &&
-	echo "$out" | grep -q "signed target-local BPM packages" &&
-	echo "$out" | grep -q "refresh signed repository indexes" &&
-	echo "$out" | grep -q "download an OCI package"
+	echo "$out" | grep -q "signed packages of upatches" &&
+	echo "$out" | grep -q "refresh the signed indexes" &&
+	echo "$out" | grep -q "download a package" &&
+	echo "$out" | grep -q "^Examples:"
 '
 
-test_expect_success 'target bpm does not expose operator-only commands' '
+test_expect_success 'target bpm does not list operator-only commands' '
 	! $SHIRUDO bpm --list-cmds | grep -qx push &&
 	! $SHIRUDO bpm --list-cmds | grep -qx build &&
-	! $SHIRUDO bpm push >/dev/null 2>&1 &&
-	! $SHIRUDO bpm build >/dev/null 2>&1
+	! $SHIRUDO bpm tree --list-cmds | grep -qx append &&
+	! $SHIRUDO bpm tree --list-cmds | grep -qx merge &&
+	! $SHIRUDO bpm tree --list-cmds | grep -qx show &&
+	! $SHIRUDO bpm config --list-cmds | grep -qx update
+'
+
+test_expect_success 'operator-only commands exit 127 without the helper' '
+	for cmd in "push x y" build "tree append x y" "tree merge x" \
+		"tree show x" "config update"
+	do
+		rc=0
+		$SHIRUDO bpm $cmd >/dev/null 2>&1 || rc=$?
+		[ "$rc" -eq 127 ] || return 1
+	done
 '
 
 test_expect_success 'bpm pull validates package references before network access' '
@@ -53,11 +66,25 @@ test_expect_success 'bpm rejects an unknown subcommand' '
 	! $SHIRUDO bpm not-a-command >/dev/null 2>&1
 '
 
-test_expect_success 'bpm tree help covers sync and append' '
+test_expect_success 'bpm tree help lists sync alone without the helper' '
 	out=$($SHIRUDO bpm tree --help 2>&1) &&
-	echo "$out" | grep -q "tree sync \[--dry-run\]" &&
-	echo "$out" | grep -q "tree append <package-file> <repository>" &&
+	echo "$out" | grep -q "^  sync " &&
+	! echo "$out" | grep -q "^  create " &&
+	! echo "$out" | grep -q "^  append " &&
+	$SHIRUDO bpm tree sync --help 2>&1 | grep -q "tree sync \[--dry-run\]" &&
 	! $SHIRUDO bpm tree not-a-command >/dev/null 2>&1
+'
+
+test_expect_success 'every bpm subcommand has its own help with examples' '
+	for sub in "config register add" "config register list" \
+		"config register remove" "key add" "key fingerprint" \
+		"key list" "tree sync" "repo update" pull info install \
+		upgrade list uninstall
+	do
+		out=$($SHIRUDO bpm $sub --help 2>&1) &&
+		echo "$out" | grep -q "^usage: shirudo bpm $sub" &&
+		echo "$out" | grep -q "^Examples:" || return 1
+	done
 '
 
 test_expect_success 'bpm config register add takes --cert and refuses other options' '
@@ -66,22 +93,72 @@ test_expect_success 'bpm config register add takes --cert and refuses other opti
 		--key-file x.der 2>&1) || rc=$? &&
 	[ "$rc" -eq 2 ] &&
 	echo "$out" | grep -q "unknown option .--key-file." &&
-	$SHIRUDO bpm config --help 2>&1 | grep -q -- "--cert <certificate>"
+	$SHIRUDO bpm config register add --help 2>&1 |
+		grep -q -- "--cert <cert.der>"
+'
+
+test_expect_success 'bpm config register add refuses a certificate that is not ML-DSA-87' '
+	work=$(mktemp -d) &&
+	openssl req -x509 -newkey rsa:2048 -nodes -keyout "$work/rsa.pem" \
+		-outform DER -out "$work/rsa.der" -days 1 -subj "/CN=t7001" \
+		>/dev/null 2>&1 &&
+	rc=0 &&
+	out=$($SHIRUDO bpm config register add t7001-rsa oci://registry.example \
+		--cert "$work/rsa.der" 2>&1) || rc=$? &&
+	rm -rf "$work" &&
+	[ "$rc" -eq 1 ] &&
+	echo "$out" | grep -q "rsa.der is RSA; shirudo accepts only ML-DSA-87" &&
+	! test -e /etc/shirudo/bpm/registries.d/t7001-rsa.conf
+'
+
+# A config image's repository certificates are read as DER alone, so a
+# PEM one under a .der name would be a source no image can use.
+test_expect_success 'bpm config register add refuses a certificate that is not DER' '
+	work=$(mktemp -d) &&
+	$SHIRUDO genkey --keys-dir "$work" >/dev/null 2>&1 &&
+	{
+		printf "%s\n" "-----BEGIN CERTIFICATE-----" &&
+		base64 -w 64 "$work/cert.der" &&
+		printf "%s\n" "-----END CERTIFICATE-----"
+	} >"$work/cert.pem" &&
+	rc=0 &&
+	out=$($SHIRUDO bpm config register add t7001-pem oci://registry.example \
+		--cert "$work/cert.pem" 2>&1) || rc=$? &&
+	rm -rf "$work" &&
+	[ "$rc" -eq 1 ] &&
+	echo "$out" | grep -q "cert.pem is not a DER certificate" &&
+	! test -e /etc/shirudo/bpm/registries.d/t7001-pem.conf &&
+	! test -e /etc/shirudo/bpm/keys/t7001-pem.der
 '
 
 test_expect_success 'bpm uninstall and list validate their arguments' '
 	! $SHIRUDO bpm uninstall >/dev/null 2>&1 &&
 	! $SHIRUDO bpm uninstall ../etc >/dev/null 2>&1 &&
 	! $SHIRUDO bpm list extra >/dev/null 2>&1 &&
-	$SHIRUDO bpm uninstall --help 2>&1 | grep -q "usage: shirudo bpm uninstall <package>"
+	$SHIRUDO bpm uninstall --help 2>&1 | grep -q "usage: shirudo bpm uninstall <name>"
 '
+
+# A host that ran no init has nothing to load a package into. The suite
+# also runs in the target guest, where these commands go on.
+if [ ! -e /run/shirudo/bpffs/lsm_link ]; then
+	test_expect_success 'bpm install, upgrade and uninstall need enforcement' '
+		for cmd in "install example/pkg" upgrade "uninstall pkg"; do
+			rc=0
+			out=$($SHIRUDO bpm $cmd 2>&1) || rc=$?
+			[ "$rc" -eq 1 ] || return 1
+			echo "$out" | grep -q "bpm ${cmd%% *}: enforcement is not active; run \`shirudo init\` first" ||
+				return 1
+		done
+	'
+fi
 
 test_expect_success 'bpm parses repository source and tree configuration lines' '
 	out=$($BPM_SOURCE_HELPER) &&
 	echo "$out" | grep -qx "endpoint=oci://registry.test:5443" &&
 	echo "$out" | grep -qx "key_file=/etc/shirudo/bpm/keys/jbrust.pem" &&
 	echo "$out" | grep -qx "tree endpoint=oci://registry.test/tree" &&
-	echo "$out" | grep -qx "tree reference=sha256:feed"
+	echo "$out" | grep -qx "tree reference=sha256:feed" &&
+	echo "$out" | grep -qx "tree tree_id=fleet-base"
 '
 
 test_done

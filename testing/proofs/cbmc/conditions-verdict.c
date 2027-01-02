@@ -60,6 +60,7 @@ enum cause {
 	DMV_KEYRING_GONE,
 	DMV_KEYRING_SWAPPED,
 	LINK_UNFROZEN,
+	TPM_ROLLBACK,
 	CONFIG_KEY_GONE,
 	NR_CAUSES,
 };
@@ -76,6 +77,7 @@ static const char *const cause_reason[NR_CAUSES] = {
 	[DMV_KEYRING_GONE]	= "the dm-verity keyring init froze is gone",
 	[DMV_KEYRING_SWAPPED]	= "dm-verity keyring serial swap detected",
 	[LINK_UNFROZEN]		= "a keyring holds a link init did not freeze",
+	[TPM_ROLLBACK]		= "this target booted with a TPM before and runs without one",
 	[CONFIG_KEY_GONE]	= "the config key init froze is gone",
 };
 
@@ -105,6 +107,8 @@ static bool cause_holds(const struct conditions_input *in, enum cause cause)
 		return in->dmvm_seen && !in->dmv_serial_matches;
 	case LINK_UNFROZEN:
 		return in->bpf_unfrozen || in->dmv_unfrozen;
+	case TPM_ROLLBACK:
+		return in->tpm_rollback;
 	case CONFIG_KEY_GONE:
 		return in->dmv_key_missing;
 	default:
@@ -139,7 +143,8 @@ static bool verdict_applies(const struct conditions_input *in, enum verdict v)
 	case REBOOT_PENDING:
 		return in->config_seen && in->config_state == -EINPROGRESS;
 	case DEGRADED:
-		return !in->chain_seen || in->xdp_uncovered;
+		return !in->chain_seen || in->xdp_uncovered ||
+		       in->binaries_uncovered || in->tree_pending;
 	default:
 		return true;
 	}
@@ -153,10 +158,15 @@ static const char *reason_of(const struct conditions_input *in, enum verdict v)
 	case TAMPERED:
 		return cause_reason[first_cause(in)];
 	case DEGRADED:
-		if (in->chain_seen)
+		if (!in->chain_seen)
+			return in->tpm_reachable || in->no_tpm ?
+			       "no register bound this boot" :
+			       "no TPM answered";
+		if (in->xdp_uncovered)
 			return "a device an XDP upatch selects does not run it";
-		return in->tpm_reachable ? "no register bound this boot" :
-		       "no TPM answered";
+		if (in->binaries_uncovered)
+			return "a file a upatch labels or probes runs without it";
+		return "a tree operation did not complete";
 	default:
 		return verdict_reason[v];
 	}

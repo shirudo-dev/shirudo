@@ -55,12 +55,31 @@ int seal_open(const char *path, int flags, mode_t mode);
 /* mkdir -p, every directory created labelled as its parent is. */
 int seal_mkdir_p(const char *path, mode_t mode);
 
+/* Like seal_mkdir_p(), with the resolved directory left open. */
+int seal_mkdir_open(const char *path, mode_t mode);
+
 /*
  * Open an entry of sealed state for reading, as shirudo's own: not
  * through a symbolic link, and under a labelled directory only when it
  * carries that label. -EPERM for a foreign entry.
  */
 int seal_open_read(const char *path);
+
+/* Open VAR_LIB itself and require its seal on the opened directory. */
+int seal_open_state_root(void);
+/* One child of parent, on its mount and carrying its label. */
+int seal_open_child(int parent, const char *name, int flags);
+/*
+ * The same for what an operation makes below a directory it holds open,
+ * so that a mount root places there meanwhile is refused, not followed.
+ * seal_mkdir_child() makes the directory name, or with exclusive unset
+ * takes the one there, and opens it. seal_create_child() opens the
+ * regular file name as seal_open() opens a path: made with O_CREAT when
+ * it is not there, -EEXIST with O_EXCL when it is, truncated with
+ * O_TRUNC once it is known to be shirudo's own.
+ */
+int seal_mkdir_child(int parent, const char *name, mode_t mode, bool exclusive);
+int seal_create_child(int parent, const char *name, int flags, mode_t mode);
 
 /*
  * seal_open_read() of an entry whose directory must carry the label:
@@ -74,6 +93,10 @@ bool seal_owns(const char *path);
 
 /* Whether the directory path names an entry of carries the seal label. */
 bool seal_parent_labeled(const char *path);
+
+/* Under the caller's lock, stage a new file beside a single child name. */
+int seal_replace_locked_at(int parent, const char *name, const void *data, size_t len,
+			   mode_t mode);
 
 int seal_write_file(const char *path, const void *data, size_t len,
 		    mode_t mode);
@@ -117,11 +140,18 @@ struct seal_output {
 	int		fd;
 	int		dfd;
 	const char	*name;
+	char		staged[64];
 };
 
 int seal_output_create(struct seal_output *out, const char *path,
 		       mode_t mode);
 int seal_output_commit(struct seal_output *out, const void *buf, size_t len);
+
+/* Write a staging file and publish it at path without replacing a file. */
+int seal_output_stage(struct seal_output *out, const char *path, mode_t mode);
+/* Allow the /proc/self/fd fallback only when enforcement is absent. */
+int seal_output_publish(const struct seal_output *out, bool allow_proc);
+void seal_output_close(const struct seal_output *out);
 
 /* Give the inode behind fd the label of its directory, open as dfd. */
 int seal_inherit(int dfd, int fd);

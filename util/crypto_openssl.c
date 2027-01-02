@@ -131,6 +131,18 @@ int sha256_buffer(const void *data, size_t len,
 	return ret;
 }
 
+int sha384_buffer(const void *data, size_t len,
+		  __u8 out[CRYPTO_SHA384_LEN])
+{
+	size_t outl = 0;
+
+	if (EVP_Q_digest(NULL, "SHA384", NULL, data, len, out, &outl) == 1 &&
+	    outl == CRYPTO_SHA384_LEN)
+		return 0;
+	memset(out, 0, CRYPTO_SHA384_LEN);
+	return -EIO;
+}
+
 int base64_encode(const __u8 *data, size_t len,
 		  char *out, size_t out_sz)
 {
@@ -147,20 +159,24 @@ int base64_encode(const __u8 *data, size_t len,
 	return 0;
 }
 
-static EVP_PKEY *p256_public_key(const __u8 x[32], const __u8 y[32])
+/* The public key of the point (x, y) of len-byte coordinates on group. */
+static EVP_PKEY *ec_public_key(const char *group, const __u8 *x,
+			       const __u8 *y, size_t len)
 {
 	EVP_PKEY_CTX *kctx;
 	EVP_PKEY *pkey = NULL;
 	OSSL_PARAM params[3];
-	__u8 point[65];
+	__u8 point[1 + 2 * CRYPTO_P384_LEN];
 
+	if (len > CRYPTO_P384_LEN)
+		return NULL;
 	point[0] = 0x04;
-	memcpy(point + 1, x, 32);
-	memcpy(point + 33, y, 32);
-	params[0] = OSSL_PARAM_construct_utf8_string("group", (char *)"P-256",
+	memcpy(point + 1, x, len);
+	memcpy(point + 1 + len, y, len);
+	params[0] = OSSL_PARAM_construct_utf8_string("group", (char *)group,
 						     0);
 	params[1] = OSSL_PARAM_construct_octet_string("pub", point,
-						      sizeof(point));
+						      1 + 2 * len);
 	params[2] = OSSL_PARAM_construct_end();
 	kctx = EVP_PKEY_CTX_new_from_name(NULL, "EC", NULL);
 	if (!kctx || EVP_PKEY_fromdata_init(kctx) <= 0 ||
@@ -172,9 +188,11 @@ static EVP_PKEY *p256_public_key(const __u8 x[32], const __u8 y[32])
 	return pkey;
 }
 
-int ecdsa_p256_verify(const __u8 x[32], const __u8 y[32],
-		      const __u8 digest[32],
-		      const __u8 r[32], const __u8 s[32])
+int ecdsa_p384_verify(const __u8 x[CRYPTO_P384_LEN],
+		      const __u8 y[CRYPTO_P384_LEN],
+		      const __u8 digest[CRYPTO_SHA384_LEN],
+		      const __u8 r[CRYPTO_P384_LEN],
+		      const __u8 s[CRYPTO_P384_LEN])
 {
 	BIGNUM *br = NULL, *bs = NULL;
 	EVP_PKEY_CTX *vctx = NULL;
@@ -183,13 +201,13 @@ int ecdsa_p256_verify(const __u8 x[32], const __u8 y[32],
 	int der_len, ret = -EIO;
 	__u8 *der = NULL;
 
-	pkey = p256_public_key(x, y);
+	pkey = ec_public_key("P-384", x, y, CRYPTO_P384_LEN);
 	if (!pkey) {
 		ret = -EINVAL;
 		goto out;
 	}
-	br = BN_bin2bn(r, 32, NULL);
-	bs = BN_bin2bn(s, 32, NULL);
+	br = BN_bin2bn(r, CRYPTO_P384_LEN, NULL);
+	bs = BN_bin2bn(s, CRYPTO_P384_LEN, NULL);
 	sig = ECDSA_SIG_new();
 	if (!br || !bs || !sig || !ECDSA_SIG_set0(sig, br, bs))
 		goto out;
@@ -200,10 +218,10 @@ int ecdsa_p256_verify(const __u8 x[32], const __u8 y[32],
 		goto out;
 	vctx = EVP_PKEY_CTX_new_from_pkey(NULL, pkey, NULL);
 	if (!vctx || EVP_PKEY_verify_init(vctx) <= 0 ||
-	    EVP_PKEY_CTX_set_signature_md(vctx, EVP_sha256()) <= 0)
+	    EVP_PKEY_CTX_set_signature_md(vctx, EVP_sha384()) <= 0)
 		goto out;
-	ret = EVP_PKEY_verify(vctx, der, (size_t)der_len, digest, 32) == 1 ?
-	     0 : -EKEYREJECTED;
+	ret = EVP_PKEY_verify(vctx, der, (size_t)der_len, digest,
+			      CRYPTO_SHA384_LEN) == 1 ? 0 : -EKEYREJECTED;
 out:
 	OPENSSL_free(der);
 	ECDSA_SIG_free(sig);
@@ -308,6 +326,16 @@ int cert_key_algorithm(const struct cert *cert,
 	return 0;
 }
 
+bool cert_is_mldsa87(const struct cert *cert)
+{
+	EVP_PKEY *pub;
+
+	if (!cert || !cert->impl)
+		return false;
+	pub = X509_get0_pubkey(cert->impl);
+	return pub && EVP_PKEY_is_a(pub, "ML-DSA-87") == 1;
+}
+
 int cert_subject(const struct cert *cert, char *out, size_t out_sz)
 {
 	char *text;
@@ -337,20 +365,49 @@ out:
 	return ret;
 }
 
-static int asn1_date(const ASN1_TIME *t, char out[11])
+static int asn1_time(const ASN1_TIME *t, char out[CERT_TIME_SIZE])
 {
 	struct tm tm;
 
 	if (!t || !ASN1_TIME_to_tm(t, &tm))
 		return -EINVAL;
-	return strftime(out, 11, "%Y-%m-%d", &tm) == 10 ? 0 : -EINVAL;
+	return strftime(out, CERT_TIME_SIZE, "%Y-%m-%dT%H:%M:%SZ", &tm) ==
+	       CERT_TIME_SIZE - 1 ? 0 : -EINVAL;
 }
 
-int cert_not_before(const struct cert *cert, char out[11])
+int cert_not_before(const struct cert *cert, char out[CERT_TIME_SIZE])
 {
 	if (!cert || !cert->impl)
 		return -EINVAL;
-	return asn1_date(X509_get0_notBefore(cert->impl), out);
+	return asn1_time(X509_get0_notBefore(cert->impl), out);
+}
+
+static bool asn1_string_empty(const ASN1_STRING *str)
+{
+#if OPENSSL_VERSION_PREREQ(4, 1)
+	return !ASN1_STRING_get_length(str);
+#else
+	return ASN1_STRING_length(str) <= 0;
+#endif
+}
+
+static bool cms_has_signers(CMS_ContentInfo *cms)
+{
+	const struct stack_st_CMS_SignerInfo *signers = CMS_get0_SignerInfos(cms);
+	int count = sk_CMS_SignerInfo_num(signers);
+	int i;
+
+	for (i = 0; i < count; i++) {
+		CMS_SignerInfo *si = sk_CMS_SignerInfo_value(signers, i);
+		ASN1_OCTET_STRING *key = NULL;
+		ASN1_INTEGER *serial = NULL;
+		X509_NAME *issuer = NULL;
+
+		if (!CMS_SignerInfo_get0_signer_id(si, &key, &issuer, &serial) ||
+		    (key ? asn1_string_empty(key) : !issuer || !serial))
+			return false;
+	}
+	return count > 0;
 }
 
 static CMS_ContentInfo *read_cms(const __u8 *signature, size_t len)
@@ -361,7 +418,7 @@ static CMS_ContentInfo *read_cms(const __u8 *signature, size_t len)
 	if (!signature || !len || len > INT_MAX)
 		return NULL;
 	cms = d2i_CMS_ContentInfo(NULL, &next, (long)len);
-	if (cms && next != signature + len) {
+	if (cms && (next != signature + len || !cms_has_signers(cms))) {
 		CMS_ContentInfo_free(cms);
 		cms = NULL;
 	}
@@ -369,9 +426,11 @@ static CMS_ContentInfo *read_cms(const __u8 *signature, size_t len)
 }
 
 /*
- * The algorithm comes from the SignerInfo, so an ML-DSA signature,
- * with signedAttrs and SHA-512 or bare on OpenSSL 4, and an RSA one
- * verify through one call; ML-DSA needs libcrypto >= 3.5.
+ * An ML-DSA-87 signature, with signedAttrs and SHA-512 on OpenSSL 3.x
+ * or bare on OpenSSL 4; ML-DSA needs libcrypto >= 3.5. OpenSSL would
+ * verify under whatever key the certificate holds, and every signature
+ * shirudo checks itself comes through here, so this is where another
+ * algorithm is refused: no caller can take one by leaving a check out.
  */
 int verify_detached(const __u8 *payload, size_t payload_len,
 		    const __u8 *signature, size_t signature_len,
@@ -386,6 +445,8 @@ int verify_detached(const __u8 *payload, size_t payload_len,
 	if (!payload || !signature || !cert || !cert->impl ||
 	    payload_len > INT_MAX || signature_len > INT_MAX)
 		return -EINVAL;
+	if (!cert_is_mldsa87(cert))
+		return -EKEYREJECTED;
 	data = BIO_new_mem_buf(payload, (int)payload_len);
 	out = BIO_new(BIO_s_null());
 	store = X509_STORE_new();
@@ -409,6 +470,18 @@ done:
 	BIO_free(out);
 	BIO_free(data);
 	return ret;
+}
+
+int cms_check_signers(const __u8 *signature, size_t len)
+{
+	CMS_ContentInfo *cms = read_cms(signature, len);
+
+	if (!cms) {
+		ERR_clear_error();
+		return -EBADMSG;
+	}
+	CMS_ContentInfo_free(cms);
+	return 0;
 }
 
 int cms_signed_by(const __u8 *signature, size_t signature_len,
@@ -439,8 +512,56 @@ done:
 	return ret;
 }
 
-int hmac_sha256(const __u8 *key, size_t key_len,
-		const void *data, size_t len, __u8 out[32])
+static bool signer_ids_equal(CMS_SignerInfo *a, CMS_SignerInfo *b)
+{
+	ASN1_OCTET_STRING *a_keyid = NULL, *b_keyid = NULL;
+	ASN1_INTEGER *a_serial = NULL, *b_serial = NULL;
+	X509_NAME *a_issuer = NULL, *b_issuer = NULL;
+
+	if (CMS_SignerInfo_get0_signer_id(a, &a_keyid, &a_issuer,
+					  &a_serial) != 1 ||
+	    CMS_SignerInfo_get0_signer_id(b, &b_keyid, &b_issuer,
+					  &b_serial) != 1)
+		return false;
+	return a_keyid && b_keyid && !ASN1_OCTET_STRING_cmp(a_keyid, b_keyid);
+}
+
+/* The signer infos of cms, -1 for a cms that has none. */
+static int nr_signers(CMS_ContentInfo *cms)
+{
+	return sk_CMS_SignerInfo_num(CMS_get0_SignerInfos(cms));
+}
+
+static CMS_SignerInfo *signer(CMS_ContentInfo *cms, int i)
+{
+	return sk_CMS_SignerInfo_value(CMS_get0_SignerInfos(cms), i);
+}
+
+int cms_same_signer(const __u8 *a, size_t a_len, const __u8 *b,
+		    size_t b_len)
+{
+	CMS_ContentInfo *a_cms = NULL, *b_cms = NULL;
+	int ret = -EINVAL;
+
+	if (!a || !b || a_len > INT_MAX || b_len > INT_MAX)
+		return -EINVAL;
+	a_cms = read_cms(a, a_len);
+	b_cms = read_cms(b, b_len);
+	if (!a_cms || !b_cms || nr_signers(a_cms) <= 0 ||
+	    nr_signers(b_cms) <= 0)
+		goto done;
+	ret = nr_signers(a_cms) == 1 && nr_signers(b_cms) == 1 &&
+	      signer_ids_equal(signer(a_cms, 0), signer(b_cms, 0));
+done:
+	if (ret < 0)
+		ERR_clear_error();
+	CMS_ContentInfo_free(a_cms);
+	CMS_ContentInfo_free(b_cms);
+	return ret;
+}
+
+static int hmac(const char *digest, const __u8 *key, size_t key_len,
+		const void *data, size_t len, __u8 *out, size_t out_len)
 {
 	EVP_MAC_CTX *ctx = NULL;
 	OSSL_PARAM params[2];
@@ -451,21 +572,33 @@ int hmac_sha256(const __u8 *key, size_t key_len,
 	mac = EVP_MAC_fetch(NULL, "HMAC", NULL);
 	if (!mac)
 		return -EIO;
-	params[0] = OSSL_PARAM_construct_utf8_string("digest", (char *)"SHA256",
+	params[0] = OSSL_PARAM_construct_utf8_string("digest", (char *)digest,
 						     0);
 	params[1] = OSSL_PARAM_construct_end();
 	ctx = EVP_MAC_CTX_new(mac);
 	if (ctx && EVP_MAC_init(ctx, key, key_len, params) == 1 &&
 	    EVP_MAC_update(ctx, data, len) == 1 &&
-	    EVP_MAC_final(ctx, out, &outl, 32) == 1 && outl == 32)
+	    EVP_MAC_final(ctx, out, &outl, out_len) == 1 && outl == out_len)
 		ret = 0;
 	EVP_MAC_CTX_free(ctx);
 	EVP_MAC_free(mac);
 	return ret;
 }
 
-int aes128_cfb_encrypt(const __u8 key[16], const __u8 *in,
-		       size_t len, __u8 *out)
+int hmac_sha256(const __u8 *key, size_t key_len,
+		const void *data, size_t len, __u8 out[CRYPTO_SHA256_LEN])
+{
+	return hmac("SHA256", key, key_len, data, len, out, CRYPTO_SHA256_LEN);
+}
+
+int hmac_sha384(const __u8 *key, size_t key_len,
+		const void *data, size_t len, __u8 out[CRYPTO_SHA384_LEN])
+{
+	return hmac("SHA384", key, key_len, data, len, out, CRYPTO_SHA384_LEN);
+}
+
+static int aes_cfb_encrypt(const EVP_CIPHER *cipher, const __u8 *key,
+			   const __u8 *in, size_t len, __u8 *out)
 {
 	EVP_CIPHER_CTX *ctx = EVP_CIPHER_CTX_new();
 	int n = 0, fin = 0, ret = -EIO;
@@ -473,7 +606,7 @@ int aes128_cfb_encrypt(const __u8 key[16], const __u8 *in,
 
 	if (!ctx || len > INT_MAX)
 		goto out;
-	if (EVP_EncryptInit_ex(ctx, EVP_aes_128_cfb128(), NULL, key, iv) == 1 &&
+	if (EVP_EncryptInit_ex(ctx, cipher, NULL, key, iv) == 1 &&
 	    EVP_CIPHER_CTX_set_padding(ctx, 0) == 1 &&
 	    EVP_EncryptUpdate(ctx, out, &n, in, (int)len) == 1 &&
 	    EVP_EncryptFinal_ex(ctx, out + n, &fin) == 1 &&
@@ -482,6 +615,18 @@ int aes128_cfb_encrypt(const __u8 key[16], const __u8 *in,
 out:
 	EVP_CIPHER_CTX_free(ctx);
 	return ret;
+}
+
+int aes128_cfb_encrypt(const __u8 key[16], const __u8 *in,
+		       size_t len, __u8 *out)
+{
+	return aes_cfb_encrypt(EVP_aes_128_cfb128(), key, in, len, out);
+}
+
+int aes256_cfb_encrypt(const __u8 key[32], const __u8 *in,
+		       size_t len, __u8 *out)
+{
+	return aes_cfb_encrypt(EVP_aes_256_cfb128(), key, in, len, out);
 }
 
 int rsa_oaep_encrypt(const __u8 *n, size_t n_len, __u32 e,
@@ -541,39 +686,44 @@ out:
 	return ret;
 }
 
-int ecdh_p256_ephemeral(const __u8 x[32], const __u8 y[32],
-			__u8 eph_x[32], __u8 eph_y[32],
-			__u8 z[32])
+int ecdh_p384_ephemeral(const __u8 x[CRYPTO_P384_LEN],
+			const __u8 y[CRYPTO_P384_LEN],
+			__u8 eph_x[CRYPTO_P384_LEN],
+			__u8 eph_y[CRYPTO_P384_LEN],
+			__u8 z[CRYPTO_P384_LEN])
 {
 	EVP_PKEY *eph = NULL, *peer = NULL;
 	BIGNUM *bx = NULL, *by = NULL;
+	size_t zlen = CRYPTO_P384_LEN;
 	EVP_PKEY_CTX *dctx = NULL;
-	size_t zlen = 32;
 	int ret = -EIO;
 
-	peer = p256_public_key(x, y);
+	peer = ec_public_key("P-384", x, y, CRYPTO_P384_LEN);
 	if (!peer) {
 		ret = -EINVAL;
 		goto out;
 	}
-	eph = EVP_PKEY_Q_keygen(NULL, NULL, "EC", "P-256");
+	eph = EVP_PKEY_Q_keygen(NULL, NULL, "EC", "P-384");
 	if (!eph || !EVP_PKEY_get_bn_param(eph, OSSL_PKEY_PARAM_EC_PUB_X, &bx) ||
 	    !EVP_PKEY_get_bn_param(eph, OSSL_PKEY_PARAM_EC_PUB_Y, &by) ||
-	    BN_bn2binpad(bx, eph_x, 32) != 32 ||
-	    BN_bn2binpad(by, eph_y, 32) != 32)
+	    BN_bn2binpad(bx, eph_x, CRYPTO_P384_LEN) != CRYPTO_P384_LEN ||
+	    BN_bn2binpad(by, eph_y, CRYPTO_P384_LEN) != CRYPTO_P384_LEN)
 		goto out;
 	dctx = EVP_PKEY_CTX_new_from_pkey(NULL, eph, NULL);
 	if (!dctx || EVP_PKEY_derive_init(dctx) <= 0 ||
 	    EVP_PKEY_derive_set_peer(dctx, peer) <= 0 ||
-	    EVP_PKEY_derive(dctx, z, &zlen) <= 0 || zlen != 32)
+	    EVP_PKEY_derive(dctx, z, &zlen) <= 0 || zlen != CRYPTO_P384_LEN)
 		goto out;
 	ret = 0;
 out:
+	if (ret)
+		memzero_explicit(z, CRYPTO_P384_LEN);
 	BN_free(bx);
 	BN_free(by);
 	EVP_PKEY_CTX_free(dctx);
 	EVP_PKEY_free(eph);
 	EVP_PKEY_free(peer);
+	ERR_clear_error();
 	return ret;
 }
 
@@ -654,13 +804,15 @@ int cert_pubkey(const struct cert *cert,
 	} else if (id == EVP_PKEY_EC) {
 		if (!EVP_PKEY_get_utf8_string_param(pk, OSSL_PKEY_PARAM_GROUP_NAME,
 						    group, sizeof(group), NULL) ||
-		    (strcmp(group, "P-256") && strcmp(group, "prime256v1")) ||
-		    !EVP_PKEY_get_bn_param(pk, OSSL_PKEY_PARAM_EC_PUB_X, &a) ||
-		    !EVP_PKEY_get_bn_param(pk, OSSL_PKEY_PARAM_EC_PUB_Y, &b) ||
-		    BN_bn2binpad(a, out->x, 32) != 32 ||
-		    BN_bn2binpad(b, out->y, 32) != 32)
+		    (strcmp(group, "P-384") && strcmp(group, "secp384r1"))) {
+			ret = -EPROTONOSUPPORT;
 			goto out;
-		ret = 0;
+		}
+		if (EVP_PKEY_get_bn_param(pk, OSSL_PKEY_PARAM_EC_PUB_X, &a) &&
+		    EVP_PKEY_get_bn_param(pk, OSSL_PKEY_PARAM_EC_PUB_Y, &b) &&
+		    BN_bn2binpad(a, out->x, CRYPTO_P384_LEN) == CRYPTO_P384_LEN &&
+		    BN_bn2binpad(b, out->y, CRYPTO_P384_LEN) == CRYPTO_P384_LEN)
+			ret = 0;
 	} else {
 		ret = -EPROTONOSUPPORT;
 	}
@@ -669,6 +821,14 @@ out:
 	BN_free(b);
 	return ret;
 }
+
+/*
+ * Without an auth level, libcrypto does not check key sizes or signature
+ * digests in a chain. Level 2 requires 112 bits of security. RSA-2048
+ * keys pass, RSA-1024 keys and SHA-1 or MD5 signatures do not. Level 3
+ * would refuse an issuer with an RSA-2048 key.
+ */
+#define CHAIN_AUTH_LEVEL	2
 
 int cert_verify_chain(const struct cert *cert,
 		      const char *bundle_path, const char **reason)
@@ -693,6 +853,8 @@ int cert_verify_chain(const struct cert *cert,
 	ctx = X509_STORE_CTX_new();
 	if (!ctx || X509_STORE_CTX_init(ctx, store, cert->impl, NULL) != 1)
 		goto out;
+	X509_VERIFY_PARAM_set_auth_level(X509_STORE_CTX_get0_param(ctx),
+					 CHAIN_AUTH_LEVEL);
 	if (X509_verify_cert(ctx) == 1) {
 		ret = 0;
 	} else {

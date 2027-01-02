@@ -14,8 +14,9 @@ A Beefile describes a package: its name, the files it ships, the upatches
 reads ``<context>/Beefile``, or the file given with ``--file``, and treats
 the directory that holds it as the package directory. Every path in the
 Beefile is relative to that directory. The package archives the Beefile
-unchanged as its ``Beefile`` member. :doc:`/reference/cli/bpm` lists the
-command options and :doc:`bpm-formats` the archive format.
+unchanged as its ``Beefile`` member. :doc:`/reference/cli/bpm-build` and
+:doc:`/reference/cli/bpm-tree-append` list the command options and
+:doc:`bpm-formats` the archive format.
 
 Overview
 --------
@@ -39,6 +40,8 @@ a package may have:
        update
      [[upatches.policy]]              up to 64 per upatch
        id, bit, paths                 signed policy labels
+     [upatches.config]                once per upatch
+       base, map, key                 the slot of a config upatch
      [upatches.tree]                  once per upatch
        id                             the operation's identity
        load_artifact, unload_artifact what add and delete publish
@@ -75,7 +78,8 @@ File
    * - Array
      - Of quoted strings, on the same line.
    * - Number
-     - Only for a policy ``bit``, read as hexadecimal.
+     - Only for a policy ``bit``, read as hexadecimal, and a config
+       ``key``, read as decimal.
    * - Comment
      - ``#`` outside a string, to the end of the line.
    * - Not supported
@@ -94,8 +98,8 @@ read the publication.
 Nesting
 ~~~~~~~
 
-``[[upatches.rodata]]``, ``[[upatches.policy]]`` and the
-``[upatches.tree]`` tables belong to the ``[[upatches]]`` entry above
+``[[upatches.rodata]]``, ``[[upatches.policy]]``, ``[upatches.config]``
+and the ``[upatches.tree]`` tables belong to the ``[[upatches]]`` entry above
 them. Write an entry's own keys before its first sub-table: a key after
 ``[upatches.tree]`` belongs to that table.
 
@@ -190,8 +194,8 @@ reproducers.
 ``[[upatches]]``
 ~~~~~~~~~~~~~~~~
 
-One table per upatch to build. ``bpm build`` compiles a ``.bpf.c``,
-signs the object into a load artifact and generates its unload directive
+One table per upatch to build. ``bpm build`` compiles a ``.bpf.c`` or
+``.bpf.rs``, signs the object into a load artifact and generates its unload directive
 from the artifact's payload digest, so a package always ships both.
 
 .. list-table::
@@ -205,11 +209,11 @@ from the artifact's payload digest, so a package always ships both.
    * - ``source``
      - string
      - yes
-     - A ``.bpf.c``, ``.bpf.o`` or ``.o`` file inside the package
+     - A ``.bpf.c``, ``.bpf.rs``, ``.bpf.o`` or ``.o`` file inside the package
        directory, or a ``.jar`` for a Java upatch, under the same rules as
        a file ``source``. The upatch name is its base name without
-       ``.bpf.c``, ``.bpf.o``, ``.o`` or ``.jar``. There is no key to set
-       another name.
+       ``.bpf.c``, ``.bpf.rs``, ``.bpf.o``, ``.o`` or ``.jar``. There is no key
+       to set another name.
    * - ``type``
      - string
      - no
@@ -222,7 +226,8 @@ from the artifact's payload digest, so a package always ships both.
      - no
      - The member path of the load artifact. Default:
        ``upatches/<base>.upatch``, with ``<base>`` the source's base name
-       without ``.bpf.c`` or ``.bpf.o``, or without its last extension.
+       without ``.bpf.c``, ``.bpf.rs`` or ``.bpf.o``, or without its last
+       extension.
    * - ``unload_target``
      - string
      - no
@@ -234,19 +239,28 @@ from the artifact's payload digest, so a package always ships both.
    [[upatches]]
    source = "kernel-obs.bpf.c"         # upatch name: kernel-obs
 
+For a standalone Rust crate, use the same table with
+``source = "socket-guard.bpf.rs"``. The default members are
+``upatches/socket-guard.upatch`` and ``upatches/socket-guard.unload.upatch``.
+The Rust compiler and sysroot are found as in :doc:`/reference/cli/build`.
+Use ``--rust-sysroot`` to override the sysroot. For Cargo dependencies or linked C accessors, name the
+prebuilt object as the source.
+
 Keep both targets directly under ``upatches/``. On a target, ``bpm
 install`` loads every file in the package's ``upatches/`` directory whose
-name contains ``.upatch`` but not ``.unload.upatch``, in name order, and
-``bpm uninstall`` applies every ``upatches/*.unload.upatch`` in reverse
-name order. ``bpm upgrade`` applies the old version's unload directives
+name contains ``.upatch`` but not ``.unload.upatch``, in name order with
+config upatches after the others, and ``bpm uninstall`` applies every
+``upatches/*.unload.upatch`` in reverse name order with those of config
+upatches first. ``bpm upgrade`` applies the old version's unload directives
 before it loads the new version, and pairs ``<x>.unload.upatch`` with
 ``<x>.upatch`` to restore the old version when the new one fails. An
 artifact elsewhere is shipped but never loaded.
 
 ``bpm build`` compiles a ``.bpf.c`` as ``shirudo build`` does, see
-:doc:`/reference/cli/build`, but in the package directory. It finds
-libbpf's headers in ``./vendor/libbpf`` there, or in the operator
-package's ``/usr/share/shirudo/bpf/include``, and ``vmlinux.h`` at
+:doc:`/reference/cli/build`, but in the package directory. It takes
+libbpf's headers and shirudo's from the shirudo checkout the package
+directory lies in, or else from the operator package's
+``/usr/share/shirudo/bpf/include``, and ``vmlinux.h`` at
 ``--vmlinux``, then at ``./vmlinux.h`` and ``./vendor/linux/vmlinux.h``
 of the directory ``bpm build`` runs in, then of the package directory,
 then at the installed path. ``bpm build`` passes no extra compiler
@@ -389,7 +403,9 @@ and each target matches it against its own directory at every load:
      - a warning in the journal; the load goes on
 
 A file that appears in the directory after the load carries no label
-until the upatch is loaded again.
+until the upatch is loaded again, and neither does one that takes the
+place of a labeled file. ``status`` lists both under
+``BinariesCovered``, see :doc:`/operate/run/read-status`.
 
 A policy table opts the upatch into shirudo's shared task
 ``shirudo_task_policy`` and socket ``shirudo_sock_policy`` maps. The
@@ -405,6 +421,55 @@ treat them as read-only by contract. Root can give its own processes
 any bit, through a file system it mounts whose executables carry the
 xattr, so let a bit restrict what a task may do, never exempt it from a
 rule.
+
+``[upatches.config]``
+~~~~~~~~~~~~~~~~~~~~~
+
+Optional, once per upatch, with each key once. Makes the upatch a
+config upatch, as ``shirudo build --config-base`` does
+(:doc:`/reference/cli/build`): a BPF object without programs whose
+``.rodata`` goes into one slot of an outer map of its base upatch.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 14 10 58
+
+   * - Key
+     - Type
+     - Required
+     - Rules
+   * - ``base``
+     - string
+     - yes
+     - The name of the base upatch, a valid upatch name other than this
+       one's.
+   * - ``map``
+     - string
+     - yes
+     - The base's pinned outer map: 1 to 15 letters, digits and ``_``,
+       not starting with ``obs_i_``.
+   * - ``key``
+     - number
+     - yes
+     - The key of the slot, 0 to 4294967295, in decimal.
+
+``bpm build`` refuses the table on a ``java`` upatch and on one with
+``[[upatches.policy]]``. The base can ship in the same package or in
+another one installed first: ``bpm install`` loads a package's config
+upatches after its other upatches, ``bpm tree append`` publishes their
+``add`` after the others and their ``delete`` before them, and the
+target refuses a config whose base is not loaded or was signed by
+another key.
+
+.. code-block:: toml
+
+   [[upatches]]
+   source = "policy.bpf.c"
+
+   [upatches.config]
+   base = "<base-upatch>"
+   map = "<outer-map>"
+   key = 0
 
 ``[upatches.tree]``
 ~~~~~~~~~~~~~~~~~~~
@@ -449,16 +514,16 @@ publish the upatch as a tree operation.
    id = "xfs-fix"                      # source = "xfs-fix.bpf.c"
    fixes = ["EXAMPLE-0101"]
 
-``fixes`` is a convention of the keepalive backend, which reads it to say
-which nodes are exposed to an advisory. Nodes ignore it: it selects
-nothing, and no target reads, checks or measures it. ``bpm build``
-checks the form of each ID, not that the advisory exists, and refuses a
-list that breaks the rules above, an empty list and a value that is not
-an array of strings. It keeps the Beefile as written; the order of the
-IDs does not matter, because the list is published in byte order.
-``bpm tree append`` writes it on the operation it publishes as an
-``add``, outside the operation digest, and never on a ``delete``
-(:doc:`/upatches/publish/publishing`).
+``fixes`` is a convention of the keepalive backend, which reads it to
+say which nodes are exposed to an advisory. Nodes ignore it. It does not
+decide where an operation applies, and no target reads, checks or
+measures it. ``bpm build`` checks the form of each ID, not that the
+advisory exists, and refuses a list that breaks the rules above, an
+empty list and a value that is not an array of strings. It keeps the
+Beefile as written; the order of the IDs does not matter, because the
+list is published in byte order. ``bpm tree append`` writes it on the
+operation it publishes as an ``add``, outside the operation digest, and
+never on a ``delete`` (:doc:`/upatches/publish/publishing`).
 
 ``[upatches.tree.selector]``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -473,8 +538,9 @@ holds an array of 1 to 16 accepted values, and each key may appear once.
    * - Key
      - Matches when
    * - ``kernel_release_prefix``
-     - ``uname -r`` starts with a value and continues with ``.``, ``-`` or
-       nothing: ``7.2`` matches ``7.2.0`` and ``7.2-rc1``, not ``7.20``.
+     - ``uname -r`` equals a value, or starts with it and continues with
+       ``.`` or ``-``: ``7.2`` matches ``7.2.0`` and ``7.2-rc1``, not
+       ``7.20``.
    * - ``kernel_build_id``
      - the running kernel's GNU build ID from ``/sys/kernel/notes``, in
        lowercase hex, equals a value. A kernel without one never matches.
@@ -506,7 +572,7 @@ configuration cannot be read, or holds a NUL byte, stops the sync at the
 operation. An option is a line ``CONFIG_<x>=<value>``, a string without
 the double quotes around it, or ``# CONFIG_<x> is not set``; any other
 line is ignored, and so is one of more than 8191 bytes, whose option
-then has no value and matches nothing.
+then has no value, and the target does not match the key.
 
 .. code-block:: toml
 
@@ -641,7 +707,9 @@ Generated data
 
 :src:`upatches/kernel-obs/Beefile` declares two upatches, one with two
 generated ``.rodata`` variables, and ships the generators and their
-input beside them. It has no tree entry: it is installed with ``bpm
+input beside them. The tree entry of the first has no selector, so
+every node that follows a tree it is appended to loads ``kernel-obs``;
+``userns-unshare-counter`` has none and is installed with ``bpm
 install``.
 
 .. literalinclude:: ../../../upatches/kernel-obs/Beefile
@@ -688,8 +756,9 @@ Related
 
 - :doc:`/upatches/publish/publishing` for building, pushing and appending
   a package
-- :doc:`/reference/cli/bpm` for ``bpm build``, ``bpm tree append`` and
-  ``bpm config update``
+- :doc:`/reference/cli/bpm-build`
+- :doc:`/reference/cli/bpm-tree-append`
+- :doc:`/reference/cli/bpm-config` for ``bpm config update``
 - :doc:`bpm-formats` for the archive and the index
 - :doc:`upatch-tree` for the tree the ``[upatches.tree]`` entries
   publish to

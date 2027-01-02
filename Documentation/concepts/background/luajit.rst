@@ -22,7 +22,7 @@ A serializer walks an arena structure in kernel context and writes
 fixed-size records into 4096-byte pages. The pages are correct and
 complete, but they are bytes: a timestamp in boot-time nanoseconds at
 offset 16, a command name of up to 16 bytes at offset 96, a counter per
-CPU. A collector cannot do anything with them until someone applies the
+CPU. A collector cannot read a field of them until someone applies the
 record layout.
 
 The obvious places to put that knowledge do not work. Built into shirudo,
@@ -31,7 +31,7 @@ are written and shipped on their own schedule. Rendered generically from
 BTF, a flat map of counters comes out readable, but a record in an arena
 page has no BTF type the reader can find, and the meaning of its fields,
 which timestamp to convert and which counters to sum, is the author's. A
-native plug-in, a shared object loaded into shirudo, would be arbitrary
+native plugin, a shared object loaded into shirudo, would be arbitrary
 machine code running in a process that holds runtime authority.
 
 What remains is a small program in a memory-safe language, written by the
@@ -152,11 +152,11 @@ How shirudo uses it
 
 shirudo runs decoders in ``shirudo upatch map`` when it exports a map
 over OTLP or as JSON, which is what the map export timer does with
-``shirudo upatch map --all``. Reading shirudo's maps and
-running a serializer require runtime authority, so the decoder runs
-inside a process that holds it. ``--all`` decodes the maps one after the
-other in that one process. :doc:`opentelemetry` explains what happens to
-the records afterwards, and :doc:`/operate/run/telemetry` sets up the export.
+``shirudo upatch map --all``. Reading shirudo's maps and running a
+serializer require runtime authority, so the decoder runs inside a
+process that holds it. ``--all`` decodes the maps one after the other in
+that one process. :doc:`opentelemetry` explains what happens to the
+records afterwards, and :doc:`/operate/run/telemetry` sets up the export.
 
 Limits
 ------

@@ -41,8 +41,7 @@ cleanup()
 	tree_registry_stop
 	if [ -e "$SKIP_PIN" ]; then
 		"$SHIRUDO_BIN" upatch unload \
-			"$FIXTURES/shirudo-test-tree-skip.unload.upatch" \
-			--no-precheck >/dev/null 2>&1 || true
+			"$FIXTURES/shirudo-test-tree-skip.unload.upatch" >/dev/null 2>&1 || true
 	fi
 	tree_cleanup_config
 	rm -rf "$WORK"
@@ -75,7 +74,8 @@ assert ops[15]["op"] == "delete" and isinstance(ops[15]["fixes"], dict), ops[15]
 assert len(ops[16]["fixes"]) > 16 and "" in ops[16]["fixes"], ops[16]
 for op in pub["operations"]:
     canonical = {k: op[k] for k in ("seq", "op", "id", "selector", "artifact")}
-    text = json.dumps(canonical, separators=(",", ":")).encode()
+    text = json.dumps(canonical, sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False).encode()
     assert op["operation_digest"] == "sha256:" + hashlib.sha256(text).hexdigest(), op
 PY
 '

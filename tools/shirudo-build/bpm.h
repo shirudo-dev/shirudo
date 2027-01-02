@@ -86,6 +86,9 @@ struct bpm_build_upatch {
 	size_t n_rodata;
 	struct bpm_build_policy *policies;
 	size_t n_policies;
+	bool config_present;	/* [upatches.config] */
+	bool config_key_set;
+	struct upatch_config config;
 };
 
 struct bpm_build_spec {
@@ -94,6 +97,9 @@ struct bpm_build_spec {
 	char stage[PATH_MAX];
 	__u8 *build_file;
 	size_t build_file_len;
+	char *rustc_version;
+	char *llc_version;
+	char *clang_version, *opt_version, *llvm_link_version;
 	struct bpm_build_file files[BPM_BUILD_MAX_ENTRIES];
 	size_t n_files;
 	struct bpm_build_upatch upatches[BPM_BUILD_MAX_ENTRIES];
@@ -108,6 +114,7 @@ struct bpm_build_spec {
 int bpm_build_parse_beefile(const __u8 *body, size_t len,
 			    struct bpm_build_spec *spec);
 void bpm_build_spec_free(struct bpm_build_spec *spec);
+/* Sort n rows in byte order. A list of zero rows may be NULL. */
 void bpm_strings_sort(char strings[][TREE_STRING_MAX], int n);
 bool bpm_fix_id_ok(const char *id);
 
@@ -121,24 +128,30 @@ struct bpm_oci_client;
 struct trusted_set;
 
 /*
- * build_tree_fetch_checked() fetches the publication at reference, a tag
- * or a manifest digest, checks it against trusted, or cert_path when
- * trusted is NULL, as tree sync does and parses it into pub. document,
- * when not NULL, keeps the checked bytes for bpm_buffer_free().
+ * As tree sync, these check a signature only where a chain of
+ * publications starts. build_tree_fetch_signed() fetches the publication
+ * at reference, a tag or a manifest digest where a chain starts, checks
+ * it against trusted, or cert_path when trusted is NULL, and parses it
+ * into pub.
+ * build_tree_fetch_named() fetches one the chain names by its digest,
+ * named, held to that digest and not to a signature. document, when not
+ * NULL, keeps the checked bytes for bpm_buffer_free().
  *
  * build_tree_fetch_sealed() fetches the sealed segment succ names as a
  * node walking back does: by digest, checked, and the one that ends where
  * succ starts.
  */
-int build_tree_fetch_checked(struct bpm_oci_client *c, const char *repository,
-			     const char *reference, const char *cert_path,
-			     const struct trusted_set *trusted,
-			     struct bpm_buffer *document,
-			     struct tree_publication *pub,
-			     char *manifest_digest, size_t digest_sz);
-int build_tree_fetch_sealed(struct bpm_oci_client *c, const char *repository,
-			    const char *cert_path,
+int build_tree_fetch_signed(struct bpm_oci_client *c, const char *repository,
+			    const char *reference, const char *cert_path,
 			    const struct trusted_set *trusted,
+			    struct bpm_buffer *document,
+			    struct tree_publication *pub,
+			    char *manifest_digest, size_t digest_sz);
+int build_tree_fetch_named(struct bpm_oci_client *c, const char *repository,
+			   const char *named, struct bpm_buffer *document,
+			   struct tree_publication *pub,
+			   char *manifest_digest, size_t digest_sz);
+int build_tree_fetch_sealed(struct bpm_oci_client *c, const char *repository,
 			    const struct tree_publication *succ,
 			    struct tree_publication *pred,
 			    char *manifest_digest, size_t digest_sz);
@@ -157,9 +170,10 @@ int build_check_keys(const char *pkey, const char *cert);
 int build_download_package(const char *cmd, const char *reference,
 			   const char *want, char *path);
 
-/* The file name of source less .bpf.c, .bpf.o or .o. 0 or -E2BIG. */
+/* The file name of source less the source or object suffix. 0 or -E2BIG. */
 int build_upatch_name(const char *source, char *out, size_t cap);
 
 int build_keys_vouch(int argc, const char **argv);
+int build_keys_check(int argc, const char **argv);
 
 #endif /* SHIRUDO_BUILD_BPM_H */

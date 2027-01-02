@@ -54,7 +54,7 @@ Kernel baseline
      - 7.4 cycle
 
 bpf-next contains the signed-loader ABI at merge ``0867b7bfa9de``.
-The test suite uses the pinned artifact built from :src:`testing/kernel/`.
+The test suite uses the pinned artifact built from :src:`kernel/`.
 shirudo defines ``KEY_SPEC_DM_VERITY_KEYRING`` (-10) itself when
 the UAPI headers lack it. The ``tpm_command`` LSM hook, the label reads
 without the calling task's permission, the sleepable form of six inode
@@ -87,7 +87,7 @@ Signing ABI check
 -----------------
 
 ``kernel_abi_check()`` (:src:`util/kernel_abi.c`) reads the running kernel's
-BTF and requires:
+BTF and requires the following:
 
 .. list-table::
    :header-rows: 1
@@ -109,8 +109,8 @@ BTF and requires:
      - ``u8``
 
 The pre-flight runs it as ``signed_loader_kernel_abi``, and every
-``upatch load`` and ``upatch unload`` without ``--no-precheck`` runs it
-before ``BPF_PROG_LOAD``. A failure is ``kernel_abi_unsupported``.
+``upatch load`` and ``upatch unload`` runs it before ``BPF_PROG_LOAD``;
+the loads and unloads of ``bpm`` skip the pre-flight. A failure is ``kernel_abi_unsupported``.
 Beside it the pre-flight runs ``kernel_lsm_hooks``: it reads the hooks
 of every ``lsm`` and ``lsm.s`` program from the embedded ``bpf2`` and
 ``seal`` objects and refuses a kernel whose BTF has no
@@ -194,6 +194,11 @@ where the caller is the loader.
    * - loader: ``BPF_MAP_CREATE``, ``BPF_MAP_UPDATE_ELEM``,
        ``BPF_MAP_FREEZE``, ``BPF_PROG_LOAD`` through ``bpf_sys_bpf()``
      - As gen_loader recorded them.
+   * - ``BPF_MAP_UPDATE_ELEM``, ``BPF_MAP_FREEZE``
+     - A upatch with usdt programs only: one update of libbpf's
+       ``__bpf_usdt_specs`` map per signed spec, the key its index and
+       the value ``struct __bpf_usdt_spec`` with this host's
+       ``struct pt_regs`` offsets, then the freeze of that map.
    * - ``BPF_RAW_TRACEPOINT_OPEN``, ``BPF_LINK_CREATE``
      - One per program, with the attributes of its attach kind in the
        table below.
@@ -204,7 +209,17 @@ where the caller is the loader.
      - Links at ``upatches/<name>/link`` or ``link_<n>``, serializer
        programs at ``serializers/<map>``, the test-run program at
        ``test``, each XDP program at ``xdp_prog_<n>``, maps at
-       ``maps/<map>``, under ``/run/shirudo/bpffs``.
+       ``maps/<map>``, a config upatch's map at ``config``, under
+       ``/run/shirudo/bpffs``.
+   * - ``BPF_OBJ_GET``, ``BPF_MAP_LOOKUP_ELEM``
+     - For a config upatch, the base's outer map at
+       ``upatches/<base>/maps/<map>`` and the slot at its ``key``, which
+       must hold no map.
+   * - ``BPF_MAP_UPDATE_ELEM``
+     - For a config upatch, the base's outer map, ``key`` the slot,
+       ``value`` the config's map, ``flags`` ``BPF_ANY``. The kernel
+       refuses a map whose type, sizes or flags differ from the outer
+       map's template.
 
 The attach kinds are those of :doc:`/upatches/write/attach-kinds`,
 numbered as in the signed attach metadata. Every call is
@@ -273,6 +288,12 @@ numbered as in the signed attach metadata. Every call is
      - ``target_fd`` a perf event of the uprobe PMU, below.
      - Perf event type, the file offset as signed and
        ``ref_ctr_offset`` 0.
+   * - 14: ``usdt`` and ``usdt.s``
+     - ``BPF_TRACE_UPROBE_MULTI``
+     - As for kind 7, with ``cookies`` each site's spec id and
+       ``ref_ctr_offsets`` each site's semaphore offset, or 0.
+     - Offset count, no return flag, and each site's offset, semaphore
+       offset and cookie as signed.
 
 A kprobe link's perf event comes from ``perf_event_open(2)`` with
 ``type`` read from ``/sys/bus/event_source/devices/kprobe/type``,
@@ -283,7 +304,18 @@ the same call on the uprobe PMU, ``/sys/bus/event_source/devices/uprobe``,
 with ``config1`` the path ``/proc/self/fd/<n>`` of the target binary's
 checked descriptor and ``config2`` the recorded file offset.
 
-An unload directive makes the first four calls and no others.
+An unload directive makes the first four calls and no others. The
+unload of a config upatch then empties its slot, with
+``BPF_OBJ_GET`` and ``BPF_MAP_LOOKUP_ELEM`` as at the load, when the slot
+holds the map of the config's ``config`` pin, which
+``BPF_OBJ_GET_INFO_BY_FD`` names. ``lsm/bpf`` refuses
+``BPF_MAP_DELETE_ELEM``, so the unload creates an empty map with the
+type, sizes and flags of the config's, named ``shirudo_empty`` and
+without BTF (``BPF_MAP_CREATE``), freezes it (``BPF_MAP_FREEZE``) and
+puts it into the slot with ``BPF_MAP_UPDATE_ELEM`` and ``BPF_ANY``, the
+only flag an ``ARRAY_OF_MAPS`` takes. A load takes a slot that holds
+such a map, which ``BPF_MAP_GET_FD_BY_ID`` and
+``BPF_OBJ_GET_INFO_BY_FD`` recognize, as free.
 
 ``init`` loads ``bpf2`` and ``seal`` with libbpf (``BPF_BTF_LOAD``,
 ``BPF_MAP_CREATE``, ``BPF_PROG_LOAD`` of ``BPF_PROG_TYPE_LSM``), attaches
@@ -307,12 +339,22 @@ Extended attributes
    * - ``security.bpf.shirudo.payload``
      - The 32-byte payload digest on each upatch's pin directory in the
        private bpffs.
+   * - ``security.bpf.shirudo.probed``
+     - Beside it, the device and inode of the file each uprobe program
+       of the upatch probes.
+   * - ``security.bpf.shirudo.uprobe``
+     - Beside them, the signed path of the first ``uprobe`` or
+       ``uretprobe`` program, which the location of the upatch names.
    * - ``security.bpf.shirudo.policy``
      - The 8-byte policy bitset of an executable, which the seal adds to
        the task's bits at exec.
    * - ``security.bpf.shirudo.ancestor``
      - The mark on each directory between the state root and the root
        of its file system, which the seal guards against a rename.
+   * - ``security.bpf.shirudo.target``, ``security.bpf.shirudo.why``
+     - On the directory boot restore leaves in the private bpffs for a
+       upatch it left out: the path of the uprobe target and what it
+       found there.
 
 LSM hooks
 ---------
@@ -361,17 +403,17 @@ LSM hooks
    * - ``inode_create``, ``inode_symlink``, ``inode_mknod``,
        ``inode_rename`` (all sleepable)
      - ``seal``
-     - Carried patch 0004, for the read of ``dentry->d_parent``
+     - Carried patch 0023, for the read of ``dentry->d_parent``
    * - ``inode_mkdir``, ``inode_link``, ``inode_set_acl``,
        ``inode_remove_acl``, ``inode_file_setattr``, ``inode_copy_up``
        (all sleepable)
      - ``seal``
-     - Carried patch 0003, and 0004 for ``inode_mkdir`` and
+     - Carried patch 0022, and 0023 for ``inode_mkdir`` and
        ``inode_link``
 
 A hook the kernel's BTF lacks fails the pre-flight check
-``kernel_lsm_hooks``, before ``init`` loads anything. :doc:`enforcement`
-gives each hook's verdicts.
+``kernel_lsm_hooks``, before ``init`` loads a BPF object.
+:doc:`enforcement` gives each hook's verdicts.
 
 Kfuncs and helpers
 ------------------
@@ -480,12 +522,14 @@ Process setup and prctl
    * - ``personality(PER_LINUX)``
      - Drops the personality flags the caller passed down, ``UNAME26``
        among them, which would have ``uname()`` report a 2.6 release to
-       the tree selector. A failure ends the command.
+       the tree selector. If the call fails, shirudo exits with status 1
+       before it runs the command.
    * - ``setrlimit(RLIMIT_FSIZE, RLIMIT_CPU)`` to unlimited,
        ``setitimer()`` of the three interval timers to zero
      - Exec keeps the limits and timers the caller set, with which the
        kernel would stop the command by ``SIGXFSZ``, ``SIGXCPU`` or
-       ``SIGALRM``. A failure ends the command.
+       ``SIGALRM``. If a call fails, shirudo exits with status 1 before
+       it runs the command.
    * - ``prctl(PR_SET_DUMPABLE, 0)``, ``prctl(PR_SET_NO_NEW_PRIVS, 1)``,
        ``prctl(PR_SET_PTRACER, 0)``
      - Process hardening before every command.

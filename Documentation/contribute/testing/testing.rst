@@ -35,34 +35,78 @@ Before you begin
 - For the tests that boot a VM: a readable and writable ``/dev/kvm``,
   a locked-memory limit (``ulimit -l``) of ``unlimited``, which the
   shirudo binaries the runner calls require, an x86-64 or arm64 host,
-  and podman or Docker, in which the bundle a VM boots builds; with
+  and Podman or Docker, in which the bundle a VM boots builds; with
   ``BUILD_CONTAINER=0`` it builds on the host instead, which then needs
   what ``make target`` needs. On Ubuntu,
   ``.github/scripts/tests.sh setup`` installs ``cloud-image-utils``,
   ``dracut-core``, ``file``, ``isc-dhcp-client``, ``libguestfs-tools``,
   ``qemu-system-x86``, ``qemu-utils``, ``swtpm``, ``swtpm-tools``,
   ``tpm2-tools`` and the swtpm TCTI ``libtss2-tcti-swtpm0t64`` among
-  others; ``tpm2-tss`` carries that TCTI on Fedora. :src:`testing/vm/run.sh` names the packages
-  it misses with an install command for ``apt-get`` or ``dnf``. The
-  bundle carries the TPM simulator helper, so
-  :src:`testing/vm/build-bundle.sh` builds no bundle without
-  ``libtpms-dev``.
+  others; ``tpm2-tss`` carries that TCTI on Fedora and Arch Linux. It
+  also links ``/usr/lib/systemd/systemd-pcrphase`` to
+  ``systemd-pcrextend`` where the first is missing: dracut 060, as on
+  Ubuntu 24.04, looks for that name before it puts the PCR phase unit
+  into an initrd, and systemd 255 installs the tool under the second.
+  :src:`testing/vm/run.sh` names the packages it misses with an install
+  command for ``apt-get``, ``dnf`` or ``pacman``. The bundle carries the
+  TPM simulator helper, so :src:`testing/vm/build-bundle.sh` builds no
+  bundle without ``libtpms-dev``.
 - For the end-to-end tests: Docker on the host, and network access the
   first time, when the runner adds clang 23 from apt.llvm.org and the
   operator's build dependencies, a JDK among them, to the image of the
-  operator VM.
+  operator VM. Every run needs network access too, because the operator
+  VM fetches the libraries of :src:`upatches/java-pqc-tls/` and
+  :src:`upatches/java-sql-inj/` from Maven Central, or from Google's
+  mirror of it when Central refuses. After the ``fetch-libs.sh`` of each
+  has run on the host once, the operator VM finds them in the package's
+  ``target/libs/`` of the checkout and does not download them. The main
+  end-to-end shard of the ``CI suite`` keeps those directories in the
+  Actions cache.
+
+The ``CI suite`` workflow runs the x86-64 unit and script checks,
+four functional shards, and the end-to-end tests in parallel jobs.
+The functional shards run the two upatch families, tamperproof, the BPM
+families, and the remaining families, each booting two families' VMs at
+a time. The arm64 host job runs unit, script, and host functional tests
+together.
+The end-to-end tests run in two shards. The trees shard runs ``t9122`` to
+``t9125`` with a registry and fresh target VMs on a separate runner.
+The main shard runs the other end-to-end tests with the operator VM and
+the keepalive backend. The required ``CI end-to-end tests`` check waits
+for both shards.
+
+The merge queue tests a pull request again on top of the changes that
+land before it, and runs only what such a change most often breaks: the
+gcc and clang jobs of ``Build`` with their unit tests, ``Build every
+commit``, the documentation, the sign-offs, and the checkpatch, SPDX,
+ShellCheck and unused-function jobs of ``Lint``. The ``CI suite``, the
+arm64 and scan-build jobs, sparse, Coccinelle and the packages run on the
+pull request and on every push to ``main``. In the merge queue their jobs
+pass without running. The riscv64 build runs on pushes to ``main`` alone.
+
+On pull requests and pushes to ``main``, Lint runs the full-tree Coccinelle
+and unused-function checks. The CI suite and sanitizer jobs still run the
+self-tests for both scripts. Local, manually dispatched, and sanitizer
+tag runs also scan the full tree as part of ``ci-checks``.
 
 The ``CI suite`` workflow uses the x86-64 CI kernel package.
 :src:`testing/vm/kernel-artifact.sh` pins its build run ID and checksums.
 When a change touches the kernel build inputs, CI builds packages for
 x86-64 and arm64 using the bpf-next commit recorded in
-:src:`testing/kernel/bpf-next.commit` and the patches and configuration in
-:src:`testing/kernel/`. Both builds must pass and the test VM uses the
+:src:`kernel/bpf-next.commit` and the patches and configuration in
+:src:`kernel/`. Both builds must pass and the test VM uses the
 x86-64 package from that run. For a manual CI run, set ``kernel_run_id``
 to use a ``kernel-packages-x86-64-ci`` artifact from a shirudo Actions run.
 Setup extracts the packages, checks BTF for the signed-loader ABI and
 every LSM hook a program of ``bpf/`` attaches to, and stages the result
 for the test VM.
+
+The same changes start the ``Build production kernel packages``
+workflow on a pull request, which checks the production configuration
+for x86-64, arm64 and riscv64 (``build-kernel.sh --profile full
+--config-only``) without building it. The workflow builds the packages
+every night on ``main`` and on manual dispatch. No test boots the
+production kernel.
 
 To update the published pin, dispatch ``Build kernel packages`` on
 shirudo's ``main``, then dispatch ``Publish test kernel`` with the
@@ -77,14 +121,79 @@ Land kernel input changes first. After publishing their bundles, update
 the pin in the same change as any shirudo code that requires the new
 kernel.
 
-Host userspace coverage
------------------------
+``Publish Rust BPF sysroot`` checks Rust's stable channel daily and
+publishes ``rust-bpf-sysroot-<version>-v4`` in the `GitHub pre-releases
+<https://github.com/shirudo-dev/shirudo/releases>`__ for versions whose
+``rust-std`` lacks ``bpfel-unknown-none``. Download the release assets
+and extract the archive to a versioned shirudo directory:
 
-On every run of the ``CI suite``, the x86-64 job builds its host userspace C
-binaries with coverage instrumentation. It sends an LCOV report to Coveralls
-after the existing test steps pass. The ``main`` reports provide a baseline for
-pull request coverage comparisons. Reports exclude test code, vendored code,
-QEMU guests and BPF programs.
+.. code-block:: sh
+
+   version=1.100.1
+   sysroot="/usr/share/shirudo/rust-bpf/$version-v4"
+   rustup toolchain install "$version" --profile minimal &&
+   sha256sum --check SHA256SUMS &&
+   sudo mkdir -p "$sysroot" &&
+   sudo tar -xf "rust-std-$version-bpfel-unknown-none-v4.tar.zst" -C "$sysroot"
+
+For direct compilation, pass ``--sysroot "$sysroot"`` to rustc. Use the
+rustup compiler whose version and commit hash match
+``rustc-vV.txt`` in the archive or the separate release asset. The archive
+contains libraries compiled for BPF CPU
+``v4``. See ``build-info.txt`` for the Rust flags and Cargo settings.
+
+The merge queue and the schedule start the runs on ``main``, so GitHub
+tells no one when one fails. The ``Main status`` workflow opens an issue
+labeled ``area/ci/main`` instead, ``main: <workflow> fails``, with the
+commit, the run, the jobs that failed and a link to the changes since
+the workflow last passed, which for a scheduled run can be a night of
+merges. A later failure on ``main`` adds its run to the issue, and the
+workflow's next pass there closes it. A run of a pull request or one
+started by hand does not count.
+
+.. raw:: html
+
+   <details>
+   <summary>CI dashboard</summary>
+
+Open the `CI dashboard <ci-status.html>`__ to see the last 24 hours of
+workflow and check results for ``main``. Select a cell to see its results
+and follow the links to GitHub. If GitHub rate-limits the refresh, the
+dashboard keeps showing saved results and displays when it can retry.
+
+.. raw:: html
+
+   </details>
+
+Coverage
+--------
+
+CI makes no coverage report: the ``CI suite`` tests the binaries as they
+ship, without instrumentation. Make the report on a host with ``lcov``,
+from a clean checkout:
+
+.. code-block:: console
+
+   $ make tests COVERAGE=1
+   $ .github/scripts/coverage.sh
+
+``coverage/shirudo.lcov`` is the report. With ``COVERAGE=1`` the bundle
+carries a target built with gcov and the notes of that build, and every
+shirudo process in a guest, from ``init`` in the initrd on, writes its
+counters under ``/run/shirudo-gcov`` when it exits. A guest packs them
+into its result directory before it powers off, a node of the end-to-end
+test when ``run.sh --stop`` asks it to, and :src:`testing/vm/run.sh` keeps
+them in ``build/test-vm/coverage/``. :src:`.github/scripts/coverage.sh`
+reads them in the build container, whose gcov matches the compiler of the
+target, and merges them with the host's.
+
+If the tests ran under ``sudo``, pass ``--sudo-container`` to
+``coverage.sh`` to reuse root's build image for guest coverage.
+
+The report leaves out test code, vendored code and BPF programs, and
+records no coverage for a process that is killed, as the loads that
+``t6143`` and ``t6144`` interrupt are, since gcov writes its counters at
+exit.
 
 Check the quickstart and quick guides
 -------------------------------------
@@ -161,11 +270,11 @@ Test tiers
 
 ``make tests`` in the checkout root, or ``make -C testing``, runs the
 unit, CI check, functional, end-to-end and backend tiers in that order.
-``BACKEND=0`` leaves out the backend tier, which needs docker or podman
+``BACKEND=0`` leaves out the backend tier, which needs Docker or Podman
 and reads no C: the sanitizer runs pass it. The fuzz targets and the
 proofs run on their own. CI runs the
-proofs only after a push to main, in the ``Proofs`` workflow, never on a
-pull request: :doc:`proofs` says which to run for a change.
+proofs every night on main, in the ``Proofs`` workflow, never on a pull
+request: :doc:`proofs` says which to run for a change.
 
 Each functional family with target tests gets a fresh VM. The VM runner
 caches the generated dracut initrd in ``build/test-vm/cache/initrd/``
@@ -180,7 +289,7 @@ A shell test is named ``t<F><K><NN>-<what>.sh``:
 - ``F`` is the numbered family. A family may have multiple named
   directories when tests need separate VM suites.
 - ``K`` is ``0`` for an operator test, which runs on the build host
-  without root, a kernel or a TPM of its own, and ``1`` for a target
+  without root, a guest kernel or a TPM, and ``1`` for a target
   test, which runs as root in the family's VM against an initialized
   target.
 - ``NN`` orders the tests of a family and kind, and is the order they
@@ -206,17 +315,24 @@ A shell test is named ``t<F><K><NN>-<what>.sh``:
      - ``functional/signing/``
      - Keys, signatures, vouching, revocation and the trusted set
    * - 3
-     - ``functional/upatch/``
+     - ``functional/upatch/``, ``functional/upatch-many/``,
+       ``functional/upatch-java-many/``
      - The ``.upatch`` container, attach metadata, decoders,
-       serializers, signed policy labels, load, unload and ``upatch get``
+       serializers, signed policy labels, load, unload and ``upatch get``;
+       ``upatch-many`` boots a separate VM for the eighty upatches
+       ``t3108`` loads, which CI boots beside ``upatch``'s, and
+       ``upatch-java-many`` one for the Java shields ``t3127`` loads and
+       unloads, as many as ``TEST_JAVA_SHIELDS`` says
    * - 4
      - ``functional/tpm/``
      - TPM structures, the measurement register, the eventlog,
        attestation, the initrd binding and the register guard
    * - 5
-     - ``functional/image/``
+     - ``functional/image/``, ``functional/image-reboot/``
      - Runtime and config images, settings, keys, activation,
-       revocation and interruption
+       revocation and interruption; ``image-reboot`` boots a separate VM
+       twice, for what only the next boot does with a config and with
+       the archived upatches
    * - 6
      - ``functional/tamperproof/``, ``functional/labels/``
      - Attacks on the admission and BPF command policy, bpffs, the
@@ -224,12 +340,18 @@ A shell test is named ``t<F><K><NN>-<what>.sh``:
        keyrings and the TPM path
    * - 7
      - ``functional/bpm/``, ``functional/bpm-segments/``,
-       ``functional/bpm-pending/``
+       ``functional/bpm-pending/``, ``functional/bpm-migrate/``,
+       ``functional/bpm-java/``, ``functional/bpm-limit/``
      - Package commands, Beefile policy labels, publishing and the
-       upatch tree; ``bpm-segments`` boots a VM of its own, whose node
+       upatch tree; ``bpm-segments`` boots a separate VM, whose node
        starts without a tree, for the walk through a tree's segments
-       and the keepalive window over them, and ``bpm-pending`` one for
-       a pending operation a later segment no longer holds
+       and the keepalive window over them, ``bpm-pending`` one for
+       a pending operation a later segment no longer holds, and
+       ``bpm-migrate`` one for a node that leaves its tree for another
+       tree, ``bpm-java`` one for trees of Java upatches with a JVM
+       running, and ``bpm-limit`` one that fills a target with upatches,
+       which ``make -C testing functional/bpm-limit`` runs and no other
+       goal or CI shard does
    * - 8
      - ``functional/otel/``
      - Map export, the status keepalive, OTLP transport and TLS policy
@@ -246,13 +368,19 @@ a Python companion with the same stem, such as
 
 ``t4003`` and ``t4004`` carry operator numbers but test the register
 before ``init``. They skip on the build host and run in a separate VM
-that the ``tpm`` family boots without the production initrd.
+that the ``tpm`` family boots without the production initrd. ``t5010``
+is the second of the kind: it checks that ``init`` refuses a boot config
+that vouches for a signer whose key is not ML-DSA-87, and runs in a
+separate VM that the ``image`` family boots with such a config.
 
-``t9109`` to ``t9114`` carry target numbers but run on the host:
-:src:`testing/end2end/host.sh` runs them after node A's suite, ``t9109``,
-``t9110``, ``t9112``, ``t9111``, ``t9113`` and then ``t9114``, against
-other nodes (see :ref:`testing-two-nodes`), and node A's runner leaves
-them out.
+``t9109`` to ``t9115``, ``t9121`` to ``t9127``, ``t9131``, ``t9132``, ``t9134`` and ``t9135`` carry target
+numbers but run on the host: :src:`testing/end2end/host.sh` runs them
+after node A's suite, ``t9109``, ``t9110``, ``t9112``, ``t9111``,
+``t9121``, ``t9113``, ``t9127``, ``t9114``, ``t9122``, ``t9123``,
+``t9124``, ``t9125``, ``t9126``, ``t9131``, ``t9132``, ``t9134``,
+``t9135`` and then
+``t9115``, against other nodes (see :ref:`testing-two-nodes`), and node
+A's runner leaves them out.
 
 Run the tests
 -------------
@@ -305,7 +433,7 @@ uses the binaries in the checkout root, so build them first:
 A target test runs only in a VM, with its family or by hand in an
 interactive VM, see :ref:`testing-by-hand`.
 
-CI builds with both GCC and Clang using ``-Werror``.
+CI builds with both GCC and clang using ``-Werror``.
 Use ``-B`` when switching ``CC`` to avoid reusing objects:
 
 .. code-block:: console
@@ -346,14 +474,15 @@ Run under the sanitizers
 
 ``SANITIZE`` instruments the host binaries and the test helpers. The BPF
 objects are unaffected. Recovery is off, so every report fails the run.
-CI runs the same with gcc and with clang.
+CI runs the same with GCC on each pull request, and with GCC and with
+clang on each push to ``main``.
 
 ``SANITIZE=thread`` runs the same tests under ThreadSanitizer, which
 reports data races and, in a signal handler, a call that is not
 async-signal-safe or a changed ``errno``. shirudo starts no thread and
-installs no signal handler, so it reports nothing today; the ``TSan``
-leg of the ``Sanitizers`` workflow runs it with clang so that the first
-one added is checked.
+installs no signal handler, so it reports no race and no unsafe call
+today; the ``TSan`` leg of the ``Sanitizers`` workflow runs it with
+clang on each push to ``main`` so that the first one added is checked.
 
 These three CI jobs install dependencies with
 :src:`.github/scripts/sanitizer-deps.sh` inside a disposable LVH guest.
@@ -399,8 +528,16 @@ leaves out the decoder's unit tests and fuzz target: LuaJIT's
 interpreter is assembly, which no sanitizer instruments, so the values
 it hands back would read as uninitialized. ASan and UBSan cover those.
 The ``MSan`` job of the ``Sanitizers`` workflow runs the same, the fuzz
-targets for 60 seconds on each push and pull request and for ten
-minutes in a run started by hand.
+targets for 60 seconds on each push to ``main``, for 10 seconds on a
+pull request, in which each still runs its seeds, and for 10 minutes in
+a run started by hand.
+
+MemorySanitizer sees what libc writes only through the functions it
+intercepts, and ``scandirat()`` is not one of them. Under
+``SANITIZE=memory`` the unit harness wraps it and marks the entries it
+reads as written (:src:`testing/unit/unit.c`). A report on memory that
+libc allocated and the code under test reads means another function
+without an interceptor: wrap it there the same way.
 
 Run the fuzz targets
 --------------------
@@ -447,7 +584,7 @@ like any new crash.
 
 The ``libFuzzer`` job of the ``Sanitizers`` workflow runs every target
 for 60 seconds on each push to ``main`` and each pull request, and for
-ten minutes in a run started by hand from the Actions page. Every run
+10 minutes in a run started by hand from the Actions page. Every run
 starts from the corpus the last push to ``main`` or run by hand kept in
 the Actions cache, and only those runs save it: a pull request keeps
 what it finds to itself. When a run fails, the inputs that crashed are
@@ -473,18 +610,19 @@ libFuzzer builds. Its compiler passes must be built for clang 23:
    $ PATH=$PWD/build/afl/bin:$PATH make -C testing afl AFL_SECONDS=600 \
          FUZZ_CORPUS=$PWD/build/fuzz-corpus
 
-``AFL_SECONDS`` is the time per target, ten minutes by default, and
+``AFL_SECONDS`` is the time per target, 10 minutes by default, and
 ``FUZZERS``, ``FUZZ_JOBS`` and ``FUZZ_CORPUS`` work as for
 ``make -C testing fuzz``. What AFL++ queued goes into the same kept
 corpus, which the next libFuzzer run merges down. A crash fails the run
 and leaves its input in ``testing/fuzz/crash-afl-<target>-<n>``; the
 libFuzzer build of the target reproduces it like any other input.
 
-The ``afl-fuzz`` job of the ``Sanitizers`` workflow runs every target
-under AFL++ when the ``libFuzzer`` job does, for as long, and saves its
-corpus when that job does. Each starts from the newest corpus either
-kept, so that what one finds the other starts from. What crashed is in
-the job's ``afl-fuzz-crashes`` artifact.
+The ``afl-fuzz`` workflow, :src:`.github/workflows/afl.yml`, runs
+every target under AFL++ for 10 minutes every night and in a run
+started by hand, and saves its corpus on ``main``. Its run and the
+``libFuzzer`` job each start from the newest corpus either kept, so
+that what one finds the other starts from. What crashed is in its
+``afl-fuzz-crashes`` artifact.
 
 Use the test VM
 ---------------
@@ -493,8 +631,16 @@ The test VM plays a production target. It boots a test kernel, an
 Ubuntu cloud image and a software TPM, and runs ``init`` from a dracut
 initrd with the dm-verity runtime image and a signed config image. The
 family runs, the end-to-end run and the interactive VM all boot it.
+The prepared Ubuntu image masks ``multipathd.service`` and
+``multipathd.socket``. The VMs use virtio disks, and the test kernel
+has no device-mapper multipath support.
 
-A family's VM runs its target tests itself and powers off. The
+A family's VM runs its target tests itself and powers off. The VM of
+``image-reboot`` runs its tests, reboots and runs them again before it
+powers off: the reboot keeps the disk and resets the TPM, and a test
+reads which boot it is in from ``SHIRUDO_TEST_BOOT``, ``1`` or ``2``, and
+keeps what it carries across in ``SHIRUDO_TEST_RESULTS``. The second
+boot's output follows the first in ``result/guest.log``. The
 end-to-end VM prepares itself the same way and waits while the host runs
 its target tests over SSH, then powers off. The operator VM of the
 end-to-end test has no TPM and no shirudo kernel arguments; it builds
@@ -511,7 +657,7 @@ A goal of ``make -C testing`` that finds no kernel under
 for the VM architecture. A target VM goal uses its kernel image, and a
 build uses its BTF unless ``BPF_VMLINUX_BTF`` or ``BPF_VMLINUX_H`` names
 another source. ``fetch`` downloads the architecture's ZIP from the
-pinned run's ``test-kernel-<run-id>`` prerelease in
+pinned run's ``test-kernel-<run-id>`` pre-release in
 ``shirudo-dev/shirudo`` with ``curl``. It checks the pinned SHA-256 before
 extracting the ZIP with Python 3.
 
@@ -561,7 +707,9 @@ and everything it signs, :src:`testing/vm/build-bundle-payload.sh` does
 in the build container: Ubuntu 26.04, the release the VMs run, with its
 OpenSSL 3.5, the static archives its ``libcrypto.a`` names, which
 :src:`.github/scripts/install-static-libcrypto-deps.sh` installs as it
-does in CI, and clang 23, so that it needs nothing of the host's
+does in CI, clang 23, and the JDK that compiles the Java agent of
+:src:`testing/fixtures/java-agent` with the class of
+:src:`upatches/java-agent`, so that it needs no tool of the host's
 toolchain and what it puts into a guest links against the guest's
 libraries. The image builds from :src:`testing/container/Containerfile` on
 first use, with network access, and is tagged ``shirudo-build:<hash>``
@@ -593,7 +741,7 @@ Boot an interactive VM
 
    .. code-block:: console
 
-      # make -C testing vm VM_NAME=<name>
+      $ make -C testing vm VM_NAME=<name>
 
    ``<name>`` names the VM state directory
    ``build/test-vm/vms/<name>/``. Without ``VM_NAME`` the script picks a
@@ -604,10 +752,13 @@ Boot an interactive VM
 
    .. code-block:: console
 
-      # make -C testing vm-ssh VM_NAME=<name>
+      $ make -C testing vm-ssh VM_NAME=<name>
 
    Without ``VM_NAME``, ``vm-ssh`` connects to the most recently created
-   VM.
+   VM. From a terminal, the shell it opens has ``shirudo`` as an alias
+   of ``shirudo-runtime``; with ``VM_SSH_COMMAND`` or a script on its
+   standard input it sets none, and the command names
+   ``shirudo-runtime`` itself.
 
 3. Verify that the guest is an initialized target:
 
@@ -615,19 +766,19 @@ Boot an interactive VM
 
       target# shirudo-runtime status
 
-4. Attach to the serial console when SSH does not answer. ``Ctrl-]``
-   detaches:
+4. Attach to the serial console when SSH does not answer, which needs
+   ``socat``. ``Ctrl-]`` detaches:
 
    .. code-block:: console
 
-      # make -C testing vm-console VM_NAME=<name>
+      $ make -C testing vm-console VM_NAME=<name>
 
 5. Stop the VM and keep its state, or remove its state and logs:
 
    .. code-block:: console
 
-      # make -C testing vm-stop VM_NAME=<name>
-      # make -C testing vm-clean VM_NAME=<name>
+      $ make -C testing vm-stop VM_NAME=<name>
+      $ make -C testing vm-clean VM_NAME=<name>
 
    Without ``VM_NAME``, ``vm-clean`` stops every VM and removes the state
    and logs of them all, ``build/test-vm/vms/`` and
@@ -762,18 +913,28 @@ storage.
 ``make stack-up`` is shorthand for ``make oci telemetry``. Start the VM
 with ``make vm``.
 
-When ``make quote-check`` has built
-``tools/quote-check/shirudo-quote-check``, ``make telemetry`` also turns
-that ClickHouse into a keepalive backend: it installs the checker as
-``tpm_quote_check`` and loads the schema of :src:`tools/backend/`, and
-its collector runs :src:`testing/vm/otelcol-stack.yaml`, which writes
-every log record into ``otel.otel_logs`` as well, where the backend reads
-the keepalives. The VM then shows in ``shirudo.node_status``, and
-:doc:`/operate/backend/xtop` reads them:
+Each of the three writes ``build/test-vm/stack/env``, and ``make
+stack-up`` ends with a ``Shell:`` line that names it. A shell that reads
+the file, ``. build/test-vm/stack/env``, has the checkout's ``shirudo``
+and ``shirudo-build`` on ``PATH``, the bundle's operator key directory
+in ``KEYS``, the stack's CA in ``BPM_OCI_CA_FILE``, the tree the VM
+follows in ``TREE`` and the stack's ClickHouse client in
+``CLICKHOUSE_CLIENT``, as the commands of :doc:`/start/guides/index`
+use them.
+
+``make telemetry`` and ``make stack-up`` first build
+``tools/quote-check/shirudo-quote-check``, as ``make quote-check`` does,
+and turn that ClickHouse into a keepalive backend with it: they install
+the checker as ``tpm_quote_check`` and ``node_signature_check`` and
+load the schema of
+:src:`tools/backend/`, and the collector runs
+:src:`testing/vm/otelcol-stack.yaml`, which writes every log record into
+``otel.otel_logs`` as well, where the backend reads the keepalives. The
+VM then shows in ``shirudo.node_status``, and
+:doc:`/operate/backend/read/xtop` reads them:
 
 .. code-block:: console
 
-   $ make quote-check
    $ make stack-up
    $ make vm
    $ make xtop
@@ -795,8 +956,8 @@ which is also its host name, and the ``version_id`` of the bundle's
 shirudo, the build the VM boots, in ``shirudo-build`` beside it.
 ``make vm-enroll`` gathers the ``enroll.json`` of every VM under
 ``build/test-vm/vms/`` into ``build/test-vm/enroll.json`` and loads it
-into the stack's backend with one ``enroll-put``, so that the VMs read
-``enrolled``, then allows their builds with
+into the stack's backend with one ``enroll-put``, after adding its
+tenant with ``tenants-put``, so that the VMs read ``enrolled``, then allows their builds with
 :src:`tools/put-shirudo-build`, so that check 3 does not fail them as
 ``(not expected)``. It prints the file and each command before it runs
 it:
@@ -805,23 +966,26 @@ it:
 
    $ make vm-enroll
    $ cat build/test-vm/enroll.json
-   {"source": "test-vm", "nodes": [
-    {"ak_name": "000b…", "ek_name": "000b…", "node_id": "interactive-Xa3k9q"},
-    {"ak_name": "000b…", "ek_name": "000b…", "node_id": "interactive-pL2m7c"}
+   {"source": "test-vm", "tenant": "acme", "nodes": [
+    {"ak_name": "000b...", "ek_name": "000b...", "node_id": "interactive-Xa3k9q"},
+    {"ak_name": "000b...", "ek_name": "000b...", "node_id": "interactive-pL2m7c"}
    ]}
+   $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/tenants-put acme
+   tenants-put: acme: already known
+   tenants-put: added tenants: 0
    $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/enroll-put build/test-vm/enroll.json
-   enroll-put: 000b… (ek_name 000b…, node_id interactive-Xa3k9q): already enrolled
-   enroll-put: 000b… (ek_name 000b…, node_id interactive-pL2m7c): enrolled
+   enroll-put: 000b... (ek_name 000b..., node_id interactive-Xa3k9q, tenant acme): already enrolled
+   enroll-put: 000b... (ek_name 000b..., node_id interactive-pL2m7c, tenant acme): enrolled
    enroll-put: loaded bindings: 2
-   $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/put-shirudo-build --note 'test-vm build' 6e52d48e…
-   put-shirudo-build: 6e52d48e…: allowed
+   $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/put-shirudo-build --note 'test-vm build' 6e52d48e...
+   put-shirudo-build: 6e52d48e...: allowed
 
 A VM enrolled before, and a build allowed before, are loaded again,
-which changes nothing, so run it
-after each ``make vm``, before the VM's first keepalive or after. A VM
-stopped but not removed with ``make vm-clean`` keeps its state directory
-and is enrolled too. ``VM_NAME=<name>`` enrolls that VM alone, from its
-own ``enroll.json``.
+which leaves the backend's enrollments and allowed builds as they were,
+so run it after each ``make vm``, before the VM's first keepalive or
+after. A VM stopped but not removed with ``make vm-clean`` keeps its
+state directory and is enrolled too. ``VM_NAME=<name>`` enrolls that VM
+alone, from its own ``enroll.json``.
 
 Each ``make vm`` runs the prepared runtime image, and names it in the
 guest's ``/etc/os-release`` as the image ``test-vm``, at a version of the
@@ -833,19 +997,19 @@ view lists what they install and the advisories against it.
 image with ``guestfish``, without booting it, has ``trivy rootfs`` write
 a CycloneDX SBOM of it, and keeps it beside the image, so that every run
 stores the same bytes. The target then stores each SBOM with
-:doc:`/operate/backend/sbom-put` in ``build/test-vm/stack/sbom/``, loads
-the store with :doc:`/operate/backend/sbom-scan`, and refreshes
+:doc:`/operate/backend/run/jobs/sbom-put` in
+``build/test-vm/stack/sbom/``, loads the store with
+:doc:`/operate/backend/run/jobs/sbom-scan`, and refreshes
 ``node_vulns``, which would otherwise show the findings only at its next
-refresh, up to 5 minutes later, printing each command before it runs
-it:
+refresh, up to 5 minutes later, printing each command before it runs it:
 
 .. code-block:: console
 
    $ make vm-sbom
-   $ tools/backend/jobs/sbom-put --store file://build/test-vm/stack/sbom --image-id test-vm --image-version 2db4c1808e8a build/test-vm/cache/runtime/rootfs-….cdx.json
-   sbom-put: test-vm/2db4c1808e8a/-: stored, sha256 7596…, components: 692
+   $ tools/backend/jobs/sbom-put --store file://build/test-vm/stack/sbom --tenant - --image-id test-vm --image-version 2db4c1808e8a build/test-vm/cache/runtime/rootfs-....cdx.json
+   sbom-put: -/test-vm/2db4c1808e8a/-: stored, sha256 7596..., components: 692
    $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/sbom-scan --store file://build/test-vm/stack/sbom
-   sbom-scan: test-vm/2db4c1808e8a/-: ok, components: 692, findings: 2680
+   sbom-scan: -/test-vm/2db4c1808e8a/-: ok, components: 692, findings: 2680
    sbom-scan: loaded images: 1, findings: 2680
    $ docker exec -i shirudo-dev-clickhouse clickhouse-client --query 'SYSTEM REFRESH VIEW shirudo.node_vulns_mv; SYSTEM WAIT VIEW shirudo.node_vulns_mv'
 
@@ -853,25 +1017,28 @@ It needs ``trivy`` and its advisory database on the host, which the scan
 never updates: run ``trivy image --download-db-only`` first and whenever
 you want newer advisories. Run it again to rescan; an image already
 stored is left as it is. ``VM_NAME=<name>`` loads that VM's image alone.
+The images are stored for no tenant, which only nodes that have not
+enrolled read; ``SBOM_TENANT=<tenant>`` stores them for the tenant the
+VMs enrolled into, which ``make vm-enroll`` added to ``shirudo.tenants``.
 
 ``make shields`` publishes every shield of :src:`upatches/`, the packages
 whose Beefile has an ``[upatches.tree]`` entry, to the stack's registry
 under ``oci://127.0.0.1:15444/shields``, so that xtop's shields view
 lists them as available. It runs :src:`tools/put-shields` with the VM
 bundle's operator key and the ``shirudo`` and ``shirudo-build`` of the
-checkout, then :doc:`/operate/backend/shields-put`, printing each
+checkout, then :doc:`/operate/backend/run/jobs/shields-put`, printing each
 command before it runs it:
 
 .. code-block:: console
 
    $ make shields
    $ tools/put-shields --version 1.0.1 --keys-dir /tmp/shirudo-test-vm-private-1000/operator-keys/keys --catalog build/test-vm/stack/shields.json --new-index oci://127.0.0.1:15444/shields
-   put-shields: pushed oci://127.0.0.1:15444/shields/cve-2025-71093-e1000-tbi-detector:1.0.1 sha256:1fdb…
-   shirudo bpm tree append oci://127.0.0.1:15444/shields/cve-2025-71093-e1000-tbi-detector:1.0.1 --package-digest sha256:1fdb… oci://<registry>/<tree> --tree-id <tree-id>
-   …
+   put-shields: pushed oci://127.0.0.1:15444/shields/cve-2025-71093-e1000-tbi-detector:1.0.1 sha256:1fdb...
+   shirudo bpm tree append oci://127.0.0.1:15444/shields/cve-2025-71093-e1000-tbi-detector:1.0.1 --package-digest sha256:1fdb... oci://<registry>/<tree> --tree-id <tree-id>
+   ...
    $ CLICKHOUSE_CLIENT='docker exec -i shirudo-dev-clickhouse clickhouse-client' tools/backend/jobs/shields-put build/test-vm/stack/shields.json
    shields-put: oci://127.0.0.1:15444/shields/cve-2025-71093-e1000-tbi-detector:1.0.1 cve-2025-71093-e1000-tbi-detector (CVE-2025-71093)
-   …
+   ...
    shields-put: loaded shields: 3
 
 ``SHIELDS`` publishes other shields instead: Beefiles, and directories
@@ -896,10 +1063,10 @@ telemetry`` loads the schema again. Appending a shield
 to ``shirudo/local-tree`` with the command it prints and that key
 delivers it to the VMs.
 
-Without the checker, ``make telemetry`` starts the telemetry stack alone and says so. A
-stack started before the checker was built keeps its collector: run
-``make stack-down``, which also removes the stack's data, before
-``make telemetry`` to add the backend.
+``make -C testing telemetry`` does not build the checker. Without it,
+it starts the telemetry stack alone and says so. A stack started that
+way keeps its collector: run ``make stack-down``, which also removes the
+stack's data, before ``make telemetry`` to add the backend.
 
 ``make vm`` prepares a stable CA even when neither service is running.
 After initialization, it activates the signed ``config-local-stack``
@@ -951,19 +1118,35 @@ by digest, and the registry and collectors use a throwaway CA. Figure 1
 shows the run in order.
 
 .. figure:: /images/contribute-end2end-run.svg
-   :alt: Ten phases in order, one lane each for the host, the
+   :alt: Eleven phases in order, one lane each for the host, the
          containers, the operator VM, node A, node B, the fresh edge node,
-         the second pair and the lone nodes. 1: t9001 on the host, then the containers
+         the later pairs and the lone nodes. 1: t9001 on the host, then the containers
          start. 2: the operator VM publishes, the host loads the example
          tree. 3: node A runs its tests while node B boots. 4: the
          operator verifies node A and stops. 5: the edge node boots while
          the host runs check-otlp and checks node B. 6: t9109, t9110 and
          t9112 on the host. 7: the registry starts again empty and the
-         second pair boots. 8: t9111 on the host. 9, on x86-64 only: the
-         registry starts again empty, a third fresh edge node boots and
-         t9113 runs on the host. 10: the registry starts again empty, a
-         fourth fresh edge node boots and t9114 runs on the host, then
-         teardown.
+         second pair boots. 8: t9111 and t9121 on the host. 9, on x86-64
+         only: the registry starts again empty, a third fresh edge node
+         boots and t9113 and t9127 run on the host. 10: the registry starts again
+         empty, a fourth fresh edge node boots and t9114 runs on the host.
+         11: the registry starts again empty, a fifth fresh edge node
+         boots and t9122 runs on the host; the registry starts again
+         empty, a third pair boots and t9123 runs on the host; the
+         registry starts again empty, a fourth pair boots and t9124 runs
+         on the host; the registry starts again empty, a fifth pair boots
+         and t9125 runs on the host; the registry starts again empty, a
+         sixth pair boots and t9126 runs on the host; the registry
+         starts again empty, an edge node without a TPM boots and t9131
+         runs on the host; the registry starts again empty, a fresh
+         edge node boots and t9132 runs on the host; the registry
+         starts again empty, an edge node with tpm.mode = none boots and
+         t9134 runs on the host; the registry starts again empty, an
+         edge node with a TPM boots and t9135, which moves it off the
+         TPM, runs on the host; on x86-64 only, the
+         registry starts
+         again empty, a sixth edge node boots and t9115 runs on the host,
+         then teardown.
 
    Figure 1. The end-to-end run in order, not to scale. Tinted bars run
    tests.
@@ -976,15 +1159,18 @@ shows the run in order.
    into a package with ``bpm build``, against the headers and
    ``vmlinux.h`` of the package, pushes it with ``bpm push``, appends it
    to a signed upatch tree with ``bpm tree append``, does the same with
-   ``e2e-java``, a Java agent it compiles from
-   :src:`testing/end2end/java-agent/Agent.java` with ``javac``, and
+   the Java agent ``java-agent``, which it builds from
+   :src:`upatches/java-agent`, and with ``e2e-java``, a Java shield it
+   compiles from :src:`testing/end2end/java-agent/E2eShield.java` with
+   ``javac``, and
    picks the nonce the targets attest with. The host publishes the keepalive backend's
    example tree and loads it with the tree ingest job.
 #. Node A boots, activates a signed config that points at the tree and
    the collector, and its units pull, verify, load and export. A JVM
    that a user manager of node A starts after the sync picks up
    ``JAVA_TOOL_OPTIONS`` from ``environment.d`` and runs the agent from
-   its sealed jar; the runtime image carries a JRE for it. Its
+   its sealed jar, which installs the shield; the runtime image carries a
+   JRE for it. Its
    tests, ``t91??``, run over SSH from the host, which writes what they
    print to ``result/guest.log`` as a family's VM does. Node B boots
    beside it.
@@ -999,14 +1185,42 @@ shows the run in order.
    edge node and node B.
 #. Both nodes stop, the registry starts again without a volume, and a
    second fresh edge node and node B boot.
-#. ``t9111`` runs on the host against the second pair, which then
+#. ``t9111`` runs on the host against the second pair, then ``t9121``
+   against its edge node (:ref:`testing-service-retry`). The pair then
    stops.
 #. On x86-64, the registry starts again without a volume and a third
    fresh edge node boots alone; ``t9113`` runs on the host against it
-   (:ref:`testing-shield`).
+   (:ref:`testing-shield`), then ``t9127`` against the same node
+   (:ref:`testing-java-shields`).
 #. The registry starts again without a volume and a fourth fresh edge
    node boots alone; ``t9114`` runs on the host against it
-   (:ref:`testing-sandbox`). Then the nodes and the containers stop.
+   (:ref:`testing-sandbox`).
+#. The registry starts again without a volume and a fifth fresh edge
+   node boots alone; ``t9122`` runs on the host against it
+   (:ref:`testing-snapshots`). The registry starts again without a
+   volume and a third pair of a fresh edge node and node B boots;
+   ``t9123`` runs on the host against them (:ref:`testing-merged`).
+   The registry starts again without a volume and a fourth pair boots;
+   ``t9124`` runs on the host against them
+   (:ref:`testing-merge-update`). The registry starts again without a
+   volume and a fifth pair boots; ``t9125`` runs on the host against
+   them (:ref:`testing-head-segments`). The registry starts again
+   without a volume and a sixth pair boots; ``t9126`` runs on the host
+   against them with the keepalive backend
+   (:ref:`testing-join-classes`). The registry starts again without a
+   volume and an edge node without a TPM boots alone; ``t9131`` runs on
+   the host against it (:ref:`testing-no-tpm`). The registry starts again
+   without a volume and a fresh edge node boots alone; ``t9132`` runs on
+   the host against it (:ref:`testing-node-token`). The registry
+   starts again without a volume and an edge node with
+   ``tpm.mode = none`` boots alone; ``t9134`` runs on the host against it
+   (:ref:`testing-tpm-mode-none`). The registry starts again without a
+   volume and an edge node that is to leave its TPM boots alone;
+   ``t9135`` runs on the host against it (:ref:`testing-tpm-left`). On
+   x86-64, the
+   registry then starts again without a volume and a sixth fresh edge
+   node boots alone; ``t9115`` runs on the host against it
+   (:ref:`testing-tls`). Then the nodes and the containers stop.
 
 The operator VM boots from the runtime image with clang 23 and the build
 dependencies of the operator package added, which the runner prepares
@@ -1021,8 +1235,8 @@ from the files git sees in the checkout and installs it. The operator VM
 and node A name the registry ``registry.test``, at QEMU's address for
 the host, so the tree names it as node A reaches it. The host's own
 build and the operator key it keeps still play the operator for the
-keepalive backend's example tree and for ``t9109`` to ``t9114``, which
-run on the host.
+keepalive backend's example tree and for ``t9109`` to ``t9115``,
+``t9121`` to ``t9127``, ``t9131``, ``t9132``, ``t9134`` and ``t9135``, which run on the host.
 
 To check the collector, :src:`testing/end2end/check-otlp.py` relies on
 the earlier ``kernel-obs`` tests, which export each map snapshot as
@@ -1043,6 +1257,27 @@ tests.
 
    $ make -C testing end2end
 
+Pass ``END2END_SHARD=main`` or ``END2END_SHARD=trees`` to run one shard.
+Run the shards on separate hosts to run them concurrently because they
+use the same registry port and work directory.
+
+``END2END_SHARD=java`` runs ``t9128`` against a lone edge node and
+``t9129`` against the same node after it, then ``t9130`` against
+another lone edge node, and no other shard runs them. That node boots
+with ``TEST_VM_BOOT_CONFIG=config-live-new-key``: the test VM then
+takes that config image of the bundle for the one its runtime boots
+from, and so enrolls the bundle's live signer beside the operator key
+and the boot signer. ``TEST_JAVA_FULL_SHIELDS`` sets how many Java
+shields it loads, 8 by default and at most 100, and
+``TEST_JAVA_FULL_JVMS`` how many JVMs run through its syncs, 2 by default
+and at most 16. A workstation runs it at full scale, as a nightly job
+does:
+
+.. code-block:: console
+
+   $ make -C testing end2end END2END_SHARD=java \
+       TEST_JAVA_FULL_SHIELDS=100 TEST_JAVA_FULL_JVMS=16
+
 The host side writes to ``build/test-vm/end2end/``. The VMs are named
 ``end2end-<pid>-operator`` and ``end2end-<pid>-end2end``, or
 ``<name>-operator`` and ``<name>-end2end`` with ``VM_NAME=<name>``; the
@@ -1059,17 +1294,24 @@ network.
 ``make -C testing end2end`` builds first; ``host.sh``, run without it,
 stops before it starts anything. ``host.sh`` starts a ClickHouse of the
 backend's own on ``http://127.0.0.1:18125``, with the backend's schema
-and ``shirudo-quote-check`` as ``tpm_quote_check``, and a collector with
+and ``shirudo-quote-check`` as ``tpm_quote_check`` and
+``node_signature_check``, and a collector with
 the backend's configuration on ``https://127.0.0.1:14320``. It publishes
 the example tree of :src:`testing/fixtures/keepalive/` signed with the
 operator key and loads it with the backend's tree ingest job, which runs
 ``bpm tree show``. In the guest, ``t9107`` sends the example keepalives
 with their recorded quotes through that collector and queries
 ClickHouse, both through QEMU's address for the host. After node A,
-``host.sh`` runs ``t9109`` to ``t9114`` against the same backend, see
+``host.sh`` runs ``t9109`` to ``t9115`` and ``t9131`` against the same
+backend, see
 :ref:`testing-pipeline`, :ref:`testing-history`,
-:ref:`testing-activation`, :ref:`testing-walk`, :ref:`testing-shield`
-and :ref:`testing-sandbox`. ``host.sh`` writes
+:ref:`testing-activation`, :ref:`testing-walk`, :ref:`testing-shield`,
+:ref:`testing-sandbox`, :ref:`testing-join-classes`,
+:ref:`testing-no-tpm` and :ref:`testing-tls`, and ``t9121`` to
+``t9125``, which use no backend, see :ref:`testing-service-retry`,
+:ref:`testing-snapshots`, :ref:`testing-merged`,
+:ref:`testing-merge-update` and :ref:`testing-head-segments`.
+``host.sh`` writes
 the example tree's digest to ``build/test-vm/end2end/backend-tree.digest``
 when it publishes the tree, and removes it when the backend's tree
 ingest job does not load the tree and when ``host.sh`` stops. Without
@@ -1083,8 +1325,9 @@ failing the family on its skip.
 The nodes
 ~~~~~~~~~
 
-The tier boots up to five targets, at most two at once, each with its
-own software TPM and so its own attestation key. Figure 1 shows when
+The tier boots up to five targets, at most two at once, each but the
+node of ``t9131`` with its own software TPM and so its own attestation
+key. Figure 1 shows when
 each runs. Node A is the family's VM, named ``<name>-end2end``, and runs
 the target tests in number order. Node B is ``<name>-end2end-b``, the
 fresh edge node ``<name>-end2end-edge``, and the second pair
@@ -1097,15 +1340,16 @@ node mode acts as the builder of :doc:`/operate/run/attest`:
 :src:`testing/vm/tpm-builder.sh` creates the attestation key and the
 endorsement key in the node's fresh vTPM state, with the tpm2-tools
 commands that page gives, and writes their names to ``tpm-names`` and to
-``enroll.json``, the file :doc:`/operate/backend/enroll-put` loads, in the
-VM's state directory. As the vTPM's maker, it also writes an
-endorsement certificate for the endorsement key to the ECC index of the
-TCG profile, ``0x01C0000A``, signed by a CA of its own whose key it
-throws away, and leaves the CA's certificate in ``ek-ca.pem`` beside the
-names. ``host.sh`` copies both files beside the node's SSH key and
-verifies node B's evidence against those names, never against the names
-the evidence carries, and checks that node A's key fails. Each takes its role from a signed
-config image, as ``t9105`` configures node A:
+``enroll.json``, the file :doc:`/operate/backend/run/jobs/enroll-put`
+loads, in the VM's state directory. As the vTPM's maker, it also writes
+an endorsement certificate for the endorsement key to the P-384 index of
+the TCG profile, ``0x01C00016``, signed with SHA-384 by a CA it creates
+on P-384, whose key it throws away, and leaves the CA's certificate in
+``ek-ca.pem`` beside the names. ``host.sh`` copies both files beside the
+node's SSH key and verifies node B's evidence against those names with
+``--require-p384-ek``, never against the names the evidence carries, and
+checks that node A's key fails. Each takes its role from a signed config
+image, as ``t9105`` configures node A:
 
 .. list-table::
    :header-rows: 1
@@ -1117,8 +1361,9 @@ config image, as ``t9105`` configures node A:
    * - ``config-end2end``
      - ``role=edge``
      - The tree ``shirudo/end2end-tree`` and the test's collector. Node
-       A activates it in ``t9105``, and the ``kernel-obs``, ``e2e-java``
-       and ``cve-2026-31431-alg-splice-block`` operations select
+       A activates it in ``t9105``, and the ``kernel-obs``,
+       ``java-agent``, ``e2e-java`` and
+       ``cve-2026-31431-alg-splice-block`` operations select
        ``role=edge``.
    * - ``config-edge``
      - ``role=edge``
@@ -1129,24 +1374,55 @@ config image, as ``t9105`` configures node A:
      - ``role=core``
      - The same as ``config-edge``. Node B activates it while it is
        prepared.
+   * - ``config-assign``
+     - ``role=edge``
+     - A tree service on the host, ``shirudo://10.0.2.2:15447`` under
+       the authority of the enrollment fixtures, asked with the suite's
+       tenant token, and the keepalive backend's collector. The edge
+       node of the second pair activates it in ``t9121``, and the fifth
+       edge node in ``t9122``.
 
-``t9109`` needs a node that has run nothing else. By the time it runs,
-node A has loaded ``kernel-obs`` and ``policy-exec-graph``, counted
-denied execs, and followed ``shirudo/end2end-tree``, none of which a fleet
-node has, and its register and eventlog keep all of it. So the fresh edge
-node takes node A's place rather than node A moving to the pipeline
-tree. Booting it once node A and the operator VM have stopped keeps two
-guests at most.
+``t9109`` needs a node on which no earlier test has run. By the time it
+runs, node A has loaded ``kernel-obs`` and ``policy-exec-graph``,
+counted denied execs, and followed ``shirudo/end2end-tree``, none of
+which a fleet node has, and its register and eventlog keep all of it. So
+the fresh edge node takes node A's place rather than node A moving to
+the pipeline tree. Booting it once node A and the operator VM have
+stopped keeps two guests at most.
 
 ``t9111`` needs nodes that have followed no tree, and both nodes of
 ``t9109`` and ``t9110`` hold the eleven operations of
 ``shirudo/pipeline-tree`` and their upatches by then. So ``host.sh``
 stops them and boots a second pair with the same config images, and it
 starts the registry again without a volume, so that it holds no tree
-and ``shirudo/pipeline-tree`` begins anew. The registry keeps nothing
-else that a later step needs, and the second pair needs no config image
-of its own. The pair boots once the first has stopped, so two guests
-still run at most; their boot costs the tier two more boots.
+and ``shirudo/pipeline-tree`` begins anew. No later step needs a
+repository that the registry held before, and the second pair needs no
+separate config image. The pair boots once the first has stopped, so two
+guests still run at most; their boot costs the tier two more boots.
+``t9123`` and ``t9124`` need two such nodes of different roles as well,
+and get a third and a fourth pair the same way. ``t9125`` needs two
+nodes that follow its tree from different points, and gets a fifth;
+``t9126`` two nodes that join one tree through different snapshots,
+and gets a sixth.
+
+``t9131`` needs a node without a TPM. ``host.sh`` boots it with
+``TEST_VM_TPM=0``, which only node mode takes: the VM gets no vTPM and
+no builder's records. ``init`` refuses the node in the initrd, so node
+mode leaves it as it booted, without the config image of its role.
+``t9134`` needs one that is meant to have none. ``TEST_VM_TPM=none``
+boots the bundle's second runtime image and the initrd settings that go
+with it, both with ``tpm.mode = none``. The test may reboot that node,
+and the initrd's seed appends what the test left in
+``/var/tmp/shirudo-test-eventlog`` to the eventlog before ``init`` runs,
+as someone with the disk could.
+``t9135`` needs one that had a TPM and is booted without using it.
+``TEST_VM_TPM=leave`` gives the VM a vTPM, boots the usual images and
+keeps the second set in the initrd. Two files the test leaves in
+``/var/tmp`` tell the seed of the next boot what to do before ``init``
+runs: with ``shirudo-test-no-tpm`` it takes the runtime image and the
+initrd settings with ``tpm.mode = none``, as another UKI would, and with
+``shirudo-test-fresh-state`` it removes ``/var/lib/shirudo``, as another
+``/var`` would. A boot without them is one of the usual images again.
 
 All nodes declare an image: :src:`testing/vm/files/end2end.os-release`,
 ``IMAGE_ID=fleet-os`` and ``IMAGE_VERSION=end2end-1``, is added to their
@@ -1161,8 +1437,8 @@ verity image; the backend's own tests cover ``verified`` and
 In phase 5 of Figure 1, ``host.sh`` checks node B: its evidence
 verifies against the names its builder recorded, it loaded no upatch
 while it was prepared, its attestation key differs from node A's and
-its labels are ``role=core``. Before phase 6 it checks that the fresh
-edge node is labelled ``role=edge``, and that
+its labels are ``role=core``. Before phase 6, it checks that the fresh
+edge node is labeled ``role=edge``, and that
 the keepalive body each node printed while it was prepared, in
 ``result/keepalive.json`` of its state directory, names the image above
 and no root. It checks the labels of the second pair the same way.
@@ -1222,20 +1498,23 @@ and the nodes' directory in its environment; its output is
    schema again;
 #. builds ``xfs-fix`` 1.0.0 and 1.1.0 from
    :src:`testing/fixtures/pipeline/xfs-fix/`, whose Beefile names
-   ``fixes = ["EXAMPLE-0101"]`` and selects ``role=edge``, and appends
-   add 1.0.0, delete 1.0.0 and add 1.1.0 to ``shirudo/pipeline-tree``;
+   ``fixes = ["EXAMPLE-0101"]`` and selects ``role=edge``, creates
+   ``shirudo/pipeline-tree``, which both nodes sync at seq 0, and
+   appends add 1.0.0, delete 1.0.0 and add 1.1.0 to it;
 #. loads the publication with the backend's tree ingest job;
 #. syncs the fresh edge node, which applies all three operations, and
-   node B, which passes over all three, with ``shirudo-bpm-tree-sync``,
-   and sends two keepalives from each a few seconds apart with
+   node B, which passes over all three, with ``shirudo-bpm-tree-sync``.
+   Both walk from seq 0, as a node with a state for the tree does, so
+   that each has an outcome for every operation. It sends two
+   keepalives from each a few seconds apart with
    ``shirudo-keepalive``;
 #. writes the SBOM store of the nodes' image, and one image for each
    other state of an SBOM, and runs the backend's sbom-scan job with the
    stub ``trivy`` of the fixtures, which prints one ``openssl`` finding;
 #. checks that node B's records carry the attestation key its builder
    recorded, and enrolls that key from the builder's ``enroll.json`` with
-   :doc:`/operate/backend/enroll-put`, as an operator does, and checks
-   the endorsement key's name it recorded;
+   :doc:`/operate/backend/run/jobs/enroll-put`, as an operator does, and
+   checks the endorsement key's name it recorded;
 #. seeds the kernel advisory of the fixtures, whose range holds every test
    kernel, and the nodes' build, and refreshes ``node_status`` and
    ``node_vulns``.
@@ -1251,7 +1530,7 @@ node: the kernel advisory ``shielded`` by ``xfs-fix`` on the edge node and
 with one byte of its body changed lands in ``rejected`` as
 ``body_mismatch`` and changes no row of ``node_status``.
 
-``t9109`` takes nothing from :src:`testing/fixtures/keepalive/`.
+``t9109`` reads no file of :src:`testing/fixtures/keepalive/`.
 :src:`testing/end2end/pipeline_checks.py` recomputes the roots, the mask,
 the loaded set and each quote's qualifying data from the formats' own
 definitions.
@@ -1278,13 +1557,16 @@ at seq 3 of it. It:
    operations 4 and 5, 6 and 7, then 8 to 11, which seal four segments;
 #. after each step loads the tree with the ingest job and syncs the
    nodes. The edge node sends a keepalive each time, so the backend sees
-   it from seq 1. Node B syncs to seq 7, walking back one segment, and
-   sends nothing until seq 11, so the backend first sees it with a
+   it from seq 1. Node B syncs to seq 7, walking back from the head
+   through the open segment to the one that starts at its seq 3, and
+   sends no keepalive until seq 11, so the backend first sees it with a
    window that starts at seq 4.
 
-It then checks that ``bpm tree show --walk`` and ``tree_pubs`` hold the
-five segments with their bases, ``segment-<k>`` tags and
-``history_root``, and ``tree_ops`` all 11 operations; that each node's
+It then checks that ``bpm tree show --walk`` holds the five segments,
+the four sealed ones at their ``segment-<k>`` tags, and the head; that
+``tree_pubs`` holds them and the heads the earlier ingests loaded, with
+their bases and ``history_root``, and ``tree_ops`` all 11 operations;
+that each node's
 newest record, its ``status --keepalive`` body and its ``outcomes`` agree
 on ``base_seq`` 4, ``base_root`` and the mask; that ``node_ops`` holds
 the edge node from seq 1 and node B from a gap row at seq 4, with the
@@ -1292,8 +1574,8 @@ roots of their ``outcomes``; that both nodes are ``healthy``, the edge
 node's ``base_root`` verified and node B's log reading ``base unverified
 (gap)`` and ``set unverified (gap)``; and that ``node_vulns`` still reads
 the kernel advisory ``shielded`` by ``xfs-fix`` at seq 3, below the
-window, on the edge node and ``unknown`` on node B, as threat U20 of
-:doc:`/security/threat-model` says.
+window, on the edge node and ``unknown`` on node B, as threat
+:ref:`U20 <tm-u20>` of :doc:`/security/threat-model` says.
 
 .. _testing-activation:
 
@@ -1309,15 +1591,17 @@ after ``t9110``, against the same nodes and backend, and its output is
 #. checks that the backend holds the edge node's key ``untrusted``;
 #. collects evidence from the edge node with a fresh nonce, and checks
    that it names the attestation key of the node's keepalives and
-   carries an ECC endorsement certificate;
+   carries the endorsement key on P-384 with its certificate;
 #. makes a challenge with ``--ek-ca`` set to node B's ``ek-ca.pem``,
    which refuses with ``FAIL  endorsement certificate: chains to``, and
-   then with the edge node's own, which passes and prints the credential;
+   then with the edge node's own and ``--require-p384-ek``, which passes
+   and prints the credential;
 #. hands the challenge to node B, which refuses it as made for another
    attestation key;
 #. has the edge node answer it with a second nonce, and verifies the
-   answer with both names and ``--expect-credential``, which passes with
-   the credential and fails with another;
+   answer with both names, ``--require-p384-ek`` and
+   ``--expect-credential``, which passes with the credential and fails
+   with another credential;
 #. inserts the key into ``shirudo.nodes`` as ``enrolled``, and checks
    that ``node_status`` then reads the edge node ``enrolled`` and node B,
    whose enrollment of ``t9109`` went with the schema ``t9110`` loaded
@@ -1328,13 +1612,18 @@ after ``t9110``, against the same nodes and backend, and its output is
 The backward walk
 ~~~~~~~~~~~~~~~~~
 
-``t9111`` shows a node's walk back over a sealed segment on real data:
-the publisher seals it, a node behind it follows its signed digest back
-and applies forwards, and the backend sees one tree. ``host.sh`` runs it
-last, after ``t9112``, against the second pair, a fresh edge node and a
-fresh node B, and the same backend, and its output is ``build/test-vm/end2end/t9111.log``. The
-tree's five operations fit in the walk, join and keepalive window of the
-bundle's targets. It:
+``t9111`` shows a join through a segment's snapshot and a node's walk
+back over a sealed segment on real data: each append writes the open
+segment and then signs the head the tag names, which names no snapshot,
+a node without tree state walks back to the segment that names one and
+loads it, or walks from seq 0 when none does, a node behind follows the
+segments' digests back from the head, both apply forward, and the
+backend sees one tree.
+``host.sh`` runs it last, after ``t9112``, against the second pair, a
+fresh edge node and a fresh node B, and the same backend, and its
+output is ``build/test-vm/end2end/t9111.log``. The tree's five
+operations fit in the walk, join and keepalive window of the bundle's
+targets. It:
 
 #. checks that neither node has tree state and that the registry holds
    no tree, empties the keepalive backend, loads its schema again and
@@ -1343,57 +1632,504 @@ bundle's targets. It:
    :src:`testing/fixtures/pipeline/net-guard/`, which selects no label,
    so that node B applies something;
 #. appends, with ``--segment-ops 2`` and the tree id ``segments``, add
-   ``xfs-fix`` 1.0.0 for ``role=edge``, which node B alone syncs, then add
-   ``net-guard``, delete ``xfs-fix`` 1.0.0 and add ``xfs-fix`` 1.1.0,
-   which seal segment 1 at generation 2 as ``segment-1``;
-#. syncs the edge node, which has ``last_seq`` 0, and node B, at seq 1,
-   one after the other. Each fetches ``stable``, segment 2, then segment
-   1 by its digest, and applies forwards to seq 4;
+   ``xfs-fix`` 1.0.0 for ``role=edge``, and syncs node B, which fetches
+   ``stable`` and then segment 1 by its digest twice, once looking for
+   a snapshot and once to walk it from seq 0, as it names none, and
+   passes over seq 1;
+#. appends add ``net-guard``, delete ``xfs-fix`` 1.0.0 and add
+   ``xfs-fix`` 1.1.0, which seal segment 1 at generation 3 as
+   ``segment-1`` and leave segment 2 open at seq 4;
+#. syncs the edge node, which has no tree state, and node B, at seq 1,
+   one after the other. Each fetches ``stable``. The edge node then
+   fetches the open segment and the snapshot at seq 2 it names by their
+   digests, loads the two adds of the snapshot, joins at seq 2 and
+   applies seq 3 and 4, with no request for segment 1; node B walks back
+   from the head through segment 2 to segment 1 by their digests and
+   applies forward to seq 4;
 #. loads the tree with the ingest job and sends a keepalive from each
    node;
-#. appends delete ``net-guard``, which seals segment 2 as ``segment-2``,
-   syncs both nodes, which fetch ``stable`` and the manifest of the
-   ``net-guard`` package the delete names, which ``bpm tree append``
-   keeps in the tree's repository, but no sealed segment, and sends
-   keepalives again.
+#. appends delete ``net-guard``, which seals segment 2 as
+   ``segment-2``, syncs both nodes, which fetch ``stable``, the open
+   segment its head names and the manifest of the ``net-guard`` package
+   the delete names, which ``bpm tree append`` keeps in the tree's
+   repository, but no sealed segment, and sends keepalives again.
 
 The registry's access log (``stack_oci_log`` of
 :src:`testing/vm/stack-lib.sh`) is how it sees each fetch: the test
 writes a mark there before and after each sync, a request for a manifest
 that does not exist, and reads the requests for the tree's repository
-between them. It checks that each walk fetches segment 1 by its digest
-after ``stable`` and never by its ``segment-1`` tag, and that no sync
-after seq 5 fetches a sealed segment. It checks that each segment's
-``base`` names the manifest its tag names and the ``history_root`` the
+between them. It checks that the edge node's join fetches the open
+segment and its snapshot by their digests after ``stable`` and no
+sealed segment, that node B's
+walk fetches segment 1 by its digest and never by its ``segment-1`` tag,
+and that no sync after seq 5 fetches a sealed segment. It checks that
+each sealed segment is the manifest its ``segment-<k>`` tag names, that
+each segment's ``base`` names the one before it and each head's the open
+segment, and that the ``history_root`` at seq 2, 4 and 5 is the one the
 test folds from the published digests; that each node's ``outcomes``,
 ``tree-eventlog`` and ``projection_root`` follow from the published
-operations and its role, with the masks ``VQ==`` and ``mg==`` at seq 4
-and ``VUA=`` and ``mkA=`` at seq 5, the same ``history_root`` on every
-line of both, ``segment_base_seq`` 2 and then 4, the ``tree_op`` events
-of its attested eventlog and its loaded upatches; that each keepalive
-covers all five operations from ``base_seq`` 0; and that ``tree_pubs``
-holds the three segments, ``tree_ops`` the five operations and
-``node_ops`` each node from seq 1, with no contradiction marked, and
-both nodes are ``healthy`` with ``4 chain: pass``, ``5 head: pass, seq 5
-of 5`` and ``6 set: pass``. :src:`testing/end2end/pipeline-lib.sh` holds
-what ``t9109`` to ``t9114`` do to the nodes, the registry and
-ClickHouse.
+operations and its role, from the operations in effect at its join and
+those after it, with ``VQ==`` on the edge node and ``mg==`` on node B
+at seq 4 and ``VUA=`` and ``mkA=`` at seq 5, the same ``history_root``
+at the head of both, ``join_seq`` 2 on the edge node and none on node
+B, the ``tree_op`` events of its attested eventlog and its
+loaded upatches; that each node's keepalive covers the operations of
+the snapshot the node joined through and the ones past the join its
+body names; and that ``tree_pubs`` holds the three
+segments and the heads at seq 4 and 5, ``tree_ops`` the five operations
+and ``node_ops`` the edge node from the two operations of its snapshot
+and node B from seq 1, with no contradiction marked, and both nodes are
+``healthy`` with ``5 head: pass, seq 5 of 5, generation 10``, ``6 set:
+pass`` and ``7 peers: no peers``.
+:src:`testing/end2end/pipeline-lib.sh` holds what ``t9109`` to ``t9115``,
+``t9121`` to ``t9127``, ``t9131``, ``t9132``, ``t9134`` and ``t9135`` do to the nodes, the registry and ClickHouse,
+how they build the packages of the pipeline fixtures, and how they start
+and stop the tree service.
+
+.. _testing-service-retry:
+
+A tree service that does not answer
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9121`` shows what a node does while its tree service does not
+answer: it stays on its tree with what the tree loaded, and
+``shirudo-bpm-tree-sync.timer`` asks again until the service answers.
+``host.sh`` runs it after ``t9111``, against the edge node of the second
+pair, which holds the tree ``segments`` at seq 5 with ``xfs-fix``
+loaded, and its output is ``build/test-vm/end2end/t9121.log``. The
+service is :src:`testing/helper/tree-mock.py`, which the test starts on
+the host under the certificate of the enrollment fixtures; the node
+reaches it at QEMU's address for the host. It:
+
+#. activates ``config-assign`` on the edge node, whose subscription
+   names the service, and syncs once. The service assigns the tree the
+   node follows, asked with the name of the attestation key that the
+   node's builder recorded, and the node stays on that tree at seq 5
+   with ``xfs-fix`` loaded;
+#. builds ``net-guard`` and appends it to the tree as seq 6;
+#. starts the service again in its ``silent`` mode, which keeps the
+   first query without an answer, and starts
+   ``shirudo-bpm-tree-sync.timer`` on the node. The timer has not run
+   since boot, so it starts the sync at once. The node gives the query
+   up after 30 seconds, the sync fails under ``assignment_fetch`` with
+   ``ETIMEDOUT``, and the node is still at seq 5 with ``xfs-fix``
+   loaded;
+#. starts no further sync. The timer starts the sync again a minute
+   after the start of the run that failed, 55 to 90 seconds by the
+   journal, the service answers, and the node applies seq 6 and loads
+   ``net-guard`` beside ``xfs-fix``;
+#. checks that the node's attested eventlog holds the ``tree_op``
+   events 1 and 2, of the snapshot it joined through in ``t9111``, 3 to
+   5, which it applied there, and 6, and that its ``state.json`` names the registry's repository
+   and ``stable``, not the service.
+
+.. _testing-snapshots:
+
+A join and a leave through the newest snapshot
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9122`` shows a node taking a tree through its newest snapshot, when
+it joins a tree and when it leaves its tree for another tree, and
+refusing both while the registry does not serve that snapshot as the
+publication names it. The node then goes back to the tree it left, not
+for a publication from before it left and then for the one it left at,
+and follows that tree on. ``host.sh`` runs it against a fresh edge node,
+a registry that holds no tree and a tree service the test starts on the
+host as ``t9121`` does, without the backend, and its output is
+``build/test-vm/end2end/t9122.log``. It:
+
+#. builds ``xfs-fix`` 1.0.0 and 1.1.0 and ``net-guard`` on the host and
+   appends five operations to ``shirudo/pipeline-tree`` as the tree
+   ``first-tree``, with ``--segment-ops 2``: add ``xfs-fix`` 1.0.0, add
+   ``net-guard``, delete ``xfs-fix`` 1.0.0, add ``xfs-fix`` 1.1.0 with
+   ``--accept-from second-tree`` and delete ``net-guard``. That seals
+   two segments and leaves the third open at seq 4, holding seq 5. No
+   head names a snapshot; each seal writes the one the next segment
+   starts from: the one at seq 2 holds ``xfs-fix`` 1.0.0 and
+   ``net-guard``, and the one at seq 4, which the open segment names,
+   holds ``net-guard`` and ``xfs-fix`` 1.1.0;
+#. removes the file the registry keeps the manifest of the snapshot at
+   seq 4 in, with ``docker exec`` in the registry's container, so that
+   the registry answers 404 for its digest, then copies the manifest of
+   the snapshot at seq 2 there, so that the registry serves the older
+   snapshot for that digest. The node's sync fails under
+   ``snapshot_fetch``, with ``ENOENT`` and then with ``EKEYREJECTED``,
+   and both times the node has no tree record, no upatch loaded and no
+   ``tree_op`` event;
+#. puts the manifest back and syncs the node. The registry's access log
+   shows that it fetches ``stable``, the open segment and the snapshot
+   at seq 4 by their digests and the packages of seq 2, 4 and 5, and no
+   other manifest of the repository by digest or by tag, neither the
+   snapshot at seq 2 nor a sealed segment. Its records are those of a
+   join at seq 4 and the delete of ``net-guard`` at seq 5, with
+   ``join_seq`` 4 and the mask ``VA==``, its attested eventlog holds
+   the ``tree_op`` events 2, 4 and 5, it has ``xfs-fix`` 1.1.0 loaded,
+   and its keepalive body names ``join_seq`` 4 and ``base_seq`` 0, its
+   window holding the two operations of the snapshot before seq 5;
+#. appends four operations to ``shirudo/second-tree`` as the tree
+   ``second-tree``: add ``net-guard``, add ``xfs-fix`` 1.1.0, delete it
+   and add ``xfs-fix`` 1.0.0. It activates ``config-assign`` on the node
+   and starts the tree service, which names that tree. The publication
+   accepts no tree, so the sync fails under ``leave_check`` with
+   ``EPERM``;
+#. appends the delete of ``net-guard`` with ``--accept-from
+   first-tree``, which seals the second segment and writes the
+   snapshot at seq 4, of ``net-guard`` and ``xfs-fix`` 1.0.0, then
+   removes that snapshot from the registry and serves the one at seq 2
+   for it, as before. The sync fails under ``leave_check`` with ``ENOENT``
+   and then with ``EKEYREJECTED``. After each of the three refusals the
+   node's ``state.json``, ``outcomes`` and ``tree-eventlog`` are the
+   bytes they were, ``xfs-fix`` 1.1.0 is loaded, and the node has
+   recorded and measured no leave;
+#. puts the manifest back and syncs the node, which leaves
+   ``first-tree`` and joins ``second-tree`` through its snapshot at seq
+   4: it fetches ``stable``, the open segment, that snapshot and the
+   packages of seq 1, 4 and 5 from the second repository and no other
+   manifest, and has ``xfs-fix`` 1.0.0 loaded;
+#. checks that the node's attested eventlog holds, in this order, the
+   ``tree_op`` events 2, 4 and 5, the unload of ``xfs-fix`` 1.1.0 with
+   the reason ``tree_leave``, the ``tree_leave`` event with the cursor
+   and projection root the node left ``first-tree`` at, and the
+   ``tree_op`` events 1, 4 and 5 of ``second-tree``; that ``tree-left.json`` marks
+   ``first-tree`` at generation 10 and seq 5; and that the service was
+   asked at each of the four syncs after the activation;
+#. puts the head of the fourth append to ``first-tree``, generation 8,
+   at the tag ``stable`` of its repository, as a mirror that fell behind
+   would serve it, and starts the tree service again, which now names
+   ``first-tree``. That head accepts ``second-tree`` and is older than
+   the one the node left the tree at, so the sync fails under
+   ``leave_check`` with ``ERANGE``: the node's tree records and
+   ``tree-left.json`` are the bytes they were, ``xfs-fix`` 1.0.0 is
+   loaded and nothing more is measured;
+#. puts the head of the fifth append back at the tag and syncs the
+   node, which leaves ``second-tree`` and joins ``first-tree`` through
+   its snapshot at seq 4 again, with ``xfs-fix`` 1.1.0 loaded. Its
+   attested eventlog goes on with the unload of ``xfs-fix`` 1.0.0, the
+   ``tree_leave`` event of ``second-tree`` and the ``tree_op`` events 2,
+   4 and 5,
+   and ``tree-left.json`` marks both trees at generation 10 and seq 5;
+#. appends the delete of ``xfs-fix`` 1.1.0 to ``first-tree`` and syncs
+   the node, which applies it from the open segment it joined at, which
+   starts at seq 4: it is at seq 6 with ``join_seq`` 4 in its state
+   and its keepalive body, has no upatch loaded and has measured the
+   ``tree_op`` event 6;
+#. checks that the service was asked at each of these three syncs, and
+   that ``attest verify`` accepts the evidence for the key names the
+   node's builder recorded.
+
+.. _testing-merged:
+
+One upatch name with two payloads in a merged tree
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9123`` shows what two nodes load from a merged tree whose sources
+hold one upatch name with different payloads. ``host.sh`` runs it after
+``t9122``, against a third fresh edge node and node B and a registry
+that holds no tree, without the backend, and its output is
+``build/test-vm/end2end/t9123.log``. It:
+
+#. builds ``xfs-fix`` four times on the host, each with another program
+   name and so another payload: 1.0.0 and 1.3.0 for ``role=edge``,
+   1.1.0 for ``role=core`` and 1.2.0 for every node;
+#. appends 1.0.0 to the tree ``site-edge`` and 1.1.0 to the tree
+   ``site-core``, creates ``shirudo/pipeline-tree`` as the tree
+   ``merged`` with ``--merge-from`` both, and runs ``bpm tree merge``.
+   No node has both roles, so the merged tree takes both adds, the one
+   of ``site-core`` first, as the lower tree ID;
+#. syncs both nodes, which walk the tree from seq 0, as its one
+   segment starts there and names no snapshot. The edge node loads 1.0.0 and has measured the
+   ``tree_op`` event 2; node B loads 1.1.0 and has measured event 1.
+   Each has passed over the other add;
+#. replaces 1.0.0 in ``site-edge`` by 1.2.0, which selects node B too.
+   ``bpm tree merge`` fails, as both sources hold ``xfs-fix`` for a node
+   both select, the merged tree is what it was, and a sync changes
+   neither node;
+#. replaces 1.2.0 in ``site-edge`` by 1.3.0. The merge compares what it
+   holds of a name with what its sources hold of it part by part, and
+   the add of each source is a part, as no node is selected by both. It
+   appends a delete of the add of 1.0.0 it held, without ``from``, and
+   then the add of 1.3.0, and leaves the add of ``site-core``. The edge
+   node unloads 1.0.0 and loads 1.3.0, with the events 2, 3 and 4; node
+   B keeps 1.1.0 loaded and has measured event 1 alone;
+#. runs the merge once more, which leaves the merged tree's
+   publication as it was.
+
+.. _testing-merge-update:
+
+A merged tree that follows its sources
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9124`` shows two nodes following a merged tree while its sources add
+and delete operations. ``host.sh`` runs it after ``t9123``, against a
+fourth fresh pair of an edge node and node B and a registry that holds
+no tree, without the backend, and its output is
+``build/test-vm/end2end/t9124.log``. It:
+
+#. builds ``net-guard`` for every node, ``xfs-fix`` 1.1.0 for
+   ``role=core`` and 1.0.0 for ``role=edge``, and ``net-audit``, a copy
+   of ``net-guard`` under another name, for ``role=core``, each with a
+   different program name and so another payload;
+#. appends ``net-guard`` to the tree ``site-edge`` and ``xfs-fix``
+   1.1.0 to the tree ``site-core``, and creates ``shirudo/pipeline-tree``
+   as the tree ``merged`` with ``--merge-from`` both. The merged tree
+   holds no operation until ``bpm tree merge`` takes both adds, each
+   with the source and seq it came from;
+#. syncs both nodes, which walk the tree from seq 0, as its one
+   segment starts there and names no snapshot. The edge node loads
+   ``net-guard`` and has measured
+   the ``tree_op`` event 1; node B loads ``net-guard`` and ``xfs-fix``
+   1.1.0, with the events 1 and 2;
+#. deletes ``net-guard`` from ``site-edge`` and appends ``xfs-fix``
+   1.0.0 to it, and appends ``net-audit`` to ``site-core``. The merge
+   appends a delete of ``net-guard`` without ``from``, then the add of
+   ``net-audit`` and the add of ``xfs-fix`` 1.0.0. What it held of
+   ``xfs-fix`` is the add of ``site-core``, one of the two parts its
+   sources hold of the name now, so it takes only the other;
+#. syncs both nodes. The edge node unloads ``net-guard`` and loads
+   ``xfs-fix`` 1.0.0, with the events 1, 3 and 5; node B unloads
+   ``net-guard`` and loads ``net-audit``, with the events 1 to 4, and
+   keeps ``xfs-fix`` 1.1.0 loaded;
+#. runs the merge once more, which leaves the merged tree's
+   publication as it was.
+
+.. _testing-head-segments:
+
+A tree from its first generation to its third segment
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9125`` follows a tree from the publication ``bpm tree create`` writes
+to its third segment, and two nodes that reach its end, one by a walk
+back and one through the snapshot of its open segment. ``host.sh`` runs it after ``t9124``,
+against a fifth fresh pair of an edge node and node B and a registry
+that holds no tree, without the backend, and its output is
+``build/test-vm/end2end/t9125.log``. It:
+
+#. builds the packages ``fixes`` 1.0.0 and 1.1.0, each with ``xfs-fix``
+   and ``net-guard``, and ``extras`` 1.0.0 with ``dns-guard`` and
+   ``tcp-guard``, copies of ``net-guard`` under other names, all for
+   every node and each with another program name and so another
+   payload;
+#. creates ``shirudo/pipeline-tree`` as the tree ``edge-fixes``. Its one
+   publication, generation 1, is signed and holds no operation. Node B
+   syncs, records generation 1 at seq 0 and loads no upatch;
+#. appends ``fixes`` 1.0.0 with ``--segment-ops 4``, which writes the
+   open segment at generation 2, with seq 1 and 2 and no signature, and
+   the head at generation 3, which holds no operation, is signed and
+   names the segment and no snapshot. Node B fetches
+   ``stable``, the segment by its digest and the packages of seq 1 and
+   2, and loads both upatches;
+#. appends the delete of ``xfs-fix`` and ``xfs-fix`` 1.1.0, which fill
+   the open segment, generation 6, to seq 4. Node B applies seq 3 and 4
+   from it;
+#. appends ``extras`` 1.0.0. The open segment is full, so the append
+   seals it as ``segment-1``, writes the snapshot at seq 4, of seq 2
+   and 4, and writes seq 5 and 6 to the next segment, generation 8,
+   which names that snapshot. Node B fetches that segment alone, by its digest, and
+   no tag ``segment-<k>``;
+#. appends the delete of ``net-guard``, ``net-guard`` 1.1.0, the delete
+   of ``dns-guard`` and ``dns-guard`` again. They seal generation 12 as
+   ``segment-2`` and leave the open segment at generation 16, which
+   names the snapshot at seq 8 of seq 4, 5, 6 and 8, the operations in
+   effect there, and the head at generation 17;
+#. syncs the edge node, which has followed no tree. The head names no
+   snapshot, so it fetches the open segment by its digest, joins at
+   seq 8 through the snapshot that segment names and applies seq 9 and
+   10. It fetches ``stable``, the open segment, the snapshot and the
+   packages of seq 4, 5, 6, 8 and 9, and no sealed segment: seq 10 adds
+   ``dns-guard`` from the artifact of seq 5, which its cache holds;
+#. syncs node B, at seq 6 and four operations behind, the most a
+   running node of the test VM walks. It fetches the open segment and
+   ``segment-2`` by their digests, neither of them signed, applies seq 7
+   to 10 and ends with the edge node's ``history_root`` and the same
+   upatches loaded. It fetches no package for seq 10: that operation
+   adds ``dns-guard`` from the artifact of seq 5, which the node's cache
+   holds;
+#. syncs both nodes once more, and each fetches ``stable`` alone.
+
+After each append the test reads the walk that ``bpm tree show --walk``
+prints back to seq 0 and checks it against the registry: every segment
+holds its document alone, the head is signed, the tags ``segment-<k>``
+name the sealed segments and no other manifest, no head names a
+snapshot, and the snapshot the newest segment that names one holds the
+operations in effect at that segment's base.
+
+.. _testing-join-classes:
+
+Two nodes that joined through different snapshots
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9126`` checks that two nodes holding different roots for the same
+upatches pass check 7 of the backend as peers once the window has
+passed their joins. ``host.sh`` runs it after ``t9125``, against a sixth
+fresh pair of an edge node and node B, a registry that holds no tree
+and the keepalive backend, with the window lowered to 7 operations, and
+its output is ``build/test-vm/end2end/t9126.log``. It:
+
+#. activates ``config-edge`` on node B, so both nodes are ``role=edge``
+   with one ``config_root``;
+#. appends ``xfs-fix`` 1.0.0, ``net-guard`` and the delete of
+   ``xfs-fix`` 1.0.0 in segments of 2. The edge node joins at seq 2
+   through the snapshot that holds ``xfs-fix`` 1.0.0 and ``net-guard``,
+   and applies the delete;
+#. appends ``xfs-fix`` 1.1.0 and the delete of ``net-guard``. Node B
+   joins at seq 4 through a snapshot that leaves out the add and the
+   delete of ``xfs-fix`` 1.0.0, and both nodes load ``xfs-fix`` 1.1.0
+   alone, with different projection roots;
+#. reports from both nodes. The backend ingests each ``join_seq``, and
+   with each window starting with the operations of its snapshot, each
+   node has ``no peers, 1 in group``;
+#. appends seven adds and deletes of ``net-guard``, syncing both nodes
+   at seq 9 and 12. At seq 12 both windows start at seq 5, the nodes
+   hold different ``base_root`` values and the same mask and upatches,
+   and check 7 reads ``pass, 2 in group`` for both.
+
+.. _testing-no-tpm:
+
+A node without a TPM
+~~~~~~~~~~~~~~~~~~~~
+
+``t9131`` checks that a node without a TPM comes up without enforcement,
+says so, and loads nothing the operator publishes. ``host.sh`` runs it
+after ``t9126``, against an edge node it boots with ``TEST_VM_TPM=0``, a
+registry that holds no tree and the keepalive backend, and its output is
+``build/test-vm/end2end/t9131.log``. It:
+
+#. reads the journal of ``shirudo-initrd.service``: the pre-flight of
+   ``init`` failed ``tpm2_reachable`` and no other check. The bpf keyring
+   is empty, no image is mounted, and there is no private bpffs and no
+   eventlog. ``init`` by hand is refused the same way;
+#. checks that ``status --json`` reads ``lsm-off``, with no TPM reachable
+   and no register bound;
+#. publishes ``xfs-fix`` 1.0.0 in a tree, signed with the key whose
+   certificate the node trusts, and configures the node to follow it.
+   systemd does not start ``shirudo-bpm-tree-sync.service``, because the
+   runtime image is not mounted. ``bpm tree sync`` by hand fetches the
+   tree and fails at the load, with ``last_seq`` still 0;
+#. gives the node the package and its ``.upatch``: ``bpm install`` and
+   ``upatch load`` refuse them;
+#. asks for evidence, and ``attest`` prints none;
+#. points the node at the backend's collector, which answers the node
+   with 200. ``status --otel`` cannot quote the keepalive and sends
+   none, and the backend has no record of the node's boot;
+#. writes ``tpm.mode = none`` into ``/etc/shirudo/shirudo.conf``, as root
+   can, and runs ``init``, which passes its pre-flight and refuses the
+   runtime image, whose settings say ``required``. The node stays
+   ``lsm-off``, with no guard attached and no register.
+
+.. _testing-node-token:
+
+A node with a node token
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9132`` checks that a node with ``enroll.provider = token`` enrolls,
+follows its tree and reports with a node token
+(:doc:`/reference/formats/node-token`), and that its units renew the
+token without a timer of their own. ``host.sh`` runs it after ``t9131``,
+against a fresh edge node and a registry that holds no tree, and its
+output is ``build/test-vm/end2end/t9132.log``. The enrollment service,
+the tree service and the collector are
+:src:`testing/helper/node-mock.py`, which the test starts on the host
+and which verifies the node key's signatures with ``openssl``. It:
+
+#. publishes ``xfs-fix`` in a tree, activates ``config-assign-token``
+   on the node, and checks that the sync fails before the node has a key;
+#. starts the enroll, sync and keepalive units and checks that the node
+   enrolls its key, loads ``xfs-fix`` and sends its keepalive, the last
+   two with the same token;
+#. has the service refuse the token while the operator appends
+   ``net-guard``: the sync renews it, asks again and applies the append;
+#. waits for a token that lives a minute to pass half of its life, which
+   the keepalive renews first, and with the service down to expire, after
+   which the sync fails and both upatches stay loaded;
+#. blocks the node: the sync and the keepalive fail, the node sends no
+   enrollment and keeps its upatches. Unblocked, it applies what the
+   operator appended meanwhile;
+#. has the service forget the node, which enrolls the same key again.
+
+.. _testing-tpm-mode-none:
+
+A node set up without a TPM
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9134`` checks what ``tpm.mode = none`` keeps and gives up
+(:ref:`register-map`). ``host.sh`` runs it after ``t9132``, against an
+edge node it boots with ``TEST_VM_TPM=none``, a registry that holds no
+tree and the keepalive backend, and its output is
+``build/test-vm/end2end/t9134.log``. It:
+
+#. checks that ``init`` brought enforcement up in the initrd and bound a
+   register with an epoch, that ``status`` reads ``ok``, and that root
+   gets no descriptor of the register's map;
+#. activates a config with a tree service and no ``enroll.provider``:
+   ``bpm tree sync`` fails and names the setting, and ``status --otel``
+   succeeds and sends no keepalive;
+#. activates a config with ``enroll.provider = token`` and starts the
+   keepalive unit before the node has a key, which fails;
+#. enrolls the node's key at :src:`testing/helper/node-mock.py`, syncs a
+   tree with the node token and checks that the register moved with the
+   load and equals the eventlog's replay;
+#. asks for evidence, which is refused, and starts the keepalive unit
+   twice: the collector of ``node-mock.py`` verifies the node key's
+   signature of each keepalive, the second has the next number, and the
+   second sent again with a changed body does not verify;
+#. sends the backend's collector the keepalives the mock took, as the
+   node's signed settings name the mock as its collector: the backend
+   refuses them as ``unknown_key``, and once ``shirudo.node_keys`` holds
+   the key of the node's enrollment request it files the two under the
+   key's ID, refuses the changed one as ``bad_signature`` and finds the
+   node ``healthy`` at the head of its tree, its trust ``untrusted``;
+#. reboots the node: the upatch is restored, the register has another
+   epoch and the keepalive of that boot has the next boot count, which
+   is the node's newest record at the backend;
+#. leaves the ``init`` record of a boot with a TPM for the initrd to
+   append to the eventlog, and reboots. The upatch and enforcement are
+   still there, ``status`` reads ``tampered``, ``bpm tree sync``,
+   ``attest enroll`` and ``image update`` refuse, and ``status --otel``
+   sends no keepalive.
+
+.. _testing-tpm-left:
+
+A node moved off its TPM
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9135`` checks that a target cannot leave its TPM unseen while the TPM
+is there (:ref:`R32 <tm-r32>`). ``host.sh`` runs it after ``t9134``,
+against an edge node it boots with ``TEST_VM_TPM=leave``, and its output
+is ``build/test-vm/end2end/t9135.log``. It:
+
+#. checks that the node booted with its register in the TPM and that the
+   TPM holds index ``0x01818E00``;
+#. boots the images with ``tpm.mode = none`` over a state directory
+   without an eventlog. ``init`` finds the index, and names it in its
+   journal: enforcement is up and ``status`` reads ``tampered``;
+#. checks that ``image status`` runs and that ``bpm tree sync`` and
+   ``image update`` refuse;
+#. has root delete the index and clear the TPM, which the TPM guard
+   refuses and counts;
+#. boots the images with ``tpm.mode = required``: ``status`` reads
+   ``ok`` and ``image update`` runs.
 
 .. _testing-shield:
 
 A shield rolled out and taken back
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-``t9113`` follows one shield from its publication to a node and back, as
-an operator rolls a fix out for an advisory against a platform and takes
-it back once the platform is fixed. The shield is ``java-base64`` of
-:src:`upatches/java-base64/`, a Java agent, whose selector names
+``t9113`` follows two shields, one after the other, from their
+publication to a node and back, as an operator rolls a fix out for an
+advisory against a platform and takes it back once the platform is
+fixed. The tree takes the Java agent ``java-agent`` of
+:src:`upatches/java-agent/` first, which runs the Java shields. The
+first shield is ``java-base64`` of :src:`upatches/java-base64/`, a Java
+shield, whose selector names
 ``x86_64``, so ``host.sh`` runs the test on x86-64 alone: against
 a third fresh edge node, which has followed no tree, a registry that
 holds none, and the same backend. Its output is
 ``build/test-vm/end2end/t9113.log``. The host has no JDK to rely on, so
-the operator VM builds the agent's jar and ``badDecoder.jar`` of
-:src:`upatches/test/` while it publishes, and ``host.sh`` copies both to
+the operator VM builds the jars of ``java-agent``, ``java-base64`` and
+:src:`upatches/java-pqc-tls/`, whose libraries it fetches from Maven
+Central or its mirror unless the checkout holds them, and ``badDecoder.jar``,
+``pqcTlsProbe.jar`` and
+``pqcTlsServer.jar`` of :src:`upatches/test/` while it publishes, and ``host.sh`` copies them to
 ``build/test-vm/end2end/shield/``. The test:
 
 #. checks that the node has no tree state and that the registry holds
@@ -1404,31 +2140,120 @@ the operator VM builds the agent's jar and ``badDecoder.jar`` of
    manager again and the JVM as a service of it, the way a JVM gets its
    agents from ``environment.d``: the JDK refuses the input itself, exit
    status 1;
-#. publishes the shield with :src:`tools/put-shields`, from a copy of
-   the package without its ``build.sh``, so that the jar of the operator
-   VM is the one signed, loads the catalog with
-   :doc:`/operate/backend/shields-put`, and checks its row in
-   ``shield_catalog``;
-#. creates ``shirudo/pipeline-tree`` with ``bpm tree append`` of the
-   shield by the reference and manifest digest ``put-shields`` printed,
+#. runs ``pqcTlsProbe.jar`` the same way with
+   :src:`testing/end2end/pqc_tls_jvm.sh`, against OpenSSL servers on the
+   node of the kinds ``t9115`` probes with: one that offers
+   ``X25519MLKEM768`` and ``X25519``, one of ``X25519`` alone, one of
+   ``P-384`` alone and one of TLS 1.2 at most. A handshake on the context
+   any code gets and one on a context pinned to ``SunJSSE`` go through
+   with each, on SunJSSE, the first with ``X25519MLKEM768``, which the
+   node's JDK negotiates itself. ``pqcTlsServer.jar`` as the server takes
+   OpenSSL clients of the same four kinds. A probe started as a service
+   of a separate user manager, which keeps running, takes every server
+   too;
+#. publishes ``java-agent`` with :src:`tools/put-shields`, from a copy
+   of the package without its ``build.sh``, so that the jar of the
+   operator VM is the one signed, and leaves it out of the backend's
+   catalog; creates ``shirudo/pipeline-tree`` with ``bpm tree append``
+   of it by the reference and manifest digest ``put-shields`` printed,
    which is what xtop runs to create a tree, and loads it with the
    ingest job;
 #. syncs the node, which reaches seq 1 with one ``tree_op`` event,
-   installs the package's jar as ``/run/shirudo-java/java-base64.jar``
-   and names it in
-   ``/run/environment.d/shirudo.conf``, and runs ``badDecoder.jar``
-   again: the guard refuses the input, exit status 0;
-#. sends a keepalive and checks ``5 head: pass, seq 1 of 1`` and ``6
-   set: pass, 1 loaded`` in the node's status;
+   installs ``/run/shirudo-java/java-agent.jar``, names it in
+   ``/run/environment.d/shirudo.conf`` and writes an index of no shield;
+#. publishes the shield the same way, loads the catalog with
+   :doc:`/operate/backend/run/jobs/shields-put`, and checks its row in
+   ``shield_catalog``;
+#. appends the shield to the tree and loads it;
+#. syncs the node, which reaches seq 2, installs the package's jar as
+   ``/run/shirudo-java/java-base64.jar`` and names it in the index of
+   shields, and runs ``badDecoder.jar`` again: the guard refuses the
+   input, exit status 0;
+#. sends a keepalive and checks ``5 head: pass, seq 2 of 2`` and ``6
+   set: pass, 2 loaded`` in the node's status;
 #. appends the shield again with ``--op delete``, loads the tree, syncs
-   the node, which reaches seq 2, replaces the jar with one whose agent
-   does nothing and takes it out of ``shirudo.conf``, and runs
-   ``badDecoder.jar`` a third time, which the JDK refuses again;
-#. sends a keepalive and checks ``seq 2 of 2`` and ``0 loaded``.
+   the node, which reaches seq 3, replaces the jar with a placeholder and
+   takes it out of the index, and runs ``badDecoder.jar`` a third time,
+   which the JDK refuses again;
+#. sends a keepalive and checks ``seq 3 of 3`` and ``1 loaded``;
+#. publishes ``java-pqc-tls`` the same way, its Beefile given an
+   ``[upatches.tree]`` entry that the package leaves out, and checks both
+   rows in ``shield_catalog``;
+#. appends it to the tree, syncs the node, which reaches seq 4,
+   installs ``/run/shirudo-java/java-pqc-tls.jar`` and names it in the
+   index, and runs
+   ``pqcTlsProbe.jar`` and ``pqcTlsServer.jar`` again: a JVM completes a
+   handshake only in TLS 1.3 with ``X25519MLKEM768``, on BouncyCastle's
+   sockets, the pinned one too, and refuses the other three kinds, the
+   shield being strict by default. The group alone cannot tell the shield
+   ran, as the JDK negotiates it without it. The probe that ran at the
+   load, which started before ``java-agent`` loaded, refuses the same
+   three kinds: the load of ``java-agent`` had it load the agent, and the
+   load of the shield had the agent apply the index again
+   (:ref:`java-agents-running`);
+#. checks ``seq 4 of 4`` and ``2 loaded``, deletes the shield at seq 5,
+   checks that a JVM started after it takes every peer on SunJSSE again,
+   as client and as server, that the probe that kept running is back on
+   SunJSSE too, since the delete had its agent apply the index without
+   the shield, and ``seq 5 of 5`` and ``1 loaded``.
 
 It does not check that the node is ``healthy``: a user manager tries
 ``bpf()`` as it starts, which shirudo refuses and counts, and check 3
 fails a node whose tamper counters rose since its first record.
+
+.. _testing-java-shields:
+
+Every Java shield at once
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9127`` loads ``java-base64``, ``java-pqc-tls`` and
+:src:`upatches/java-sql-inj/` into one ``java-agent`` and takes them out
+again, one by one and by an update of the agent, then adds a shield for
+Java versions the JVMs do not run. ``host.sh`` runs it
+right after ``t9113``, on x86-64 alone, against the same node, tree and
+backend, from where ``t9113`` left them: ``java-agent`` loaded at seq 5
+and no shield in the index. Its output is
+``build/test-vm/end2end/t9127.log``. The operator VM builds the jar of
+``java-sql-inj``, whose Byte Buddy it fetches as it fetches the
+libraries of ``java-pqc-tls``, a ``java-agent-next.jar`` with one entry
+more than ``java-agent.jar``, so another payload, and
+``javaShields.jar`` of :src:`upatches/test/`. That program reports one
+line for each shield, by what the shield does in the JVM: the guard
+refuses the input ``badDecoder.jar`` decodes, ``BCJSSE`` is the
+provider of a TLS context and of one pinned to ``SunJSSE``, a JDBC
+statement with ``OR 1=1`` is blocked, and a last line with the
+``shirudo.agent`` property, the digest of the index the agent in the
+JVM applied. The test:
+
+#. checks that the node is at seq 5 with ``java-agent`` loaded and an
+   index of no shield, and that a JVM started now runs none, with the
+   digest of that index;
+#. starts ``javaShields.jar`` as a service of a separate user manager,
+   with :src:`testing/end2end/java_shields_jvm.sh`, a JVM that keeps
+   running;
+#. publishes the three shields with ``put-shields`` at 1.1.0, each with
+   a tree entry, and appends them to the tree at seq 6, 7 and 8 before
+   the node syncs;
+#. syncs the node, which loads the three in one sync, and checks that a
+   JVM a user manager starts and the one that kept running both run
+   the three, with the digest of the new index, and ``seq 8 of 8`` and
+   ``4 loaded`` in the node's status;
+#. deletes ``java-sql-inj`` at seq 9: both JVMs run the statement again
+   and keep the two other shields; ``3 loaded``;
+#. deletes ``java-agent`` 1.0.0 at seq 10, by the reference and digest
+   the backend's ``tree_ops`` hold for its add, and adds the next
+   release at seq 11, before the node syncs. The node installs the new
+   jar and an index that names it with the two shields. A JVM started
+   then runs both, and the JVM that kept running reports the digest of
+   that index: its agent was swapped for the new one, which installed
+   the two shields again. ``seq 11 of 11`` and ``3 loaded``;
+#. adds ``java-sql-inj`` again at seq 12, as 1.2.0, a copy of its jar
+   whose manifest says ``Shirudo-Shield-Affects: ..8``. The node indexes
+   it. A JVM started then and the JVM that kept running both run the
+   statement and report the digest of the index that names the shield,
+   and each has the agent's ``skipped:`` line for it, the first in its
+   output and the second in its user's journal
+   (:ref:`java-agents-affects`). ``seq 12 of 12`` and ``4 loaded``.
 
 .. _testing-sandbox:
 
@@ -1436,41 +2261,54 @@ An application sandboxed and released
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``t9114`` takes the ``app-sandbox`` upatch of :src:`upatches/app-sandbox/`
-through the whole pipeline, from its sources to a node that enforces it
-and back. ``host.sh`` runs it last, on every architecture, against a
-fourth fresh edge node, a registry that holds no tree, and the same
-backend. Its output is ``build/test-vm/end2end/t9114.log``. The package
-it publishes is the shipped one with ``probe.Beefile`` as its Beefile
-and the rules of :src:`testing/fixtures/app-sandbox/`, whose one
-sandbox, ``probe``,
-labels a file of the test: a copy of the node's ``python3`` at
-``/tmp/shirudo-app-sandbox/app``. It may execute the files labeled
-``probe-helpers`` beside it, which the Beefile names by the pattern
-``helper*``, reach the loopback networks, and not create, rename or
-write ``*.php``. That copy runs
+and its rules, the config upatch ``app-sandbox-policy`` of
+:src:`upatches/app-sandbox/policy/`, through the whole pipeline, from
+their sources to a node that enforces them and back. ``host.sh`` runs
+it after ``t9113``, on every architecture, against a fourth fresh edge
+node, a registry that holds no tree, and the same backend. Its output
+is ``build/test-vm/end2end/t9114.log``. The packages it publishes are
+the shipped ones with ``probe.Beefile`` as the Beefile of the programs
+and the rules of :src:`testing/fixtures/app-sandbox/`, whose sandbox
+``probe`` labels a file of the test: a copy of the node's ``python3``
+at ``/tmp/shirudo-app-sandbox/app``, the first application. It may
+execute the
+files labeled ``probe-helpers`` beside it, which the Beefile names by
+the pattern ``helper*``, reach the loopback networks, and not create,
+rename or write ``*.php``. A third package, ``app-sandbox-second`` of
+:src:`testing/fixtures/app-sandbox/second/`, holds the rules of the
+sandbox ``second`` in slot 1: a second copy of ``python3``, at
+``/tmp/shirudo-app-sandbox/second``, may execute only its own files and
+not create, rename or write ``*.txt``, and is held to no network. Each
+copy runs
 :src:`testing/end2end/app_sandbox_probe.py`, which tries 28 operations
 and prints which of them the kernel denied. The test:
 
 #. checks that the node has no tree state and that the registry holds
    neither the tree nor an index, and empties the keepalive backend;
-#. copies the application, two programs it may execute, ``helper-a``
+#. copies both applications, two programs the first may execute, ``helper-a``
    and ``helper-b``, and one it may not, ``other``, to the node, with a
    symbolic link ``helper-link`` to the last, and runs the probe:
    nothing is denied;
-#. builds the package as it ships and reads the rules of its two
+#. builds both packages as they ship and reads the rules of their two
    sandboxes back with ``bpm info data``, and checks that ``bpm build``
-   fails for rules that name a sandbox the Beefile has no policy for;
-#. publishes the package with :src:`tools/put-shields`, which builds it
-   and pushes it to the ``sandboxes`` namespace, and loads the catalog
-   with :doc:`/operate/backend/shields-put`;
+   of the rules fails for a sandbox without a bit in ``[policies]`` and
+   for a bit the Beefile of the programs gives no policy of that name;
+#. publishes both packages with :src:`tools/put-shields`, which builds
+   them and pushes them to the ``sandboxes`` namespace, the programs
+   first, and loads the catalog, a row for each, with
+   :doc:`/operate/backend/run/jobs/shields-put`;
 #. creates ``shirudo/pipeline-tree`` with ``bpm tree append`` of the
-   package by the reference and manifest digest ``put-shields`` printed,
-   reads it back with ``bpm tree show`` and loads it with the ingest
-   job;
-#. syncs the node, which reaches seq 1, pins the upatch and labels the
-   application with policy bit ``0x1`` and both programs the pattern
-   matches with ``0x2``, and not ``other``, though the link to it
-   matches too;
+   programs by the reference and manifest digest ``put-shields``
+   printed, reads it back with ``bpm tree show`` and loads it with the
+   ingest job;
+#. syncs the node, which reaches seq 1, pins the programs and labels
+   the first application with policy bit ``0x1``, the second with
+   ``0x100``, a bit of slot 1, and both programs the
+   pattern matches with ``0x2``, and not ``other``, though the link to
+   it matches too, and runs the probe: without the rules no call of the
+   probe is denied;
+#. appends the rules, and syncs the node, which reaches seq 2 and puts
+   them in the slot of the programs;
 #. runs the probe in the application: 17 operations are denied, the
    other program by its name and by the link, the connections and
    datagrams to addresses outside the loopback networks, a raw socket
@@ -1479,20 +2317,105 @@ and prints which of them the kernel denied. The test:
    a ``.php`` file;
 #. runs the probe with the node's own ``python3``, which no policy
    labels: nothing is denied;
+#. sends a keepalive and checks ``5 head: pass, seq 2 of 2`` and ``6
+   set: pass, 2 loaded`` in the node's status;
+#. publishes version 1.0.1 of the rules without the file rules, appends
+   the delete of 1.0.0 and the add of 1.0.1, and syncs the node, which
+   reaches seq 4 with the pin directory of the programs unchanged; the
+   probe in the application is denied the 8 operations of the exec and
+   network rules alone;
+#. runs the probe in the second application, which the rules of slot
+   0 do not name: nothing is denied;
+#. builds rules for slot 1 that give the sandbox ``probe`` its bit of
+   slot 0, which ``gen_policy.py`` refuses;
+#. publishes ``app-sandbox-second`` with ``put-shields``, appends it,
+   and syncs the node, which reaches seq 5 with both slots filled; the
+   probe in the second application is denied the 8 operations its
+   rules name, each program but its own and each way to create or
+   rename a ``.txt`` file, and the first application still only the 8
+   of slot 0;
+#. runs the probe in a child the first application starts as the
+   second, whose rules let it execute the second, and then in the first
+   application itself: the child carries the bits of both and is denied
+   the 14 operations of both slots, the first application only the 8 of
+   slot 0;
+#. appends the delete of ``app-sandbox-second`` and syncs the node,
+   which reaches seq 6 and unloads it: such a child is denied the 8
+   operations of slot 0, and the second application on its own nothing;
+#. appends the add of ``app-sandbox-second`` again and syncs the node,
+   which reaches seq 7 with both slots filled;
+#. appends the delete of the rules of slot 0 and syncs the node, which
+   reaches seq 8 and unloads them while the programs and the rules of
+   slot 1 stay: the first application is denied nothing, the second
+   still its 8 operations, and a child the first starts as the second
+   the 8 of slot 1 while the first is denied nothing;
+#. sends a keepalive and checks ``seq 8 of 8`` and ``2 loaded``;
+#. appends the delete of ``app-sandbox-second``, then of the programs,
+   loads the tree and syncs the node, which reaches seq 10 and removes
+   every pin directory while the labels stay, and runs the probe in both
+   applications a last time: nothing is denied;
+#. sends a keepalive and checks ``seq 10 of 10`` and ``0 loaded``.
+
+Like ``t9113``, it does not check that the node is ``healthy``.
+
+.. _testing-tls:
+
+A TLS server held to ML-KEM and released
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``t9115`` takes the ``tls-pqc-kex`` upatch of :src:`upatches/tls-pqc-kex/`
+through the whole pipeline, built against the node's own ``libssl``, to
+a node that holds a TLS server to TLS 1.3 with ML-KEM, and back.
+``host.sh`` runs it last, on x86-64 alone, whose registers the upatch
+writes, against a sixth fresh edge node, a registry that holds no tree,
+and the same backend. Its output is ``build/test-vm/end2end/t9115.log``.
+The package it publishes is the shipped source with
+``probe.Beefile`` of :src:`testing/fixtures/tls-pqc-kex/` as its
+Beefile, which gives it a tree entry and labels one file of the test
+under the ``nginx`` bit, ``0x4``: a copy of the node's ``openssl`` at
+``/tmp/shirudo-tls-pqc-kex/server``, which serves TLS with ``s_server``.
+:src:`testing/end2end/tls_probe.sh` runs four handshakes against it with
+``curl``: the default, which offers ML-KEM, ``X25519`` alone, ``P-384``
+and ``X25519``, and TLS 1.2. The test:
+
+#. copies the node's ``libssl.so.3`` to the host and stops if the copy
+   fails or its build ID differs from the one the offsets of
+   ``tls-pqc-kex.bpf.c`` belong to;
+#. checks that the node has no tree state and no pins, and that the
+   registry holds neither the tree nor an index, and empties the
+   keepalive backend;
+#. starts the server and runs the probe: every handshake completes;
+#. builds the package with ``bpm build --uprobe-file``, which reads the
+   copy in place of the host's ``libssl.so.3``, and checks that the
+   upatch carries the copy's build ID;
+#. pushes the package with ``bpm push``, creates
+   ``shirudo/pipeline-tree`` with ``bpm tree append`` of it by reference
+   and ``--package-digest``, and loads the tree with the ingest job;
+#. syncs the node, which reaches seq 1, pins the upatch and labels the
+   server's file with ``0x4``;
+#. runs the probe against the server that ran before the load: every
+   handshake still completes;
+#. restarts the server and runs the probe: the default handshake
+   completes with ``X25519MLKEM768``, the two without ML-KEM end with a
+   ``handshake failure`` alert and TLS 1.2 with ``protocol version``;
+#. reads the ``kex`` counters with ``upatch map``, which show one
+   handshake passed and three blocked under ``nginx``, by key exchange;
 #. sends a keepalive and checks ``5 head: pass, seq 1 of 1`` and ``6
    set: pass, 1 loaded`` in the node's status;
 #. appends the package again with ``--op delete``, loads the tree and
-   syncs the node, which reaches seq 2 and removes the pins while the
-   label stays, and runs the probe in the application a third time:
-   nothing is denied;
+   syncs the node, which reaches seq 2 and removes the pins, and runs
+   the probe: every handshake completes;
 #. sends a keepalive and checks ``seq 2 of 2`` and ``0 loaded``.
 
-Like ``t9113``, it does not check that the node is ``healthy``.
+A node whose ``libssl`` is another build fails the second step: the
+offsets of ``tls-pqc-kex.bpf.c`` then have to be read again, as the
+package's ``README.md`` says. Like ``t9113``, it does not check that the
+node is ``healthy``.
 
 Select test scripts
 ~~~~~~~~~~~~~~~~~~~
 
-Pass ``-t <regex>`` to either runner to select test filenames with a
+Pass ``-t <regex>`` to either runner to select test file names with a
 POSIX extended regular expression. The match includes the ``.sh`` suffix
 but not the directory. All TAP cases in a selected script run.
 
@@ -1512,15 +2435,26 @@ An empty filter selects everything; invalid expressions fail with status
 suite executable names. Filtering preserves order and does not add
 prerequisite scripts or skip the normal build and VM setup.
 
+``TEST_JAVA_SHIELDS`` sets how many of the bundle's 104 Java shields
+``t3127`` loads and unloads, 8 unless set, which takes under a minute in
+CI. The test target holds 104 upatches, so at most 103 load beside
+``java-agent``, and at 103 the test also checks that the next one is
+refused. Each load and unload is a TPM extend, about 2.7 s in the test
+VM, so a run of 103 takes about ten minutes:
+
+.. code-block:: console
+
+   $ make -C testing functional/upatch-java-many TEST_JAVA_SHIELDS=103
+
 .. _testing-backend:
 
 Run the backend tests
 ---------------------
 
-The SQL tests of the backend start a ClickHouse container with docker
-or podman, at the image :src:`testing/vm/stack-lib.sh` pins, install
-:src:`tools/backend/test/stub-quote-check.sh` as ``tpm_quote_check``,
-and run every ``test/<name>.sql`` against a freshly loaded schema,
+The SQL tests of the backend start a ClickHouse container with Docker
+or Podman, at the image :src:`testing/vm/stack-lib.sh` pins, install
+:src:`tools/backend/test/stub-quote-check.sh` as ``tpm_quote_check``
+and ``node_signature_check``, and run every ``test/<name>.sql`` against a freshly loaded schema,
 comparing what it prints with ``test/<name>.expected``:
 
 .. code-block:: console
@@ -1541,38 +2475,51 @@ tests of ``jobs/tree-ingest`` run the job this way, on
 :src:`testing/fixtures/keepalive/tree-1.1.0.json` with a made-up
 manifest digest, and on ``test/tree-show-walk.json``, a ``bpm tree show
 --walk`` output of the same three operations and two more in three
-segments of two, two and one operation, at generations 2, 4 and 5. Its
-manifest digests and the artifacts of operations 4 and 5 are made up.
+segments of two, two and one operation, at generations 2, 4 and 5, and
+the head at generation 6 that names the last of them. Its manifest
+digests and the artifacts of operations 4 and 5 are made up.
 Its operation digests and history roots are computed from them with
-shirudo's formulas. ``test/stub-shirudo.sh`` stands in for ``shirudo``.
+shirudo's formulas. ``test/tree-show-snapshots.json`` is a ``bpm tree
+show --walk --snapshots`` output of a tree of six operations on three
+upatches, in segments of three, two and one operation at generations 3,
+5 and 6 and the head at generation 7. Its second and third segments
+name the snapshots at ``seq`` 3 and 5, which hold operation 2 and
+operations 2, 4 and 5 by the rule of
+:doc:`/reference/formats/upatch-tree`. Its manifest and artifact digests
+are made up, and its operation digests and history roots computed from
+them. ``test/stub-shirudo.sh`` stands in for ``shirudo``.
 The tests need ``python3`` on the host.
 
 The tests of ``jobs/sbom-scan`` run the job the same way, on the store
 ``test/sbom-store``, which holds an image in every state and objects out
 of place, with ``test/stub-trivy.sh`` in place of Trivy and
-``test/stub-aws.sh`` in place of ``aws``. The stub matches nothing: it
-prints the report in ``test/trivy/`` named by the SHA-256 of the SBOM it
-is given. ``test/sbom-put`` stores two of those SBOMs with
-``jobs/sbom-put`` into a ``file://`` store and through the same AWS stub
-into an ``s3://`` one, runs ``--scan`` on the first, and checks what it
-refuses. ``test/labels-put`` loads label sets with ``jobs/labels-put``
-by ``node_id``, by ``ak_name`` and by ``config_root``, replaces and
-clears some, checks the union each node reads and the conflicts the job
-reports, and checks what it refuses. A script that exits with status 77 skips its test and says
-why. ``test/sbom-scan-trivy`` is skipped unless ``trivy`` is on the host
-and ``SBOM_TRIVY_CACHE`` names a Trivy cache directory with a database,
-since its findings would change with every database CI could fetch.
-With them it runs the job with Trivy and checks what does not depend on
-the database.
+``test/stub-aws.sh`` in place of ``aws``. The Trivy stub matches the
+SBOM against no vulnerability database. It prints the report in
+``test/trivy/`` named by the SHA-256 of the SBOM it is given.
+``test/sbom-put`` stores two of those SBOMs with ``jobs/sbom-put`` into
+a ``file://`` store and through the same AWS stub into an ``s3://`` one,
+runs ``--scan`` on the first, and checks what it refuses.
+``test/labels-put`` loads label sets with ``jobs/labels-put`` by
+``node_id``, by ``ak_name`` and by ``config_root``, replaces and clears
+some, checks the union each node reads and the conflicts the job
+reports, puts sets of a second tenant under the same names and checks
+that they reach that tenant's node alone, and checks what it refuses. A
+script that exits with status 77 skips its test and says why.
+``test/sbom-scan-trivy`` is skipped unless ``trivy`` is on the host and
+``SBOM_TRIVY_CACHE`` names a Trivy cache directory with a database,
+since its findings would change with every database CI could fetch. With
+them it runs the job with Trivy and checks what does not depend on the
+database.
 
-The stub quote checker verifies nothing. It reads the checker's rows and
-prints the checker's answers, steered by fields that only look like
-base64: ``attest`` is ``<reset_count>/<clock>/<body_sha256>``, ``sig`` is
-``good`` or anything else for ``bad_signature``, and ``ak`` is any text.
-With ``SHIRUDO_QUOTE_CHECK=<path>`` the runner installs that program
-instead. It has to run inside the container, so it needs the libraries
-it links there. A test named ``<name>-stub`` feeds quotes in the stub's
-form and is skipped then.
+The stub quote checker checks no quote and no signature. It reads the
+checker's rows and prints the checker's answers, steered by fields that
+only look like base64: ``attest`` is
+``<reset_count>/<clock>/<body_sha256>``, ``sig`` is ``good`` or anything
+else for ``bad_signature``, and ``ak`` is any text. With
+``SHIRUDO_QUOTE_CHECK=<path>`` the runner installs that program instead.
+It has to run inside the container, so it needs the libraries it links
+there. A test named ``<name>-stub`` feeds quotes in the stub's form and
+is skipped then.
 
 .. _testing-xtop:
 
@@ -1646,7 +2593,7 @@ A case left out of the table is an unused static function, which fails
 the build. Each case runs in a child process with a 60-second limit, so
 a crash, a sanitizer report or a hang fails that case alone.
 ``unit_skip()`` skips a case with a reason. The suite links the util
-objects from an archive and needs no build rule of its own. A suite for
+objects from an archive and needs no separate build rule. A suite for
 code outside :src:`util/`, as ``quote_check`` is for
 :src:`tools/quote-check/row.c`, names the object it links in
 ``UNIT_OBJS`` in :src:`Makefile.shirudo`.
@@ -1703,7 +2650,7 @@ Write a shell test
       $ make -C testing functional/<family>
 
 A target test finds loaded only what its family loaded, because each
-family boots a VM of its own. ``require_loaded <fixture>`` loads a
+family boots a separate VM. ``require_loaded <fixture>`` loads a
 signed fixture from the bundle unless it is loaded. State under
 ``/var/lib/shirudo`` is sealed, so a test cannot remove it, and the
 tests of a family see what the earlier ones left there.

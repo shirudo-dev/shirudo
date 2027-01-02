@@ -5,11 +5,12 @@
 # t9110 -- the keepalive backend keeps each node's history over a tree of
 # segments. The operator continues t9109's tree in segments of 2
 # operations up to seq 11, past the window of 7 operations the test VM
-# lowers the keepalive to. The ingest job loads every segment through bpm
-# tree show --walk. The fresh edge node reports from the start, so its
-# base_root is verified against node_ops, and xfs-fix, added at seq 3 below
-# its window, still shields it. Node B first reports at seq 11: a gap,
-# and still healthy.
+# lowers the keepalive to. The ingest job loads every segment and the
+# head through bpm tree show --walk, and keeps the heads earlier runs
+# loaded. The fresh edge node reports from the start, so its base_root is
+# verified against node_ops, and xfs-fix, added at seq 3 below its
+# window, still shields it. Node B first reports at seq 11: a gap, and
+# still healthy.
 #
 # end2end/host.sh runs it on the host after t9109, as root, against the
 # same two nodes and backend.
@@ -56,21 +57,27 @@ append() {
 		${1:+--op "$1"} >&2
 }
 
+# Load the tree into the backend, and add the publications of its walk,
+# one line each as pipeline_checks.py segments prints them, to
+# $W/ingested: a head a later append replaces keeps its row.
 ingest() {
 	"$BACKEND/jobs/tree-ingest" --shirudo "$S" --cert "$KEYS/cert.der" \
-		"$TREE" >&2
+		"$TREE" >&2 &&
+	"$S" bpm tree show "$TREE" --cert "$KEYS/cert.der" --walk \
+		>"$W/walk-ingested" &&
+	python3 "$CHECKS" segments "$W/walk-ingested" >>"$W/ingested"
 }
 
 test_expect_success 'both nodes are where t9109 left them, at seq 3 of 3' '
 	for n in edge b; do
 		node_view "$n" &&
 		test "$(view "$n" last_seq) $(view "$n" head_seq)" = "3 3" &&
-		test "$(view "$n" segment_base_seq)" = 0 &&
+		test "$(view "$n" segment_base_seq)" = 3 &&
 		on "$n" "[ ! -e $STATE/pending.json ]" || exit 1
 	done &&
 	"$S" bpm tree show "$TREE" --cert "$KEYS/cert.der" --walk >"$W/walk-3" &&
 	python3 "$CHECKS" segments "$W/walk-3" | cut -f 1-3 >"$W/segments-3" &&
-	test "$(cat "$W/segments-3")" = "$(printf "0\t3\t3")"
+	test "$(cat "$W/segments-3")" = "$(printf "0\t3\t6\n3\t3\t7")"
 '
 
 test_expect_success 'the backend starts empty, with the window lowered to 7' '
@@ -119,7 +126,7 @@ test_expect_success 'seq 4 and 5 seal the first segment; the edge node reports' 
 	ingest &&
 	unit_ok edge shirudo-bpm-tree-sync.service &&
 	node_view edge &&
-	test "$(view edge last_seq) $(view edge segment_base_seq)" = "5 3" &&
+	test "$(view edge last_seq) $(view edge segment_base_seq)" = "5 5" &&
 	unit_ok edge shirudo-keepalive.service &&
 	ch_wait "SELECT count() FROM shirudo.keepalive FINAL" 1 &&
 	ak_record edge &&
@@ -129,15 +136,16 @@ test_expect_success 'seq 4 and 5 seal the first segment; the edge node reports' 
 	history_cmp edge 0
 '
 
-# Node B syncs without reporting: a walk of 2 operations back from seq 3,
-# within the 4 a running node of the test VM walks.
+# Node B syncs without reporting: a walk from the head at seq 7 back to
+# the segment that starts at seq 3, 4 operations, as many as a running
+# node of the test VM walks.
 test_expect_success 'seq 6 and 7: node B walks back a segment, unseen by the backend' '
 	append && append delete &&
 	ingest &&
 	unit_ok edge shirudo-bpm-tree-sync.service &&
 	unit_ok b shirudo-bpm-tree-sync.service &&
 	node_view edge && node_view b &&
-	test "$(view b last_seq) $(view b segment_base_seq)" = "7 5" &&
+	test "$(view b last_seq) $(view b segment_base_seq)" = "7 7" &&
 	test "$(view b history_root)" = "$(view edge history_root)" &&
 	unit_ok edge shirudo-keepalive.service &&
 	ch_wait "SELECT count() FROM shirudo.keepalive FINAL" 2 &&
@@ -154,7 +162,7 @@ test_expect_success 'seq 8 to 11: both nodes report a window past seq 0' '
 	for n in edge b; do
 		unit_ok "$n" shirudo-bpm-tree-sync.service &&
 		node_view "$n" &&
-		test "$(view "$n" last_seq) $(view "$n" segment_base_seq)" = "11 9" &&
+		test "$(view "$n" last_seq) $(view "$n" segment_base_seq)" = "11 11" &&
 		test "$(view "$n" base_seq)" = 4 || exit 1
 	done &&
 	unit_ok edge shirudo-keepalive.service &&
@@ -175,17 +183,19 @@ test_expect_success 'seq 8 to 11: both nodes report a window past seq 0' '
 	done
 '
 
-test_expect_success 'bpm tree show --walk loads every segment into the backend' '
+test_expect_success 'bpm tree show --walk loads every segment and each head into the backend' '
 	"$S" bpm tree show "$TREE" --cert "$KEYS/cert.der" --walk >"$W/walk" &&
 	python3 "$CHECKS" segments "$W/walk" >"$W/segments" &&
 	cut -f 1-3 "$W/segments" >"$W/bounds" &&
-	printf "%s\t%s\t%s\n" 0 3 3 3 5 5 5 7 7 7 9 9 9 11 11 >"$W/bounds.expected" &&
+	printf "%s\t%s\t%s\n" 0 3 6 3 5 10 5 7 14 7 9 18 9 11 22 11 11 23 \
+		>"$W/bounds.expected" &&
 	diff -u "$W/bounds.expected" "$W/bounds" >&2 &&
 	cut -f 4 "$W/segments" | head -n 4 >"$W/sealed" &&
 	python3 "$CHECKS" tags "$REGISTRY" "$E2E/ca.pem" shirudo/pipeline-tree 4 \
 		>"$W/tags" &&
 	diff -u "$W/sealed" "$W/tags" >&2 &&
-	sed "s/\t-\t/\t\t/" "$W/segments" >"$W/pubs" &&
+	sort -u "$W/ingested" | sort -k 3,3n | sed "s/\t-\t/\t\t/" >"$W/pubs" &&
+	test "$(cut -f 3 "$W/pubs" | tr "\n" " ")" = "6 10 11 14 15 18 22 23 " &&
 	ch_cmp "SELECT segment_base_seq, head_seq, generation, manifest_digest,
 		segment_manifest_digest, history_root
 		FROM shirudo.tree_pubs FINAL WHERE tree_id = '\''pipeline'\''
@@ -217,10 +227,10 @@ test_expect_success 'base_root is verified on the edge node; node B shows a gap,
 	root_edge=$(view edge projection_root | cut -c 1-8) &&
 	root_b=$(view b projection_root | cut -c 1-8) &&
 	grep -qx "4 chain: pass, root $root_edge" "$W/log-edge" &&
-	grep -qx "5 head: pass, seq 11 of 11, generation 11" "$W/log-edge" &&
+	grep -qx "5 head: pass, seq 11 of 11, generation 23" "$W/log-edge" &&
 	grep -qx "6 set: pass, 1 loaded" "$W/log-edge" &&
 	grep -qx "4 chain: pass, root $root_b, base unverified (gap)" "$W/log-b" &&
-	grep -qx "5 head: pass, seq 11 of 11, generation 11" "$W/log-b" &&
+	grep -qx "5 head: pass, seq 11 of 11, generation 23" "$W/log-b" &&
 	grep -qx "6 set: set unverified (gap), 0 loaded" "$W/log-b"
 '
 

@@ -29,6 +29,12 @@
 #define JSON_EMIT_MAX_DEPTH	192u
 
 /*
+ * The largest integer an IEEE 754 double holds exactly, and so the
+ * largest one RFC 8785 writes as the same digits.
+ */
+#define JSON_MAX_SAFE_INTEGER	((1LL << 53) - 1)
+
+/*
  * buf and cap are the caller's, or with max set the emitter's: it grows
  * buf, xfree(buf, cap) releases it, and a document past max bytes is
  * -E2BIG.
@@ -72,6 +78,11 @@ void json_u64_value(struct json_emit *e, __u64 val);
 void json_kv_bool(struct json_emit *e,
 		  const char *key, int val);
 void json_kv_null(struct json_emit *e, const char *key);
+/*
+ * Order two keys of well-formed UTF-8 as RFC 8785 sorts the members of an
+ * object, by their UTF-16 code units: <0, 0 or >0 as strcmp().
+ */
+int json_key_compare(const char *a, const char *b);
 /* Insert an internally-generated, already-valid JSON value verbatim. */
 void json_kv_raw(struct json_emit *e, const char *key,
 		 const char *value, size_t value_len);

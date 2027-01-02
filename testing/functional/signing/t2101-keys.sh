@@ -12,9 +12,6 @@ cd "$(dirname "$0")/../.."
 . ./integration-lib.sh
 target_guard
 
-[ "$(keyring_mode)" = bpf ] ||
-	test_skip_all "certificate staged in the user keyring; the set is enrolled in the bpf keyring only"
-
 FIXTURES=${SHIRUDO_TEST_FIXTURES_DIR:?target fixture directory is not set}
 OWN="$FIXTURES/shirudo-test-own-keyring.upatch"
 OWN_CERT="$FIXTURES/own.der"
@@ -30,7 +27,7 @@ test_expect_success 'status lists two enrolled certificates, the primary first b
 	"$SHIRUDO_BIN" status --json | python3 -c "
 import json, sys
 d = json.load(sys.stdin)
-certs = d[\"certs\"]
+certs = d[\"bpf_keyring\"][\"certs\"]
 assert len(certs) == 2, certs
 assert sum(1 for c in certs if c[\"primary\"]) == 1, certs
 assert any(c[\"fingerprint\"] == \"$OWN_FP\" for c in certs), certs
@@ -48,8 +45,7 @@ assert json.load(sys.stdin)[\"certs_enrolled\"] == 2
 
 test_expect_success 'the second certificate is a member by the primary vouch' '
 	"$SHIRUDO_BIN" keys 2>/dev/null >"$W/keys" &&
-	grep -q "^  $OWN_FP\$" "$W/keys" &&
-	grep -q "vouched by" "$W/keys" &&
+	grep -q "^  $OWN_FP  vouched by [0-9a-f]\{16\}\.\.\$" "$W/keys" &&
 	[ -s "/var/lib/shirudo/keys/trusted/$OWN_FP.vouch" ]
 '
 
@@ -65,11 +61,24 @@ for label, members in ((".bpf", 2), (".dm-verity", 2)):
                      re.M), section
     assert "  Members (%d):\n" % members in section, section
     listed = sorted(int(s) for s in re.findall(
-        r"^    serial=(\d+) .*  \(frozen\)$", section, re.M))
+        r"^    (\d+) +\S+ +yes  ", section, re.M))
     out = subprocess.run(["keyctl", "rlist", str(ring)], check=True,
                          capture_output=True, text=True).stdout
     assert listed == sorted(int(s) for s in out.split()), (label, listed, out)
-    assert "NOT frozen" not in section, section
+    assert not re.search(r"^    \d+ +\S+ +no  ", section, re.M), section
+PY
+'
+
+test_expect_success 'keys --json says both keyrings are the frozen ones' '
+	"$SHIRUDO_BIN" keys --json 2>/dev/null >"$W/keys.json" &&
+	python3 - "$W/keys.json" <<"PY"
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+rings = {r["name"]: r for r in doc["keyrings"]}
+for label in (".bpf", ".dm-verity"):
+    r = rings[label]
+    assert r["present"] and r["serial"] == r["frozen_serial"], r
+    assert r["serial_matches"] is True, r
 PY
 '
 
@@ -84,7 +93,7 @@ assert r[\"cert_sha256\"] not in r[\"certs\"], r
 '
 
 test_expect_success 'a upatch signed by the second key loads' '
-	"$SHIRUDO_BIN" upatch load "$OWN" --no-precheck >/dev/null 2>&1 &&
+	"$SHIRUDO_BIN" upatch load "$OWN" >/dev/null 2>&1 &&
 	test -e "$OWN_PIN"
 '
 

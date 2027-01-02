@@ -34,7 +34,7 @@ stage_target() {
 		shirudo-map-export.timer shirudo-keepalive.service \
 		shirudo-keepalive.timer shirudo-bpm-repo-update.service \
 		shirudo-bpm-repo-update.timer shirudo-bpm-tree-sync.service \
-		shirudo-bpm-tree-sync.timer; do
+		shirudo-bpm-tree-sync.timer shirudo-enroll.service; do
 		src=$REPO/systemd/$unit
 		[ -e "$src" ] || src=$REPO/systemd/$unit.in
 		sed 's|@bindir@|/usr/bin|g' "$src" >"$s/usr/lib/systemd/system/$unit"
@@ -79,10 +79,11 @@ test_expect_success 'target package lists the binary, every unit and the complet
 	grep -qx /usr/lib/systemd/system/shirudo.service "$WORK/target.files" &&
 	grep -qx /usr/lib/systemd/system/shirudo-map-export.timer "$WORK/target.files" &&
 	grep -qx /usr/lib/systemd/system/shirudo-bpm-tree-sync.timer "$WORK/target.files" &&
+	grep -qx /usr/lib/systemd/system/shirudo-enroll.service "$WORK/target.files" &&
 	grep -qx /usr/share/bash-completion/completions/shirudo "$WORK/target.files" &&
 	! grep -qx /usr/bin "$WORK/target.files" &&
 	! grep -q "libexec/shirudo" "$WORK/target.files" &&
-	test "$(wc -l <"$WORK/target.files")" -eq 11
+	test "$(wc -l <"$WORK/target.files")" -eq 12
 '
 
 test_expect_success 'library requirements come from the ELF dependency generator' '
@@ -100,9 +101,11 @@ test_expect_success 'target scriptlets enable units on install and remove them s
 	grep -q "systemctl enable shirudo-keepalive.timer" "$WORK/target.scripts" &&
 	grep -q "systemctl enable shirudo-bpm-repo-update.timer" "$WORK/target.scripts" &&
 	grep -q "systemctl enable shirudo-bpm-tree-sync.timer" "$WORK/target.scripts" &&
+	grep -q "systemctl enable shirudo-enroll.service" "$WORK/target.scripts" &&
 	grep -q "^preuninstall scriptlet" "$WORK/target.scripts" &&
 	grep -q "systemctl --no-reload disable --now shirudo-map-export.timer" "$WORK/target.scripts" &&
 	grep -q "systemctl --no-reload disable --now shirudo-bpm-tree-sync.timer" "$WORK/target.scripts" &&
+	grep -q "systemctl --no-reload disable --now shirudo-enroll.service" "$WORK/target.scripts" &&
 	grep -q "systemctl --no-reload disable shirudo.service" "$WORK/target.scripts" &&
 	grep -q "^postuninstall scriptlet" "$WORK/target.scripts" &&
 	! grep -qE "^[[:space:]]*systemctl (start|restart)" "$WORK/target.scripts"
@@ -115,7 +118,7 @@ test_expect_success 'buildrpm.sh gives the operator its compiler and verity tool
 		grep -qx "shirudo-operator 1.2.3 1" &&
 	rpm -qp --conflicts "$WORK/operator.rpm" | grep -qx "shirudo-target" &&
 	rpm -qp --requires "$WORK/operator.rpm" | grep -qx "clang >= 23" &&
-	rpm -qp --requires "$WORK/operator.rpm" | grep -qx llvm &&
+	rpm -qp --requires "$WORK/operator.rpm" | grep -qx "llvm >= 23" &&
 	rpm -qp --requires "$WORK/operator.rpm" | grep -qx cryptsetup &&
 	rpm -qpl "$WORK/operator.rpm" >"$WORK/operator.files" &&
 	grep -qx /usr/libexec/shirudo "$WORK/operator.files" &&
@@ -138,7 +141,8 @@ if command -v dpkg-deb >/dev/null 2>&1; then
 		! grep -q cryptsetup "$WORK/target.deb.requires" &&
 		! grep -q clang "$WORK/target.deb.requires" &&
 		grep -Eq "(^|, )cryptsetup-bin(,|$)" "$WORK/operator.deb.requires" &&
-		grep -Eq "(^|, )clang-23(,|$)" "$WORK/operator.deb.requires"
+		grep -Eq "(^|, )clang-23(,|$)" "$WORK/operator.deb.requires" &&
+		grep -Eq "(^|, )llvm-23(,|$)" "$WORK/operator.deb.requires"
 	'
 else
 	TAP_COUNT=$((TAP_COUNT + 1))

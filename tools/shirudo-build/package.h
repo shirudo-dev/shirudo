@@ -8,14 +8,25 @@
 #ifndef SHIRUDO_BUILD_PACKAGE_H
 #define SHIRUDO_BUILD_PACKAGE_H
 
+#include <stdbool.h>
+
 #include <shirudo/misc.h>
 
+struct upatch_config;
 struct upatch_policy_label_entry;
+struct uprobe_source;
 
+/*
+ * uprobe_src says which file to read for a uprobe's binary; NULL its path.
+ * config makes a config upatch of an object without programs, whose
+ * .rodata goes into the slot config->key of config->map of the base
+ * config->base; its map_idx is not read. NULL for any other upatch.
+ */
 int build_package_load(const char *bpf_o, const char *src_path,
 		       const char *out_upatch, const char *upatch_name,
 		       const struct upatch_policy_label_entry *policies,
-		       __u32 nr_policies,
+		       __u32 nr_policies, const struct upatch_config *config,
+		       struct uprobe_source *uprobe_src,
 		       const char *pkey_path, const char *cert_path);
 
 int build_package_unload(const char *name,
@@ -23,6 +34,10 @@ int build_package_unload(const char *name,
 			 const char *out_upatch,
 			 const char *pkey_path,
 			 const char *cert_path);
+
+/* An unsigned .upatch: the header, then the ELF bytes of obj_path. */
+int build_package_bpf_object(const char *obj_path, const char *out_upatch,
+			     const char *upatch_name);
 
 /* A Java agent jar, and the unload directive of a Java upatch. */
 int build_package_java_load(const char *jar_path, const char *out_upatch,
@@ -38,6 +53,13 @@ int build_package_patch_rodata(const char *input, const char *output,
 				      size_t value_len, const char *pkey_path,
 				      const char *cert_path);
 int build_package_verify(const char *input, const char *cert_path);
-int build_upatch_cli(int argc, const char **argv);
+
+/*
+ * The command the shared build code names in its messages, "build" or
+ * "bpm build", and whether it prints a line for each artifact it
+ * writes, which bpm build, writing them to a staging directory, does not.
+ */
+extern const char *build_cmd;
+extern bool build_cmd_reports;
 
 #endif /* SHIRUDO_BUILD_PACKAGE_H */

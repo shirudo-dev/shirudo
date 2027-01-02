@@ -28,10 +28,28 @@
 #include "io.h"
 #include "log.h"
 
-/* Hybrid-first exception list; default policy below remains hybrid-only. */
-#define TLS_GROUPS	"*X25519MLKEM768:SecP256r1MLKEM768"
+/*
+ * Hybrid-first exception list; default policy below remains hybrid-only.
+ * The client sends key shares for the first two groups. Without the
+ * second one, a server that only supports X25519MLKEM768 would need a
+ * HelloRetryRequest.
+ *
+ * A server without a hybrid group commonly takes the classical group it
+ * finds a key share for, whatever the order of the list, so the share is
+ * for secp384r1. secp521r1 and X25519 are for a server without that
+ * curve.
+ */
+#define TLS_GROUPS \
+	"*SecP384r1MLKEM1024:*X25519MLKEM768:SecP256r1MLKEM768"
 #define TLS_CLASSICAL_GROUPS \
-	"*X25519MLKEM768:SecP256r1MLKEM768:X25519:secp256r1"
+	TLS_GROUPS ":*secp384r1:secp521r1:X25519"
+
+static bool tls_group_is_hybrid(const char *group)
+{
+	return str_equals_nocase(group, "SecP384r1MLKEM1024") ||
+	       str_equals_nocase(group, "X25519MLKEM768") ||
+	       str_equals_nocase(group, "SecP256r1MLKEM768");
+}
 
 /*
  * Exceptions are exact DNS names from the active HTTPS URL. This also
@@ -104,8 +122,7 @@ static void tls_info_callback(const SSL *ssl, int where, int ret)
 	group_id = SSL_get_negotiated_group((SSL *)ssl);
 	group = group_id == NID_undef ? NULL :
 		SSL_group_to_name((SSL *)ssl, group_id);
-	if (group && (str_equals_nocase(group, "X25519MLKEM768") ||
-		      str_equals_nocase(group, "SecP256r1MLKEM768")))
+	if (group && tls_group_is_hybrid(group))
 		return;
 	host = SSL_get_servername((SSL *)ssl, TLSEXT_NAMETYPE_host_name);
 	pr_warn("TLS non-hybrid key exchange with %s: %s",
@@ -141,6 +158,14 @@ static CURLcode sslctx_callback(CURL *curl, void *sslctx, void *userptr)
 	    SSL_CTX_set1_groups_list(ctx, groups) != 1) {
 		ERR_clear_error();
 		return CURLE_SSL_CIPHER;
+	}
+	if (ca && ca->cert) {
+		if (!ca->cert->impl)
+			return CURLE_SSL_CACERT_BADFILE;
+		if (X509_STORE_add_cert(SSL_CTX_get_cert_store(ctx),
+					ca->cert->impl) != 1)
+			ERR_clear_error();
+		return CURLE_OK;
 	}
 	if (!path || !path[0])
 		return CURLE_OK;

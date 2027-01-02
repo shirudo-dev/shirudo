@@ -3,6 +3,7 @@
 
 #include <errno.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 #include <shirudo/string.h>
 
@@ -482,6 +483,37 @@ static void emitter_takes_a_string_of_its_length(void)
 	EXPECT_EQ(e.err, -EILSEQ);
 }
 
+static int key_compare(const void *a, const void *b)
+{
+	return json_key_compare(*(const char * const *)a,
+				*(const char * const *)b);
+}
+
+/* The keys of the example of RFC 8785, section 3.2.3, sorted as it does. */
+static void keys_sort_by_utf16_code_units(void)
+{
+	static const char *const want[] = {
+		"\r", "1", "\xc2\x80", "\xc3\xb6", "\xe2\x82\xac",
+		"\xf0\x9f\x98\x80", "\xef\xac\xb3",
+	};
+	static const char *const unsorted[] = {
+		"\xe2\x82\xac", "\r", "\xef\xac\xb3", "1",
+		"\xf0\x9f\x98\x80", "\xc2\x80", "\xc3\xb6",
+	};
+	const char *keys[ARRAY_SIZE(unsorted)];
+
+	memcpy(keys, unsorted, sizeof(keys));
+	qsort(keys, ARRAY_SIZE(keys), sizeof(keys[0]), key_compare);
+	for (size_t i = 0; i < ARRAY_SIZE(keys); i++)
+		EXPECT_STREQ(keys[i], want[i]);
+	EXPECT_EQ(json_key_compare("a", "a"), 0);
+	EXPECT_LT(json_key_compare("a", "ab"), 0);
+	EXPECT_GT(json_key_compare("\xee\x80\x80", "\xf4\x8f\xbf\xbf"), 0);
+	EXPECT_LT(json_key_compare("\xed\x9f\xbf", "\xf0\x90\x80\x80"), 0);
+	EXPECT_LT(json_key_compare("\xf0\x9f\x98\x80",
+				   "\xf0\x9f\x98\x81"), 0);
+}
+
 /* All 64 bits of a __u64, as a member and as an array element. */
 static void emitter_writes_any_u64(void)
 {
@@ -864,6 +896,7 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(malformed_utf8_is_refused),
 	UNIT_CASE(emitter_takes_well_formed_utf8_only),
 	UNIT_CASE(emitter_takes_a_string_of_its_length),
+	UNIT_CASE(keys_sort_by_utf16_code_units),
 	UNIT_CASE(emitter_writes_any_u64),
 	UNIT_CASE(emitter_grows_up_to_its_max),
 	UNIT_CASE(lossy_writes_replace_bad_bytes),

@@ -7,13 +7,13 @@
 # DEBIAN/control plus, for the target role, the systemd maintainer
 # scripts, then invoke dpkg-deb. Driven by `make -C packaging bindeb-pkg`.
 #
-# usage: builddeb.sh <target|operator> <stagedir> <version> <arch> \
-#                    <maintainer> <output.deb>
+# usage: builddeb.sh <target|operator|rust-bpf> <stagedir> <version> <arch> \
+#                    <maintainer> <output.deb> [rust-version]
 
 set -eu
 
-if [ "$#" -ne 6 ]; then
-	printf 'usage: %s <target|operator> <stagedir> <version> <arch> <maintainer> <out.deb>\n' \
+if [ "$#" -lt 6 ] || [ "$#" -gt 7 ]; then
+	printf 'usage: %s <target|operator|rust-bpf> <stagedir> <version> <arch> <maintainer> <out.deb> [rust-version]\n' \
 	       "$0" >&2
 	exit 2
 fi
@@ -24,6 +24,12 @@ raw_version=$3
 arch=$4
 maint=$5
 out=$6
+rust_version=${7:-}
+if { [ "$role" = operator ] || [ "$role" = rust-bpf ]; } &&
+   [ -z "$rust_version" ]; then
+	here=$(CDPATH= cd "$(dirname "$0")/../.." && pwd)
+	rust_version=$(make -s -C "$here" rust-version)
+fi
 here=$(CDPATH= cd "$(dirname "$0")" && pwd)
 
 sanitize_deb_version()
@@ -42,7 +48,7 @@ case "$role" in
 target)
 	pkg=shirudo-target
 	other=shirudo-operator
-	bins="$stage/usr/bin/shirudo"
+	bins="$stage/usr/bin/shirudo $stage/usr/libexec/shirudo/shirudo-runtime"
 	short="signed-BPF lockdown LSM platform (target node)"
 	;;
 operator)
@@ -51,16 +57,25 @@ operator)
 	bins="$stage/usr/bin/shirudo $stage/usr/libexec/shirudo/shirudo-build"
 	short="signed-BPF lockdown LSM platform (operator tools)"
 	;;
+rust-bpf)
+	pkg=shirudo-rust-bpf-$rust_version
+	other=
+	bins=
+	short="BPF sysroot for Rust $rust_version"
+	;;
 *)
 	printf 'builddeb: unknown role "%s"\n' "$role" >&2
 	exit 2
 	;;
 esac
 
-depends=$("$here/depends.sh" $bins || true)
+depends=
+if [ -n "$bins" ]; then
+	depends=$("$here/depends.sh" $bins || true)
+fi
 if [ "$role" = operator ]; then
 	# Operator-only compilers and the standard image format/verify tool.
-	depends="${depends:+$depends, }clang-23, llvm, cryptsetup-bin"
+	depends="${depends:+$depends, }clang-23, llvm-23, cryptsetup-bin"
 fi
 
 # Installed-Size is in KiB, computed before DEBIAN/ exists.
@@ -77,8 +92,8 @@ mkdir -p "$stage/DEBIAN"
 	printf 'Maintainer: %s\n' "$maint"
 	[ -n "${size:-}" ] && printf 'Installed-Size: %s\n' "$size"
 	[ -n "${depends:-}" ] && printf 'Depends: %s\n' "$depends"
-	printf 'Conflicts: %s\n' "$other"
-	printf 'Replaces: %s\n' "$other"
+	[ -z "$other" ] || printf 'Conflicts: %s\nReplaces: %s\n' "$other" "$other"
+	[ "$role" != operator ] || printf 'Suggests: shirudo-rust-bpf-%s\n' "$rust_version"
 	printf 'Description: %s\n' "$short"
 	if [ "$role" = target ]; then
 		printf '%s\n' \
@@ -89,7 +104,7 @@ mkdir -p "$stage/DEBIAN"
 " that re-mount the private bpffs, re-attach the LSM and re-apply the" \
 " signed upatch set early on every boot, then periodically export upatch" \
 " maps and status keepalives. It carries no private signing key."
-	else
+	elif [ "$role" = operator ]; then
 		printf '%s\n' \
 " shirudo locks down the bpf() syscall via a BPF LSM so that only signed," \
 " in-kernel BPF loader programs can install BPF code. This package installs" \
@@ -98,7 +113,10 @@ mkdir -p "$stage/DEBIAN"
 " the private signing key and produces artifacts for direct target loading;" \
 " it does not install the" \
 " target systemd units. It also installs shirudo-quote-check, which checks" \
-" keepalive quotes for a telemetry backend."
+" keepalive quotes for a telemetry backend, and the ClickHouse function" \
+" declaration and schema under /usr/share/shirudo/backend."
+	else
+		printf '%s\n' " BPF libraries for building Rust upatches with rustc $rust_version."
 	fi
 } > "$stage/DEBIAN/control"
 
@@ -119,6 +137,7 @@ if [ "$1" = configure ] && command -v systemctl >/dev/null 2>&1; then
 	udevadm control --reload >/dev/null 2>&1 || true
 	systemctl enable shirudo-bpm-repo-update.timer >/dev/null 2>&1 || true
 	systemctl enable shirudo-bpm-tree-sync.timer >/dev/null 2>&1 || true
+	systemctl enable shirudo-enroll.service >/dev/null 2>&1 || true
 	echo "shirudo: shirudo.service enabled; it runs 'shirudo init' early on the"
 	echo "shirudo: next boot. To enforce now: systemctl start shirudo.service"
 	echo "shirudo: shirudo-map-export.timer enabled for the next boot"
@@ -126,6 +145,7 @@ if [ "$1" = configure ] && command -v systemctl >/dev/null 2>&1; then
 	echo "shirudo: shirudo-xdp-reconcile.timer enabled for the next boot"
 	echo "shirudo: shirudo-bpm-repo-update.timer enabled for the next boot"
 	echo "shirudo: shirudo-bpm-tree-sync.timer enabled for the next boot"
+	echo "shirudo: shirudo-enroll.service enabled for the next boot"
 fi
 exit 0
 EOF
@@ -142,6 +162,8 @@ if [ "$1" = remove ] && command -v systemctl >/dev/null 2>&1; then
 	systemctl --no-reload disable --now shirudo-bpm-repo-update.timer \
 		>/dev/null 2>&1 || true
 	systemctl --no-reload disable --now shirudo-bpm-tree-sync.timer \
+		>/dev/null 2>&1 || true
+	systemctl --no-reload disable --now shirudo-enroll.service \
 		>/dev/null 2>&1 || true
 	systemctl --no-reload disable shirudo.service >/dev/null 2>&1 || true
 fi

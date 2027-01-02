@@ -11,20 +11,20 @@ Failure categories and exit status
 ``shirudo upatch load``, ``unload`` and ``reconcile`` classify every
 refusal by a phase and a category. Both appear in the operation report
 (``--report``) and in the ``upatch unload failed:`` journal line. Other
-commands report failures as messages and exit status only.
+commands report failures as messages and exit status only; ``attest
+enroll`` ends its message with one of four words, which
+:doc:`/reference/cli/attest-enroll` lists.
 
 Phases
 ------
 
-The table lists the phases in the order a load first reaches them. A
-load runs the ``--expect-version-id`` check of ``pre_flight``, reads the
-artifact and checks its header in ``parse``, runs the other
-``pre_flight`` checks, refuses a name that is loaded in ``pin``, checks
-the rest of the artifact in ``parse``, and then goes from
-``target_verify`` to ``done``. An unload passes ``parse`` and
-``pre_flight``, verifies the directive's signature in
-``signed_loader_load``, compares the payload in ``pin``, measures in
-``tpm_extend`` and removes the pins in ``pin``.
+The table lists the phases in the order a load first reaches them.
+:ref:`Figure 2 of Signed loader path <signed-loader-phases>` shows each
+step of a load with its phase, the categories it can end in and what a
+failure leaves. An unload passes ``parse`` and ``pre_flight``, verifies
+the directive's signature in ``signed_loader_load``, compares the
+payload in ``pin``, measures in ``tpm_extend`` and removes the pins in
+``pin``.
 
 .. list-table::
    :header-rows: 1
@@ -36,9 +36,8 @@ the rest of the artifact in ``parse``, and then goes from
      - The ``--expect-version-id`` check, the signed-loader ABI check, the
        comparison of the ``.bpf`` keyring with the frozen record, the
        ``lsm_link`` pin, the ``--expect-chain`` comparison and the
-       ``eventlog.max_bytes`` check. ``--no-precheck`` skips the ABI,
-       ``lsm_link`` and ``--expect-chain`` checks, not the keyring
-       comparison.
+       ``eventlog.max_bytes`` check. The loads and unloads of ``bpm``
+       skip the ABI and ``lsm_link`` checks, not the keyring comparison.
    * - ``parse``
      - Reading and staging the artifact, the header checks, the upatch
        name, the signed name, ``payload_sha256`` against the loader and
@@ -46,11 +45,13 @@ the rest of the artifact in ``parse``, and then goes from
    * - ``pin``
      - Load: refusing a name that is loaded. Unload: comparing the
        payload recorded on the pin directory, or the archive of a Java
-       upatch, with the directive's, and removing the pins or the jar.
+       upatch, with the directive's, refusing a base that config upatches
+       are loaded into, and removing the pins or the jar.
    * - ``target_verify``
-     - Opening each ``uprobe``, ``uretprobe``, ``uprobe.multi`` and
-       ``uretprobe.multi`` target binary and comparing its GNU build ID
-       with the one the artifact records.
+     - Opening each ``uprobe``, ``uretprobe``, ``uprobe.multi``,
+       ``uretprobe.multi`` and ``usdt`` target binary and comparing its
+       GNU build ID with the one the artifact records. For a config
+       upatch, checking its base, the base's outer map and the slot.
    * - ``signed_loader_load``
      - Creating, filling and freezing ``__loader.map`` and the
        ``BPF_PROG_LOAD`` of the signed loader, where the kernel verifies
@@ -68,9 +69,11 @@ the rest of the artifact in ``parse``, and then goes from
      - ``BPF_PROG_TEST_RUN`` of the loader, which loads the payload
        programs and maps through the verifier.
    * - ``link_create``
-     - Attaching each program, checking the link against the attach
+     - Writing the argument specs of usdt programs into their spec map,
+       attaching each program, checking the link against the attach
        metadata, pinning it in the private bpffs and recording the payload
-       on the pin directory.
+       on the pin directory. For a config upatch, pinning its map and
+       putting it into the slot of its base.
    * - ``persist``
      - Load only: copying the artifact to
        ``/var/lib/shirudo/upatches/<name>.upatch``.
@@ -116,8 +119,8 @@ Categories
      - ``pre_flight``, ``tpm_extend``
      - - The ``.bpf`` keyring is not the frozen anchor: no errno.
        - The ``lsm_link`` pin is missing: ``ENOENT``.
-       - The register differs from ``--expect-chain`` or cannot be
-         read: ``EPERM``.
+       - The register differs from ``--expect-chain``: ``EPERM``, with
+         the message ``chain_drift``.
        - The register is not the one ``init`` bound: ``EACCES``. The
          load is undone.
        - This boot's eventlog records do not fold to the register:
@@ -140,23 +143,47 @@ Categories
      - Raise ``eventlog.max_bytes`` in the signed config, see
        :doc:`/reference/configuration`. The eventlog is sealed
        and cannot be rotated.
+   * - ``upatches_full``
+     - ``pre_flight``
+     - ``ENOSPC``. 4096 upatches are loaded, the most a target holds,
+       and the load would add another name. Nothing was loaded or
+       measured.
+     - Unload a upatch the target no longer needs. A upatch tree that
+       adds more than its nodes hold stops at that operation until one
+       is unloaded or the node follows another tree.
    * - ``parser_rejected``
-     - ``parse``, ``target_verify``, ``java_verify``
+     - ``parse``, ``target_verify``, ``java_verify``, ``link_create``
      - - The artifact cannot be read or is malformed: the errno of the
          read.
+       - An unsigned BPF object from ``shirudo build --bpf``:
+         ``ENOEXEC``.
        - Wrong kind (a directive given to ``load`` or the reverse),
          unsafe or unsigned name, ``payload_sha256`` mismatch, or
          unsigned attach metadata: no errno.
        - Invalid attach metadata: the errno of its check.
-       - In ``target_verify``, a uprobe offset beyond the target file or
-         another target the checks refuse: ``ERANGE``, ``EINVAL`` or
-         ``E2BIG``.
+       - A Java upatch whose jar names a ``Shirudo-Agent-Version`` other
+         than the one this shirudo takes: ``ENOTSUP``; one that is no
+         number: ``EBADMSG``; none: ``ENOENT``.
+       - A Java upatch whose jar is of the wrong kind for its name, a
+         ``java-agent`` without a ``Premain-Class`` and an
+         ``Agent-Class`` or another name without a
+         ``Shirudo-Shield-Class``: ``ENOENT``.
+       - A Java upatch whose jar has its manifest neither first nor right
+         after ``META-INF/``: ``EPROTO``; one that gives a Shirudo
+         attribute twice: ``ENOTUNIQ``.
+       - In ``target_verify``, a uprobe offset or a usdt semaphore
+         beyond the target file or another target the checks refuse:
+         ``ERANGE``, ``EINVAL`` or ``E2BIG``.
+       - In ``link_create``, a usdt upatch whose ``__bpf_usdt_specs`` map
+         is missing, is not a read-only array of
+         ``struct __bpf_usdt_spec`` or holds fewer entries than its
+         signed specs: ``EINVAL``.
      - Rebuild the artifact with ``shirudo build`` and check it with
        ``shirudo upatch info``.
    * - ``attach_target_missing``
      - ``target_verify``, ``link_create``
      - ``ENOENT`` or ``ENOTDIR``. The uprobe binary, the kprobe symbol or
-       its module is absent. ``upatch load`` exits 2. ``bpm tree sync``
+       its module is absent. ``upatch load`` exits 1. ``bpm tree sync``
        records the operation as ``skipped: module not loaded`` and
        continues.
      - Load the module or install the binary, then load again.
@@ -193,8 +220,37 @@ Categories
    * - ``binary_mismatch``
      - ``target_verify``, ``link_create``
      - ``ESTALE``. The uprobe target is not a regular file, was replaced
-       while it was opened, or its build ID differs from the recorded one.
+       while it was opened, has no build ID shirudo can read, its build
+       ID differs from the recorded one, or the binaries of a usdt upatch
+       were built for another machine than the target's. The line
+       ``upatch: uprobe target <path> ...`` before the failure names the
+       file and says which, with the build ID of the file and the one the
+       upatch was built for.
      - Rebuild the upatch against the installed binary.
+   * - ``base_missing``
+     - ``target_verify``
+     - ``ENOENT``. The base upatch a config upatch names is not loaded,
+       or does not pin the outer map the config names. Nothing was
+       loaded. ``bpm tree sync`` records the operation as ``skipped:
+       base not loaded`` and continues when the tree skipped the base
+       for its attach target.
+     - Load the base first. A ``bpm`` install loads a package's configs
+       after its other upatches, and boot restore every config after
+       every other upatch.
+   * - ``base_mismatch``
+     - ``target_verify``, ``link_create``
+     - - The base was not signed by the config's key, or either
+         signature has more than one signer: ``EKEYREJECTED``.
+       - The base is a config upatch itself, or the outer map is not an
+         ``ARRAY_OF_MAPS`` with 4-byte keys: ``EMEDIUMTYPE``.
+       - The key lies past the end of the outer map: ``E2BIG``.
+       - Another config holds the slot: ``EEXIST``.
+       - In ``link_create``, the slot refused the config's map, whose
+         type, sizes or flags differ from the outer map's template:
+         ``EINVAL``. The load is undone.
+     - Sign the config with the base's key, or rebuild it for the base's
+       map, its key and its value layout. Unload the config that holds
+       the slot first.
    * - ``signature_rejected``
      - ``signed_loader_load``, ``java_verify``
      - ``EKEYREJECTED``. The kernel rejected the loader's signature, or
@@ -235,7 +291,7 @@ Categories
        - For XDP, a link the kernel made for another device:
          ``EREMOTE``.
 
-       An XDP mismatch also fails boot restore, and stops an
+       An XDP mismatch also fails boot restore, and stops a
        ``upatch reconcile`` pass.
      - Run the load in the host's initial cgroup and network namespaces
        and with the host's sysfs.
@@ -256,24 +312,36 @@ Categories
          (``EPERM``) or cannot be read (the errno of the read).
 
        Nothing was detached or removed.
-     - Compare the ``Payload`` of ``shirudo upatch get <name>`` with the
-       directive and build a directive for the loaded payload.
+     - Compare the ``Payload sha256`` of ``shirudo upatch get <name>``
+       with the directive and build a directive for the loaded payload.
+   * - ``base_in_use``
+     - ``pin``
+     - ``EBUSY``. Config upatches are loaded into the base the directive
+       unloads; the message names one of them. Nothing was detached. A
+       key purge and a tree leave refuse such a base the same way.
+     - Unload the config upatches first. A ``bpm`` removal unloads a
+       package's configs before the rest, a key purge the configs
+       before the other upatches the key signed, and a tree leave the
+       configs before the other upatches of the tree.
    * - ``detach_failed``
      - ``pin``
      - The errno of the removal. The unload was measured, then removing the
        pins failed.
      - Repeat the unload. Each attempt records another unload event.
    * - ``tpm_error``
-     - ``tpm_extend``; ``pre_flight`` from ``upatch reconcile``
-     - The errno of the call. The register lock could not be taken, or this
-       boot's records could not be read or what they do not cover could not
-       be undone, in which case nothing was loaded or detached, or the TPM
-       or the extend failed. A failed extend undoes a load and detaches
-       nothing for an unload, though a lost answer can leave the register
-       moved, and the message then reads ``the TPM may have taken the event
-       without its record``. When the extend succeeded and the eventlog
-       append failed, the message reads ``eventlog append failed after the
-       extend`` and the load stays.
+     - ``tpm_extend``; ``pre_flight`` from ``upatch reconcile``, and from
+       ``upatch load`` and ``unload`` with ``--expect-chain``
+     - The errno of the call. The register could not be read to compare
+       it with ``--expect-chain``, the register lock could not be taken,
+       or this boot's records could not be read or what they do not
+       cover could not be undone, in which case nothing was loaded or
+       detached, or the TPM or the extend failed. A failed extend undoes
+       a load, and in an unload it leaves the upatch loaded, though a
+       lost answer can leave the register moved, and the message then
+       reads ``the TPM may have taken the event without its record``.
+       When the extend succeeded and the eventlog append failed, the
+       message reads ``eventlog append failed after the extend`` and the
+       load stays.
      - Check ``shirudo status``. A register ahead of the eventlog shows as
        ``tampered``; handle that as an incident.
    * - ``unknown``
@@ -288,8 +356,10 @@ Categories
        its absence: nothing is detached. In ``pre_flight``, settings that
        cannot be read, which leave ``eventlog.max_bytes`` unknown, or the
        ``lsm_link`` pin or, from ``upatch reconcile``, an XDP program pin
-       that cannot be opened for a reason that says nothing about the pin,
-       such as ``EMFILE`` or ``ENOMEM``.
+       that cannot be opened for a reason unrelated to the pin,
+       such as ``EMFILE`` or ``ENOMEM``, or the pin directory of a upatch
+       that cannot be read for a reason other than its absence: the pass
+       stops before it attaches anything.
      - Read ``message`` and the journal. For ``persist``, check the space
        on the file system that holds ``/var/lib/shirudo``.
 
@@ -302,8 +372,10 @@ Refusals before a command runs
 
 On an enforcing target every command except ``init``, ``genkey``,
 ``build``, ``help``, ``version``, ``image build`` and ``image verify``
-passes a gate first. A refusal prints ``shirudo: image state:
-<strerror>`` and exits 1.
+passes a gate first. A refusal prints ``<command>: image state:
+<strerror>``, or names the option it refuses, and exits 1.
+:ref:`Figure 1 of Troubleshooting <troubleshoot-gate-figure>` shows the
+checks of the gate in order and what each refusal prints.
 
 .. list-table::
    :header-rows: 1
@@ -311,21 +383,23 @@ passes a gate first. A refusal prints ``shirudo: image state:
 
    * - Message
      - Cause
-   * - ``shirudo: image state: Operation not permitted``
-     - An argument starts with ``--keys-dir``, ``--cert`` or ``--tcti``,
-       or a forbidden environment variable is set (see
+   * - ``<command>: <option> is refused on a target, which takes keys
+       and TPM settings only from its authenticated images``
+     - An argument starts with ``--keys-dir``, ``--cert`` or ``--tcti``.
+   * - ``<command>: image state: Operation not permitted``
+     - A forbidden environment variable is set (see
        :doc:`/reference/environment`).
-   * - ``shirudo: image state: Permission denied``
+   * - ``<command>: image state: Permission denied``
      - The binary is not the runtime binary, so the LSM refuses it access
        to the frozen record.
-   * - ``shirudo: image state: Operation now in progress``
+   * - ``<command>: image state: Operation now in progress``
      - A config activation is pending. Only ``status`` and ``image`` run
        until the next boot.
-   * - ``shirudo: image state: Structure needs cleaning``,
+   * - ``<command>: image state: Structure needs cleaning``,
        ``Stale file handle`` or ``Key was rejected by service``
      - The config activation record or the mounted config cannot be
        verified. Only ``status`` and ``image`` run.
-   * - ``shirudo: image state: Protocol error``
+   * - ``<command>: image state: Protocol error``
      - A frozen record exists but enforcement is not active.
 
 Exit status
@@ -342,11 +416,12 @@ every verdict, ``tampered`` included. Parse ``.status`` of
    * - Command
      - Exit status
    * - ``shirudo`` without a command
-     - 1, after the help text.
+     - 2, after the command list.
    * - ``shirudo help``, ``--help``, ``--list-cmds``
-     - 0.
-   * - Unknown or ambiguous command
-     - 1.
+     - 0; 2 for an unknown command or more than a command and a
+       subcommand.
+   * - Unknown or ambiguous command or subcommand
+     - 2.
    * - Any command
      - 1 when the hardening fails (``hardening: cannot reset the
        personality``, ``cannot reset the resource limits``, ``cannot
@@ -357,22 +432,22 @@ every verdict, ``tampered`` included. Parse ``.status`` of
        unknown option.
    * - ``build``, ``keys vouch``, ``image build``, ``image verify``
      - The exit status of ``shirudo-build``: 0; 1 on failure; 2 for a
-       usage error. 127 when the helper is missing, not executable or
+       usage error; 127 when the helper is missing, not executable or
        ``SHIRUDO_BUILD`` is empty.
    * - ``init``
      - 0; 1 on any failure, the pre-flight included; 2 for an unknown
        option or for ``--json`` without ``--check-only``.
        ``--check-only`` exits 0 when every check passes, else 1.
    * - ``status``
-     - 0 for every verdict; 1 when memory runs out, the configuration
-       cannot be loaded for ``--otel`` or the OTLP send fails; 2 for a
-       usage error or an invalid ``map_export`` configuration with
-       ``--otel``.
+     - 0 for every verdict; 1 for ``tampered`` with ``--check``, and when
+       memory runs out, the JSON document or the keepalive body cannot be
+       built, or with ``--otel`` the configuration, an invalid
+       ``map_export`` section among them, or the tenant token cannot be
+       used or the OTLP send fails; 2 for a usage error.
    * - ``upatch`` without a subcommand
      - 2.
    * - ``upatch load``
-     - 0; 1 on refusal or failure; 2 for a usage error and for
-       ``attach_target_missing``.
+     - 0; 1 on refusal or failure; 2 for a usage error.
    * - ``upatch unload``
      - 0, ``already_unloaded`` included; 1 on refusal or failure; 2 for a
        usage error.
@@ -385,59 +460,72 @@ every verdict, ``tampered`` included. Parse ``.status`` of
      - 0; 1 when the upatch is not found or cannot be read; 2 for a usage
        error or an invalid name.
    * - ``upatch map``
-     - 0; 1 on a read or export failure; 2 for a usage error or an invalid
-       ``map_export`` configuration.
+     - 0; 1 when the upatch is not loaded or has no such map, on a read
+       or export failure, and with ``--all`` for an invalid
+       ``map_export`` configuration; 2 for a usage error.
    * - ``bpm`` without a subcommand
      - 2.
    * - ``bpm install``, ``uninstall``, ``upgrade``, ``list``, ``pull``,
        ``info``, ``key``, ``repo update``, ``config register``
-     - 0, an already installed package included; 1 on failure; 2 for a
-       usage error.
+     - 0, an already installed package included; 1 on failure, and for
+       ``config register remove`` of a source that is not registered; 2
+       for a usage error.
    * - ``bpm tree sync``
-     - 0, also when no tree is configured; 1 on failure and for an
-       unknown option; 2 for too many arguments or a ``--report`` path
-       that is too long.
-   * - ``bpm build``, ``bpm config update``, ``bpm tree append``,
+     - 0, also when no tree is configured; 1 on failure; 2 for a usage
+       error or a ``--report`` path that is too long.
+   * - ``bpm build``, ``bpm config update``, ``bpm push``,
+       ``bpm tree create``, ``bpm tree append``, ``bpm tree merge``,
        ``bpm tree show``
-     - 0; 1 on failure and for a usage error; 127 when the helper is
-       missing.
-   * - ``bpm push``
      - 0; 1 on failure; 2 for a usage error; 127 when the helper is
        missing.
    * - ``image`` without a subcommand
      - 2.
-   * - ``image update``
-     - 0; 1 on failure; 2 for a usage error.
+   * - ``image update``, ``image stage``
+     - 0; 1 on failure; 2 for a usage error. Ctrl-C during an HTTPS
+       transfer ends the command by SIGINT once it removed the staged
+       downloads.
    * - ``image status``
-     - 0 when the activation is consistent and not pending; 1 when it is
-       pending or inconsistent (after the JSON) or no record exists.
+     - 0 when the activation is consistent, pending or absent; 1 when it
+       is inconsistent (after the report) or the record cannot be read; 2
+       for a usage error.
    * - ``attest``
      - 0; 1 when no TPM answers, the register is not bound, the challenge
        is refused or the output cannot be written; 2 for a usage error or
        an unreadable challenge.
    * - ``attest verify``
-     - 0 for ``verdict: ok``; 1 for ``verdict: fail``; 2 for a usage
+     - 0 for ``Verdict: OK``; 1 for ``Verdict: FAIL``; 2 for a usage
        error, an unreadable evidence file or a file that is not an
        evidence document.
    * - ``attest predict``
      - 0; 1 when the write policy cannot be computed; 2 for a usage error
        or invalid input.
    * - ``attest challenge``
-     - 0; 1 for ``verdict: fail`` or a write error; 2 for a usage error,
+     - 0; 1 for ``Verdict: FAIL`` or a write error; 2 for a usage error,
        an unreadable evidence file or evidence without an endorsement key.
+   * - ``attest enroll``
+     - 0 when the target is enrolled, was enrolled before or
+       ``enroll.url`` is unset; 1 on a failure the next try may not
+       meet; 2 for a usage error; 3 when the service refuses, the
+       exchange breaks or the settings are invalid, which the next try
+       meets again.
    * - ``keys``
-     - 0; 1 when no key material or no ``.bpf`` keyring is found; 2 for a
-       usage error.
+     - 0; 1 when no key material is found, the certificate or a keyring
+       cannot be read, the signing key is not the certificate's or a
+       keyring ``init`` froze is gone; 2 for a usage error or an unusable
+       keys directory path.
    * - ``keys add``
      - 0; 1 on failure, and always on a target with a config image; 2 for
        a usage error.
    * - ``keys revoke``
-     - 1.
+     - 1; 2 for a usage error.
    * - ``config``
-     - 0; 1 when the configuration cannot be loaded or ``map_export`` or
-       ``tls.classical_hosts`` is invalid; 2 for an unknown option.
+     - 0; 1 when the configuration cannot be loaded or ``map_export``,
+       ``enroll``, ``tls.classical_hosts`` or ``tenant`` is invalid; 2 for
+       an unknown option.
    * - ``version``
-     - 0.
+     - 0; 2 for a usage error, ``--version-id`` with ``--json`` included.
+
+.. _operation-report:
 
 Operation report
 ----------------
@@ -463,7 +551,7 @@ link.
      - ``ok`` or ``failed``.
    * - ``op``
      - string
-     - ``upatch_load`` or ``upatch_unload``.
+     - ``upatch_load``, ``upatch_unload`` or ``upatch_reconcile``.
    * - ``phase``
      - string
      - The phase that failed, or ``done``.
@@ -477,37 +565,38 @@ link.
      - string
      - One of the categories above, ``ok`` or ``already_unloaded``.
    * - ``message``
-     - string
-     - A short description, at most 255 bytes. Empty on success.
+     - string or null
+     - A short description, at most 255 bytes. Null on success, except
+       ``already unloaded`` for an unload that finds no pins.
    * - ``verifier_log``
-     - string
+     - string or null
      - The kernel's log from ``signed_loader_load`` or ``payload_load``,
        up to 16 MiB, with U+FFFD for each byte that is no UTF-8, as a
-       source line or a file name the log quotes can hold. Empty
+       source line or a file name the log quotes can hold. Null
        otherwise.
    * - ``loader_return``
      - integer
      - The loader's return value from ``BPF_PROG_TEST_RUN``, 0 when it did
        not run.
    * - ``upatch.path``
-     - string
+     - string or null
      - The path given on the command line, with U+FFFD for each byte
-       that is no UTF-8.
+       that is no UTF-8. Null for ``upatch reconcile``, which takes none.
    * - ``upatch.name``
-     - string
+     - string or null
      - The upatch name from the header, as the file has it and with
        U+FFFD for each byte that is no UTF-8: a name the load refuses is
-       reported too. Empty when the operation stopped before the
+       reported too. Null when the operation stopped before the
        artifact was read.
    * - ``upatch.payload_sha256``
-     - string
+     - string or null
      - For a load, the artifact's payload digest. For an unload, the
-       payload the directive expects. Empty when the operation stopped
+       payload the directive expects. Null when the operation stopped
        before the artifact was read.
    * - ``kernel.release``
-     - string
+     - string or null
      - The running kernel's release, from ``uname``, with U+FFFD for
-       each byte that is no UTF-8.
+       each byte that is no UTF-8. Null when ``uname`` fails.
    * - ``tpm``
      - object or null
      - Present on success when the register moved, else null.
@@ -523,8 +612,8 @@ A successful load:
 .. code-block:: json
 
    {"schema":1,"result":"ok","op":"upatch_load","phase":"done",
-    "errno":null,"errno_name":null,"category":"ok","message":"",
-    "verifier_log":"","loader_return":0,
+    "errno":null,"errno_name":null,"category":"ok","message":null,
+    "verifier_log":null,"loader_return":0,
     "upatch":{"path":"/mnt/shirudo-bundle/fixtures/shirudo-test-basic.upatch",
               "name":"shirudo-test-basic",
               "payload_sha256":"8aee7072a1a15e4dddc93ad6b253a0e2e70ad6cdf767442aa8a1c1997bc3069f"},
@@ -533,13 +622,13 @@ A successful load:
            "chain_after":"c50b22ac27c5bb6a90ee5ff9b440fbbd5bb60b84a2aa7b395daec3f330886fcd"}}
 
 A load refused because the register differs from ``--expect-chain``. The
-journal line names the cause, ``chain_drift``:
+message and the journal line name the cause, ``chain_drift``:
 
 .. code-block:: json
 
    {"schema":1,"result":"failed","op":"upatch_load","phase":"pre_flight",
     "errno":1,"errno_name":"EPERM","category":"tampered",
-    "message":"pre-flight check failed","verifier_log":"","loader_return":0,
+    "message":"chain_drift","verifier_log":null,"loader_return":0,
     "upatch":{"path":"/mnt/shirudo-bundle/fixtures/shirudo-test-lifecycle.upatch",
               "name":"shirudo-test-lifecycle",
               "payload_sha256":"2324dff6596d09695c57b45a234627a9e3efbd60c9a2818c5914e6c9e52f17b0"},
@@ -552,9 +641,9 @@ A load refused by ``--expect-version-id``, before the artifact was read:
    {"schema":1,"result":"failed","op":"upatch_load","phase":"pre_flight",
     "errno":1,"errno_name":"EPERM","category":"version_mismatch",
     "message":"SHIRUDO_VERSION_ID mismatch (operator vs target)",
-    "verifier_log":"","loader_return":0,
+    "verifier_log":null,"loader_return":0,
     "upatch":{"path":"/mnt/shirudo-bundle/fixtures/shirudo-test-lifecycle.upatch",
-              "name":"","payload_sha256":""},
+              "name":null,"payload_sha256":null},
     "kernel":{"release":"7.3.0-bpf-next+"},"tpm":null}
 
 A load of an artifact signed by a key the target does not trust:
@@ -577,7 +666,7 @@ An unload directive that expects another payload than the loaded one:
 
    {"schema":1,"result":"failed","op":"upatch_unload","phase":"pin",
     "errno":1,"errno_name":"EPERM","category":"payload_mismatch",
-    "message":"loaded payload does not match directive","verifier_log":"",
+    "message":"loaded payload does not match directive","verifier_log":null,
     "loader_return":0,
     "upatch":{"path":"/mnt/shirudo-bundle/fixtures/shirudo-test-basic-mismatch.unload.upatch",
               "name":"shirudo-test-basic",
@@ -586,11 +675,19 @@ An unload directive that expects another payload than the loaded one:
 
 shirudo prints each report on one line. The examples are wrapped.
 
+.. _tree-sync-report:
+
 Tree sync report
 ----------------
 
-``shirudo bpm tree sync`` writes its own report to standard output, or
-to ``--report=<path>`` with mode ``0600``.
+``shirudo bpm tree sync`` writes its report to standard output, or to
+``--report=<path>`` with mode ``0600``, ``-`` meaning standard output.
+It writes one when the sync fails too, with two exceptions. Without a
+tree and without a leave to finish, it exits with 0 and writes no
+report. When it stops before it starts on the tree, as when it cannot
+take the BPM lock or finds a pending package change, it prints a message
+and exits with 1 without a report. Its first fields are those of the
+``upatch load`` report.
 
 .. list-table::
    :header-rows: 1
@@ -602,6 +699,34 @@ to ``--report=<path>`` with mode ``0600``.
    * - ``schema``
      - integer
      - ``1``.
+   * - ``result``
+     - string
+     - ``ok`` or ``failed``.
+   * - ``op``
+     - string
+     - ``tree_sync``.
+   * - ``phase``
+     - string
+     - ``done``, or the phase that failed, from the table below.
+   * - ``errno``, ``errno_name``
+     - integer or null, string or null
+     - The error of a failed sync, null on success and where the
+       ``upatch load`` or ``upatch unload`` of an operation failed.
+   * - ``category``
+     - string
+     - ``ok``, or ``unknown`` for a failed sync.
+   * - ``message``
+     - string or null
+     - The line the failed sync logged after ``bpm tree sync:``, null on
+       success.
+   * - ``seq``, ``id``
+     - integer or null, string or null
+     - The operation the sync failed at, null where it failed before
+       one.
+   * - ``upatch_status``
+     - integer or null
+     - The exit status of the failed ``upatch load`` or ``upatch
+       unload``, else null.
    * - ``dry_run``
      - boolean
      - Whether ``--dry-run`` was given.
@@ -617,19 +742,45 @@ to ``--report=<path>`` with mode ``0600``.
    * - ``module_skipped``
      - integer
      - ``add`` operations measured but not loaded because of
-       ``attach_target_missing``.
+       ``attach_target_missing``, or of ``base_missing`` for a config
+       upatch whose base was skipped so.
    * - ``tpm_available``
      - boolean
      - Whether the register is bound this boot.
    * - ``last_seq``
-     - integer
-     - The last operation sequence number this target has processed.
+     - integer or null
+     - The last operation sequence number this target has processed,
+       null where a failed sync did not read it.
    * - ``projection_root_tpm``
      - string or null
-     - The tree's projection root, null without a bound register.
+     - The tree's projection root, null without a bound register or
+       where a failed sync did not read it.
+   * - ``assigned``
+     - boolean or null
+     - Whether the tree service of the subscription assigned this
+       target a tree. Null when the sync has no answer: the
+       subscription names a repository, a dry run stopped at a recorded
+       leave, or the sync failed before the service answered.
+   * - ``leaving``
+     - object or null
+     - The leave a dry run found to make or to finish and did not
+       make: ``tree_id``, ``last_seq`` and ``to``, as ``leaving`` of
+       :doc:`/reference/formats/status-json` has them. Null in every
+       other report.
 
-A failed sync logs ``bpm tree sync: phase=<phase> seq=<seq> id=<id>
-rc=<rc> (<strerror>)`` and exits 1:
+A sync that ends before it syncs a tree writes the report as well, with
+every count at 0 and the ``last_seq`` and ``projection_root_tpm`` of the
+tree the target is on: one whose tree service answers ``unassigned``,
+with ``assigned`` false, and a dry run that finds a leave to make or to
+finish, with ``leaving``. Without a tree configuration the command
+writes no report.
+
+A failed sync logs ``bpm tree sync: <phase> failed at seq <seq>,
+operation <id>: <error>``, without the operation where it failed before
+one, and exits 1. The error is the system's text for the error, or ``the
+upatch command exited with status <status>``. See :ref:`upatch tree
+sync in Troubleshoot by symptom <troubleshoot-tree-sync>` for what to do
+about each phase.
 
 .. list-table::
    :header-rows: 1
@@ -637,33 +788,118 @@ rc=<rc> (<strerror>)`` and exits 1:
 
    * - Phase
      - Failure
+   * - ``tree_config``
+     - The tree configuration cannot be read or is malformed.
+   * - ``tree_state_read``
+     - ``state.json`` cannot be read or is malformed.
+   * - ``publication_fetch``
+     - The publication cannot be fetched or does not verify, or does
+       not follow the recorded one.
+   * - ``tree_identity``
+     - The publication is of another tree than the ``tree_id`` of
+       ``upatch-tree.conf`` names (``EINVAL``). A line before it names
+       both trees. Nothing is recorded or applied.
+   * - ``assignment_identity``
+     - The subscription names a tree service and the name of the
+       target's attestation key cannot be read from the TPM, or
+       ``tenant.token_file`` is unset, invalid or cannot be read, which
+       a line before it names. With ``enroll.provider = token``: the
+       target has no node key, or got no node token. With ``tpm.mode =
+       none``: ``enroll.provider`` is not ``token``. Nothing is applied.
+   * - ``assignment_fetch``
+     - The tree service cannot be reached (``ECONNREFUSED``,
+       ``EHOSTUNREACH``, ``ETIMEDOUT``, ``EKEYREJECTED`` for a
+       certificate that does not verify), answered with more than 4 KiB
+       (``EFBIG``) or with another status than 200 (``EPROTO``), which a
+       line before it names. Nothing is applied and nothing is unloaded.
+   * - ``assignment_parse``
+     - The service's answer is no assignment: another schema or status,
+       an ``assigned`` one without a tree ID, an ``oci://`` endpoint and
+       a reference, or an ``unassigned`` one that names any of them
+       (``EINVAL``).
+   * - ``assignment_check``
+     - The endpoint of the assignment is no repository
+       ``upatch-tree.conf`` could name.
+   * - ``tree_rejoin``
+     - The node left this tree at a later generation or cursor than the
+       publication holds (``ERANGE``). Nothing is recorded or applied.
+   * - ``leave_check``
+     - The node is told to follow another tree and cannot join it: its
+       publication cannot be fetched or does not verify, is of another
+       tree than the one named (``EINVAL``), does not list the node's
+       tree in ``accepts`` when a tree service named it (``EPERM``), is
+       older than the node left that tree at (``ERANGE``), names a
+       snapshot that cannot be fetched or is not the one named, or
+       cannot without one be walked back to its first operation. A
+       line before it names both trees. The node stays on its tree and
+       nothing is unloaded.
+   * - ``leave_pending``
+     - An operation a sync left in flight on the tree the node is to
+       leave cannot be reconciled with the tree eventlog
+       (``EKEYREJECTED``), or its record cannot be read. The node stays.
+   * - ``leave_record``
+     - ``tree-leaving.json`` cannot be written, or the one an earlier
+       sync wrote cannot be read.
+   * - ``leave_unload``, ``leave_measure``, ``leave_mark``,
+       ``leave_commit``
+     - A step of a leave failed: an unload of what the tree loaded, the
+       ``tree_leave`` event, the write of ``tree-left.json``, or the
+       removal of the tree's state and the write of the state of the
+       tree joined. ``tree-leaving.json`` stays, and the
+       next sync makes the steps again. Under ``leave_unload`` also
+       when what the tree loaded cannot be told, with nothing unloaded,
+       and no ``tree-leaving.json`` when the leave was not recorded yet:
+       a cached artifact cannot be read or no longer hashes to its name
+       (``EKEYREJECTED``) and could not be fetched again from the tree
+       where ``state.json`` says the node synced it, or what is loaded
+       under an artifact's name cannot be read. A line before it names
+       the artifact, and a warning says why the cache was not repaired.
    * - ``operation_validate``
      - An operation of the publication is malformed or its digest does
        not match.
    * - ``outcomes_check``
-     - The ``outcomes`` record does not cover the recorded ``last_seq``:
+     - The ``outcomes`` record does not cover the recorded ``last_seq``,
+       or the ``join_cursor`` of a join in progress:
        it is missing (``ENOENT``), has a gap or a malformed line, or ends
        early (``EBADMSG``), or it cannot be read or cut. Nothing is
        applied.
    * - ``segment_walk``
-     - The segment the tag names starts further past the node's last
-       applied ``seq`` than the walk limit allows (``E2BIG``): 65,536
-       operations, or 1,048,576 for a node that has processed none. A
-       line before it names the segment's base, the limit and the node's
-       ``seq``. Nothing is fetched further and nothing is applied.
+     - The publication the tag names, or a segment of the walk, starts
+       further past the node's last applied ``seq`` than the walk limit
+       allows (``E2BIG``): 65,536 operations, or 1,048,576 for a node
+       that has processed none. A line before it names the base, the
+       limit and the node's ``seq``. Nothing is fetched further and
+       nothing is applied.
+   * - ``snapshot_fetch``
+     - The snapshot a node joins through cannot be fetched, ``ENOENT``
+       when the registry does not serve its digest, or is not the one
+       named (``EKEYREJECTED``, ``EBADMSG``): another manifest or
+       document, or a tree, ``seq``, history root or count that differs
+       from the segment's or from the join ``state.json`` records. Two
+       lines before it name the digest, the tree and the ``seq``, and say
+       that the node joins through no other snapshot and that the next
+       sync fetches this one again. A node without a state writes no
+       ``state.json``.
+   * - ``tree_state_commit_join``
+     - The line of the join in ``outcomes`` or the state cannot be written at
+       the end of a join through a snapshot. The next sync goes on with
+       the same snapshot.
    * - ``segment_fetch``
-     - A sealed segment of the walk cannot be fetched, ``ENOENT`` when
-       the registry does not serve its digest, or does not verify, or
-       has changed when it is fetched again. A line before it names its
-       digest. Nothing past it is applied.
+     - A segment of the walk cannot be fetched, ``ENOENT`` when
+       the registry does not serve its digest, or does not hash to that
+       digest (``EKEYREJECTED``) or check, or has changed when it is
+       fetched again. A line before it names its digest. Nothing past it
+       is applied.
    * - ``segment_chain``
-     - A sealed segment is not the one its successor names: another
+     - A segment is not the one its successor names: another
        digest, tree, head or a generation that is not lower, or it does
        not follow the node's state (``ERANGE``).
    * - ``history_base``
      - The segment's ``base.history_root`` is not the ``history_root``
        the node's ``outcomes`` holds at ``base.seq`` (``EKEYREJECTED``),
-       or that line cannot be read. Nothing of the segment is applied.
+       or that line cannot be read. A node that joined through a snapshot
+       past ``base.seq`` has no line there, and ``history_prefix`` alone
+       checks the segment. Nothing of the segment is applied.
    * - ``history_prefix``
      - The publication's operations up to the node's last applied
        ``seq`` are not the ones the node processed: their
@@ -671,9 +907,11 @@ rc=<rc> (<strerror>)`` and exits 1:
        Nothing of the publication is applied.
    * - ``pending_recovery``
      - An interrupted operation above the cursor is not one the
-       publication holds (``ERANGE``) or cannot be reconciled with the
+       publication holds, or the snapshot during a join (``ERANGE``), or cannot be reconciled with the
        tree eventlog, or its ``outcomes`` lines or state cannot be
-       written. One at or below the cursor is removed, whatever the
+       written. A skipped add also stops here if its cached artifact
+       cannot be read or its base's status file cannot be checked.
+       One at or below the cursor is removed, whatever the
        publication holds.
    * - ``selector_evaluate``
      - The selector cannot be evaluated: the node labels or the kernel
@@ -705,6 +943,8 @@ rc=<rc> (<strerror>)`` and exits 1:
        recorded, after an operation, or at the end of the sync.
    * - ``tree_status_write``
      - The per-operation status file cannot be written.
+   * - ``operation_apply``
+     - An operation fails at a step that no row above names.
 
 Related
 -------
@@ -713,3 +953,4 @@ Related
 - :doc:`/operate/troubleshoot/troubleshooting`
 - :doc:`/operate/troubleshoot/incident-tampered`
 - :doc:`/security/tamper-counters`
+- :doc:`/reference/json-output`

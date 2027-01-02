@@ -194,15 +194,13 @@ configure_bpm_tree()
 configure_map_export()
 {
 	local endpoint="${TEST_VM_MAP_EXPORT_ENDPOINT:-}"
-	local tenant_id="${TEST_VM_MAP_EXPORT_TENANT_ID:-}"
 	local insecure="${TEST_VM_MAP_EXPORT_INSECURE:-}"
 	local ca_file="${TEST_VM_MAP_EXPORT_CA:-}"
 
-	if [[ -z "$endpoint" && -z "$tenant_id" && -z "$insecure" &&
-	      -z "$ca_file" ]]; then
+	if [[ -z "$endpoint" && -z "$insecure" && -z "$ca_file" ]]; then
 		return 0
 	fi
-	[[ -n "$endpoint" && -n "$tenant_id" &&
+	[[ -n "$endpoint" &&
 	   ("$insecure" == "true" || "$insecure" == "false") ]] || {
 		log "invalid map-export bridge settings"
 		return 1
@@ -244,7 +242,6 @@ configure_map_export()
 	printf '%s\n' \
 		"map_export.otel_endpoint = $endpoint" \
 		"map_export.otel_insecure = $insecure" \
-		"map_export.tenant_id = $tenant_id" \
 		>/etc/shirudo/shirudo.conf
 }
 
@@ -304,11 +301,15 @@ quicken_local_stack_timers()
 	OnUnitActiveSec=
 	OnBootSec=10s
 	OnUnitActiveSec=10s
+	RandomizedDelaySec=0
 	EOF
 	cat >/etc/systemd/system/shirudo-keepalive.timer.d/local-stack.conf <<-'EOF'
 	[Timer]
+	OnBootSec=
 	OnUnitInactiveSec=
+	OnBootSec=5s
 	OnUnitInactiveSec=10s
+	RandomizedDelaySec=0
 	EOF
 	systemctl daemon-reload
 }
@@ -325,7 +326,12 @@ write_target_test_env()
 		printf 'export SHIRUDO_TEST_SUITE_FAILURES_FILE=%q\n' \
 			/mnt/shirudo-out/failed-suites
 		printf 'export TEST_FILTER=%q\n' "${TEST_FILTER:-}"
+		printf 'export TEST_JAVA_SHIELDS=%q\n' "${TEST_JAVA_SHIELDS:-}"
 	} >/etc/shirudo-test-vm.env
+	# The units have the variable from the kernel command line; a
+	# session over SSH takes it from here.
+	[[ ! -d "$BUNDLE/coverage" ]] ||
+		printf 'GCOV_PREFIX=/run/shirudo-gcov\n' >>/etc/environment
 }
 
 # The operator holds the signing key and is no target: it has no TPM, and its
@@ -359,8 +365,14 @@ prepare_operator()
 	mkdir -p "$src"
 	rsync -a --from0 --files-from="$files" --ignore-missing-args \
 		"$LOWER"/ "$src"/
+	if ! sh "$src/.github/scripts/prepare-package-rust.sh" >"$build_log" 2>&1; then
+		tail -40 "$build_log"
+		log "the Rust toolchain did not install; see operator-build.log"
+		return 1
+	fi
+	export PATH="$HOME/.cargo/bin:$PATH"
 	if ! make -C "$src/packaging" -j"$(nproc)" bindeb-pkg PKG_ROLES=operator \
-		>"$build_log" 2>&1; then
+		>>"$build_log" 2>&1; then
 		tail -40 "$build_log"
 		log "the operator package did not build; see operator-build.log"
 		return 1
@@ -373,6 +385,52 @@ prepare_operator()
 	dpkg -i "${debs[0]}"
 	shirudo version
 }
+
+# The second boot of a family that reboots. The first boot prepared the
+# guest and the initrd has run init again; only what a boot loses is redone.
+second_boot()
+{
+	log "second boot of the $TEST_VM_SUITE suite"
+	mount -t overlay overlay \
+		-o "lowerdir=${LOWER},upperdir=${UPPER},workdir=${OVERLAY_WORK}" \
+		"$WORKSPACE" || test -d "$WORKSPACE/testing"
+	cd "$WORKSPACE"
+	log "initrd shirudo journal"
+	journalctl -b -u shirudo-initrd.service --no-pager | tail -40 || true
+	/usr/local/bin/shirudo-runtime init
+	log "running target tests: $TEST_VM_SUITE, second boot"
+	(
+		cd testing
+		. /etc/shirudo-test-vm.env
+		SHIRUDO_TEST_BOOT=2 ./run-target-tests.sh "$TEST_VM_SUITE"
+	)
+	log "integration suite passed"
+}
+
+# cloud-init runs the bootstrap script once per instance; this unit runs
+# it on the boot that follows, where the mark tells it which boot it is.
+request_second_boot()
+{
+	cat >/etc/systemd/system/shirudo-test-vm-second-boot.service <<'EOF'
+[Unit]
+Description=shirudo test VM: the target tests of the second boot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/shirudo-test-vm-bootstrap
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	systemctl enable shirudo-test-vm-second-boot.service
+	: >/etc/shirudo-test-vm-second-boot
+}
+
+if [[ "${TEST_VM_BOOT:-1}" == 2 ]]; then
+	second_boot
+	exit 0
+fi
 
 configure_oci_ca
 configure_bpm_oci_repository
@@ -447,6 +505,7 @@ TARGET_UNITS=(
 	shirudo-bpm-repo-update.timer
 	shirudo-bpm-tree-sync.service
 	shirudo-bpm-tree-sync.timer
+	shirudo-enroll.service
 )
 install -d /usr/lib/systemd/system
 for unit in "${TARGET_UNITS[@]}"; do
@@ -461,9 +520,14 @@ log "checking custom-kernel and vTPM prerequisites"
 mountpoint -q /sys/kernel/security || mount -t securityfs securityfs /sys/kernel/security
 grep -qw bpf /sys/kernel/security/lsm
 grep -aq signature_size /sys/kernel/btf/vmlinux
-test -c /dev/tpm0
-test -c /dev/tpmrm0
-tpm2_getrandom 8 >/dev/null
+if [[ "${TEST_VM_TPM:-1}" == 1 || "${TEST_VM_TPM:-1}" == leave ]]; then
+	test -c /dev/tpm0
+	test -c /dev/tpmrm0
+	tpm2_getrandom 8 >/dev/null
+elif [[ -e /dev/tpm0 || -e /dev/tpmrm0 ]]; then
+	log "the node without a TPM has one"
+	exit 1
+fi
 if [[ -r /sys/module/bpf/parameters/keyring_unsealed ]]; then
 	log "bpf.keyring_unsealed=$(</sys/module/bpf/parameters/keyring_unsealed)"
 else
@@ -499,6 +563,29 @@ if [[ "${TEST_VM_SUITE:-}" == register ]]; then
 	exit 0
 fi
 
+if [[ "${TEST_VM_SUITE:-}" == signer-algorithm ]]; then
+	log "running the signer algorithm tests on a boot config that vouches for an RSA signer"
+	: >/mnt/shirudo-out/failed-tests
+	: >/mnt/shirudo-out/failed-suites
+	(
+		cd testing
+		. ./test-filter.sh
+		for t in functional/image/t5010-*.sh; do
+			test_matches "$t" || continue
+			SHIRUDO_TEST_SIGNER_ALGORITHM_VM=1 \
+				SHIRUDO_TEST_FAILURES_FILE=/mnt/shirudo-out/failed-tests \
+				sh "$t"
+		done
+	)
+	exit 0
+fi
+
+if [[ "${TEST_VM_TPM:-1}" == 0 ]]; then
+	report_boot_memory
+	log "node without a TPM left as it booted"
+	exit 0
+fi
+
 (cd "$BUNDLE/verity" && sha256sum -c manifest)
 if ! mountpoint -q /run/shirudo/runtime ||
    ! mountpoint -q /run/shirudo/config; then
@@ -507,26 +594,19 @@ if ! mountpoint -q /run/shirudo/runtime ||
 fi
 install -m 0755 "$BUNDLE/verity/shirudo-runtime" /usr/local/bin/shirudo-runtime
 SHIRUDO_BIN=/usr/local/bin/shirudo-runtime
+# The tests run the shipped services as a target ships them, with no
+# drop-in: one that starts any binary but the runtime image's would fail
+# its every run on an enforcing target, so stop on it here.
 for unit in "${TARGET_UNITS[@]}"; do
 	case "$unit" in *.service) ;; *) continue ;; esac
 	unit_file="/usr/lib/systemd/system/$unit"
-	exec_starts=$(sed -nE \
-		's#^ExecStart=(-?)[^[:space:]]*/shirudo([[:space:]]|$)#ExecStart=\1/usr/local/bin/shirudo-runtime\2#p' \
-		"$unit_file")
-	exec_count=$(awk '/^ExecStart=/ { count++ } END { print count + 0 }' \
-		"$unit_file")
-	replacement_count=$(printf '%s\n' "$exec_starts" |
-		awk '/^ExecStart=/ { count++ } END { print count + 0 }')
-	if [[ "$exec_count" -eq 0 || "$replacement_count" -ne "$exec_count" ]]; then
-		log "could not rewrite every ExecStart in $unit_file ($replacement_count/$exec_count)"
+	if ! grep -q '^ExecStart=' "$unit_file" ||
+	   grep '^ExecStart=' "$unit_file" |
+	   grep -vqE '^ExecStart=-?/run/shirudo/runtime/usr/bin/shirudo( |$)'; then
+		log "$unit_file does not start the runtime image's binary"
 		exit 1
 	fi
-	mkdir -p "/etc/systemd/system/$unit.d"
-	{
-		printf '[Service]\nExecStart=\n%s\n' "$exec_starts"
-	} >"/etc/systemd/system/$unit.d/runtime.conf"
 done
-systemctl daemon-reload
 "$SHIRUDO_BIN" init
 test -e /run/shirudo/bpffs/lsm_link
 if [[ "$VM_INITRD" == 1 ]]; then
@@ -628,4 +708,9 @@ log "running target tests: $TEST_VM_SUITE"
 	. /etc/shirudo-test-vm.env
 	./run-target-tests.sh "$TEST_VM_SUITE"
 )
+if [[ "${TEST_VM_BOOTS:-1}" == 2 ]]; then
+	request_second_boot
+	log "first boot passed; rebooting for the second"
+	exit 75
+fi
 log "integration suite passed"

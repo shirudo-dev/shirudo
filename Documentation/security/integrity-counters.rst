@@ -16,8 +16,9 @@ counter, and the guard adds one to it when it refuses. The counters
 live in the array map ``shirudo_integrity``, which ``init`` creates,
 freezes and pins at ``/run/shirudo/bpffs/integrity`` at every boot, so
 they count this boot's refusals. No task resets them from userspace;
-only the hooks add to them. Threat T6 of the :doc:`threat-model` says
-what the guards keep, and T10 why they count.
+only the hooks add to them. Threat :ref:`T6 <tm-t6>` of the
+:doc:`threat-model` says what the guards keep, and :ref:`T10 <tm-t10>`
+why they count.
 
 Counters
 --------
@@ -49,10 +50,9 @@ shirudo's own tasks included.
      - ``LOCKDOWN_EFI_TEST``: an open of ``/dev/efi_test``
    * - ``KexecSignature``
      - kexec of a kernel without a valid signature
-     - ``LOCKDOWN_KEXEC``. ``lsm/kernel_load_data`` and
+     - ``LOCKDOWN_KEXEC`` (never reached: ``lsm/kernel_load_data`` and
        ``lsm/kernel_read_file`` refuse every kexec image before the
-       kernel asks, counted as the tamper counter ``Kexec``, so this
-       counter does not move.
+       kernel asks, counted as the tamper counter ``Kexec``)
    * - ``PciAccess``
      - PCI configuration write or BAR mapping
      - ``LOCKDOWN_PCI_ACCESS``: a write of a device's ``config`` or a
@@ -158,5 +158,5 @@ Related
 -------
 
 - :doc:`tamper-counters` for the attempts on shirudo's own state
-- :doc:`threat-model`, threats T6 and T10
+- :doc:`threat-model`, threats :ref:`T6 <tm-t6>` and :ref:`T10 <tm-t10>`
 - :doc:`/internals/enforcement` for the hooks

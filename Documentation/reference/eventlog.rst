@@ -92,8 +92,8 @@ Every record carries these fields:
      - The event, 64 hex digits: the value extended into the register.
    * - ``type``
      - string
-     - ``init``, ``upatch_load``, ``upatch_unload``, ``key_revoke`` or
-       ``tree_op``.
+     - ``init``, ``upatch_load``, ``upatch_unload``, ``java_load``,
+       ``java_unload``, ``key_revoke``, ``tree_op`` or ``tree_leave``.
    * - ``boot_id``
      - string
      - ``/proc/sys/kernel/random/boot_id`` at the append.
@@ -110,7 +110,7 @@ Event kinds
      - Additional fields
    * - ``init``
      - ``shirudo init``, once per TPM reset, after boot restore. A
-       re-run of ``init`` in the same boot writes nothing.
+       re-run of ``init`` in the same boot writes no ``init`` record.
      - See `Fields of an init record`_.
    * - ``upatch_load``
      - ``shirudo upatch load``, after the load, before it reports
@@ -119,18 +119,20 @@ Event kinds
    * - ``upatch_unload``
      - ``shirudo upatch unload``, before the detach. A live config
        activation that revokes a key writes one per loaded upatch the
-       key signed.
+       key signed, and a node that leaves its upatch tree one per upatch
+       that tree loaded.
      - ``upatch``: object with ``name`` and ``payload_sha256``.
        ``reason``: ``key_revoke`` for an unload caused by a key
-       revocation, absent otherwise.
+       revocation, ``tree_leave`` for one caused by the leave of a tree,
+       absent otherwise.
    * - ``java_load``
      - ``shirudo upatch load`` of a Java upatch, after the agent is
        installed, before it reports success.
      - As ``upatch_load``.
    * - ``java_unload``
      - ``shirudo upatch unload`` of a Java upatch, before the agent is
-       removed, and a live config activation that revokes the key that
-       signed it.
+       removed, a live config activation that revokes the key that
+       signed it, and a node that leaves the upatch tree that loaded it.
      - As ``upatch_unload``.
    * - ``key_revoke``
      - ``shirudo image update``, when the activated config revokes a
@@ -144,6 +146,14 @@ Event kinds
        ``delete``), ``id`` (the upatch name) and ``operation_digest``
        (``sha256:<hex>``). ``chain``: the register value after the
        event.
+   * - ``tree_leave``
+     - ``shirudo bpm tree sync``, when the node leaves the upatch tree
+       it follows for another one, after the unloads of what the tree
+       loaded. Once for a leave in one boot.
+     - ``leave``: object with ``tree_id``, ``last_seq`` (integer) and
+       ``projection_root`` (64 hex digits), the tree the node left and
+       its cursor and projection root there. ``chain``: the register
+       value after the event.
 
 Fields of an init record
 ~~~~~~~~~~~~~~~~~~~~~~~~
@@ -207,9 +217,24 @@ Fields of an init record
    * - ``anchor_digest``
      - string
      - SHA-256 of the ``anchor`` string, extended into PCR 9.
+   * - ``register_epoch``
+     - string
+     - With ``tpm.mode = none`` only: the random value that names this
+       boot's register, 64 hex digits.
    * - ``chain``
      - string
      - The register value after the event.
+
+A target with ``tpm.mode = none`` (:ref:`register-map`) writes
+``register_epoch`` and leaves out the fields that come from a TPM:
+``tpm_reset_count``, ``pcr``, ``pcr_before``, ``phase_pcr``,
+``phase_before``, ``nv_name``, ``nv_writer_public``, ``anchor`` and
+``anchor_digest``. A record with both ``register_epoch`` and ``nv_name``
+is malformed, and so is a boot that holds ``init`` records of both
+kinds. A target with a TPM reads a record with ``register_epoch`` as no
+record of its register: the commands that need one refuse the log as
+unreadable. The ``nv_index`` of every record names the index a TPM would
+hold.
 
 Event digests
 -------------
@@ -247,10 +272,16 @@ document.
      - ``SHA256("shirudo-key-revoke\0" || cert_sha256)``
    * - ``tree_op``
      - ``SHA256("shirudo-tree\0" || seq || operation_digest)``
+   * - ``tree_leave``
+     - ``SHA256("shirudo-tree-leave\0" || last_seq || projection_root ||
+       tree_id)``
 
 - ``name`` is the upatch name's bytes without a terminating NUL, at most
   256 bytes.
-- ``seq`` is the tree sequence number as an 8-byte big-endian integer.
+- ``seq`` and ``last_seq`` are tree sequence numbers as 8-byte
+  big-endian integers.
+- ``tree_id`` is the tree ID's bytes without a terminating NUL, at most
+  127 bytes.
 - ``set_digest`` is the SHA-256 of one line ``<payload_sha256> <name>\n``
   per member of ``set``, prefixed with ``java `` for a member whose
   ``type`` is ``java``, sorted by name, concatenated. An empty set
@@ -262,6 +293,22 @@ document.
 Replay
 ------
 
+Figure 1 shows the register and the eventlog during one boot, and the
+replay that checks them.
+
+.. figure:: /images/concepts-register-chain.svg
+   :alt: In the TPM, the register goes from v0, 32 zero bytes, to v1, v2
+         and v3, each the SHA-256 of the previous value and an event
+         digest: d1 for init, d2 for upatch_load of foo, d3 for
+         upatch_unload of foo. Each event is also appended to
+         /var/lib/shirudo/eventlog as a line with its type, fields and
+         digest. attest verify derives d2 and d3 from their lines' fields,
+         folds d1 to d3 from 32 zero bytes and compares the result with v3,
+         which the TPM certified for the operator's nonce.
+
+   Figure 1. The register and the eventlog during one boot, and the replay
+   that checks them.
+
 ``shirudo status``, ``shirudo attest`` and the measuring commands select
 this boot's records the same way:
 
@@ -270,7 +317,7 @@ this boot's records the same way:
 - They parse every line. One line that is not valid JSON fails the
   replay, whatever boot it belongs to, and so does a NUL anywhere in
   either file, which would end the walk early. A last line without
-  ``\n`` is skipped, as it is no record yet. The register then runs
+  ``\n`` is skipped, because it is no record yet. The register then runs
   ahead of the log, as after an append that failed.
 - They skip lines without a ``boot_id`` or with another boot's
   ``boot_id``.
@@ -282,12 +329,14 @@ this boot's records the same way:
 The upatches this boot measured are folded from the records the register
 vouches for, which the undo pass of ``upatch load`` and ``upatch
 unload``, ``upatch reconcile`` and the ``UpatchesMeasured`` condition of
-``status`` read. A boot ID read by path is root's to replace in a mount
-namespace of its own, so they select the boot by the TPM instead:
+``status`` read. Root can replace a boot ID read by path in a mount
+namespace it creates, so they select the boot by the TPM instead:
 
 - They start at the last ``init`` record whose ``nv_name`` is the name
   of the live index and whose ``tpm_reset_count`` is the TPM's reset
-  count, both read over the session ``init`` pinned.
+  count, both read over the session ``init`` pinned. With
+  ``tpm.mode = none`` it is the last whose ``register_epoch`` is the
+  live register's.
 - They derive each record's digest from its fields, as the extend that
   wrote it computed it (see `Event digests`_), and refuse a record whose
   ``digest`` differs and a type no writer uses.
@@ -296,7 +345,7 @@ namespace of its own, so they select the boot by the TPM instead:
 
 A refusal is ``tampered`` for a load or an unload and an ``ALERT`` of
 ``UpatchesMeasured`` in ``status``. An ``init`` record starts the set
-over with its ``set``, and an ``upatch_load`` or ``upatch_unload``
+over with its ``set``, and a ``upatch_load`` or ``upatch_unload``
 record adds or removes its upatch.
 Only an ``init`` record's ``set`` counts. Lean 4 proves the fold holds a
 upatch exactly when the last record that bears on it, an ``init`` record
@@ -322,8 +371,8 @@ file system adopts it: it appends each pending line that this boot's
 part of the eventlog does not already hold, then removes the pending
 file. Any other append adopts a pending record first. Every reader
 takes the pending record only from a ``/run/shirudo`` that carries the
-seal label, and only when the file carries it too: a ``/run`` of root's
-making, in a mount namespace of its own, cannot carry it.
+seal label, and only when the file carries it too: a ``/run`` that root
+makes in a mount namespace it creates cannot carry it.
 
 Size limits
 -----------
@@ -336,15 +385,17 @@ Size limits
      - Behavior
    * - ``eventlog.max_bytes``
      - Signed config setting, default ``0`` (unlimited), see
-       :doc:`configuration`. ``init``, ``upatch load`` and
-       ``upatch unload`` refuse before they change anything when the
-       eventlog size plus 4096 bytes exceeds it. ``upatch load`` and
-       ``upatch unload`` report category ``eventlog_full`` (``ENOSPC``,
-       phase ``pre_flight``). ``init`` fails without binding the
-       register. ``tree_op``, ``key_revoke`` and revocation ``upatch_unload``
-       records are appended without this check.
+       :doc:`configuration`. ``upatch load`` and ``upatch unload``
+       refuse before they load or unload a program when the eventlog
+       size plus 4096 bytes exceeds it, and report category
+       ``eventlog_full`` (``ENOSPC``, phase ``pre_flight``). ``init``
+       checks it when it binds the register, after it has extended the
+       config PCR and restored the archived upatches, and then fails
+       without binding the register. ``tree_op``, ``tree_leave``,
+       ``key_revoke`` and the ``upatch_unload`` records of a revocation
+       or a leave are appended without this check.
    * - Reader cap, 8 MiB
-     - Readers load at most 8388608 bytes: the eventlog alone, and the
+     - Readers load at most 8,388,608 bytes: the eventlog alone, and the
        eventlog and the pending record together. Above that the replay
        fails. ``status`` then reports ``ChainIntact`` ``ALERT`` and the
        verdict ``tampered``, ``upatch load`` and ``upatch unload`` fail
@@ -352,7 +403,7 @@ Size limits
        ``attest`` fails rather than write evidence without the records.
 
 The eventlog grows across boots and shirudo never shortens it. Keep
-``eventlog.max_bytes`` at or below 8388608 so that a refusal with
+``eventlog.max_bytes`` at or below ``8388608`` so that a refusal with
 ``eventlog_full`` comes before the reader cap.
 
 Example

@@ -56,6 +56,13 @@ int upatch_archive_verify(const char *name,
 int upatch_links_complete(const char *name, const char *path);
 
 /*
+ * 1 when a and b name a signer with the same key, 0 when not, -EINVAL
+ * for a signature that does not parse. Does not verify the signatures;
+ * the kernel does.
+ */
+int upatch_same_signer(const struct upatch *a, const struct upatch *b);
+
+/*
  * As upatch_archive_verify(), with the signed attach metadata of every
  * program in *specs, which prog_specs_free() releases.
  */
@@ -89,6 +96,22 @@ int upatch_loaded_payload(const char *name,
 			  __u8 payload[UPATCH_PAYLOAD_HASH_LEN]) __must_check;
 
 /*
+ * 1 when a upatch of this type is loaded under name with this payload, 0
+ * when the name holds another payload or nothing of that type, -errno
+ * when that cannot be told.
+ */
+int upatch_loaded_as(const char *name, __u32 type,
+		     const __u8 payload[UPATCH_PAYLOAD_HASH_LEN]) __must_check;
+
+/*
+ * 1 when the archive of name holds this payload, as
+ * upatch_archive_verify() checks it, 0 when it holds another or there is
+ * none, -errno when that cannot be told.
+ */
+int upatch_archived_as(const char *name,
+		       const __u8 payload[UPATCH_PAYLOAD_HASH_LEN]) __must_check;
+
+/*
  * The upatches the set holds that do not run: no pin directory, and for a
  * Java one no jar installed as archived; a BPF one is detached with no
  * unload of record, which only a task with runtime authority does. cb runs
@@ -106,11 +129,13 @@ bool upatch_pin_measured(const struct measured_set *s, const char *name,
 
 /*
  * The checks status makes of the upatches the set holds, in one walk that
- * reads and hashes each XDP archive once. Each callback that is not NULL
+ * reads and hashes each archive once. Each callback that is not NULL
  * runs for a hit, and a non-zero return ends the walk.
  * changed: an XDP upatch whose archive is not what was loaded.
- * lost: an upatch missing a link, or whose archive is gone or unusable.
+ * lost: a upatch missing a link, or whose archive is gone or unusable.
  * uncovered: a device an XDP upatch selects that does not run it, and why.
+ * uncovered_binary: a file a upatch labels or probes that runs without
+ * it, and why, a upatch boot restore left out for its file included.
  */
 struct upatch_checks {
 	int			(*changed)(const char *name, void *ctx);
@@ -120,13 +145,20 @@ struct upatch_checks {
 	int			(*uncovered)(const char *name, const char *dev,
 					     const char *why, void *ctx);
 	void			*uncovered_ctx;
+	int			(*uncovered_binary)(const char *name,
+						    const char *path,
+						    const char *why, void *ctx);
+	void			*uncovered_binary_ctx;
 	int			nr_changed;
 	int			nr_lost;
 	int			nr_uncovered;
+	int			nr_uncovered_binaries;
 	/* The first changed or lost check that could not run. */
 	int			check_err;
 	/* The first coverage check that could not run. */
 	int			coverage_err;
+	/* The first check of a labeled or probed file that could not run. */
+	int			binary_coverage_err;
 };
 
 /* The counts hold what was found even when a callback ends the walk. */

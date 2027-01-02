@@ -16,6 +16,8 @@
 #include "bpm_oci.h"
 #include "bpm_tree.h"
 
+#define BPM_MAX_UPATCHES	128
+
 struct trusted_set;
 
 struct bpm_index_entry {
@@ -97,27 +99,37 @@ int bpm_pkg_read_member(const char *archive, const char *member,
 			__u8 **out, size_t *out_len, size_t max);
 /*
  * Unpack the regular files and directories under the single top-level
- * directory of a .bee into dest; anything else fails the archive.
+ * directory of the .bee open on archive, read from its start, into the
+ * open directory dest; anything else fails the archive. Each member is
+ * made below dest on its mount, a directory under a name already there
+ * taken only when it is shirudo's own.
  */
-int bpm_pkg_extract(const char *archive, const char *dest);
+int bpm_pkg_extract(int archive, int dest);
 int bpm_pkg_load_info(const char *archive, struct bpm_package_info *info);
 
-/* Room for the manifest of a tree publication, in bytes. */
+/* Room for the manifest of a tree publication or snapshot, in bytes. */
 #define BPM_TREE_MANIFEST_CAP	8192u
+
+#define BPM_TREE_SNAPSHOT_MEDIA \
+	"application/vnd.shirudo.upatch.tree.snapshot.v1+json"
+#define BPM_TREE_SNAPSHOT_ARTIFACT \
+	"application/vnd.shirudo.upatch.tree.snapshot.v1"
 
 /*
  * The manifest of a tree publication whose payload and signature are the
  * layers payload and sig, as bpm tree append writes it, into out of cap
- * bytes with its length in *len. 0 or -errno.
+ * bytes with its length in *len; with sig NULL, the manifest of the
+ * payload alone, a form a publication named by digest may take. 0 or
+ * -errno.
  */
 int bpm_tree_manifest(const struct bpm_descriptor *payload,
 		      const struct bpm_descriptor *sig, char *out, size_t cap,
 		      size_t *len);
 
 /*
- * Fetch the signed tree publication at repository:reference, check every
- * layer against its descriptor and the payload against trusted, or
- * cert_path when trusted is NULL, and
+ * Fetch the signed tree publication at repository:reference, where a
+ * chain starts, check every layer against its descriptor and the payload
+ * against trusted, or cert_path when trusted is NULL, and
  * parse it. The manifest must be exactly bpm_tree_manifest() of its two
  * layers, -EBADMSG otherwise, so that the digest a node records and a
  * successor names follows from the signed layers alone. -ENOENT when the
@@ -137,5 +149,60 @@ int bpm_tree_fetch_publication(struct bpm_oci_client *c,
 			       const struct trusted_set *trusted,
 			       struct tree_publication *pub,
 			       char *manifest_digest, size_t digest_sz);
+
+/*
+ * A chain of tree publications is checked against a signature only where
+ * it starts, at the tag bpm_tree_fetch_publication() reads. Every
+ * publication reached from there is fetched by the digest that a
+ * publication already fetched names, held to that digest and never to a
+ * signature: these take no key and read no signature layer. The
+ * manifest must hash to named, -EKEYREJECTED otherwise, and be exactly
+ * bpm_tree_manifest() of its document, with or without a signature
+ * layer, -EBADMSG otherwise.
+ * bpm_tree_fetch_named_document() stops before the parse, as
+ * bpm_tree_fetch_document() does.
+ */
+int bpm_tree_fetch_named_document(struct bpm_oci_client *c,
+				  const char *repository, const char *named,
+				  struct bpm_buffer *payload,
+				  char *manifest_digest, size_t digest_sz);
+int bpm_tree_fetch_named(struct bpm_oci_client *c, const char *repository,
+			 const char *named, struct tree_publication *pub,
+			 char *manifest_digest, size_t digest_sz);
+
+/*
+ * The manifest of a tree's snapshot whose document is the layer
+ * document, as bpm tree append writes it; out, cap and len as
+ * bpm_tree_manifest() takes them. A snapshot carries no signature: the
+ * signed publication of the segment that starts at it names this
+ * manifest by its digest.
+ *
+ * bpm_tree_fetch_snapshot() fetches the snapshot pub names into snap,
+ * which the caller frees with tree_publication_free(): the manifest
+ * with the digest pub gives, in the publisher's form, its document
+ * matching its descriptor, and a snapshot that passes
+ * tree_snapshot_verify() and tree_snapshot_of() pub. -ENOENT when pub
+ * names none or the registry lacks it, -EKEYREJECTED or -EBADMSG for
+ * another manifest or document. bpm_tree_fetch_snapshot_named() does
+ * the same for the manifest digest named, without a publication to hold
+ * the snapshot to: the caller checks whose it is.
+ * bpm_tree_fetch_snapshot_document() is bpm_tree_fetch_snapshot() that
+ * also gives the document the snapshot was parsed from, for the keys of
+ * an operation the publisher reads and a node does not; the caller
+ * frees it with bpm_buffer_free().
+ */
+int bpm_tree_snapshot_manifest(const struct bpm_descriptor *document,
+			       char *out, size_t cap, size_t *len);
+int bpm_tree_fetch_snapshot_named(struct bpm_oci_client *c,
+				  const char *repository, const char *named,
+				  struct tree_publication *snap);
+int bpm_tree_fetch_snapshot(struct bpm_oci_client *c, const char *repository,
+			    const struct tree_publication *pub,
+			    struct tree_publication *snap) __must_check;
+int bpm_tree_fetch_snapshot_document(struct bpm_oci_client *c,
+				     const char *repository,
+				     const struct tree_publication *pub,
+				     struct tree_publication *snap,
+				     struct bpm_buffer *document) __must_check;
 
 #endif /* SHIRUDO_BPM_PACKAGE_H */

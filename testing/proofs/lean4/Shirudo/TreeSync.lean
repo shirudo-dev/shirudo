@@ -12,19 +12,31 @@ runs `tree_recover_pending()` and writes the state with the publication's
 generation, manifest digest and head. Then, for each operation past the
 cursor that its selector matches, it writes `pending.json`, installs the
 upatch, extends the register and records the `tree_op` event, appends a line
-to the tree eventlog and one to the outcomes record, writes the state with
-the new cursor and projection root and unlinks `pending.json`; one the
+to the tree eventlog and one to the outcomes record, updates the upatch's
+status, writes the state with the new cursor and projection root and
+unlinks `pending.json`; one the
 selector does not match gets its outcome line and moves the cursor. At the
 end it writes the state again, for the cursor a run of unmatched operations
 moved.
 
-The model follows the C step by step: a node is its five files, a sync the
-list of writes it makes, each atomic, and a crash or a refusal after some of
-them the writes before it. Root picks every input: any publication the
+The model tracks the tree cursor and both logs, with the pending record
+and the TPM. It leaves per-upatch status files out. A sync is the list of
+writes it makes to the modeled state, each atomic, and a crash or a refusal
+leaves the writes before it. Root picks every input: any publication the
 node's key signed, in any manifest a registry wraps it in, the selector's
 answers, where each sync stops, and reboots, which start this boot's
 records afresh. `Later` orders every two points of the node's history,
 those inside one sync included.
+
+A node leaves its tree for another one through `tree_leave_run()`, which
+`History` adds to the steps as a return to the node before its first sync
+(`history_reach`): what follows is stated of the history since the node's
+last leave. The state `tree_leave_run()` then writes of the tree joined is,
+for a tree the node joins by a walk, that tree's first segment with
+nothing applied: the first write of a sync of that segment, which stopped
+there, a step of the history like any other. For a tree the node joins
+through a snapshot it is the state that join writes first, which the model
+leaves out with the join, as the end of this comment says.
 
 For every such history the node never goes back: the generation and the
 cursor never decrease and the tree eventlog only grows (`generation_mono`,
@@ -80,7 +92,7 @@ holds: it succeeds or stops the sync. A stop after an install and before its
 measure leaves the operation pending and unmeasured, so the next sync
 applies it again, and that goes on to measure it: `upatch_install()` takes
 the payload already loaded under the name as installed, and
-`upatch_remove()` an upatch already gone as removed.
+`upatch_remove()` a upatch already gone as removed.
 testing/proofs/cbmc/bpm-tree-follows.c proves
 `tree_publication_follows()` returns 0 exactly when `Follows` holds and asks
 for a walk exactly when the publication starts past the cursor.
@@ -94,7 +106,12 @@ one and two operations, the last with and without a pending record
 (bpm-tree-sync-model, -application, -pending), and through a walk back over
 one sealed segment of one operation (bpm-tree-sync-walk);
 bpm-tree-recovery-model checks `tree_recover_pending()` alone on
-publications of up to two operations.
+publications of up to two operations. The restatement refuses two things
+`run` does not: a publication of another tree than the one the node's
+subscription names, `tree_publication_expected()`, when it names one, and
+for a node without a state a publication from before the node left that
+tree, `tree_left_allows()`. A sync it refuses there writes nothing, so
+every theorem holds with it.
 
 A publication that starts past the cursor is a segment the node reaches by
 walking back through the sealed segments before it. The sync then takes
@@ -115,7 +132,26 @@ only by that argument, not by proof; `walk_same_ops` shows that the
 segments apply the operations the unsegmented tree applies, in its order,
 with the same records. The base check and the prefix check of the walk
 only refuse more; the model leaves them out, as it does the digest
-checks.
+checks. `walk_within` shows that the walk ends: `tree_walk_back()`
+fetches a segment only while the one after it starts past the cursor,
+and `tree_segment_precedes()` accepts it only when it starts before that
+one, so the walk fetches no more segments than there are seqs from the
+cursor to the base of the tag's publication, which `tree_walk_within()`
+limits. A publication may hold no operation at any base, and
+`walk_unbounded_at_any_base` shows that without that comparison a walk
+over such publications has no length the seqs bound.
+
+A node without a state joins a tree through the snapshot its publication
+names, when it names one (`tree_join()`). It applies the snapshot's
+operations in place of the segments before the one that names it, under a
+cursor of its own and with an outcome line for each that has no history
+root, then adds the line at the snapshot's seq, where its history starts,
+and moves the cursor there.
+`Step` has no such join, and the node it leaves has an outcomes record
+whose history starts at the snapshot's seq, where `outcomes_cover` has a
+line for every operation from 1. The theorems here are stated of a node that takes
+its tree from the first operation. They cover neither a join through a
+snapshot nor the syncs after it.
 -/
 
 namespace Shirudo.TreeSync
@@ -3094,6 +3130,126 @@ theorem walk_same_ops (sel : Op I D → Bool) :
     simp only [Write.core, Bool.false_eq_true, ↓reduceIte]
     rw [c1, w1, d1]
 
+/-- One step back of `tree_walk_back()` as `tree_segment_precedes()` checks
+it, without the digests and the tree ID: the predecessor ends where its
+successor starts, starts before it and is of a lower generation. -/
+def Precedes (pred succ : Pub T M I D) : Prop :=
+  pred.headSeq = succ.baseSeq ∧ pred.baseSeq < succ.baseSeq ∧
+    pred.generation < succ.generation
+
+/-- The publications a walk back from `succ` fetches, newest first, with `P`
+the check of each step: `tree_walk_back()` fetches the predecessor of a
+publication only while that publication starts past the cursor `last`,
+and keeps it only when `P` holds. -/
+def Walk (P : Pub T M I D → Pub T M I D → Prop) (last : Int) :
+    Pub T M I D → List (Pub T M I D) → Prop
+  | _, [] => True
+  | succ, pred :: rest => last < succ.baseSeq ∧ P pred succ ∧ Walk P last pred rest
+
+/-- A walk fetches no more publications than there are seqs from the cursor
+to the base of the publication it starts from. `tree_walk_within()` holds
+that distance to `TREE_MAX_WALK_OPS`, or `TREE_MAX_JOIN_OPS` from a cursor
+of 0, before the first fetch, so the walk stops whatever the registry
+serves, empty publications included. -/
+theorem walk_within (last : Int) :
+    ∀ (succ : Pub T M I D) (segs : List (Pub T M I D)),
+      Walk Precedes last succ segs →
+        segs.length = 0 ∨ last + segs.length ≤ succ.baseSeq
+  | _, [], _ => by simp
+  | succ, pred :: rest, h => by
+    simp only [Walk, Precedes] at h
+    obtain ⟨hl, ⟨_, hb, _⟩, hw⟩ := h
+    have := walk_within last pred rest hw
+    simp only [List.length_cons]
+    omega
+
+/-- The step without its base comparison: what `tree_segment_precedes()`
+checks of the seqs and the generation when a predecessor may start where
+its successor starts. -/
+def PrecedesAtAnyBase (pred succ : Pub T M I D) : Prop :=
+  pred.headSeq = succ.baseSeq ∧ pred.generation < succ.generation
+
+/-- A checked publication of no operation at seq 1, of generation `g`. -/
+def emptyAt (g : Nat) : Pub Unit Unit Unit Unit := ⟨(), (g : Int), none, 1, [], 1⟩
+
+/-- The publications of generations `n - 1` down to 0 of `emptyAt`. -/
+def emptyChain : Nat → List (Pub Unit Unit Unit Unit)
+  | 0 => []
+  | n + 1 => emptyAt n :: emptyChain n
+
+theorem emptyAt_checked (g : Nat) : Checked (emptyAt g) := by
+  simp [Checked, emptyAt]
+
+theorem emptyChain_checked : ∀ n, ∀ p ∈ emptyChain n, Checked p
+  | 0 => by simp [emptyChain]
+  | n + 1 => by
+    simp only [emptyChain, List.forall_mem_cons]
+    exact ⟨emptyAt_checked n, emptyChain_checked n⟩
+
+theorem emptyChain_walk :
+    ∀ n, Walk PrecedesAtAnyBase 0 (emptyAt n) (emptyChain n) ∧
+      (emptyChain n).length = n
+  | 0 => by simp [Walk, emptyChain]
+  | n + 1 => by
+    obtain ⟨h, hl⟩ := emptyChain_walk n
+    refine ⟨?_, by simp [emptyChain, hl]⟩
+    simp only [emptyChain, Walk, PrecedesAtAnyBase]
+    exact ⟨by simp [emptyAt], ⟨rfl, by simp only [emptyAt]; omega⟩, h⟩
+
+/-- Without the base comparison the seqs do not bound a walk: from a
+checked publication one seq past the cursor, checked publications of no
+operation at that seq make a walk of every length, which only the
+generation of the first bounds. -/
+theorem walk_unbounded_at_any_base (n : Nat) :
+    ∃ (succ : Pub Unit Unit Unit Unit) (segs : List (Pub Unit Unit Unit Unit)),
+      Checked succ ∧ (∀ p ∈ segs, Checked p) ∧
+        Walk PrecedesAtAnyBase 0 succ segs ∧ succ.baseSeq = 1 ∧
+          segs.length = n :=
+  ⟨emptyAt n, emptyChain n, emptyAt_checked n, emptyChain_checked n,
+    (emptyChain_walk n).1, rfl, (emptyChain_walk n).2⟩
+
 end walk
+
+/-! ### Leaving a tree -/
+
+section leave
+variable [DecidableEq T] [DecidableEq M] [DecidableEq I] [DecidableEq D]
+variable (H : D → D → D) (init : D)
+
+/-- The life of a node that may leave its tree: steps, and leaves.
+`tree_leave_run()` of builtin-bpm.c measures a `tree_leave` event, after
+which `eventlog_tree_op_measured()` reads none of this boot's earlier
+`tree_op` records, and then takes the tree's directory away in one
+rename, which drops the state, the pending record, the tree eventlog and
+the outcomes record together. No sync runs between the two, as a sync
+finishes a recorded leave before anything else, though a reboot may. So
+a leave leaves the node as it was before its first sync. -/
+inductive History (Signed : Pub T M I D → M → Prop) :
+    Node T M I D → Prop where
+  | start : History Signed Node.empty
+  | step {n n' : Node T M I D} :
+      History Signed n → Step H init Signed n n' → History Signed n'
+  | leave {n : Node T M I D} : History Signed n → History Signed Node.empty
+
+/-- Whatever trees a node left, it is a node some sequence of syncs,
+crashes and reboots leaves from before its first sync, the ones since its
+last leave. Every theorem about such a node therefore holds of it: between
+two leaves it follows one tree and never goes back. Across a leave nothing
+is claimed, and nothing could be: the node starts the next tree from its
+first operation, or through its snapshot, a join the model leaves out. -/
+theorem history_reach {Signed : Pub T M I D → M → Prop} {n : Node T M I D}
+    (h : History H init Signed n) : Reach H init Signed n := by
+  induction h with
+  | start => exact Steps.refl _
+  | step _ hs ih => exact Steps.tail ih hs
+  | leave _ _ => exact Steps.refl _
+
+/-- A node that left any number of trees keeps the invariant. -/
+theorem history_inv {Signed : Pub T M I D → M → Prop}
+    (ha : Assumptions H init Signed) {n : Node T M I D}
+    (h : History H init Signed n) : Inv H init Signed n :=
+  reach_inv H init ha (history_reach H init h)
+
+end leave
 
 end Shirudo.TreeSync

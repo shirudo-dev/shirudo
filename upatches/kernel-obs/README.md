@@ -7,7 +7,8 @@ listeners, DNS answers, watched destinations, privilege transitions
 and access to credential and persistence files. Every hook observes;
 nothing in this package enforces. `userns-unshare-counter` counts calls
 to `unshare()` that request a new user namespace; it does not block or
-change them. Its `userns_unshare_calls` per-CPU map holds the count.
+change them. Its per-CPU map exports the cumulative monotonic OTLP
+counter `kernel_obs.userns_unshare_calls`.
 
 Each table lives in one BPF arena and holds one export interval: the
 export flips to a fresh buffer, drains the previous one and clears it,
@@ -47,11 +48,21 @@ sudo shirudo upatch list
 
 `shirudo bpm info "$PACKAGE"` prints this document without installing.
 
+The Beefile has a tree entry for `kernel-obs`, without a selector, so
+a signed upatch tree can take it and every node that syncs the tree
+loads it. `userns-unshare-counter` has none and reaches a node with
+`bpm install` alone:
+
+```sh
+shirudo bpm tree append kernel-obs-<version>.bee oci://<registry>/<tree> --keys-dir <keys>
+```
+
 ## Tables
 
 To inspect the unshare counter, use `shirudo upatch map
-userns-unshare-counter userns_unshare_calls`. Running `unshare -U true`
-triggers the traced path.
+userns-unshare-counter userns_unshare`. Running `unshare -U true`
+triggers the traced path. `shirudo upatch map userns-unshare-counter
+userns_unshare --otel` exports the metric to the default OTLP endpoint.
 
 | Map | Key | Records |
 | --- | --- | --- |
@@ -64,6 +75,7 @@ triggers the traced path.
 | `priv` | executable, cgroup, kind, subtype, euid | setuid to root, root without an exec or setuid to explain it, ptrace attach, mount, executable mmap and mprotect requests, kernel file and module loads, user namespace creation, bpf() use |
 | `file` | executable, cgroup, euid, open mode, path | opens matching `file-watch.list`, with the filesystem magic |
 | `watch_stat` | per-CPU counters | metric: socket-level checks against the watch list and matches |
+| `userns_unshare` | per-CPU counter | metric: cumulative calls to `unshare()` requesting a new user namespace |
 
 Records include first- and last-seen timestamps and available task
 identity. Executable identity is `{dev, ino}` with a cgroup id. Socket
@@ -115,16 +127,6 @@ trailing `w` for opens for writing only. Both are compiled into the
 signed object: edit the list, run `make lists` in this directory and
 rebuild the package. There is nothing to configure on the target.
 
-To update only the watch addresses in an existing `.upatch`, run
-`python3 rewrite_watch_upatch.py watch.list kernel-obs.upatch`. It takes
-the same address and CIDR format as `gen_watch.py`, preserves the compiled
-loader and BTF, and re-signs the changed `.rodata` with the operator key
-from `/var/lib/shirudo/keys` (or `--keys-dir`). Use `--dry-run` to check
-that the new tries fit the arrays in the existing BTF layout, or `-o` to
-write a separate artifact. The tool refuses a list that needs more trie
-nodes than the existing arrays hold; changing those capacities still
-requires rebuilding the BPF object.
-
 The Beefile also declares `watch.list` as the input for both watch trie
 variables. `bpm build` uses `gen_watch_rodata.py` to create their raw BTF
 values. The input name is derived from the basename before its first dot,
@@ -144,13 +146,16 @@ package:
 ```sh
 shirudo bpm config update \
 	--base-package oci://registry.example.com/shirudo/kernel-obs:0.1.0 \
+	--base-digest sha256:<digest> \
 	--version 0.1.1 \
 	--rodata-input watch=./customer/watch.list
 ```
 
-Pass `-f ./upatches/kernel-obs/Beefile` to use the local Beefile
-and updater files instead. The target receives only the newly signed
-upatch and never runs the updater.
+`<digest>` is the manifest digest `bpm push` printed for 0.1.0. The
+command refuses an `oci://` base package without it, and one whose
+manifest has another digest. Pass `--file ./upatches/kernel-obs/Beefile`
+to use the local Beefile and updater files instead. The target receives
+only the newly signed upatch and never runs the updater.
 
 ## Read the tables
 
@@ -203,6 +208,16 @@ DNS over TCP, TLS and HTTPS is not parsed; the resolvers are on the
 watch list instead, and DNS on ports other than 53 is not looked at.
 IPv6 extension headers are not walked. Forwarded traffic does not pass
 the cgroup hooks and is not counted.
+
+The `priv` table records mounts only at `lsm.s/sb_mount`. Mounts made
+through `fsopen`, `fsmount`, and `move_mount` are not recorded. The
+`setuid` hook checks transitions of `euid` to `0` and does not record
+`setfsuid(0)`. The `bpf()` hook skips `BPF_PROG_TEST_RUN` alongside
+read-only commands.
+
+The `file` table matches only `lsm.s/file_open` by base name and parent
+directory. Replacing a watched path with `renameat2` or opening a
+watched file through a hardlink under another name is not recorded.
 
 ## Open work
 

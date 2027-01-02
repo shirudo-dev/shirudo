@@ -63,6 +63,14 @@ Choose the output and the name, and keep the compiled object, with
 
    operator$ shirudo build fix.bpf.c -o fix.upatch --name fix --keys-dir ~/shirudo-keys --vmlinux <vmlinux-h> --emit-artifacts
 
+Read the binary a uprobe probes from a copy of the target's root, or
+take one file for one path, with :doc:`cli/build`:
+
+.. code-block:: console
+
+   operator$ shirudo build probe.bpf.c --keys-dir ~/shirudo-keys --vmlinux <vmlinux-h> --sysroot <target-root>
+   operator$ shirudo build probe.bpf.c --keys-dir ~/shirudo-keys --vmlinux <vmlinux-h> --uprobe-file /usr/lib/x86_64-linux-gnu/libssl.so.3=<libssl.so.3>
+
 Describe an artifact offline with :doc:`cli/upatch-info`:
 
 .. code-block:: console
@@ -178,28 +186,28 @@ Packages and the tree
 ---------------------
 
 Build ``kernel-obs-1.0.0.bee`` from its Beefile with :doc:`bpm build
-<cli/bpm>`:
+<cli/bpm-build>`:
 
 .. code-block:: console
 
    operator$ shirudo bpm build upatches/kernel-obs --version 1.0.0 --keys-dir ~/shirudo-keys
 
 List the upatches and directives in a package with :doc:`bpm info
-<cli/bpm>`:
+<cli/bpm-pull>`:
 
 .. code-block:: console
 
    operator$ shirudo bpm info upatches ./kernel-obs-1.0.0.bee --all
 
 Print the fingerprint of the certificate in a package with :doc:`bpm key
-<cli/bpm>`:
+<cli/bpm-key>`:
 
 .. code-block:: console
 
    operator$ shirudo bpm key fingerprint ./kernel-obs-1.0.0.bee
 
 Publish a package and add it to the registry's signed index with
-:doc:`bpm push <cli/bpm>`:
+:doc:`bpm push <cli/bpm-build>`:
 
 .. code-block:: console
 
@@ -209,29 +217,46 @@ Add ``--new-index`` for the first package of a namespace, which has no
 index yet.
 
 Build the next version with a new ``.rodata`` input with :doc:`bpm config
-update <cli/bpm>`. ``watch`` names the Beefile input ``watch.list``:
+update <cli/bpm-config>`. ``watch`` names the Beefile input ``watch.list``:
 
 .. code-block:: console
 
    operator$ shirudo bpm config update --base-package ./kernel-obs-1.0.0.bee --version 1.0.1 --rodata-input watch=./watch.list --keys-dir ~/shirudo-keys
 
+Publish a signed tree that holds no operation yet with :doc:`bpm tree
+create <cli/bpm-tree-create>`:
+
+.. code-block:: console
+
+   operator$ shirudo bpm tree create oci://quay.io/example/tree --tree-id <tree-id> --keys-dir ~/shirudo-keys
+
 Append a package's tree entries to the signed tree with :doc:`bpm tree
-append <cli/bpm>`. ``<package>`` is a built package whose Beefile has
-``[upatches.tree]`` entries:
+append <cli/bpm-tree-append>`. ``<package>`` is a built package whose
+Beefile has ``[upatches.tree]`` entries:
 
 .. code-block:: console
 
    operator$ shirudo bpm tree append <package> oci://quay.io/example/tree --tree-id <tree-id> --keys-dir ~/shirudo-keys
 
 Retract them on another tree reference with :doc:`bpm tree append
-<cli/bpm>`:
+<cli/bpm-tree-append>`:
 
 .. code-block:: console
 
    operator$ shirudo bpm tree append <package> oci://quay.io/example/tree --tree-id <canary-tree-id> --keys-dir ~/shirudo-keys --reference canary --op delete
 
+Publish a merged tree that takes its operations from two trees, and
+bring it up to date after an append to either, with :doc:`bpm tree
+create <cli/bpm-tree-create>` and :doc:`bpm tree merge
+<cli/bpm-tree-merge>`:
+
+.. code-block:: console
+
+   operator$ shirudo bpm tree create oci://quay.io/example/merged --tree-id <merged-tree-id> --keys-dir ~/shirudo-keys --merge-from oci://quay.io/example/tree#<tree-id> --merge-from oci://quay.io/example/net-tree#<net-tree-id>
+   operator$ shirudo bpm tree merge oci://quay.io/example/merged --tree-id <merged-tree-id> --keys-dir ~/shirudo-keys
+
 Refresh the indexes and upgrade, as ``shirudo-bpm-repo-update.timer``
-does, with :doc:`cli/bpm`:
+does, with :doc:`bpm repo update and bpm upgrade <cli/bpm-install>`:
 
 .. code-block:: console
 
@@ -239,27 +264,28 @@ does, with :doc:`cli/bpm`:
    target# shirudo bpm upgrade
 
 Install a pinned version from a registered repository with :doc:`bpm
-install <cli/bpm>`:
+install <cli/bpm-install>`:
 
 .. code-block:: console
 
    target# shirudo bpm install example/kernel-obs@1.0.0
 
 Install directly from a registry reference with :doc:`bpm install
-<cli/bpm>`:
+<cli/bpm-install>`:
 
 .. code-block:: console
 
    target# shirudo bpm install oci://quay.io/example/kernel-obs:1.0.0
 
-List and remove installed packages with :doc:`cli/bpm`:
+List and remove installed packages with :doc:`bpm list and bpm
+uninstall <cli/bpm-install>`:
 
 .. code-block:: console
 
    target# shirudo bpm list
    target# shirudo bpm uninstall kernel-obs
 
-Preview a tree sync with :doc:`bpm tree sync <cli/bpm>`:
+Preview a tree sync with :doc:`bpm tree sync <cli/bpm-tree-sync>`:
 
 .. code-block:: console
 
@@ -363,7 +389,7 @@ Cancel that selection before reboot:
    target# shirudo image stage --cancel
 
 Show the config activation with :doc:`image status <cli/image>`. It exits
-with 1 while the activation is pending:
+with 1 when the activation disagrees with its records:
 
 .. code-block:: console
 
@@ -391,13 +417,13 @@ Look at a serializer-backed map without draining it with
 
 .. code-block:: console
 
-   target# shirudo upatch map kernel-obs exec --json --peek
+   target# shirudo upatch map kernel-obs exec --json
 
 Send one map to a collector with :doc:`cli/upatch-map`:
 
 .. code-block:: console
 
-   target# shirudo upatch map kernel-obs exec --otel --otel-endpoint=https://collector.example:4318 --tenant-id=fleet-eu-1
+   target# shirudo upatch map kernel-obs exec --otel
 
 Export every map to the configured destinations, as
 ``shirudo-map-export.timer`` does, with :doc:`cli/upatch-map`:
@@ -466,7 +492,7 @@ Boot the interactive test VM, log in and stop it:
    $ make -C testing vm-ssh
    $ make -C testing vm-stop
 
-Run the fuzz targets for a minute each, or under AFL++ for ten minutes
+Run the fuzz targets for a minute each, or under AFL++ for 10 minutes
 each:
 
 .. code-block:: console

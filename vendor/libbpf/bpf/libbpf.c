@@ -5809,7 +5809,7 @@ retry:
 				err = bpf_object__populate_internal_map(obj, map);
 				if (err < 0)
 					goto err_out;
-			} else if (map->def.type == BPF_MAP_TYPE_ARENA) {
+			} else if (map->def.type == BPF_MAP_TYPE_ARENA && !obj->gen_loader) {
 				map->mmaped = mmap((void *)(long)map->map_extra,
 						   bpf_map_mmap_sz(map), PROT_READ | PROT_WRITE,
 						   map->map_extra ? MAP_SHARED | MAP_FIXED : MAP_SHARED,
@@ -9736,6 +9736,11 @@ static int bpf_object_check_gen_loader(struct bpf_object *obj)
 
 	if (!obj->gen_loader)
 		return 0;
+
+	if (obj->arena_data) {
+		pr_warn("gen_loader does not support global __arena variables\n");
+		return -EOPNOTSUPP;
+	}
 
 	/*
 	 * gen_loader only records programs loaded by bpf_object__load_progs(),

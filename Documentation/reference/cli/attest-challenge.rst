@@ -20,9 +20,10 @@ Usage
 
 .. code-block:: none
 
-   shirudo attest challenge --evidence=<evidence> (-o <challenge> | --output=<challenge>)
-                            (--ek-ca=<bundle> | --ek-name=<name> | --trust-presented-ek)
-                            [--ak-name=<name>]
+   shirudo attest challenge --evidence <evidence> -o <challenge>
+                            (--ek-ca <bundle> | --ek-name <name> |
+                             --trust-presented-ek)
+                            [--ak-name <name>] [--require-p384-ek] [--json]
 
 Every option takes its value after ``=`` or as the next argument, and
 ``-o`` is ``--output``.
@@ -37,24 +38,52 @@ to the target's endorsement key:
    ``--ak-name`` the attestation key must be that one, and with
    ``--ek-name`` the endorsement key.
 #. It checks that the endorsement key's name matches its public area and
-   that the key has the TCG default template under the endorsement
-   policy.
+   that the key has the TCG template of its type under the endorsement
+   policy: the high-range P-384 one, or the default RSA-2048 one. For
+   a key on RSA-2048 the report carries a note, and with
+   ``--require-p384-ek`` the check fails.
 #. It decides whether to trust the endorsement key:
 
    - With ``--ek-ca``, the endorsement certificate in the evidence must
-     describe the key and chain to an issuer in the PEM bundle.
+     describe the key and chain to an issuer in the PEM bundle. The
+     chain is refused if one of its keys has less than 112 bits of
+     security, for example an RSA key shorter than 2048 bits, or if a
+     certificate below the issuer from the bundle is signed with SHA-1
+     or MD5.
    - With ``--ek-name``, the pinned name vouches for the key.
    - With ``--trust-presented-ek``, the key is accepted as presented.
 
    Without any of the three, the check fails.
 #. It makes a random 32-byte credential, protects it for the endorsement
    key and the attestation key name, writes the challenge to ``--output``
-   with mode 0600 and prints ``challenge: <path>`` and
-   ``credential: <hex>``.
+   with mode 0600 and prints ``Verdict: OK``, then the path under
+   ``Challenge:`` and the credential in hex under ``Credential:``. With
+   ``--output=-`` it writes the challenge to standard output, and the
+   report, with ``-`` for the path, to standard error. With ``--json``
+   it prints one JSON document in place of the report: ``schema`` (1),
+   ``verdict``, ``passed``, ``failed`` and ``checks``, as
+   :doc:`attest-verify` writes them, then ``challenge``, the path, and
+   ``credential``, both ``null`` when a check failed.
 
 Give the challenge to ``shirudo attest --challenge=<challenge>`` on the
 target. Its evidence then carries the recovered credential, and
 ``attest verify --expect-credential=<hex> --ak-name=<name>`` checks it.
+
+Figure 1 shows the whole exchange, from the first evidence to the
+credential the operator checks.
+
+.. figure:: /images/operate-attest-activation.svg
+   :alt: The operator sends a nonce; the target has the TPM create the
+         attestation key and the endorsement key and returns enroll.json.
+         The operator makes a challenge for an endorsement key it vouches
+         for and sends it with a second nonce. The TPM releases the
+         credential only to that attestation key under that endorsement
+         key, and the target returns answer.json. The operator verifies the
+         credential and records both names in its inventory.
+
+   Figure 1. Enrolling through credential activation. The TPM proves to the
+   operator that the attestation key (AK) is in it, under its endorsement
+   key (EK).
 
 Options
 -------
@@ -67,11 +96,14 @@ Options
      - Argument
      - Description
    * - ``--evidence``
-     - ``<evidence>``, a file
-     - Required. Evidence from the target.
+     - ``<evidence>``, a file, or ``-``
+     - Required. Evidence from the target; ``-`` reads it from standard
+       input, before the command waits for the config operation lock, so
+       ``shirudo attest`` can write it on a target.
    * - ``--output``, ``-o``
-     - ``<challenge>``, a path
-     - Required. Where to write the challenge.
+     - ``<challenge>``, a path, or ``-``
+     - Required. Where to write the challenge; ``-`` writes it to
+       standard output.
    * - ``--ak-name``
      - ``<name>``, 68 hex characters
      - The attestation key the challenge is for.
@@ -79,11 +111,18 @@ Options
      - ``<bundle>``, PEM file
      - Issuers the endorsement certificate must chain to.
    * - ``--ek-name``
-     - ``<name>``, 68 hex characters
+     - ``<name>``, 100 hex characters, 68 for an RSA endorsement key
      - An endorsement key name known out of band.
    * - ``--trust-presented-ek``
      - none
      - Accept an endorsement key that nothing vouches for.
+   * - ``--require-p384-ek``
+     - none
+     - Refuse an endorsement key that is not on P-384.
+   * - ``--json``
+     - none
+     - Print one JSON document. It takes standard output, so it does not
+       go with ``--output=-``.
 
 Exit status
 -----------
@@ -97,13 +136,14 @@ Exit status
    * - 0
      - The challenge was written.
    * - 1
-     - A check failed (``verdict: fail``), or the challenge could not be
+     - A check failed (``Verdict: FAIL``), or the challenge could not be
        written.
    * - 2
-     - A usage error: ``--evidence`` or ``--output`` missing, an unknown
-       option, an option given twice, a value missing, empty or invalid,
-       or an argument. An unreadable evidence file, or evidence that
-       carries no endorsement key.
+     - A usage error: ``--evidence`` or ``--output`` missing, ``--json``
+       with ``--output=-``, an unknown option, an option given twice, a
+       value missing, empty or invalid, or an argument. An unreadable evidence file, a file that is no
+       shirudo evidence document, or evidence that carries no
+       endorsement key.
 
 Examples
 --------

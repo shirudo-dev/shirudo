@@ -34,7 +34,8 @@ Description
    ``/etc/shirudo/shirudo.conf``, which must name the runtime image and its
    root hash, or from the frozen identity when enforcement is already up.
 #. It runs the pre-flight checks and prints them. With ``--check-only`` it
-   stops here.
+   stops here. Settings that cannot be loaded fail the first check under
+   ``--check-only`` and stop ``init`` otherwise.
 #. In the initrd (``/etc/initrd-release`` exists), it requires a tmpfs or
    ramfs root and binds ``/sysroot/var/lib/shirudo`` writable over
    ``/var/lib/shirudo``. The bind is detached when ``init`` exits.
@@ -60,6 +61,13 @@ Description
    payload and every link its signed metadata implies is kept; one
    missing a link is refused as tampered. An archived upatch that is not
    loaded after this boot's register was bound is refused as tampered.
+   A upatch whose uprobe target is missing, or another build than the
+   one it was made for, is the exception to all or nothing: the restore
+   leaves it out, removes its archive, writes ``boot-restore: <name> is
+   not restored and its archive is removed, its uprobe target <path> is
+   missing`` or ``is another build`` to the journal and goes on.
+   ``status`` lists the upatch under ``BinariesCovered`` until the next
+   boot, see :doc:`/operate/run/read-status`.
 #. It binds the measurement register under PCRs 9 and 11 and records one
    init event that covers the certificate set, the restored upatches and
    the upatch tree root. Without tree state the root is 64 zeros; tree
@@ -78,6 +86,24 @@ image gate refuses every command except ``status`` until the next reboot.
 The next boot restores the same archive. See
 :doc:`/operate/troubleshoot/troubleshooting`.
 
+Figure 1 splits these steps as :doc:`/operate/deploy/initialize` numbers
+them, adds the root run, and shows what a failure of the initrd run leaves
+in each band.
+
+.. figure:: /images/operate-init-timeline.svg
+   :alt: The initrd run in 14 steps: pre-flight and binding the state, the
+         bpffs, the runtime image and .dm-verity, the config, .bpf, labels
+         and eventlog, the LSM programs; then the runtime mount and a
+         second check of the config; then the config BOOT event,
+         revocations and the config mount, the upatch restore, the register
+         and completing the activation. A failure before the LSM programs
+         attach leaves lsm-off, one before the BOOT event image state
+         errors, one after it reboot-pending. After switch-root, the root
+         run only checks and adds no register event.
+
+   Figure 1. The steps of init in the initrd and on the root file system,
+   and what a failure of the initrd run leaves in each band.
+
 Pre-flight checks
 ~~~~~~~~~~~~~~~~~
 
@@ -87,6 +113,8 @@ Pre-flight checks
 
    * - Check
      - Passes when
+   * - ``image_settings``
+     - The authenticated bootstrap settings load.
    * - ``root``
      - ``init`` runs as root.
    * - ``bpf_lsm_active``
@@ -104,7 +132,8 @@ Pre-flight checks
        the initrd, ``/run/shirudo/runtime/keys/cert.der`` with an active
        config image, ``/var/lib/shirudo/keys/cert.der`` otherwise.
    * - ``cert_algorithm``
-     - Every trusted certificate holds an ML-DSA-87 key.
+     - The primary certificate and every certificate under ``trusted/``
+       beside it hold an ML-DSA-87 key.
    * - ``cert_kernel_support``
      - The kernel can parse every trusted certificate. The check adds
        each to the thread keyring and clears it again.
@@ -113,7 +142,16 @@ Pre-flight checks
    * - ``embedded_loader``
      - The enforcement BPF objects embedded in the binary are present.
    * - ``tpm2_reachable``
-     - A TPM answers on the configured TCTI.
+     - A TPM 2.0 answers ``TPM2_ReadClock`` on the configured TCTI,
+       ``tpm.tcti`` or by default ``device:/dev/tpmrm0``. Not run with
+       ``tpm.mode = none``.
+
+The checklist prints a check as ``OK``, ``FAIL`` with its reason, or
+``NOTE`` when it could not run because an earlier one failed, such as
+the certificate checks without a readable certificate, and ends with
+``Verdict: OK`` or ``Verdict: FAIL``. It names each check by what
+passing means, "the BPF LSM is active"; ``--json`` by the name in the
+table.
 
 ``--check-only`` changes no persistent or enforcement state. It reads the
 TPM and probes the keyring as described.
@@ -137,8 +175,10 @@ Options
      - none
      - off
      - With ``--check-only``, print the checks as one JSON object:
-       ``schema`` (1), ``passed``, ``failed`` and ``checks``, a list of
-       ``name``, ``ok`` and ``detail``.
+       ``schema`` (1), ``verdict`` (``ok`` or ``fail``), ``passed``,
+       ``failed`` and ``checks``, a list of ``name``, ``result``
+       (``ok``, ``fail`` or ``note``), ``text`` and ``detail``. A
+       ``note`` counts as passed.
 
 Exit status
 -----------
@@ -153,7 +193,8 @@ Exit status
      - Enforcement is up, or with ``--check-only`` every check passed.
    * - 1
      - The bootstrap settings cannot be loaded
-       (``init: authenticated image settings: <error>``), a pre-flight
+       (``init: authenticated image settings: <error>``, or the
+       ``image_settings`` check with ``--check-only``), a pre-flight
        check failed (``init: pre-flight failed, <n> of <m> checks``), or
        a phase failed (``init: <phase> failed: <error>``).
    * - 2
@@ -170,9 +211,6 @@ Files and environment
 - Writes ``/run/shirudo/bpffs``, ``/run/shirudo/eventlog.pending`` in the
   initrd, ``/var/lib/shirudo/eventlog`` and the config activation records
   in ``/var/lib/shirudo/config-update``.
-- ``SHIRUDO_INIT_ARGS`` in ``/etc/shirudo/init.env`` is passed by the
-  shipped ``shirudo.service``. The runtime drop-in replaces that command
-  line with ``init`` alone.
 
 Examples
 --------
@@ -182,20 +220,21 @@ Run the pre-flight checks on a target:
 .. code-block:: console
 
    target# shirudo init --check-only
-   Pre-flight checks:
-     OK    root
-     OK    bpf_lsm_active
-     OK    bpffs_supported
-     OK    signed_loader_kernel_abi
-     OK    kernel_lsm_hooks
-     OK    module_signatures
-     OK    cert_on_disk
-     OK    cert_algorithm
-     OK    cert_kernel_support
-     OK    kernel_keyring
-     OK    embedded_loader
-     OK    tpm2_reachable: TCTI from the config: device:/dev/tpmrm0
-   12 of 12 passed
+   Pre-flight checks (13):
+     OK    the authenticated image settings load
+     OK    init runs as root
+     OK    the BPF LSM is active
+     OK    the kernel supports bpffs
+     OK    the kernel has the signed-loader interface
+     OK    the kernel has every LSM hook shirudo attaches to
+     OK    the kernel checks module signatures or loads none
+     OK    the primary certificate exists
+     OK    every trusted certificate holds an ML-DSA-87 key
+     OK    the kernel can parse every trusted certificate
+     OK    the kernel has keyrings and a .bpf keyring
+     OK    the embedded enforcement objects are present
+     OK    a TPM 2.0 answers: device:/dev/tpmrm0
+   Verdict:               OK
 
 Related
 -------

@@ -16,3 +16,11 @@ import Shirudo.TreeSync
 import Shirudo.TreeOverlap
 import Shirudo.EventlogRecord
 import Shirudo.AttestReplay
+import Shirudo.TreeUnion
+import Shirudo.TreeMerge
+import Shirudo.TreeSpec
+import Shirudo.TreeClass
+import Shirudo.TreeParts
+import Shirudo.JavaBatch
+import Shirudo.JavaApply
+import Shirudo.JavaMark

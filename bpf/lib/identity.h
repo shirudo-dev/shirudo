@@ -19,12 +19,16 @@ struct sb_id {
 	__u8	runtime_root[32];
 	__u8	nv_writer_seed[32];
 	__u8	nv_writer_public[TPM_NV_RSA_BYTES];
-	__u8	ek_name[TPM_NAME_LEN];
+	__u8	session_key_name[TPM_NAME_LEN];
 	__s32	dm_verity_ring;
 	__u32	n_dm_verity_keys;
 	__s32	dm_verity_keys[IDENTITY_KEYS_MAX];
 	__u32	nv_index;
 	__u32	config_pcr;
+	__u64	state_dev;
+	__u64	state_ino;
+	__u32	tpm_mode;
+	__u32	tpm_rollback;
 };
 
 struct {
@@ -38,6 +42,9 @@ struct {
 /* The bpffs mount of init's namespace, as the unmount guard keeps it. */
 struct mount_record {
 	__u64	mount;
+	__u64	mount_ns;
+	__u64	initrd_root_id;
+	__u64	sysroot_id;
 };
 
 struct {

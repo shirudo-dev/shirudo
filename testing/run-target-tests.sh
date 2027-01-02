@@ -5,6 +5,8 @@
 # testing/run-target-tests.sh [-t <regex>] <family> -- the target tests (t?1??) of one
 # family in number order, in the test VM that family booted for itself.
 # A test that skips as a whole fails the family: every one is required.
+# The image-reboot family runs twice, before and after a reboot of its VM,
+# and its tests read which from SHIRUDO_TEST_BOOT, 1 or 2.
 
 set -eu
 cd "$(dirname "$0")"
@@ -47,6 +49,7 @@ export SHIRUDO_TEST_SIGNER_RESULTS="$SHIRUDO_TEST_RESULTS/signers"
 export SHIRUDO_TEST_INTERRUPTION_RESULTS="$SHIRUDO_TEST_RESULTS/interruption"
 export SHIRUDO_TEST_CLI_RESULTS="$SHIRUDO_TEST_RESULTS/cli"
 export SHIRUDO_TEST_REVOKE_RESULTS="$SHIRUDO_TEST_RESULTS/revocation"
+export SHIRUDO_TEST_BOOT="${SHIRUDO_TEST_BOOT:-1}"
 fail=0
 found=0
 # Keep post-test log handling in this shell; an end-to-end policy test may
@@ -72,12 +75,29 @@ for t in "$dir"/t[0-9]1[0-9][0-9]-*.sh; do
 	[ -e "$t" ] || continue
 	found=1
 	test_matches "$t" || continue
-	# end2end/host.sh runs t9109 to t9114 itself, on the host after node
-	# A's suite, against fresh edge nodes and nodes B.
+	# end2end/host.sh runs t9109 to t9115 and t9121 to t9135 itself, on the
+	# host after node A's suite, against fresh edge nodes and nodes B.
 	case "$t" in
+	upatch/t3121-rust-upatches.sh)
+		[ "${SHIRUDO_TEST_RUST_UPATCHES:-0}" = 1 ] || continue ;;
 	end2end/t9109-pipeline.sh | end2end/t9110-keepalive-history.sh) continue ;;
 	end2end/t9111-pipeline-segments.sh | end2end/t9112-activation.sh) continue ;;
 	end2end/t9113-shield-rollout.sh | end2end/t9114-app-sandbox.sh) continue ;;
+	end2end/t9115-tls-pqc-kex.sh) continue ;;
+	end2end/t9121-tree-service-retry.sh) continue ;;
+	end2end/t9122-tree-snapshots.sh) continue ;;
+	end2end/t9123-tree-merge.sh) continue ;;
+	end2end/t9124-tree-merge-update.sh) continue ;;
+	end2end/t9125-tree-head-segments.sh) continue ;;
+	end2end/t9126-peer-join-classes.sh) continue ;;
+	end2end/t9127-java-shields.sh) continue ;;
+	end2end/t9128-java-full.sh) continue ;;
+	end2end/t9129-java-revocation.sh) continue ;;
+	end2end/t9130-java-revocation-two.sh) continue ;;
+	end2end/t9131-no-tpm.sh) continue ;;
+	end2end/t9132-node-token.sh) continue ;;
+	end2end/t9134-tpm-mode-none.sh) continue ;;
+	end2end/t9135-tpm-left.sh) continue ;;
 	end2end/t9107-keepalive-backend.sh)
 		# host.sh records the example tree when it publishes it to
 		# its backend and removes the record when it stops, so a run
@@ -88,6 +108,7 @@ for t in "$dir"/t[0-9]1[0-9][0-9]-*.sh; do
 		fi ;;
 	esac
 	log="$SHIRUDO_TEST_RESULTS/$(basename "$t").log"
+	[ "$SHIRUDO_TEST_BOOT" = 1 ] || log="${log%.log}.boot$SHIRUDO_TEST_BOOT.log"
 	rc=0
 	sh "$t" >"$log" 2>&1 || rc=$?
 	print_test_log "$log"

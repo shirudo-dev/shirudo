@@ -24,16 +24,20 @@
 #define LIBEXEC_DIR	"/usr/local/libexec/shirudo"
 #endif
 
+/* What build --help prints where the helper, which has the options, is not. */
 static const struct help build_help = {
-	.usage   = "shirudo build <input.bpf.c|.bpf.o> [-o <output.upatch>] [options]\n"
-		   "       shirudo build --unload <upatch-name> [-o <output.upatch>] [options]",
-	.summary = "Build a signed BPF .upatch artifact ready\nfor target-side loading. "
-		   "Operator-only: "
-		   "dispatches to the separate\nshirudo-build binary. The "
-		   "helper is resolved in this order:\n"
-		   "SHIRUDO_BUILD, " LIBEXEC_DIR "/shirudo-build, "
-		   "then shirudo-build on PATH.\n"
-		   "Run the selected helper with --help for the full option list.",
+	.usage	 = "shirudo build <input.bpf.c|.bpf.rs|.bpf.o|.jar> [-o <path>] "
+		   "[options]\n"
+		   "       shirudo build --unload <upatch-name> [-o <path>] "
+		   "[options]",
+	.summary = "Compile and sign a .upatch on the operator host, or "
+		   "with --bpf embed an\nunsigned BPF object in one. The "
+		   "shirudo-build helper does the work and\nlists the "
+		   "options, and this host has none: shirudo looks for it "
+		   "in\nSHIRUDO_BUILD, then at " LIBEXEC_DIR
+		   "/shirudo-build,\nthen on PATH.",
+	.footer	 = "Examples:\n"
+		   "  SHIRUDO_BUILD=./shirudo-build shirudo build --help",
 };
 
 /*
@@ -95,14 +99,13 @@ int build_exec(const char *label, const char **argv)
 	const char *path = resolve_helper(&use_path);
 
 	if (!*path) {
-		pr_err("'%s' cannot use empty SHIRUDO_BUILD", label);
+		pr_err("%s: SHIRUDO_BUILD is empty; name the shirudo-build helper in it, or unset it",
+		       label);
 		return 127;
 	}
 	if (!use_path && access(path, X_OK) != 0) {
-		pr_err("'%s' is an operator-only subcommand; "
-		       "shirudo-build helper '%s' is not executable. Set "
-		       "SHIRUDO_BUILD to a helper path or put shirudo-build on "
-		       "PATH.", label, path);
+		pr_err("%s: runs on the operator, and the shirudo-build helper %s is not executable; set SHIRUDO_BUILD to the helper or put it on PATH",
+		       label, path);
 		return 127;
 	}
 	argv[0] = path;
@@ -110,7 +113,12 @@ int build_exec(const char *label, const char **argv)
 		execvp(path, (char *const *)argv);
 	else
 		execv(path, (char *const *)argv);
-	pr_err("exec %s: %s", path, strerror(errno));
+	if (errno == ENOENT)
+		pr_err("%s: runs on the operator, and no shirudo-build helper is on PATH; install the operator package or set SHIRUDO_BUILD to the helper",
+		       label);
+	else
+		pr_err("%s: run the shirudo-build helper %s: %s", label, path,
+		       strerror(errno));
 	return 127;
 }
 
@@ -140,7 +148,7 @@ int build_forward(const char *label, const char *const words[], int argc,
 
 int cmd_build(int argc, const char **argv)
 {
-	if (argc >= 2 && is_help(argv[1])) {
+	if (argc >= 2 && is_help(argv[1]) && !build_available()) {
 		print_help(&build_help);
 		return 0;
 	}

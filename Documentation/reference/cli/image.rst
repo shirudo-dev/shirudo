@@ -21,19 +21,20 @@ Usage
 
 .. code-block:: none
 
-   shirudo image build <filesystem-image> (--output | -o) <prefix>
-                       [--kind config|runtime] [--keys-dir <dir>]
-                       [--key <signing-key>] [--cert <certificate>]
-                       [--salt <salt>]
-   shirudo image verify <prefix> --cert <certificate>
+   shirudo image build <filesystem.img> -o <prefix> [--kind config|runtime]
+                       [--keys-dir <dir>] [--key <signing_key.pem>]
+                       [--cert <cert.der>] [--salt <hex>] [--builder <path>]
+   shirudo image verify <prefix> --cert <cert.der>
    shirudo image update <prefix>
    shirudo image stage <prefix>
    shirudo image stage --cancel
    shirudo image status [--json]
    shirudo image --list-cmds
 
-The subcommand names must be spelled out. ``image`` without a subcommand
-prints the usage and exits with 2. ``--list-cmds`` prints
+A subcommand name resolves as :doc:`shirudo` describes, so ``image
+stat`` runs ``status``. ``image`` without a subcommand prints the usage
+and exits with 2, and ``image <subcommand> --help`` prints the help of
+that subcommand. ``--list-cmds`` prints
 ``build``, ``verify``, ``update``, ``stage`` and ``status``, one a line.
 
 An image is four files that share a prefix: ``<prefix>.img`` (the ext4
@@ -57,10 +58,12 @@ arguments, which:
    files into place,
 #. prints the root hash.
 
-Every option takes its value as the next argument. ``--kind`` must be
-``config`` or ``runtime`` and changes nothing else. ``image build
---help`` prints the usage of ``shirudo-gen-verity``. To build the file
-system from a directory, use ``shirudo-gen-image`` or
+An option takes its value after an equals sign or as the next argument.
+A usage error prints ``image build: <what is wrong>`` and exits with 2.
+``--kind`` must be ``config`` or ``runtime``, and neither value changes
+the files the build writes. ``image build --help`` prints the usage of
+``shirudo-gen-verity``, and ``image build --list-opts`` its options. To
+build the file system from a directory, use ``shirudo-gen-image`` or
 ``shirudo-gen-runtime`` (:doc:`gen-tools`).
 
 image verify
@@ -69,8 +72,7 @@ image verify
 The helper reads ``<prefix>.roothash`` and ``<prefix>.p7s``, checks that
 ``--cert`` is an ML-DSA-87 certificate that signed the root hash, runs
 ``veritysetup verify`` on the data and hash files it opened, and prints the
-root hash. The arguments must come in exactly this order:
-``verify <prefix> --cert <certificate>``.
+root hash.
 
 image update
 ------------
@@ -101,10 +103,39 @@ is a local path prefix or an ``https://`` URL prefix.
    Updating to the already active root is a no-op and preserves that
    selection.
 
+When libcurl supports asynchronous DNS and quick cleanup, Ctrl-C during
+an HTTPS transfer removes the staged downloads and then ends the command
+by SIGINT, so that a script running it stops as well.
+A fetch that a signal or a crash ends at any other point leaves its
+staging directory behind, and the ``shirudo-verify-incoming-XXXXXX``
+mapping of its check when it ended there. The next ``update`` or
+``stage`` removes both before it fetches. If mapping removal fails, it
+keeps the staging directory for another attempt. A complete verified
+image enters the cache in one directory rename.
+
 When ``update`` stops between steps 5 and 7, the activation stays pending.
 Every command except ``status`` and ``image status`` is then refused
 until the next reboot.
 shirudo does not reboot the target.
+
+Figure 1 shows an update beside the boot activation of a staged config, and
+the span in which a stop leaves the activation pending.
+
+.. figure:: /images/internals-config-activation.svg
+   :alt: image stage verifies and caches a config and writes the
+         next-boot record; after a reboot by hand, init at boot selects
+         the record's target or the staged config. Both init and image
+         update run the same eight steps: verify, map, mount and check
+         the candidate; read the TPM's counts and the config PCR; record
+         the selection pending; extend the config PCR; read it back and
+         compare; append to the events; revoke keys and mount the
+         config; record it complete. A refusal before the pending record
+         writes no record and extends no PCR. A stop or refusal from the
+         pending record on leaves the selection pending, and every
+         command but status and image status refuses until the next TPM
+         boot, whose init records a fresh boot event.
+
+   Figure 1. Activating a config, live or at boot.
 
 image stage
 -----------
@@ -163,14 +194,19 @@ cannot be authenticated causes init to refuse it.
 image status
 ------------
 
-``status`` prints the active selection: the config root hash, the config
-PCR, the sequence number, the TPM reset count, the restart count, whether
-the activation is pending (``no``, or ``yes, until the next reboot``) and
-whether it is consistent with its records (``yes`` or ``no``). With
-``--json`` it prints one JSON object with ``root_hash``, ``pcr``,
-``sequence``, ``reset_count``, ``restart_count``, ``pending`` and
-``consistent`` instead. The text report also prints the next-boot config
-root, or ``none``. JSON adds ``next_boot_root_hash``, a string or ``null``.
+``status`` prints the active selection: the config root hash, the
+next-boot config root or ``none``, the config PCR, the sequence number,
+the TPM reset count, the restart count, whether the activation is pending
+(``no``, or ``yes, until the next reboot``) and whether it is consistent
+with its records (``yes``, ``no`` or ``not checked while pending``,
+which the next boot's ``init`` checks). A host without activation state,
+an operator host or a target before ``init``, prints ``Present: no``.
+
+With ``--json`` it prints one JSON object instead: ``schema``,
+``present``, ``root_hash``, ``next_boot_root_hash``, ``pcr``,
+``sequence``, ``reset_count``, ``restart_count``, ``activation_pending``
+and ``consistent``. ``consistent`` is ``null`` while pending, and every key
+after ``present`` is ``null`` without activation state.
 
 Options
 -------
@@ -196,18 +232,22 @@ Options
      - ``$SHIRUDO_KEYS_DIR``, else ``/var/lib/shirudo/keys``
      - ``build``: directory of the signing key and certificate.
    * - ``--key``
-     - ``<signing-key>``
+     - ``<signing_key.pem>``
      - ``<dir>/signing_key.pem``
      - ``build``: the signing key.
    * - ``--cert``
-     - ``<certificate>``
+     - ``<cert.der>``
      - ``<dir>/cert.der`` for ``build``, required for ``verify``
      - ``build``: the signing certificate. ``verify``: the certificate
        to verify against.
    * - ``--salt``
-     - ``<salt>``, 64 hex characters
+     - ``<hex>``, 64 hex digits
      - chosen by ``veritysetup``
      - ``build``: the dm-verity salt.
+   * - ``--builder``
+     - ``<path>``
+     - the helper ``shirudo`` runs
+     - ``build``: the ``shirudo-build`` helper that signs the root hash.
    * - ``--cancel``
      - none
      - off
@@ -227,20 +267,24 @@ Exit status
    * - Status
      - Meaning
    * - 0
-     - Success. ``status``: the activation is complete and consistent.
+     - Success. ``status``: the report was printed and the activation is
+       consistent, pending or absent.
    * - 1
-     - ``build``: a failure or a usage error reported by
-       ``shirudo-gen-verity``. ``verify``: the signature or the hash tree
-       does not verify, or a file is missing. ``update``: refused or
+     - ``build``: an input that is not a regular file, an output file
+       that exists, or a failing tool. ``verify``: the signature or the
+       hash tree does not verify, or a file is missing, each with a
+       message that names the file, such as ``image verify: cfg.p7s does
+       not sign cfg.roothash under cert.der``. ``update``: refused or
        failed, and while pending ``image: activation is pending; further
-       changes are blocked``. ``status``: the activation is pending or
-       inconsistent, and the report is still printed. On a host without
-       config activation state, ``update`` fails with ``image update: No
-       such device`` and ``status`` with ``image status: no config
-       activation state on this host``.
+       changes are blocked``. ``status``: the activation is inconsistent,
+       and the report is printed before the error. On a host without
+       config activation state, ``update`` and ``stage`` fail with
+       ``image update: no config activation state on this host; it runs
+       on a target after init``.
    * - 2
      - No subcommand, an unknown subcommand, an unknown option or one
-       given twice, a wrong number of arguments to ``update``, ``stage``
+       given twice, ``build`` without an input or ``-o`` or with a
+       ``--kind`` or ``--salt`` it does not take, a wrong number of arguments to ``update``, ``stage``
        or ``status``, ``stage`` with both a prefix and ``--cancel`` or
        neither, or ``verify`` without a prefix or ``--cert``.
    * - 127
@@ -286,13 +330,13 @@ Show the active selection:
 .. code-block:: console
 
    target# shirudo image status
-   Config root hash:      6d5ed552f4487728d1ccec8604ddb44b66b18e3430614c20bb4d284995f99f63
+   Root hash:             6d5ed552f4487728d1ccec8604ddb44b66b18e3430614c20bb4d284995f99f63
    Next boot root hash:   none
    PCR:                   14
    Sequence:              1
-   TPM reset count:       1
+   Reset count:           1
    Restart count:         0
-   Pending:               no
+   Activation pending:    no
    Consistent:            yes
 
 Related

@@ -49,7 +49,7 @@ from it. A key reachable through a nested keyring is therefore trusted
 like one linked directly. Reading a keyring with ``keyctl(2)``, however,
 returns only its direct links. A nested keyring shows up as one link
 with its own serial and type, not as the keys behind it. To know what a
-keyring trusts, every link has to be followed, whatever its type;
+keyring trusts, one has to follow every link, whatever its type;
 counting the asymmetric keys at the top level is not enough.
 
 The description is the only identity the kernel shows for a public key,
@@ -176,13 +176,26 @@ root file system's services start (see :doc:`/internals/boot-flow`).
 
 For ``.bpf``, init adds each certificate of the boot trust set: the
 initial certificate from the runtime image and every certificate the
-selected signed configuration vouches for. It then seals the keyring with
-``KEYCTL_RESTRICT_KEYRING`` and no type, and checks that the keyring
-holds exactly that set. Every link counts, whatever its type, because the
-kernel's search also enters a nested keyring. For ``.dm-verity``, init
-adds the configuration verification certificate from the runtime image,
-seals the keyring and checks that it holds that certificate and nothing
-else.
+selected signed configuration vouches for. It then seals the keyring
+with ``KEYCTL_RESTRICT_KEYRING`` and no type, and checks that the
+keyring holds exactly that set. Every link counts, whatever its type,
+because the kernel's search also enters a nested keyring. For
+``.dm-verity``, init adds the configuration verification certificate
+from the runtime image, seals the keyring and checks that it holds that
+certificate and no other key.
+
+Figure 2 shows where each certificate comes from and which keyring takes
+it.
+
+.. figure:: /images/operate-key-trust.svg
+   :alt: The .bpf keyring holds the runtime image's primary certificate and
+         the config image's vouched certificates minus its revocations; the
+         .dm-verity keyring holds the runtime image's config certificates.
+         Tree publications verify against the active, non-revoked BPF
+         signers; package indexes use their repository certificate.
+
+   Figure 2. The keys a target trusts and the keyrings ``init`` builds from
+   them.
 
 ``shirudo init`` refuses a keyring it did not seal itself. For a
 keyring sealed empty because the boot lacked the parameter, it says to

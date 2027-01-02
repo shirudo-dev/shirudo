@@ -53,9 +53,9 @@ shirudo-build helper
 The code that signs artifacts is not in the core ``shirudo`` binary.
 Every operator command except ``genkey`` and the offline ``attest``
 commands executes a separate helper, ``shirudo-build``: ``build``, ``bpm
-build``, ``bpm push``, ``bpm tree append``, ``bpm tree show``, ``bpm
-config update``, ``image
-build``, ``image verify`` and ``keys vouch``. The helper links the
+build``, ``bpm push``, ``bpm tree create``, ``bpm tree append``, ``bpm
+tree show``, ``bpm config update``, ``image build``, ``image verify``
+and ``keys vouch``. The helper links the
 signer, runs clang to compile BPF and runs ``veritysetup`` to build and
 check images. The core binary finds it through ``SHIRUDO_BUILD``, then
 the installed path under ``libexec``, then ``PATH``.
@@ -176,7 +176,7 @@ the operator did not sign.
 The mark authorizes a process, not a person. Root can still run the
 runtime binary, and that process acts with authority within what its
 commands do: ``shirudo upatch map`` run by root reads upatch maps, and
-without ``--peek`` it drains a serializer-backed map. Every executable on
+an export without ``--peek`` drains a serializer-backed map. Every executable on
 the runtime image gets the same authority, so the image must hold only
 what is meant to have it, and no shells, interpreters or debuggers.
 :doc:`/internals/seal` explains the marks and labels in detail.
@@ -185,10 +185,11 @@ Agentless target
 ~~~~~~~~~~~~~~~~
 
 A target runs no daemon and listens on no socket. Every operation is a
-one-shot command, started by root or by a systemd unit, that does its work
-and exits: ``init`` at boot from the initrd and again from the root file
-system, package and tree updates and status keepalives every minute,
-and map export every five seconds.
+one-shot command that exits when it finishes. Two systemd service units
+run ``shirudo init`` during boot: ``shirudo-initrd.service`` in the
+initrd, then ``shirudo.service`` from the verified runtime after the
+switch to the root file system. The systemd timers run package and tree
+updates, status keepalives, and map exports about once a minute.
 :doc:`/reference/systemd-units` lists the units and timers.
 
 What must outlive a command is pinned in the private bpffs, and what must
@@ -199,6 +200,134 @@ device starting ``upatch reconcile``, nothing on it reacts between runs.
 In return there is no long-running process for root to
 attack, no socket for the network to reach, and less code in the target's
 trusted computing base.
+
+Hosts and services of a deployment
+----------------------------------
+
+A production deployment has more parties than the operator host and its
+targets. An OCI registry holds what the operator publishes. A tree
+service tells each target which upatch tree it follows, an enrollment
+service enrolls each target's attestation key, and a backend receives
+the targets' telemetry (:doc:`/operate/run/services`,
+:doc:`/operate/backend/index`). The target package holds the client of
+each connection to them, the commands of Table 2. You provide the
+registry, both services and the backend; the source tree holds an
+example backend in ``tools/backend/``. The tools you manage your
+machines with as root, which this page calls your automation, run
+``shirudo image update`` and ``shirudo attest`` on each target and
+reboot it into a new UKI, because no timer on the target does these
+steps. They also copy the evidence document that ``shirudo attest``
+writes to the operator host, where ``shirudo attest verify`` checks it.
+
+Figure 1 shows these parties. Each arrow points away from the party that
+opens the connection: the operator host pushes to the registry, and a
+target opens every connection that shirudo makes from it. Nothing
+connects to shirudo on a target.
+
+.. figure:: /images/concepts-fleet-topology.svg
+   :alt: The operator host, with the BPF, config and index signing keys
+         and a registry credential, pushes to the OCI registry. Your
+         automation reaches each target as root, runs image update there
+         and carries evidence to the operator host. Each target opens a
+         connection to the registry with its registry credential, to a
+         config image server with no credential, to the tree service and
+         the enrollment service with its tenant token, and to the
+         backend's collector with its tenant token, each checked against
+         a CA the target takes from its config image, from
+         BPM_OCI_CA_FILE or from the system. The enrollment service
+         records bindings in the backend with enroll-put. A target holds
+         the BPF signing certificates in .bpf, the config verification
+         certificates in .dm-verity, the CAs, the tenant token and
+         map-export.env in its config image, the registry credential in
+         the host file bpm/environment, and the EK and AK in its TPM.
+
+   Figure 1. The hosts and services of a deployment. Each label gives
+   the credential the client sends and the certificate authority (CA)
+   it checks the server against.
+
+Table 2 gives the commands behind each connection. Over TLS, each one
+takes TLS 1.3 with a hybrid ML-KEM key exchange, except with a host that
+``tls.classical_hosts`` lists. ``BPM_OCI_SCHEME=http`` turns TLS off for
+a registry, and ``map_export.otel_insecure`` for a collector, though an
+export with a tenant token then fails rather than send the token
+(:doc:`/reference/environment`, :doc:`/reference/configuration`).
+
+.. list-table:: Table 2. Connections of a deployment
+   :header-rows: 1
+   :widths: 20 24 30 26
+
+   * - Connection
+     - Commands
+     - Credential the client sends
+     - Authority of the server's certificate
+   * - Operator host to registry
+     - ``bpm push`` and the ``bpm tree`` commands
+     - The registry credential of the operator's environment or auth
+       file.
+     - The system's authorities and the one ``BPM_OCI_CA_FILE`` names.
+   * - Target to registry
+     - ``bpm repo update``, ``bpm upgrade``, ``bpm install`` and ``bpm
+       tree sync``
+     - The registry credential that ``/etc/shirudo/bpm/environment``
+       holds or names in an auth file.
+     - The same, from the same file.
+   * - Target to config image server
+     - ``image update`` with an ``https://`` prefix
+     - None. ``image update`` has no credential setting.
+     - The system's authorities.
+   * - Target to tree service
+     - ``bpm tree sync``
+     - The tenant token and the name of the attestation key, or the node
+       token with ``enroll.provider = token``.
+     - The system's authorities and the one ``ca_file`` of
+       ``upatch-tree.conf`` names.
+   * - Target to enrollment service
+     - ``attest enroll``
+     - The tenant token, the name of the attestation key, and the
+       endorsement key with its certificate or the EC2 instance ID. With
+       ``enroll.provider = token``, the tenant token once and signatures
+       of the node key.
+     - The system's authorities and the one ``enroll.ca_file`` names.
+   * - Target to collector
+     - ``status --otel`` and ``upatch map --all``
+     - The tenant token or the node token as ``Authorization: Bearer``,
+       and the headers
+       and the client certificate that ``map-export.env`` gives.
+     - The CA file ``OTEL_EXPORTER_OTLP_CERTIFICATE`` names in
+       ``map-export.env``.
+
+The authorities decide which server a target talks to, not what it
+runs. A target verifies each package index against the repository
+certificate of its config image and each tree publication against the
+BPF signer set of its config, and the kernel verifies the loader of each
+upatch against the ``.bpf`` keyring, wherever the bytes came from. A
+config image verifies against the config verification certificates of
+the runtime image. A registry or a server of config images, and anyone
+who impersonates one, can withhold and replay signed content but cannot
+change it (:ref:`R8 <tm-r8>` in :doc:`/security/threat-model`). The
+answers of the tree service and the enrollment service are not signed,
+and :ref:`R26 <tm-r26>` and :ref:`R28 <tm-r28>` say what each of them
+decides.
+
+The authorities of the tree service and the enrollment service, the
+tenant token and ``map-export.env`` come from the signed config image,
+so root on a target can read them but not change them.
+``OTEL_EXPORTER_OTLP_CERTIFICATE`` names a path on the target, a file of
+the config image only when the path lies under ``/run/shirudo/config``.
+The registry credential and ``BPM_OCI_CA_FILE`` come from
+``/etc/shirudo/bpm/environment``, a host file that root can change
+(:ref:`U3 <tm-u3>`). :doc:`/operate/maintain/keys` lists every key and
+credential of a deployment and who holds it.
+
+Changes reach targets in two ways. A new version of an installed package
+and a tree operation reach the targets that install the package or
+follow the tree through their timers, about a minute after you publish
+them. A config image reaches a target only when something runs
+``shirudo image update`` there, and a runtime image, an initrd or a
+kernel only with a reboot into a new UKI. shirudo has no channel for
+either and keeps no list of targets, so your automation takes these steps
+on each target. :ref:`fleet-rollout` lists them, their order and what
+to check afterwards.
 
 Limits
 ------
@@ -222,5 +351,8 @@ Related
 
 - :doc:`/start/how-it-works` for the path of one upatch between the roles
 - :doc:`/internals/architecture` for the components and their code
+- :doc:`/operate/run/services` for the tree and enrollment services
+- :doc:`/operate/deploy/deployment-checklist` to set up a target and
+  roll changes out to a fleet
 - :doc:`/security/security-model` for the trust boundaries
 - :doc:`/reference/cli/index` for the commands of each role

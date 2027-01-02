@@ -9,6 +9,8 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <stdarg.h>
 #include <stdint.h>
 #include <linux/bpf.h>
 #include <linux/btf.h>
@@ -28,6 +30,7 @@
 #include <shirudo/upatch.h>
 
 #include "json.h"
+#include "format.h"
 #include "hex.h"
 #include "malloc.h"
 #include "paths.h"
@@ -679,12 +682,17 @@ static char *format_value(const void *value, __u32 value_size,
 	}
 }
 
+static bool percpu_summable(const struct map_view *v)
+{
+	return v->value_size == 1 || v->value_size == 2 ||
+	       v->value_size == 4 || v->value_size == 8;
+}
+
 char *upatch_map_format_percpu_sum(const struct map_view *v,
 				   const void *values_per_cpu,
 				   const char *btf_type)
 {
-	if (v->value_size == 1 || v->value_size == 2 ||
-	    v->value_size == 4 || v->value_size == 8) {
+	if (percpu_summable(v)) {
 		__u32 bits = 8 * v->value_size, i;
 		const struct btf_type *t = NULL;
 		bool is_signed = false;
@@ -715,7 +723,7 @@ char *upatch_map_format_percpu_sum(const struct map_view *v,
 		return is_signed ? xasprintf("%lld", (__s64)sum) :
 				   xasprintf("%llu", sum);
 	}
-	return xstrdup("(unsupported width)");
+	return NULL;
 }
 
 static int open_map_pin(const char *upatch, const char *map_name,
@@ -1414,6 +1422,8 @@ void map_summary_free(struct map_summary *list, size_t n)
 void upatch_maps_print_summary(const struct map_summary *list,
 			       size_t n)
 {
+	size_t w_upatch = NAME_COLUMN_MIN, w_map = strlen("MAP");
+	size_t w_type = strlen("TYPE");
 	size_t i;
 
 	printf("Pinned maps (%zu):\n", n);
@@ -1421,15 +1431,17 @@ void upatch_maps_print_summary(const struct map_summary *list,
 		printf("  none\n");
 		return;
 	}
-	printf("  %-22s %-16s %-18s %s\n", "UPATCH", "MAP", "TYPE",
-	       "ENTRIES");
 	for (i = 0; i < n; i++) {
-		const struct map_summary *m = &list[i];
-
-		printf("  %-22s %-16s %-18s max=%u%s\n",
-		       m->upatch, m->name, m->type_name, m->max_entries,
-		       m->n_cpus > 1 ? "  (per-cpu)" : "");
+		w_upatch = max(w_upatch, strlen(list[i].upatch));
+		w_map = max(w_map, strlen(list[i].name));
+		w_type = max(w_type, strlen(list[i].type_name));
 	}
+	printf("  %-*s  %-*s  %-*s  %s\n", (int)w_upatch, "UPATCH",
+	       (int)w_map, "MAP", (int)w_type, "TYPE", "MAX ENTRIES");
+	for (i = 0; i < n; i++)
+		printf("  %-*s  %-*s  %-*s  %u\n", (int)w_upatch,
+		       list[i].upatch, (int)w_map, list[i].name, (int)w_type,
+		       list[i].type_name, list[i].max_entries);
 }
 
 char *upatch_map_format_cell(const struct map_view *v,
@@ -1480,18 +1492,51 @@ static void print_serialized_hex(const __u8 *data, __u32 len)
 	}
 }
 
+static void print_map_heading(const struct map_view *v);
+static void print_map_entries(const struct map_view *v);
+
+static void print_cell(const struct map_view *v, const char *label,
+		       const void *value)
+{
+	char *s = upatch_map_format_cell(v, v->value_type_id, value,
+					 v->value_size, v->btf_value_type);
+
+	printf("  %-22s %s\n", label, s ? s : "?");
+	xstrfree(s);
+}
+
+/*
+ * The sum, then the CPUs whose value is not all zero: a map has a slot
+ * for every possible CPU, most of them idle or absent.
+ */
+static void print_percpu_value(const struct map_view *v, const void *values)
+{
+	__u32 stride = upatch_map_value_stride(v), j, k;
+	char *sum = upatch_map_format_percpu_sum(v, values,
+						 v->btf_value_type);
+	char label[32];
+
+	printf("  %-22s %s\n", "Sum:",
+	       sum ? sum : percpu_summable(v) ? "?" : "none");
+	xstrfree(sum);
+	for (j = 0; j < v->n_cpus; j++) {
+		const __u8 *p = (const __u8 *)values + (size_t)j * stride;
+
+		for (k = 0; k < v->value_size && !p[k]; k++)
+			;
+		if (k == v->value_size)
+			continue;
+		if (strsprintf(label, sizeof(label), "CPU %u:", j) < 0)
+			continue;
+		print_cell(v, label, p);
+	}
+}
+
 void upatch_maps_print_detail(const struct map_view *v)
 {
 	__u32 i;
 
-	printf("%-22s %s\n", "Name:", v->upatch);
-	printf("%-22s %s\n", "Map:", v->name);
-	if (upatch_map_is_percpu(v->type))
-		printf("%-22s %s (%u CPUs)\n", "Type:",
-		       v->type_name, v->n_cpus);
-	else
-		printf("%-22s %s\n", "Type:", v->type_name);
-	printf("%-22s %u\n", "Max entries:", v->max_entries);
+	print_map_heading(v);
 	if (v->skipped) {
 		printf("%-22s skipped: %s\n", "Status:",
 		       v->skipped_reason ? v->skipped_reason : "(no reason)");
@@ -1525,9 +1570,7 @@ void upatch_maps_print_detail(const struct map_view *v)
 		}
 		return;
 	}
-	printf("%-22s %u of %u%s\n", "Entries:", v->n_entries,
-	       v->max_entries,
-	       v->truncated ? "  (truncated; use --show-full)" : "");
+	print_map_entries(v);
 	if (v->key_type_def[0])
 		print_type_def("Key type:", v->key_type_def, v->key_size);
 	else if (v->btf_key_type[0])
@@ -1543,54 +1586,245 @@ void upatch_maps_print_detail(const struct map_view *v)
 	else
 		printf("%-22s %u B  (no BTF)\n", "Value size:", v->value_size);
 
+	printf("\nContents (%u):\n", v->n_entries);
 	if (v->n_entries == 0)
-		return;
-	printf("\nContents:\n");
+		printf("  none\n");
 	for (i = 0; i < v->n_entries; i++) {
 		const struct map_entry *en = &v->entries[i];
 		char *key_s;
 
+		if (i)
+			printf("\n");
 		key_s = upatch_map_format_cell(v, v->key_type_id,
 					       en->key, v->key_size,
 					       v->btf_key_type);
-		if (upatch_map_is_percpu(v->type)) {
-			char *sum_s;
-			int j;
-
-			sum_s = upatch_map_format_percpu_sum(v, en->value,
-							     v->btf_value_type);
-			printf("  key=%s: sum=%s\n", key_s ? key_s : "?",
-			       sum_s ? sum_s : "?");
-			for (j = 0; j < (int)v->n_cpus; j++) {
-				const char *p = (const char *)en->value +
-						(size_t)j * upatch_map_value_stride(v);
-				char *one;
-
-				one = upatch_map_format_cell(v, v->value_type_id,
-							     p, v->value_size,
-							     v->btf_value_type);
-				if (j % 4 == 0)
-					printf("    ");
-				printf("cpu%d=%-7s  ", j, one ? one : "?");
-				if ((j + 1) % 4 == 0)
-					printf("\n");
-				xstrfree(one);
-			}
-			if (v->n_cpus % 4 != 0)
-				printf("\n");
-			xstrfree(sum_s);
-		} else {
-			char *val_s;
-
-			val_s = upatch_map_format_cell(v, v->value_type_id,
-						       en->value, v->value_size,
-						       v->btf_value_type);
-			printf("  key = %s\n     -> %s\n", key_s ? key_s : "?",
-			       val_s ? val_s : "?");
-			xstrfree(val_s);
-		}
+		printf("  %-22s %s\n", "Key:", key_s ? key_s : "?");
+		if (upatch_map_is_percpu(v->type))
+			print_percpu_value(v, en->value);
+		else
+			print_cell(v, "Value:", en->value);
 		xstrfree(key_s);
 	}
+}
+
+/*
+ * A container of the outline: a member's value prints "<key>:" before
+ * its first line, an array element puts "- " in front of it, and one
+ * that stays empty prints as {} or [] on that line instead.
+ */
+enum outline_kind {
+	OUTLINE_TOP,
+	OUTLINE_MEMBER,
+	OUTLINE_ELEMENT,
+};
+
+struct outline_level {
+	enum outline_kind	kind;
+	bool			array;
+	bool			shown;	/* a line inside it was printed */
+	bool			dash;	/* its "- " is still to print */
+	char			key[128];
+};
+
+struct outline {
+	FILE			*f;
+	__u32			indent;
+	__u32			depth;	/* containers open, lv[1] the outermost */
+	char			key[128];	/* of the member whose value is next */
+	struct outline_level	lv[JSON_MAX_DEPTH + 1];
+};
+
+/* A line at level ind, two columns each, with the "- " still owed. */
+static void __printf(3, 4)
+outline_put(struct outline *o, __u32 ind, const char *fmt, ...)
+{
+	__u32 c;
+	va_list ap;
+
+	fprintf(o->f, "%*s", (int)o->indent, "");
+	for (c = 0; c < ind; c++) {
+		/* The element whose members print at level c + 1. */
+		struct outline_level *l = c + 2 <= o->depth ?
+			&o->lv[c + 2] : NULL;
+
+		if (l && l->dash) {
+			fputs("- ", o->f);
+			l->dash = false;
+		} else {
+			fputs("  ", o->f);
+		}
+	}
+	va_start(ap, fmt);
+	vfprintf(o->f, fmt, ap);
+	va_end(ap);
+	fputc('\n', o->f);
+}
+
+/* The "<key>:" lines of the containers up to level to not shown yet. */
+static void outline_show(struct outline *o, __u32 to)
+{
+	__u32 j;
+
+	for (j = 1; j <= to; j++) {
+		struct outline_level *l = &o->lv[j];
+
+		if (l->shown)
+			continue;
+		l->shown = true;
+		if (l->kind == OUTLINE_MEMBER)
+			outline_put(o, j - 2, "%s:", l->key);
+	}
+}
+
+static void outline_value(struct outline *o, const char *val, size_t len)
+{
+	__u32 k = o->depth;
+	int n = len > INT_MAX ? INT_MAX : (int)len;
+
+	outline_show(o, k);
+	if (!k)
+		outline_put(o, 0, "%.*s", n, val);
+	else if (o->lv[k].array)
+		outline_put(o, k - 1, "- %.*s", n, val);
+	else
+		outline_put(o, k - 1, "%s: %.*s", o->key, n, val);
+}
+
+static int outline_open(void *ctx, bool array)
+{
+	struct outline *o = ctx;
+	struct outline_level *l;
+
+	if (o->depth >= JSON_MAX_DEPTH)
+		return -E2BIG;
+	l = &o->lv[++o->depth];
+	l->array = array;
+	l->shown = false;
+	l->dash = false;
+	if (o->depth == 1) {
+		l->kind = OUTLINE_TOP;
+	} else if (o->lv[o->depth - 1].array) {
+		l->kind = OUTLINE_ELEMENT;
+		l->dash = true;
+	} else {
+		l->kind = OUTLINE_MEMBER;
+		memcpy(l->key, o->key, sizeof(l->key));
+	}
+	return 0;
+}
+
+static int outline_close(void *ctx, bool array)
+{
+	struct outline *o = ctx;
+	__u32 k = o->depth;
+	struct outline_level *l = &o->lv[k];
+	const char *empty = array ? "[]" : "{}";
+
+	if (!l->shown) {
+		outline_show(o, k - 1);
+		if (l->kind == OUTLINE_MEMBER)
+			outline_put(o, k - 2, "%s: %s", l->key, empty);
+		else if (l->kind == OUTLINE_ELEMENT)
+			outline_put(o, k - 1, "%s", empty);
+		else
+			outline_put(o, 0, "%s", empty);
+	}
+	o->depth--;
+	return 0;
+}
+
+static int outline_key(void *ctx, const char *key)
+{
+	struct outline *o = ctx;
+
+	if (strscpy(o->key, key, sizeof(o->key)) < 0)
+		memcpy(o->key + sizeof(o->key) - 4, "...", 4);
+	text_sanitize(o->key, strlen(o->key), false);
+	return 0;
+}
+
+static int outline_string(void *ctx, const char *s)
+{
+	size_t len = strlen(s);
+	char *shown;
+
+	if (!len) {
+		outline_value(ctx, "\"\"", 2);
+		return 0;
+	}
+	shown = xstrdup(s);
+	if (!shown)
+		return -ENOMEM;
+	text_sanitize(shown, len, false);
+	outline_value(ctx, shown, len);
+	xstrfree(shown);
+	return 0;
+}
+
+static int outline_number(void *ctx, const char *text, size_t len,
+			  bool integer)
+{
+	outline_value(ctx, text, len);
+	return 0;
+}
+
+static int outline_literal(void *ctx, int value)
+{
+	const char *s = value > 0 ? "true" : value ? "null" : "false";
+
+	outline_value(ctx, s, strlen(s));
+	return 0;
+}
+
+int upatch_maps_outline(FILE *f, const char *doc, size_t len,
+			__u32 indent)
+{
+	static const struct json_visitor visitor = {
+		.open		= outline_open,
+		.close		= outline_close,
+		.key		= outline_key,
+		.string		= outline_string,
+		.number		= outline_number,
+		.literal	= outline_literal,
+	};
+	struct outline *o;
+	int ret;
+
+	o = xcalloc(1, sizeof(*o));
+	if (!o)
+		return -ENOMEM;
+	o->f = f;
+	o->indent = indent;
+	ret = json_walk(doc, len, &visitor, o);
+	xfree(o, sizeof(*o));
+	return ret;
+}
+
+static void print_map_heading(const struct map_view *v)
+{
+	printf("%-22s %s\n", "upatch:", v->upatch);
+	printf("%-22s %s\n", "Map:", v->name);
+	printf("%-22s %s\n", "Type:", v->type_name);
+	if (upatch_map_is_percpu(v->type))
+		printf("%-22s %u\n", "CPUs:", v->n_cpus);
+	printf("%-22s %u\n", "Max entries:", v->max_entries);
+}
+
+/* What was read; --show-full reads past the first 256. */
+static void print_map_entries(const struct map_view *v)
+{
+	printf("%-22s %u\n", "Entries read:", v->n_entries);
+	printf("%-22s %s\n", "Truncated:", v->truncated ? "yes" : "no");
+}
+
+int upatch_maps_print_decoded(const struct map_view *v, const char *doc,
+			      size_t len)
+{
+	print_map_heading(v);
+	if (!v->serialized && !v->skipped)
+		print_map_entries(v);
+	printf("\nDecoded:\n");
+	return upatch_maps_outline(stdout, doc, len, 2);
 }
 
 void upatch_maps_emit_json_fields(struct json_emit *e,
@@ -1693,8 +1927,10 @@ void upatch_maps_emit_json_fields(struct json_emit *e,
 				xstrfree(one);
 			}
 			json_arr_close(e);
-			json_kv_string(e, "sum",
-				       sum_s ? sum_s : "");
+			if (sum_s)
+				json_kv_string(e, "sum", sum_s);
+			else
+				json_kv_null(e, "sum");
 			xstrfree(sum_s);
 		} else {
 			char *val_s;

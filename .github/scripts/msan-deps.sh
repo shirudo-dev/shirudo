@@ -14,13 +14,15 @@ set -eu
 
 ZLIB_VERSION=1.4
 ZLIB_SHA256=02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
-OPENSSL_VERSION=3.5.9
-OPENSSL_SHA256=603f5602e2eef00d77fbd429d34dcd5822bb301757a1bc9cdb24c670f1eb859a
+OPENSSL_VERSION=3.5.10
+OPENSSL_SHA256=809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
 ELFUTILS_VERSION=0.197
 ELFUTILS_SHA256=1fdf525f22dcf796d99a99ba3ea00a1f7b1ae5421bc62e8443a708920b99b904
-CURL_VERSION=8.18.0
-CURL_SHA256=40df79166e74aa20149365e11ee4c798a46ad57c34e4f68fd13100e2c9a91946
-TSS_VERSION=4.2.0
+CURL_VERSION=8.24.0
+CURL_SHA256=fc2186817a3966cc99567da5d7284bcd5ed0538d654a634f666ebeeeebe4b174
+TSS_VERSION=4.2.1
+TSS_SHA256=d4aadbc1610876385a370494bbfd7d994356f446dff60cd09eea5933befb1471
+TSS_SIGNER_FINGERPRINT=DF46949295D2AA0F3479BF4A965B305B2BFAB54E
 
 CC=${CC:-clang-23}
 prefix=${MSAN_PREFIX:-/tmp/shirudo-msan}
@@ -84,21 +86,50 @@ fetch "https://curl.se/download/curl-$CURL_VERSION.tar.xz" "$CURL_SHA256"
 		--with-zlib="$prefix" \
 		--with-ca-bundle=/etc/ssl/certs/ca-certificates.crt \
 		--with-ca-path=/etc/ssl/certs \
+		--disable-alt-svc --disable-bearer-auth --disable-digest-auth \
+		--disable-kerberos-auth --disable-negotiate-auth --disable-cookies \
+		--disable-dateparse --disable-doh \
+		--disable-form-api --disable-get-easy-options --disable-headers-api \
+		--disable-hsts --disable-ipfs --disable-mime --disable-netrc \
+		--disable-websockets --disable-ares --enable-threaded-resolver \
 		--without-libpsl --without-brotli --without-zstd \
 		--without-nghttp2 --without-nghttp3 --without-ngtcp2 \
 		--without-libidn2 --without-librtmp --without-libssh2 \
 		--without-libssh --without-libgsasl \
 		--disable-ldap --disable-ldaps --disable-rtsp --disable-dict \
 		--disable-telnet --disable-tftp --disable-pop3 --disable-imap \
-		--disable-smtp --disable-gopher --disable-mqtt --disable-smb \
+		--disable-smtp --disable-gopher --disable-mqtt \
 		--disable-ftp --disable-file --disable-manual --disable-docs &&
 	make -j"$jobs" && make install)
 
-[ -d "$work/tpm2-tss-$TSS_VERSION" ] ||
-	git clone --quiet --depth 1 --branch "$TSS_VERSION" \
-		https://github.com/tpm2-software/tpm2-tss.git \
-		"$work/tpm2-tss-$TSS_VERSION"
-(cd "$work/tpm2-tss-$TSS_VERSION" && ./bootstrap &&
+TSS_TARBALL="$work/tpm2-tss-$TSS_VERSION.tar.gz"
+TSS_SIGNATURE="$TSS_TARBALL.asc"
+TSS_SIGNER_KEY="$work/tpm2-tss-release-key.asc"
+TSS_KEYRING="$work/tpm2-tss-release-key.gpg"
+[ -f "$TSS_TARBALL" ] ||
+	curl -fsSL --retry 3 \
+		"https://github.com/tpm2-software/tpm2-tss/releases/download/$TSS_VERSION/tpm2-tss-$TSS_VERSION.tar.gz" \
+		-o "$TSS_TARBALL"
+printf '%s  %s\n' "$TSS_SHA256" "$TSS_TARBALL" |
+	sha256sum -c --quiet
+[ -f "$TSS_SIGNATURE" ] ||
+	curl -fsSL --retry 3 \
+		"https://github.com/tpm2-software/tpm2-tss/releases/download/$TSS_VERSION/tpm2-tss-$TSS_VERSION.tar.gz.asc" \
+		-o "$TSS_SIGNATURE"
+[ -f "$TSS_SIGNER_KEY" ] ||
+	curl -fsSL --retry 3 https://github.com/moritzbuhl.gpg \
+		-o "$TSS_SIGNER_KEY"
+fingerprint=$(gpg --batch --with-colons --show-keys "$TSS_SIGNER_KEY" |
+	awk -F: '$1 == "fpr" { print $10; exit }')
+[ "$fingerprint" = "$TSS_SIGNER_FINGERPRINT" ] || {
+	printf 'tpm2-tss signing key has fingerprint %s, not the pinned key\n' \
+		"$fingerprint" >&2
+	exit 1
+}
+gpg --batch --yes --dearmor --output "$TSS_KEYRING" "$TSS_SIGNER_KEY"
+gpgv --keyring "$TSS_KEYRING" "$TSS_SIGNATURE" "$TSS_TARBALL"
+tar -C "$work" -xf "$TSS_TARBALL"
+(cd "$work/tpm2-tss-$TSS_VERSION" &&
 	./configure --prefix="$prefix" --libdir="$prefix/lib" \
 		--disable-defaultflags --disable-fapi --disable-policy \
 		--disable-doxygen-doc \

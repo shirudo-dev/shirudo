@@ -17,6 +17,8 @@
 #include "builtin.h"
 #include "util/config.h"
 #include "util/help.h"
+#include "util/image_bootstrap.h"
+#include "util/image_runtime.h"
 #include "util/log.h"
 #include "util/options.h"
 #include "util/paths.h"
@@ -25,8 +27,10 @@ static const struct help config_help = {
 	.usage   = "shirudo config",
 	.summary = "Print the effective shirudo configuration in shirudo.conf "
 		   "syntax.\nWhen " CONF_PATH " is absent, prints "
-		   "the defaults.\nLocal-only.",
-	.footer  = "Starting point for a new config file:\n"
+		   "the defaults,\na starting point for a new file. "
+		   "Local-only.",
+	.footer  = "Examples:\n"
+		   "  shirudo config\n"
 		   "  shirudo config > " CONF_PATH,
 };
 
@@ -92,9 +96,8 @@ int cmd_config(int argc, const char **argv)
 	       "# means the kernel resource manager at `device:/dev/tpmrm0`.\n"
 	       "# Set to `swtpm:host=<addr>,port=<port>` for a software TPM\n"
 	       "# emulator (dev/CI without real hardware); testing/swtpm.sh\n"
-	       "# in the source tree starts one. Pre-flight skips the\n"
-	       "# /dev/tpmrm0 check when this is set. The SHIRUDO_TPM_TCTI\n"
-	       "# env var overrides this in turn.\n");
+	       "# in the source tree starts one. The SHIRUDO_TPM_TCTI env var\n"
+	       "# overrides this in turn.\n");
 	if (cfg.tpm_tcti[0]) {
 		const char *env = image_mode ? NULL :
 			getenv("SHIRUDO_TPM_TCTI");
@@ -106,7 +109,14 @@ int cmd_config(int argc, const char **argv)
 		printf("# tpm.tcti = (unset, using device:/dev/tpmrm0)\n\n");
 	}
 
-	printf("# Exact DNS hosts that may use classical TLS key exchange.\n"
+	if (image_mode)
+		printf("# Whether this target has a TPM: required, or none for a register\n"
+		       "# in a BPF map and no evidence. Both bootstrap files set it.\n"
+		       "tpm.mode = %s  # from runtime image\n\n",
+		       tpm_mode_name(image_tpm_mode()));
+
+	printf("# Exact DNS hosts that may use classical TLS key exchange,\n"
+	       "# on P-384, P-521 or X25519.\n"
 	       "# Targets honor this only from the immutable runtime image;\n"
 	       "# operators use the root-managed /etc/shirudo/shirudo.conf.\n"
 	       "# Leave empty for hybrid-only TLS.\n");
@@ -117,11 +127,11 @@ int cmd_config(int argc, const char **argv)
 	       "# OTLP destinations leave the installed timer idle. Every emitted\n"
 	       "# map must carry a signed Lua decoder declaring log or metric.\n"
 	       "# OTEL headers, TLS material, and AWS credentials belong in\n"
-	       "# /etc/shirudo/map-export.env for the systemd service.\n");
+	       "# etc/shirudo/map-export.env of the config image, which the\n"
+	       "# systemd services read.\n");
 	printf("map_export.json_path = %s\n", cfg.map_export_json_path);
 	printf("map_export.otel_endpoint = %s\n",
 	       cfg.map_export_otel_endpoint);
-	printf("map_export.tenant_id = %s\n", cfg.map_export_tenant_id);
 	printf("map_export.otel_insecure = %s\n",
 	       cfg.map_export_otel_insecure ? "true" : "false");
 	printf("map_export.otel_retries = %u\n",
@@ -132,5 +142,17 @@ int cmd_config(int argc, const char **argv)
 	printf("map_export.otlp_max_bytes = %u\n",
 	       cfg.map_export_otlp_max_bytes);
 
-	return cfg.map_export_valid && cfg.tls_classical_hosts_valid ? 0 : 1;
+	printf("\n# Self-enrollment of the attestation key through an\n"
+	       "# enrollment service. An empty URL leaves it off. The provider\n"
+	       "# is aws or tpm, and the CA file is the service's trust anchor.\n");
+	printf("enroll.url = %s\n", cfg.enroll_url);
+	printf("enroll.provider = %s\n", cfg.enroll_provider);
+	printf("enroll.ca_file = %s\n", cfg.enroll_ca_file);
+
+	printf("\n# The file of the token the backend's services know the\n"
+	       "# tenant by. Empty sends none.\n");
+	printf("tenant.token_file = %s\n", cfg.tenant_token_file);
+
+	return cfg.map_export_valid && cfg.tls_classical_hosts_valid &&
+	       cfg.enroll_valid && cfg.tenant_valid ? 0 : 1;
 }

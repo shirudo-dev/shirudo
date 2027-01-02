@@ -51,7 +51,8 @@ struct args {
 
 static const char *const row_type[CONDITIONS_MAX] = {
 	"LsmAttached", "KeyringSealed", "ChainIntact", "UpatchesMeasured",
-	"TpmMeasured", "ConfigActive", "XdpCovered",
+	"TpmMeasured", "ConfigActive", "XdpCovered", "BinariesCovered",
+	"TreeApplied",
 };
 
 static size_t put(char *buf, size_t size, size_t n, char c)
@@ -202,7 +203,7 @@ static bool chain_row(const struct conditions_input *in,
 {
 	if (in->cm_seen && !in->chain_matches)
 		return ALERT("live register differs from the eventlog replay");
-	if (!in->chain_seen && !in->tpm_reachable)
+	if (!in->chain_seen && !in->tpm_reachable && !in->no_tpm)
 		return WARN("no TPM answered, no register to replay");
 	if (!in->chain_seen)
 		return WARN("no register bound this boot (init incomplete)");
@@ -242,6 +243,10 @@ static bool upatches_row(const struct conditions_input *in,
 static bool tpm_row(const struct conditions_input *in,
 		    const struct condition *c)
 {
+	if (in->tpm_rollback)
+		return ALERT("tpm.mode is none, but this target kept its register in a TPM");
+	if (in->no_tpm)
+		return WARN("tpm.mode is none: no TPM vouches for this target");
 	if (in->chain_seen)
 		return OK("NV index * readable",
 			  .string = or_unknown(in->nv_index));
@@ -285,10 +290,46 @@ static bool xdp_row(const struct conditions_input *in,
 	return OK("every device an XDP upatch selects runs it");
 }
 
+static bool binaries_row(const struct conditions_input *in,
+			 const struct condition *c)
+{
+	if (in->binaries_uncovered)
+		return WARN("# files run without their upatch: *",
+			    .number = { in->binaries_uncovered },
+			    .string = or_unknown(in->binaries_uncovered_detail));
+	if (in->binaries_coverage_rc == -ESTALE)
+		return WARN("file coverage not checked: *",
+			    .string = "an archive differs from the loaded payload");
+	if (in->binaries_coverage_rc == -ENODATA)
+		return WARN("file coverage not checked: *",
+			    .string = "a load left no record of the files it probes");
+	if (in->binaries_coverage_rc)
+		return WARN("file coverage not checked: *",
+			    .string = strerror(-in->binaries_coverage_rc));
+	return OK("every labeled or probed file has its label or its probes");
+}
+
+static bool tree_row(const struct conditions_input *in,
+		     const struct condition *c)
+{
+	if (in->tree_pending && in->tree_pending_id)
+		return WARN("operation # for * did not complete",
+			    .number = { in->tree_pending_seq },
+			    .string = in->tree_pending_id);
+	if (in->tree_pending)
+		return WARN("an operation did not complete, pending.json unreadable");
+	if (in->tree_pending_rc)
+		return WARN("incomplete operations not checked: *",
+			    .string = strerror(-in->tree_pending_rc));
+	if (!in->tree_configured)
+		return OK("no upatch tree configured");
+	return OK("no operation left incomplete");
+}
+
 static bool (*const row_holds[CONDITIONS_MAX])(const struct conditions_input *,
 						const struct condition *) = {
 	lsm_row, keyring_row, chain_row, upatches_row, tpm_row, config_row,
-	xdp_row,
+	xdp_row, binaries_row, tree_row,
 };
 
 /* conditions() hands a name on and reads none: its address is all of it. */
@@ -327,8 +368,12 @@ void harness(void)
 	in.xdp_tampered_detail = name_or_none();
 	in.links_lost_detail = name_or_none();
 	in.xdp_uncovered_detail = name_or_none();
+	in.binaries_uncovered_detail = name_or_none();
+	in.tree_pending_id = name_or_none();
 	__CPROVER_assume(status_code(in.pins_rc) && status_code(in.checks_rc) &&
-			 status_code(in.xdp_coverage_rc));
+			 status_code(in.xdp_coverage_rc) &&
+			 status_code(in.binaries_coverage_rc) &&
+			 status_code(in.tree_pending_rc));
 	__CPROVER_assume(in.chain_seen || !in.cm_seen);
 	__CPROVER_assume(!in.pins_rc || !in.pins_unmeasured);
 	verdict = status_verdict(&in);
@@ -337,7 +382,7 @@ void harness(void)
 		spare = c[rows];
 	n = conditions(&in, c, LEN);
 	__CPROVER_assert(n == rows,
-			 "as many rows as there is room for, seven at most");
+			 "as many rows as there is room for, nine at most");
 	for (i = 0; i < n; i++)
 		__CPROVER_assert(!strcmp(c[i].type, row_type[i]),
 				 "the rows in the order of the report");

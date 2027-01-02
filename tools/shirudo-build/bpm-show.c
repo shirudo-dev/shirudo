@@ -4,7 +4,8 @@
  *
  * Operator-only `bpm tree show`: print a tree publication, or with --walk
  * every segment of it, verified as a node verifies it, with its document
- * bytes verbatim. The publisher fetches sealed segments through it too.
+ * bytes verbatim, and with --snapshots the snapshot each one names. The
+ * publisher fetches sealed segments through it too.
  */
 
 #include <errno.h>
@@ -33,6 +34,7 @@ enum tree_show_opt {
 	TREE_SHOW_CERT,
 	TREE_SHOW_REFERENCE,
 	TREE_SHOW_WALK,
+	TREE_SHOW_SNAPSHOTS,
 };
 
 static const struct opt_spec tree_show_opts[] = {
@@ -43,6 +45,9 @@ static const struct opt_spec tree_show_opts[] = {
 	[TREE_SHOW_WALK] = { "--walk", 0, 0, NULL,
 		"print every segment, oldest first, back from the one the "
 		"reference names" },
+	[TREE_SHOW_SNAPSHOTS] = { "--snapshots", 0, 0, NULL,
+		"print the snapshot each publication names as \"snapshot\", "
+		"null for none" },
 };
 
 static const struct help_section tree_show_sections[] = {
@@ -50,23 +55,48 @@ static const struct help_section tree_show_sections[] = {
 };
 
 static const struct help tree_show_help = {
-	.usage	    = "shirudo bpm tree show <repository> --cert <cert.der> "
-		      "[--reference <ref>] [--walk]",
+	.usage	    = "shirudo bpm tree show <repository> --cert <cert.der>\n"
+		      "                             [--reference <ref>] "
+		      "[--walk] [--snapshots]",
 	.summary    = "Fetch the tree publication at <repository>:<ref>, verify "
 		      "it against the\ncertificate as tree sync does, and print\n"
 		      "{\"manifest_digest\":\"sha256:<hex>\",\"document\":"
 		      "<document>} with the document's\nbytes verbatim, then a "
-		      "newline.",
+		      "newline. Runs on the operator host.",
 	.sections   = tree_show_sections,
 	.n_sections = ARRAY_SIZE(tree_show_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo bpm tree show oci://quay.io/namespace/upatch-tree "
+		      "--cert cert.der\n"
+		      "  shirudo bpm tree show --walk --cert cert.der \\\n"
+		      "      oci://quay.io/namespace/upatch-tree\n"
+		      "  shirudo bpm tree show --walk --snapshots --cert cert.der \\\n"
+		      "      oci://quay.io/namespace/upatch-tree",
 };
 
-int build_tree_fetch_checked(struct bpm_oci_client *c, const char *repository,
-			     const char *reference, const char *cert_path,
-			     const struct trusted_set *trusted,
-			     struct bpm_buffer *document,
-			     struct tree_publication *pub,
-			     char *manifest_digest, size_t digest_sz)
+/* Parse and check the fetched bytes, which document keeps or which go. */
+static int tree_fetched_checked(struct bpm_buffer *bytes,
+				struct bpm_buffer *document,
+				struct tree_publication *pub)
+{
+	int ret;
+
+	ret = tree_parse((const char *)bytes->data, bytes->len, pub);
+	if (!ret)
+		ret = tree_publication_verify(pub, NULL);
+	if (ret || !document)
+		bpm_buffer_free(bytes);
+	else
+		*document = *bytes;
+	return ret;
+}
+
+int build_tree_fetch_signed(struct bpm_oci_client *c, const char *repository,
+			    const char *reference, const char *cert_path,
+			    const struct trusted_set *trusted,
+			    struct bpm_buffer *document,
+			    struct tree_publication *pub,
+			    char *manifest_digest, size_t digest_sz)
 {
 	struct bpm_buffer bytes = {};
 	int ret;
@@ -74,45 +104,93 @@ int build_tree_fetch_checked(struct bpm_oci_client *c, const char *repository,
 	ret = bpm_tree_fetch_document(c, repository, reference, cert_path,
 				      trusted, &bytes, manifest_digest,
 				      digest_sz);
-	if (!ret)
-		ret = tree_parse((const char *)bytes.data, bytes.len, pub);
-	if (!ret)
-		ret = tree_publication_verify(pub, NULL);
-	if (ret || !document)
-		bpm_buffer_free(&bytes);
-	else
-		*document = bytes;
-	return ret;
+	return ret ? ret : tree_fetched_checked(&bytes, document, pub);
+}
+
+int build_tree_fetch_named(struct bpm_oci_client *c, const char *repository,
+			   const char *named, struct bpm_buffer *document,
+			   struct tree_publication *pub,
+			   char *manifest_digest, size_t digest_sz)
+{
+	struct bpm_buffer bytes = {};
+	int ret;
+
+	ret = bpm_tree_fetch_named_document(c, repository, named, &bytes,
+					    manifest_digest, digest_sz);
+	return ret ? ret : tree_fetched_checked(&bytes, document, pub);
 }
 
 int build_tree_fetch_sealed(struct bpm_oci_client *c, const char *repository,
-			    const char *cert_path,
-			    const struct trusted_set *trusted,
 			    const struct tree_publication *succ,
 			    struct tree_publication *pred,
 			    char *manifest_digest, size_t digest_sz)
 {
 	int ret;
 
-	ret = build_tree_fetch_checked(c, repository,
-				       succ->segment_manifest_digest,
-				       cert_path, trusted, NULL, pred,
-				       manifest_digest, digest_sz);
+	ret = build_tree_fetch_named(c, repository,
+				     succ->segment_manifest_digest, NULL, pred,
+				     manifest_digest, digest_sz);
 	if (ret)
 		return ret;
 	return tree_segment_precedes(pred, manifest_digest, succ);
 }
 
-static int tree_show_print(const char *manifest_digest,
-			   const struct bpm_buffer *document)
+struct tree_show {
+	struct bpm_oci_client *c;
+	const char *repository;
+	bool snapshots;
+};
+
+/*
+ * The document of the snapshot pub names, held to all pub says of it. A
+ * publication that names none leaves snapshot empty, and so does a
+ * snapshot the registry no longer holds: a retention policy may remove
+ * the one of a sealed segment, which no node joins through any more.
+ */
+static int tree_show_snapshot(const struct tree_show *show,
+			      const struct tree_publication *pub,
+			      struct bpm_buffer *snapshot)
 {
-	struct json_emit e = { .max = JSON_MAX_BYTES * 2 };
+	struct tree_publication snap = {};
+	int ret;
+
+	if (!pub->snapshot_manifest_digest[0])
+		return 0;
+	ret = bpm_tree_fetch_snapshot_document(show->c, show->repository, pub,
+					       &snap, snapshot);
+	if (ret == -ENOENT) {
+		pr_warn("bpm tree show: the registry does not hold the snapshot %s at seq %lld, printed as null",
+			pub->snapshot_manifest_digest,
+			(long long)pub->base_seq);
+		return 0;
+	}
+	if (ret) {
+		pr_err("bpm tree show: the snapshot %s at seq %lld does not verify or is not the one its publication names",
+		       pub->snapshot_manifest_digest, (long long)pub->base_seq);
+		return ret;
+	}
+	tree_publication_free(&snap);
+	return 0;
+}
+
+static int tree_show_emit(const struct tree_show *show,
+			  const char *manifest_digest,
+			  const struct bpm_buffer *document,
+			  const struct bpm_buffer *snapshot)
+{
+	struct json_emit e = { .max = JSON_MAX_BYTES * 3 };
 	int ret;
 
 	json_obj_open(&e);
+	json_kv_int(&e, "schema", 1);
 	json_kv_string(&e, "manifest_digest", manifest_digest);
 	json_kv_raw(&e, "document", (const char *)document->data,
 		    document->len);
+	if (snapshot->data)
+		json_kv_raw(&e, "snapshot", (const char *)snapshot->data,
+			    snapshot->len);
+	else if (show->snapshots)
+		json_kv_null(&e, "snapshot");
 	json_obj_close(&e);
 	ret = e.err;
 	if (!ret)
@@ -120,6 +198,22 @@ static int tree_show_print(const char *manifest_digest,
 	if (!ret)
 		ret = write_complete(STDOUT_FILENO, "\n", 1);
 	xfree(e.buf, e.cap);
+	return ret;
+}
+
+static int tree_show_print(const struct tree_show *show,
+			   const char *manifest_digest,
+			   const struct bpm_buffer *document,
+			   const struct tree_publication *pub)
+{
+	struct bpm_buffer snapshot = {};
+	int ret = 0;
+
+	if (show->snapshots)
+		ret = tree_show_snapshot(show, pub, &snapshot);
+	if (!ret)
+		ret = tree_show_emit(show, manifest_digest, document, &snapshot);
+	bpm_buffer_free(&snapshot);
 	return ret;
 }
 
@@ -168,7 +262,6 @@ static int tree_show_walk_add(struct tree_show_walk *w,
  */
 static int tree_show_walk_back(struct bpm_oci_client *c,
 			       const char *repository,
-			       const struct trusted_set *trusted,
 			       const struct tree_publication *tag,
 			       struct tree_show_walk *w)
 {
@@ -179,15 +272,15 @@ static int tree_show_walk_back(struct bpm_oci_client *c,
 
 	ret = tree_walk_within(tag->base_seq, 0);
 	if (ret)
-		pr_err("bpm tree show: the current segment starts after seq %lld, more than the %d operations a joining node walks",
+		pr_err("bpm tree show: the publication starts after seq %lld, more than the %d operations a joining node walks",
 		       (long long)tag->base_seq, TREE_MAX_JOIN_OPS);
 	while (!ret && succ->base_seq > 0) {
 		tree_publication_free(&fetched[next]);
-		ret = build_tree_fetch_sealed(c, repository, NULL, trusted,
-					      succ, &fetched[next], digest,
+		ret = build_tree_fetch_sealed(c, repository, succ,
+					      &fetched[next], digest,
 					      sizeof(digest));
 		if (ret) {
-			pr_err("bpm tree show: the sealed segment %s, which ends at seq %lld, cannot be fetched or does not verify",
+			pr_err("bpm tree show: the segment %s, which ends at seq %lld, cannot be fetched or does not verify",
 			       succ->segment_manifest_digest,
 			       (long long)succ->base_seq);
 			break;
@@ -202,8 +295,7 @@ static int tree_show_walk_back(struct bpm_oci_client *c,
 }
 
 /* A sealed segment the walk back checked, fetched and printed again. */
-static int tree_show_sealed(struct bpm_oci_client *c, const char *repository,
-			    const struct trusted_set *trusted,
+static int tree_show_sealed(const struct tree_show *show,
 			    const __u8 manifest_digest[32])
 {
 	char reference[BPM_MAX_DIGEST], digest[BPM_MAX_DIGEST];
@@ -212,32 +304,27 @@ static int tree_show_sealed(struct bpm_oci_client *c, const char *repository,
 	int ret;
 
 	sha256_digest_encode(manifest_digest, reference);
-	ret = build_tree_fetch_checked(c, repository, reference, NULL, trusted,
-				       &document, &pub, digest,
-				       sizeof(digest));
-	tree_publication_free(&pub);
-	if (!ret && strcmp(digest, reference))
-		ret = -EKEYREJECTED;
+	ret = build_tree_fetch_named(show->c, show->repository, reference,
+				     &document, &pub, digest, sizeof(digest));
 	if (ret)
-		pr_err("bpm tree show: the sealed segment %s cannot be fetched again or changed",
+		pr_err("bpm tree show: the segment %s cannot be fetched again or changed",
 		       reference);
 	else
-		ret = tree_show_print(digest, &document);
+		ret = tree_show_print(show, digest, &document, &pub);
+	tree_publication_free(&pub);
 	bpm_buffer_free(&document);
 	return ret;
 }
 
-static int tree_show_walk(struct bpm_oci_client *c, const char *repository,
-			  const struct trusted_set *trusted,
+static int tree_show_walk(const struct tree_show *show,
 			  const struct tree_publication *tag)
 {
 	struct tree_show_walk w = {};
 	int ret;
 
-	ret = tree_show_walk_back(c, repository, trusted, tag, &w);
+	ret = tree_show_walk_back(show->c, show->repository, tag, &w);
 	for (size_t i = w.n; !ret && i > 0; i--)
-		ret = tree_show_sealed(c, repository, trusted,
-				       w.digests[i - 1]);
+		ret = tree_show_sealed(show, w.digests[i - 1]);
 	tree_show_walk_free(&w);
 	return ret;
 }
@@ -249,6 +336,7 @@ static int cmd_bpm_tree_show(int argc, const char **argv)
 	char repository[BPM_MAX_ENDPOINT], digest[BPM_MAX_DIGEST];
 	const char *reference = "stable";
 	struct trusted_set *trusted = NULL;
+	struct tree_show show = { .c = &c, .repository = repository };
 	struct tree_publication pub = {};
 	struct bpm_buffer document = {};
 	struct opt_parser p;
@@ -267,6 +355,9 @@ static int cmd_bpm_tree_show(int argc, const char **argv)
 			break;
 		case TREE_SHOW_WALK:
 			walk = true;
+			break;
+		case TREE_SHOW_SNAPSHOTS:
+			show.snapshots = true;
 			break;
 		case OPT_ARG:
 			if (raw_repository) {
@@ -305,13 +396,13 @@ static int cmd_bpm_tree_show(int argc, const char **argv)
 		pr_err("bpm tree show: cannot read the certificate %s", cert);
 		goto out;
 	}
-	ret = build_tree_fetch_checked(&c, repository, reference, NULL,
-				       trusted, &document, &pub, digest,
-				       sizeof(digest));
+	ret = build_tree_fetch_signed(&c, repository, reference, NULL,
+				      trusted, &document, &pub, digest,
+				      sizeof(digest));
 	if (!ret && walk)
-		ret = tree_show_walk(&c, repository, trusted, &pub);
+		ret = tree_show_walk(&show, &pub);
 	if (!ret)
-		ret = tree_show_print(digest, &document);
+		ret = tree_show_print(&show, digest, &document, &pub);
 	tree_publication_free(&pub);
 	bpm_buffer_free(&document);
 out:

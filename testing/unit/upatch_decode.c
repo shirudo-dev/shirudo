@@ -55,7 +55,7 @@ static void decode_named(const char *upatch, const char *decoder_upatch,
 	ASSERT_TRUE(strscpy(view.upatch, upatch, sizeof(view.upatch)) >= 0);
 	f.header.magic = cpu_to_le64(UPATCH_MAGIC);
 	f.header.version = cpu_to_le32(UPATCH_VERSION);
-	f.header.type = cpu_to_le32(UPATCH_TYPE_BPF);
+	f.header.type = cpu_to_le32(UPATCH_TYPE_SIGNED_BPF);
 	ASSERT_TRUE(strscpy(f.header.name, view.upatch,
 			    sizeof(f.header.name)) >= 0);
 	f.header.loader_insns_off = cpu_to_le32(offsetof(struct decoder_fixture, loader));
@@ -112,6 +112,14 @@ static void decoder_initializes_and_returns_json(void)
 {
 	decode("function decode(input) return {value = 42} end",
 	       0, "{\"value\":42}");
+}
+
+/* lua_next() walks a table in an order that differs from run to run. */
+static void decoder_tables_are_written_schema_first_then_sorted(void)
+{
+	decode("function decode(input) return "
+	       "{z = 1, schema = 1, a = {y = 2, b = 3}, [2] = 4} end",
+	       0, "{\"schema\":1,\"2\":4,\"a\":{\"b\":3,\"y\":2},\"z\":1}");
 }
 
 /*
@@ -200,6 +208,7 @@ static void decoder_error_is_sanitized(void)
 
 static const struct unit_case cases[] = {
 	UNIT_CASE(decoder_initializes_and_returns_json),
+	UNIT_CASE(decoder_tables_are_written_schema_first_then_sorted),
 	UNIT_CASE(decoder_of_a_upatch_with_the_longest_name_runs),
 	UNIT_CASE(decoder_instruction_limit_is_enforced),
 	UNIT_CASE(decoder_memory_limit_is_enforced),

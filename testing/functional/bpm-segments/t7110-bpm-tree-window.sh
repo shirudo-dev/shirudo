@@ -5,7 +5,8 @@
 # t7110 -- the keepalive body reports the last operations up to the head of
 # a segmented tree whatever segments hold them: its base_seq, base_root and
 # mask are those of the outcomes record over a window that starts in an
-# older segment than the recorded one, also while an operation is pending.
+# older segment than the recorded one, also while an operation is pending,
+# and it names the seq the node joined at.
 # In bpm-segments, after t7108, since the bpm VM's node follows another
 # tree. The bundle lowers the window to 7 operations, the segments hold 2.
 
@@ -62,7 +63,8 @@ cleanup()
 }
 trap cleanup EXIT
 
-# The target follows the reference segments, which names generation $1.
+# The target follows the reference segments, which names the head the
+# $1-th append left.
 serve()
 {
 	cp "$REPO/manifests/g$1" "$REPO/manifests/segments"
@@ -107,6 +109,9 @@ base = max(0, head - window)
 for key in ("tree_id", "generation", "last_seq", "projection_root"):
     if body[key] != state[key]:
         sys.exit(f"{key} is {body[key]}, state.json has {state[key]}")
+if body.get("join_seq", 0) != state.get("join_seq", 0):
+    sys.exit(f"join_seq is {body.get('join_seq')}, state.json has "
+             f"{state.get('join_seq')}")
 root = outcome[base]["projection_root"] if base else "00" * 32
 if body["base_seq"] != base or body["base_root"] != root:
     sys.exit(f"the window starts at {body['base_seq']} {body['base_root']}, "
@@ -200,7 +205,7 @@ done
 
 test_expect_success 'a body at seq 24 reports a window that starts in an older segment' '
 	[ "$(tree_state_field last_seq)" = 24 ] &&
-	[ "$(tree_state_field segment_base_seq)" = 22 ] &&
+	[ "$(tree_state_field segment_base_seq)" = 24 ] &&
 	keepalive "$WORK/at-24.json" &&
 	[ "$(report_field base_seq <"$WORK/at-24.json")" = 17 ] &&
 	window_agrees "$WORK/at-24.json" settled spans

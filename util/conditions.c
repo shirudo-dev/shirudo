@@ -107,6 +107,69 @@ static void keyring_condition(const struct conditions_input *in,
 			   in->ksp_seen ? "pin matches" : "no pin recorded");
 }
 
+static void binaries_condition(const struct conditions_input *in,
+			       struct condition *c)
+{
+	c->type = "BinariesCovered";
+	if (in->binaries_uncovered)
+		set_detail(c, "WARN", "%d files run without their upatch: %s",
+			   in->binaries_uncovered,
+			   in->binaries_uncovered_detail ?
+			   in->binaries_uncovered_detail : "?");
+	else if (in->binaries_coverage_rc == -ESTALE)
+		set_detail(c, "WARN", "file coverage not checked: %s",
+			   "an archive differs from the loaded payload");
+	else if (in->binaries_coverage_rc == -ENODATA)
+		set_detail(c, "WARN", "file coverage not checked: %s",
+			   "a load left no record of the files it probes");
+	else if (in->binaries_coverage_rc)
+		set_detail(c, "WARN", "file coverage not checked: %s",
+			   strerror(-in->binaries_coverage_rc));
+	else
+		set_detail(c, "OK",
+			   "every labeled or probed file has its label or its probes");
+}
+
+static void tree_condition(const struct conditions_input *in,
+			   struct condition *c)
+{
+	c->type = "TreeApplied";
+	if (in->tree_pending && in->tree_pending_id)
+		set_detail(c, "WARN", "operation %lld for %s did not complete",
+			   (__s64)in->tree_pending_seq, in->tree_pending_id);
+	else if (in->tree_pending)
+		set_detail(c, "WARN",
+			   "an operation did not complete, pending.json unreadable");
+	else if (in->tree_pending_rc)
+		set_detail(c, "WARN", "incomplete operations not checked: %s",
+			   strerror(-in->tree_pending_rc));
+	else if (!in->tree_configured)
+		set_detail(c, "OK", "no upatch tree configured");
+	else
+		set_detail(c, "OK", "no operation left incomplete");
+}
+
+static void tpm_condition(const struct conditions_input *in,
+			  struct condition *c)
+{
+	const char *nv_index = in->nv_index ? in->nv_index : "?";
+
+	c->type = "TpmMeasured";
+	if (in->tpm_rollback)
+		set_detail(c, "ALERT",
+			   "tpm.mode is none, but this target kept its register in a TPM");
+	else if (in->no_tpm)
+		set_detail(c, "WARN",
+			   "tpm.mode is none: no TPM vouches for this target");
+	else if (in->chain_seen)
+		set_detail(c, "OK", "NV index %s readable", nv_index);
+	else if (in->tpm_reachable)
+		set_detail(c, "WARN", "NV index %s not bound this boot",
+			   nv_index);
+	else
+		set_detail(c, "WARN", "no TPM answered");
+}
+
 size_t conditions(const struct conditions_input *in,
 		  struct condition *c, size_t cap)
 {
@@ -129,7 +192,7 @@ size_t conditions(const struct conditions_input *in,
 		keyring_condition(in, &c[n++]);
 	if (n < cap) {
 		c[n].type = "ChainIntact";
-		if (!in->chain_seen && in->tpm_reachable) {
+		if (!in->chain_seen && (in->tpm_reachable || in->no_tpm)) {
 			c[n].status = "WARN";
 			strscpy_literal(c[n].detail,
 					"no register bound this boot (init incomplete)");
@@ -190,24 +253,8 @@ size_t conditions(const struct conditions_input *in,
 				   "every pinned or archived upatch is in this boot's records");
 		n++;
 	}
-	if (n < cap) {
-		c[n].type = "TpmMeasured";
-		c[n].status = in->chain_seen ? "OK" : "WARN";
-		if (in->chain_seen) {
-			if (strsprintf(c[n].detail, sizeof(c[n].detail),
-				       "NV index %s readable",
-				       in->nv_index ? in->nv_index : "?") < 0)
-				strscpy_literal(c[n].detail, "?");
-		} else if (in->tpm_reachable) {
-			if (strsprintf(c[n].detail, sizeof(c[n].detail),
-				       "NV index %s not bound this boot",
-				       in->nv_index ? in->nv_index : "?") < 0)
-				strscpy_literal(c[n].detail, "?");
-		} else {
-			strscpy_literal(c[n].detail, "no TPM answered");
-		}
-		n++;
-	}
+	if (n < cap)
+		tpm_condition(in, &c[n++]);
 	if (n < cap) {
 		const char *root = in->config_root ? in->config_root : "?";
 
@@ -251,6 +298,10 @@ size_t conditions(const struct conditions_input *in,
 				   "every device an XDP upatch selects runs it");
 		n++;
 	}
+	if (n < cap)
+		binaries_condition(in, &c[n++]);
+	if (n < cap)
+		tree_condition(in, &c[n++]);
 	return n;
 }
 
@@ -273,7 +324,7 @@ const char *status_verdict(const struct conditions_input *in)
 		return "unparseable";
 	if ((in->cm_seen && !in->chain_matches) || in->pins_unmeasured ||
 	    in->pins_rc == -EBADMSG || in->xdp_tampered || in->links_lost ||
-	    keyring_tampered(in) || config_untrusted(in))
+	    keyring_tampered(in) || config_untrusted(in) || in->tpm_rollback)
 		return "tampered";
 	if (!in->lsm_attached)
 		return "lsm-off";
@@ -281,7 +332,8 @@ const char *status_verdict(const struct conditions_input *in)
 		return "init-pending";
 	if (in->config_seen && in->config_state == -EINPROGRESS)
 		return "reboot-pending";
-	if (!in->chain_seen || in->xdp_uncovered)
+	if (!in->chain_seen || in->xdp_uncovered || in->binaries_uncovered ||
+	    in->tree_pending)
 		return "degraded";
 	return "ok";
 }
@@ -310,6 +362,8 @@ static const char *tampered_reason(const struct conditions_input *in)
 		return "dm-verity keyring serial swap detected";
 	if (in->bpf_unfrozen || in->dmv_unfrozen)
 		return "a keyring holds a link init did not freeze";
+	if (in->tpm_rollback)
+		return "this target booted with a TPM before and runs without one";
 	return "the config key init froze is gone";
 }
 
@@ -329,10 +383,15 @@ const char *status_reason(const struct conditions_input *in)
 		return ".bpf keyring absent before init";
 	if (strcmp(v, "reboot-pending") == 0)
 		return "a config activation is pending until the next reboot";
-	if (strcmp(v, "degraded") == 0 && in->chain_seen)
-		return "a device an XDP upatch selects does not run it";
-	if (strcmp(v, "degraded") == 0)
-		return in->tpm_reachable ? "no register bound this boot" :
+	if (strcmp(v, "degraded") == 0 && !in->chain_seen)
+		return in->tpm_reachable || in->no_tpm ?
+		       "no register bound this boot" :
 		       "no TPM answered";
+	if (strcmp(v, "degraded") == 0 && in->xdp_uncovered)
+		return "a device an XDP upatch selects does not run it";
+	if (strcmp(v, "degraded") == 0 && in->binaries_uncovered)
+		return "a file a upatch labels or probes runs without it";
+	if (strcmp(v, "degraded") == 0)
+		return "a tree operation did not complete";
 	return "";
 }

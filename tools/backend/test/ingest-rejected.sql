@@ -5,10 +5,11 @@
 -- counters order_key cannot hold land in shirudo.rejected with their
 -- reason, and nowhere else. The largest counters that fit are accepted.
 
--- The records below carry fixed times, long past the retention of
--- shirudo.keepalive, and a week later past that of shirudo.rejected.
+-- The records below carry fixed times, past the retention of
+-- shirudo.keepalive, shirudo.rejected and shirudo.boot_first.
 SYSTEM STOP TTL MERGES shirudo.keepalive;
 SYSTEM STOP TTL MERGES shirudo.rejected;
+SYSTEM STOP TTL MERGES shirudo.boot_first;
 
 INSERT INTO shirudo.checked (received, host_name, quote, body, ok, reason, ak_name, ak_public, reset_count, clock) VALUES
 ('2026-11-11 10:00:00', 'n1', 'q1', '{"schema":"shirudo.keepalive/1"}', 0, 'bad_signature', '', '', 0, 0),

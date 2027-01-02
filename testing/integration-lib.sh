@@ -30,6 +30,8 @@ target_guard() {
 }
 
 # TPM startup can sleep before the task reaches its blocking FIFO open.
+# The open releases the task, which can refuse the FIFO and close it
+# before the write.
 fifo_release() {
 	python3 -c '
 import errno, os, sys, time
@@ -43,6 +45,8 @@ for _ in range(100):
         continue
     try:
         os.write(fd, b"x")
+    except BrokenPipeError:
+        pass
     finally:
         os.close(fd)
     break
@@ -77,12 +81,10 @@ import sys, json
 raw = sys.stdin.read()
 i = raw.find("{")
 d = json.loads(raw[i:]) if i >= 0 else {}
-print(d.get(sys.argv[1], ""))
+for key in sys.argv[1].split("."):
+    d = d.get(key, "") if isinstance(d, dict) else ""
+print(d)
 ' "$1"
-}
-
-keyring_mode() {
-	"$SHIRUDO_BIN" status --json 2>/dev/null | report_field keyring_mode
 }
 
 # The BPM tree tests (t7101-t7103) walk one append-only tree in order:
@@ -104,6 +106,25 @@ tree_state_field() {
 tree_configure() {
 	"$SHIRUDO_BIN" image update \
 		"$SHIRUDO_TEST_KEY_FIXTURES/config-tree-$1"
+}
+
+# status --otel against a sink at the port the OTLP config images name,
+# which keeps the one request in $1/$2.json and how it came in
+# $1/$2.meta. The sink's pid is in $1/sink.pid while it runs, for the
+# caller's cleanup, and what status printed in $1/$2.stdout.
+keepalive_to_sink() {
+	rm -f "$1/port"
+	SHIRUDO_TEST_OTEL_PORT=5444 python3 helper/otel-mock.py success \
+		"$1/port" "$1/$2.json" "$1/$2.meta" &
+	echo "$!" >"$1/sink.pid"
+	i=0
+	while test ! -s "$1/port" && test "$i" -lt 100; do
+		sleep .05
+		i=$((i + 1))
+	done
+	"$SHIRUDO_BIN" status --otel >"$1/$2.stdout" || return 1
+	wait "$(cat "$1/sink.pid")" || return 1
+	rm -f "$1/sink.pid"
 }
 
 # Config fixtures are immutable; later tests activate their own signed image.
@@ -138,4 +159,27 @@ tree_sync() {
 # A sealed kernel BPF keyring refuses caller-supplied trust anchors.
 foreign_keyring_errno() {
 	echo 1
+}
+
+# eventually <command>...: run it every half second until it succeeds, for
+# up to 60 seconds: a JVM starts slowly in a guest that is still booting.
+eventually() {
+	i=0
+	while [ $i -lt 120 ]; do
+		"$@" && return 0
+		sleep 0.5
+		i=$((i + 1))
+	done
+	return 1
+}
+
+# catches_quit <pid>: the process handles SIGQUIT. A JVM installs its
+# handler while it starts, and takes an agent from a load once it has.
+catches_quit() {
+	python3 -c '
+import sys
+for line in open("/proc/%s/status" % sys.argv[1]):
+    if line.startswith("SigCgt:"):
+        sys.exit(0 if int(line.split()[1], 16) & (1 << 2) else 1)
+sys.exit(1)' "$1"
 }

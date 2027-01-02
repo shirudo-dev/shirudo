@@ -27,7 +27,10 @@ enum cond_code {
 	COND_ALERT,
 };
 
-/* The backend reads a pair by its place here: append, never reorder. */
+/*
+ * The backend reads a pair by its place here: append, never reorder.
+ * TreeApplied has none: the flag tree_op_pending reads the same file.
+ */
 static const char * const cond_order[] = {
 	"LsmAttached",
 	"KeyringSealed",
@@ -36,6 +39,7 @@ static const char * const cond_order[] = {
 	"TpmMeasured",
 	"ConfigActive",
 	"XdpCovered",
+	"BinariesCovered",
 };
 
 int keepalive_mask(const __u8 *codes, size_t n, char *b64, size_t cap)
@@ -84,7 +88,7 @@ __u16 keepalive_cond(const struct condition *conds, size_t n)
 	__u16 cond = 0;
 	size_t i;
 
-	BUILD_BUG_ON(ARRAY_SIZE(cond_order) != CONDITIONS_MAX);
+	BUILD_BUG_ON(ARRAY_SIZE(cond_order) != CONDITIONS_MAX - 1);
 	BUILD_BUG_ON(CODE_BITS * ARRAY_SIZE(cond_order) > 8 * sizeof(cond));
 
 	for (i = 0; i < ARRAY_SIZE(cond_order); i++)
@@ -175,6 +179,8 @@ static void kv_tree(struct json_emit *e, const struct keepalive_input *in)
 		json_kv_string(e, "mask", in->mask);
 	else
 		json_kv_null(e, "mask");
+	if (in->join_seq)
+		json_kv_u64(e, "join_seq", in->join_seq);
 }
 
 static void body(struct json_emit *e, const struct keepalive_input *in)
@@ -208,6 +214,7 @@ static bool tree_state_same(const struct tree_state *a, int a_rc,
 	return a->schema == b->schema && a->generation == b->generation &&
 	       a->last_seq == b->last_seq && a->head_seq == b->head_seq &&
 	       a->segment_base_seq == b->segment_base_seq &&
+	       a->join_seq == b->join_seq &&
 	       !strcmp(a->tree_id, b->tree_id) &&
 	       !strcmp(a->projection_root, b->projection_root) &&
 	       !strcmp(a->projection_root_tpm, b->projection_root_tpm) &&
@@ -217,22 +224,26 @@ static bool tree_state_same(const struct tree_state *a, int a_rc,
 int keepalive_snapshot(const struct keepalive_snapshot_ops *ops, void *ctx,
 		       struct tree_state *state, int *state_rc, __u32 *flags)
 {
-	bool pending = false, settled = false;
+	bool pending = false, leaving = false, settled = false;
 	struct tree_state again;
 	int tries, again_rc, ret;
 
 	for (tries = 0; tries < KEEPALIVE_SNAPSHOT_TRIES && !settled; tries++) {
 		*state_rc = ops->read_state(ctx, state);
 		pending = ops->pending(ctx);
+		leaving = ops->leaving(ctx);
 		ret = ops->collect(ctx, state, *state_rc);
 		if (ret)
 			return ret;
 		pending = ops->pending(ctx) || pending;
+		leaving = ops->leaving(ctx) || leaving;
 		again_rc = ops->read_state(ctx, &again);
 		settled = tree_state_same(state, *state_rc, &again, again_rc);
 	}
 	if (pending)
 		*flags |= KEEPALIVE_TREE_OP_PENDING;
+	if (leaving)
+		*flags |= KEEPALIVE_TREE_LEAVING;
 	if (!settled)
 		*flags |= KEEPALIVE_SNAPSHOT_UNSETTLED;
 	return 0;

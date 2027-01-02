@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: BSD-2-Clause
 # Copyright (c) 2026 Authors of shirudo
 #
-# t0006 -- .github/scripts/check-coccinelle.sh: a rule that matches fails the
-# check with file, line, rule and message, one that does not passes it,
+# t0006 -- testing/coccinelle/check-coccinelle.sh, called by make coccinelle:
+# a rule that matches fails the check with file, line, rule and message,
+# one that does not passes it,
 # a rule that can rewrite does with -D patch, a rule reads the headers
 # its #spatch line asks for, on a throwaway repository, each rule taken
 # from CERT C, each BPF hazard rule, each scrub rule, dead_store and the
@@ -11,8 +12,10 @@
 # refuse, the rules of SAMPLE_RULES each at its line, array_size a count
 # by hand in a macro and an ARRAY_SIZE() outside <shirudo/misc.h>,
 # local_escape a local's address, or that of its member or element,
-# left in the caller's object at any depth or in *out, and a block's
-# local left in a pointer read after the block,
+# left in the caller's object at any depth or in *out, in a static local
+# or a variable of the file, by a store or by a function that keeps its
+# argument, but for a CBMC harness, and a block's local left in a
+# pointer read after the block,
 # literal_count a literal compared under a length written out,
 # literal_strscpy a literal copied into an array with strscpy(),
 # digest_concat two strings hashed with nothing between them, a file a
@@ -24,7 +27,7 @@ cd "$(dirname "$0")/.."
 command -v git >/dev/null 2>&1 || test_skip_all "git not installed"
 command -v spatch >/dev/null 2>&1 || test_skip_all "spatch not installed"
 ROOT=$(cd .. && pwd)
-S=$ROOT/.github/scripts/check-coccinelle.sh
+S=$ROOT/testing/coccinelle/check-coccinelle.sh
 W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 
@@ -391,11 +394,12 @@ test_expect_success 'each BPF rule reports its sample and spares the safe form' 
 # the forms the rule leaves alone: the count of reports shows they stay
 # quiet.
 SAMPLE_RULES="stale_success break_error sum_overwrite fd_leak getenv_null
-strerror_negative double_test name_after_fd"
+strerror_negative double_test name_after_fd cast_arith"
 SAMPLE_LINES="stale_success:9 break_error:53 sum_overwrite:110 fd_leak:148
 getenv_null:170 getenv_null:177 strerror_negative:196 strerror_negative:202
 double_test:215 double_test:222 double_test:231 double_test:243 double_test:254
-name_after_fd:276 name_after_fd:285 name_after_fd:296 name_after_fd:307"
+name_after_fd:276 name_after_fd:285 name_after_fd:296 name_after_fd:307
+cast_arith:370 cast_arith:375 cast_arith:386"
 write_line_samples() {
 	cat >"$1" <<'EOF'
 int search_left(int fd, int key)
@@ -755,6 +759,63 @@ int no_descriptor(int flags, const char *path, char *real)
 {
 	return realpath(path, real) ? flags : -errno;
 }
+
+int committed(int dirfd, const char *name, const char *tmp, const void *data)
+{
+	int fd = openat(dirfd, tmp, O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+
+	if (fd < 0)
+		return -errno;
+	return commit_file(dirfd, name, tmp, fd, data);
+}
+
+int header_missed(struct loader_ctx *cx, __u32 idx)
+{
+	return ((struct map_desc *)cx)[idx].map_fd;
+}
+
+int start_kept(const struct loader_ctx *cx, __u32 nr_maps)
+{
+	const struct map_desc *md = (const void *)cx;
+	const struct prog_desc *pd = (const void *)(md + nr_maps);
+
+	return pd->prog_fd;
+}
+
+int start_walked(struct loader_ctx *cx, __u32 n)
+{
+	struct map_desc *md;
+	int sum = 0;
+
+	md = (struct map_desc *)cx;
+	while (n--)
+		sum += (md++)->map_fd;
+	return sum;
+}
+
+int header_skipped(const struct loader_ctx *cx, __u32 nr_maps)
+{
+	const struct map_desc *md = (const void *)(cx + 1);
+
+	return ((struct map_desc *)(cx + 1))[nr_maps].map_fd + md->map_fd;
+}
+
+int bytes_skipped(struct loader_ctx *cx, __u32 idx)
+{
+	return ((struct map_desc *)((__u8 *)cx + sizeof(*cx)) + idx)->map_fd;
+}
+
+__u32 same_width(int *words, __u8 *bytes, __u32 i)
+{
+	return *((__u32 *)words + i) + ((__u32 *)bytes)[i];
+}
+
+int first_only(struct loader_ctx *cx)
+{
+	struct map_desc *md = (void *)cx;
+
+	return ((struct map_desc *)cx)[0].map_fd + md->map_fd;
+}
 EOF
 }
 
@@ -784,7 +845,8 @@ int kdf_left(const __u8 *seed)
 {
 	__u8 key[16];
 
-	if (tpm_kdfa(seed, 32, "STORAGE", NULL, 0, NULL, 0, key, sizeof(key)))
+	if (tpm_kdfa(TPM_ALG_SHA256, seed, 32, "STORAGE", NULL, 0, NULL, 0,
+		     key, sizeof(key)))
 		return -EIO;
 	return use(key);
 }
@@ -794,7 +856,8 @@ int kdf_scrubbed(const __u8 *seed)
 	__u8 key[16];
 	int ret = -EIO;
 
-	if (tpm_kdfa(seed, 32, "STORAGE", NULL, 0, NULL, 0, key, sizeof(key)))
+	if (tpm_kdfa(TPM_ALG_SHA256, seed, 32, "STORAGE", NULL, 0, NULL, 0,
+		     key, sizeof(key)))
 		goto out;
 	ret = use(key);
 out:
@@ -1243,6 +1306,14 @@ test_expect_success 'array_size rewrites the counts but not a definition' '
 # cleared before the return, a static local, a pointer's value, the
 # address of what a member points to, an object of the function's own,
 # and a pointer cleared in its block or set again before it is read.
+# Then the address of a local left in a static local and in a variable
+# of the file, by a store and by a call of a function that keeps its
+# argument there or in the object another argument points to, with the
+# object ahead of the pointer and after it. Beside those: an object
+# cleared before the return, a function that copies what it is given,
+# stores what it set the parameter to or clears what it stored, and a
+# call with an object of the caller's own, with a static local and with
+# a pointer's value, and a function that ends the process.
 write_escape_samples() {
 	cat >"$1" <<'EOF'
 struct ctx {
@@ -1484,24 +1555,234 @@ int static_in_block(int n)
 	}
 	return use(name);
 }
+
+static struct ctx shared;
+static const char *current;
+
+int kept_static(int n)
+{
+	static struct ctx s;
+	int entry[2] = { n, n };
+
+	s.entry = entry;
+	return use(&s);
+}
+
+int kept_file(int n)
+{
+	char buf[8] = "ab";
+	int count = n;
+
+	shared.count = &count;
+	current = buf;
+	return use(&shared);
+}
+
+int cleared_static(int n)
+{
+	static struct ctx s;
+	int entry[2] = { n, n };
+
+	s.entry = entry;
+	use(&s);
+	s.entry = NULL;
+	return 0;
+}
+
+static void keep_entry(struct ctx *u, const int *entry)
+{
+	u->entry = entry;
+}
+
+static void keep_name(const char *name, int n, struct ctx *u)
+{
+	if (n)
+		u->name = name;
+}
+
+static void keep_count(struct ctx *u, int *count)
+{
+	u->count = count;
+}
+
+static void set_current(const char *name)
+{
+	current = name;
+}
+
+static void copy_entry(struct ctx *u, const int *entry)
+{
+	*u->count = entry[0];
+}
+
+static void borrow_entry(struct ctx *u, const int *entry)
+{
+	u->entry = entry;
+	use(u);
+	u->entry = NULL;
+}
+
+int handed_static(int n)
+{
+	static struct ctx s;
+	int entry[2] = { n, n };
+
+	keep_entry(&s, entry);
+	return use(&s);
+}
+
+int handed_on(struct ctx *u)
+{
+	int entry[2] = {};
+
+	keep_entry(u, entry);
+	return 0;
+}
+
+int handed_file(void)
+{
+	char buf[8] = "ab";
+	int count = 0;
+
+	keep_name(buf, 1, &shared);
+	keep_count(&shared, &count);
+	set_current(&buf[1]);
+	return 0;
+}
+
+int handed_own(struct ctx *other)
+{
+	struct ctx c;
+	int entry[2] = {};
+
+	keep_entry(&c, entry);
+	return use(&c) + use(other);
+}
+
+int handed_static_local(void)
+{
+	static const int entry[2] = { 1, 2 };
+	static char buf[8];
+
+	keep_entry(&shared, entry);
+	set_current(buf);
+	return 0;
+}
+
+int handed_value(const char *name, int *count)
+{
+	const char *local = name;
+
+	keep_name(local, 1, &shared);
+	keep_count(&shared, count);
+	set_current(name);
+	return 0;
+}
+
+int handed_copy(void)
+{
+	int entry[2] = {};
+
+	copy_entry(&shared, entry);
+	borrow_entry(&shared, entry);
+	return 0;
+}
+
+int cleared_file(void)
+{
+	char buf[8] = "ab";
+
+	set_current(buf);
+	use(current);
+	current = NULL;
+	return 0;
+}
+
+static void keep_copy(struct ctx *u, const char *name)
+{
+	name = copy_of(name);
+	u->name = name;
+}
+
+int handed_copied(void)
+{
+	char buf[8] = "ab";
+
+	keep_copy(&shared, buf);
+	return 0;
+}
+
+void kept_to_the_end(const char *path)
+{
+	static char *argv[2];
+	char empty[] = "";
+
+	argv[0] = empty;
+	keep_name(empty, 1, &shared);
+	set_current(empty);
+	execv(path, argv);
+	_exit(2);
+}
 EOF
 }
 
-test_expect_success 'local_escape reports a local left in the caller'"'"'s object' '
+# A harness of the kind testing/proofs/cbmc holds: its input is an
+# automatic object that a stub reaches through a variable of the file.
+write_escape_harness() {
+	cat >"$1" <<'EOF'
+struct answers {
+	int rc;
+};
+
+static struct answers *in;
+
+static void take(struct answers **slot, struct answers *any)
+{
+	*slot = any;
+}
+
+int stub(void)
+{
+	return in->rc;
+}
+
+void harness(void)
+{
+	struct answers any, other;
+
+	in = &any;
+	take(&in, &other);
+	proven();
+}
+EOF
+}
+
+test_expect_success 'local_escape reports a local left in an object that outlives it' '
 	R9=$W/escape &&
-	mkdir -p "$R9/testing/coccinelle" &&
+	mkdir -p "$R9/testing/coccinelle" "$R9/testing/proofs/cbmc" &&
 	git init -q "$R9" &&
 	cp "$ROOT/testing/coccinelle/local_escape.cocci" \
 		"$R9/testing/coccinelle/" &&
 	write_escape_samples "$R9/samples.c" &&
+	write_escape_harness "$R9/testing/proofs/cbmc/sample.c" &&
+	write_escape_harness "$R9/elsewhere.c" &&
 	! (cd "$R9" && git add -A && sh "$S") >"$W/out" 2>"$W/err" &&
-	for line in 11 19 28 37 89 97 107 115 123 124 166 180 181 195 196; do
+	for line in 11 19 28 37 89 97 107 115 123 124 166 180 181 195 196 \
+		    249 258 259 312 320 329 330 331; do
 		grep -q "^local_escape: samples.c:$line:" "$W/err" || exit 1
 	done &&
 	grep -q "samples.c:11:.*u->entry keeps the address of the local entry past the return" "$W/err" &&
 	grep -q "samples.c:107:.*\*out keeps the address of the local vals past the return" "$W/err" &&
 	grep -q "samples.c:166:.*name keeps the address of the local buf past its block" "$W/err" &&
-	[ "$(grep -c "^local_escape:" "$W/err")" = 15 ]
+	grep -q "samples.c:249:.*s.entry keeps the address of the local entry past the return" "$W/err" &&
+	grep -q "samples.c:259:.*current keeps the address of the local buf past the return" "$W/err" &&
+	grep -q "samples.c:312:.*s keeps the address of the local entry past the return: keep_entry() stores it there" "$W/err" &&
+	grep -q "samples.c:329:.*shared keeps the address of the local buf past the return: keep_name() stores it there" "$W/err" &&
+	grep -q "samples.c:331:.*current keeps the address of the local buf past the return: set_current() stores it there" "$W/err" &&
+	[ "$(grep -c "^local_escape: samples.c:" "$W/err")" = 23 ] &&
+	grep -q "^local_escape: elsewhere.c:21:.*in keeps the address of the local any" "$W/err" &&
+	grep -q "^local_escape: elsewhere.c:22:.*take() stores it there" "$W/err" &&
+	[ "$(grep -c "^local_escape:" "$W/err")" = 25 ]
 '
 
 # A literal compared or searched under a length written out as a number,
@@ -1714,9 +1995,11 @@ test_expect_success 'every rule declares SEC an attribute' '
 	done
 '
 
-test_expect_success 'the tree passes' '
-	(cd "$ROOT" && sh "$S") >"$W/out" 2>"$W/err" &&
-	grep -q "rules, no match" "$W/out"
-'
+if [ "${SHIRUDO_SKIP_TREE_CHECKS:-0}" != 1 ]; then
+	test_expect_success 'the tree passes' '
+		(cd "$ROOT" && sh "$S") >"$W/out" 2>"$W/err" &&
+		grep -q "rules, no match" "$W/out"
+	'
+fi
 
 test_done

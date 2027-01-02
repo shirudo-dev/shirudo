@@ -28,7 +28,7 @@ completionsdir ?= $(sharedir)/bash-completion/completions
 systemdunitdir ?= /usr/lib/systemd/system
 dracutmodulesdir ?= /usr/lib/dracut/modules.d
 
-.PHONY: help clean config bintar-pkg bindeb-pkg binrpm-pkg
+.PHONY: help clean config bintar-pkg bindeb-pkg binrpm-pkg rust-bpf-deb rust-bpf-rpm
 
 INSTALLER_TARBALL    ?= shirudo.tar.gz
 INSTALLER_STAGE      ?= build/shirudo-installer
@@ -55,12 +55,14 @@ PKG_RAW_VERSION ?= $(shell cd $(ROOT) && ($(SHIRUDO_GIT_DESCRIBE) 2>/dev/null ||
 # and portable across distributions; the operator package links the
 # build host's shared libraries and belongs on the distribution it is
 # built on, so PKG_ROLES=operator builds just that one there.
+RUST_BPF_ASSETS ?=
+RUST_BPF_REVISION ?= 1
 PKG_ROLES       ?= target operator
 PKG_MAINTAINER  ?= $(shell git config user.name 2>/dev/null || echo shirudo) <$(shell git config user.email 2>/dev/null || echo shirudo@localhost)>
 
 DEB_STAGE      ?= build/deb
 DEB_RAW_VERSION ?= $(PKG_RAW_VERSION)
-DEB_VERSION    ?= $(shell printf '%s' "$(DEB_RAW_VERSION)" | sed 's/^v//; s/[^A-Za-z0-9.+:~-]/./g; /^[0-9]/!s/^/0~/')
+DEB_VERSION    ?= $(shell printf '%s' "$(DEB_RAW_VERSION)" | sed 's/^v//; s/[^A-Za-z0-9.+:~-]/./g; /^[0-9][0-9]*\./!s/^/0~/')
 DEB_ARCH       ?= $(shell dpkg --print-architecture 2>/dev/null || echo amd64)
 DEB_TARGET_PKG   ?= shirudo-target_$(DEB_VERSION)_$(DEB_ARCH).deb
 DEB_OPERATOR_PKG ?= shirudo-operator_$(DEB_VERSION)_$(DEB_ARCH).deb
@@ -73,7 +75,7 @@ DEB_OPERATOR_PKG ?= shirudo-operator_$(DEB_VERSION)_$(DEB_ARCH).deb
 # 0.<hash>.
 RPM_STAGE       ?= build/rpm
 RPM_RAW_VERSION ?= $(PKG_RAW_VERSION)
-RPM_VERSION     ?= $(shell printf '%s\n' "$(RPM_RAW_VERSION)" | sed 's/^v//; s/-.*//; s/[^A-Za-z0-9.+~^]/./g; /^[0-9]/!s/^/0./')
+RPM_VERSION     ?= $(shell printf '%s\n' "$(RPM_RAW_VERSION)" | sed 's/^v//; s/-.*//; s/[^A-Za-z0-9.+~^]/./g; /^[0-9][0-9]*\./!s/^/0./')
 RPM_RELEASE     ?= $(shell printf '%s\n' "$(RPM_RAW_VERSION)" | sed 's/^v//; s/^[^-]*//; s/^-//; s/[^A-Za-z0-9.+~^]/./g' | sed -e 's/^$$/1/;t' -e 's/^[0-9]/1.&/;t' -e 's/^dirty/1.&/;t' -e 's/^/0./')
 RPM_ARCH        ?= $(shell rpm --eval '%{_arch}' 2>/dev/null || uname -m)
 RPM_TARGET_PKG   ?= shirudo-target-$(RPM_VERSION)-$(RPM_RELEASE).$(RPM_ARCH).rpm
@@ -115,7 +117,7 @@ PKG_PATHS := prefix=$(PKG_PREFIX) exec_prefix=$(PKG_PREFIX) \
 bintar-pkg: config $(ROOT)/packaging/tar/install.sh
 	@printf '  STAGE   $(INSTALLER_STAGE_PATH)  (static PIE)\n'
 	$(Q)rm -rf $(INSTALLER_STAGE_PATH) $(INSTALLER_TARBALL_PATH)
-	$(Q)rm -f $(ROOT)/shirudo $(ROOT)/shirudo-target
+	$(Q)rm -f $(ROOT)/shirudo $(ROOT)/shirudo-target $(ROOT)/shirudo-runtime
 	$(Q)install -d $(INSTALLER_STAGE_PATH) $(dir $(INSTALLER_TARBALL_PATH))
 	+$(Q)$(MAKE) -C $(ROOT) target-deps
 	+$(Q)$(MAKE) -C $(ROOT) target-config
@@ -146,8 +148,8 @@ bintar-pkg: config $(ROOT)/packaging/tar/install.sh
 #       shirudo + the systemd reboot, map-export, and keepalive units
 #       (target node)
 #   shirudo-operator_<version>_<arch>.deb
-#       shirudo + shirudo-build + shirudo-quote-check + BPF headers,
-#       no unit
+#       shirudo + shirudo-build + shirudo-quote-check + backend files
+#       + BPF headers, no unit
 # Rebuilds from clean with prefix=$(PKG_PREFIX) because the libexec path is
 # compiled into the binary and make cannot see the changed -D otherwise.
 bindeb-pkg:
@@ -167,7 +169,7 @@ bindeb-pkg:
 	$(if $(filter target,$(PKG_ROLES)),$(Q)$(ROOT)/packaging/deb/builddeb.sh target $(DEB_STAGE_PATH)/target \
 	    '$(DEB_VERSION)' '$(DEB_ARCH)' '$(PKG_MAINTAINER)' $(DEB_TARGET_PKG_PATH))
 	$(if $(filter operator,$(PKG_ROLES)),$(Q)$(ROOT)/packaging/deb/builddeb.sh operator $(DEB_STAGE_PATH)/operator \
-	    '$(DEB_VERSION)' '$(DEB_ARCH)' '$(PKG_MAINTAINER)' $(DEB_OPERATOR_PKG_PATH))
+	    '$(DEB_VERSION)' '$(DEB_ARCH)' '$(PKG_MAINTAINER)' $(DEB_OPERATOR_PKG_PATH) '$(SHIRUDO_RUST_VERSION)')
 	@printf 'shirudo: wrote %s\n' "$(strip $(if $(filter target,$(PKG_ROLES)),$(DEB_TARGET_PKG_PATH)) $(if $(filter operator,$(PKG_ROLES)),$(DEB_OPERATOR_PKG_PATH)))"
 
 # Build the same two packages as binary RPMs. The staged trees are identical
@@ -192,8 +194,22 @@ binrpm-pkg:
 	$(if $(filter target,$(PKG_ROLES)),$(Q)$(ROOT)/packaging/rpm/buildrpm.sh target $(RPM_STAGE_PATH)/target \
 	    '$(RPM_VERSION)' '$(RPM_RELEASE)' '$(RPM_ARCH)' '$(PKG_MAINTAINER)' $(RPM_TARGET_PKG_PATH))
 	$(if $(filter operator,$(PKG_ROLES)),$(Q)$(ROOT)/packaging/rpm/buildrpm.sh operator $(RPM_STAGE_PATH)/operator \
-	    '$(RPM_VERSION)' '$(RPM_RELEASE)' '$(RPM_ARCH)' '$(PKG_MAINTAINER)' $(RPM_OPERATOR_PKG_PATH))
+	    '$(RPM_VERSION)' '$(RPM_RELEASE)' '$(RPM_ARCH)' '$(PKG_MAINTAINER)' $(RPM_OPERATOR_PKG_PATH) '$(SHIRUDO_RUST_VERSION)')
 	@printf 'shirudo: wrote %s\n' "$(strip $(if $(filter target,$(PKG_ROLES)),$(RPM_TARGET_PKG_PATH)) $(if $(filter operator,$(PKG_ROLES)),$(RPM_OPERATOR_PKG_PATH)))"
+
+# Repackage the published sysroot without building a compiler. Set
+# RUST_BPF_ASSETS to a directory containing the release assets for offline use.
+RUST_BPF_STAGE := $(ROOT)/build/rust-bpf-package
+RUST_BPF_DEB := $(ROOT)/shirudo-rust-bpf-$(SHIRUDO_RUST_VERSION)_$(SHIRUDO_RUST_VERSION)-$(RUST_BPF_REVISION)_all.deb
+RUST_BPF_RPM := $(ROOT)/shirudo-rust-bpf-$(SHIRUDO_RUST_VERSION)-$(SHIRUDO_RUST_VERSION)-$(RUST_BPF_REVISION).noarch.rpm
+
+rust-bpf-deb:
+	$(Q)$(ROOT)/packaging/rust-bpf-stage.sh '$(SHIRUDO_RUST_VERSION)' '$(RUST_BPF_ASSETS)' '$(RUST_BPF_STAGE)/deb' '$(PKG_PREFIX)/share'
+	$(Q)$(ROOT)/packaging/deb/builddeb.sh rust-bpf '$(RUST_BPF_STAGE)/deb' '$(SHIRUDO_RUST_VERSION)-$(RUST_BPF_REVISION)' all '$(PKG_MAINTAINER)' '$(RUST_BPF_DEB)' '$(SHIRUDO_RUST_VERSION)'
+
+rust-bpf-rpm:
+	$(Q)$(ROOT)/packaging/rust-bpf-stage.sh '$(SHIRUDO_RUST_VERSION)' '$(RUST_BPF_ASSETS)' '$(RUST_BPF_STAGE)/rpm' '$(PKG_PREFIX)/share'
+	$(Q)$(ROOT)/packaging/rpm/buildrpm.sh rust-bpf '$(RUST_BPF_STAGE)/rpm' '$(SHIRUDO_RUST_VERSION)' '$(RUST_BPF_REVISION)' noarch '$(PKG_MAINTAINER)' '$(RUST_BPF_RPM)' '$(SHIRUDO_RUST_VERSION)'
 
 config:
 	+$(Q)$(MAKE) -C $(ROOT) config
@@ -204,10 +220,13 @@ help:
 	  '  make -C packaging bintar-pkg' \
 	  '  make -C packaging bindeb-pkg [PKG_ROLES=target|operator]' \
 	  '  make -C packaging binrpm-pkg [PKG_ROLES=target|operator]' \
+	  '  make -C packaging rust-bpf-deb [RUST_BPF_ASSETS=<dir>]' \
+	  '  make -C packaging rust-bpf-rpm [RUST_BPF_ASSETS=<dir>]' \
 	  '  make -C packaging clean'
 
 clean:
 	$(Q)rm -rf "$(INSTALLER_STAGE_PATH)" "$(STATIC_IMAGE_STAGE_PATH)" \
 		"$(DEB_STAGE_PATH)" "$(DEB_TARGET_PKG_PATH)" "$(DEB_OPERATOR_PKG_PATH)" \
 		"$(RPM_STAGE_PATH)" "$(RPM_TARGET_PKG_PATH)" "$(RPM_OPERATOR_PKG_PATH)" \
-		"$(INSTALLER_TARBALL_PATH)" "$(STATIC_IMAGE_TARBALL_PATH)"
+		"$(INSTALLER_TARBALL_PATH)" "$(STATIC_IMAGE_TARBALL_PATH)" \
+		"$(RUST_BPF_STAGE)" "$(RUST_BPF_DEB)" "$(RUST_BPF_RPM)"

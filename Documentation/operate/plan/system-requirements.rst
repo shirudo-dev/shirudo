@@ -36,13 +36,74 @@ All three are little-endian, the byte order of the ``.upatch`` container.
 :doc:`/contribute/arch-support` compares how far each architecture is
 tested and what the kernel supports on it.
 
+Distributions in CI
+-------------------
+
+CI builds and tests shirudo on the distributions of the table below.
+The table records what CI runs and is not a promise of support. What a
+distribution needs is on the rest of this page. The target binary is a
+static PIE, so the target packages do not depend on the distribution's
+libraries. The operator package links the host's shared libraries and
+is built on the distribution it is for.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 26 16 58
+
+   * - Distribution
+     - Architectures
+     - What CI does there
+   * - Ubuntu 26.04 server cloud image, the guest of the test VM, with
+       the pinned test kernel
+     - x86-64
+     - Installs the target from the test bundle and runs the functional
+       tests in four shards and the end-to-end tests, on every pull
+       request and push to ``main``. The operator VM of the end-to-end
+       tests builds and installs the operator Debian package. The Linux
+       quickstart workflow runs the quickstart in the same guest when
+       started by hand.
+   * - Ubuntu 26.04, a GitHub runner
+     - x86-64
+     - Builds the production kernel packages for x86-64, arm64 and
+       riscv64 every night. Installs the operator Debian package and
+       builds the AWS image assets with it.
+   * - Debian unstable, the LVH guest image with a bpf-next kernel
+     - x86-64
+     - Builds shirudo with GCC and with clang and runs the unit tests.
+       Builds the target and operator Debian packages, the installer
+       tarballs and the target RPM package. Installs the tarballs into a
+       staging directory, and the operator package to create a key, a
+       runtime image and a upatch. Runs the sanitizer builds and the
+       fuzz targets.
+   * - Debian testing, a container
+     - x86-64, arm64, riscv64
+     - Builds shirudo and runs the unit tests on arm64, and on pushes to
+       ``main`` also on riscv64 under QEMU user emulation. For the riscv64
+       Java attach tests, the fake JVM runs on the runner so ``/proc``
+       shows its executable mapping and SIGQUIT handler. Runs clang's
+       static analyzer on x86-64.
+   * - Fedora 45, a container
+     - x86-64
+     - Builds the operator RPM package. Installs the target RPM package
+       and then the operator package, creates a key, builds and inspects
+       a upatch, and removes both.
+   * - Ubuntu 24.04, GitHub's ``ubuntu-24.04-arm`` runner
+     - arm64
+     - Runs the unit tests and the host functional tests.
+   * - GitHub's ``ubuntu-latest`` runner, whose Ubuntu release GitHub
+       chooses
+     - x86-64
+     - Runs the unit tests.
+
 Target kernel
 -------------
 
 The target runs a bpf-next kernel with the signed-loader ABI. A release
-number does not identify such a kernel: development trees report the
-release they follow (the test kernel reports ``7.4.0-rc1-bpf-next+``), and
-the ABI and the patches below decide whether shirudo works on it.
+number does not identify such a kernel: a development tree reports the
+release it follows, and the kernels :src:`kernel/` builds drop its
+``.0`` sublevel and ``-rc`` suffix and add the day of the build (the
+test kernel reports ``7.4-shirudo-ci-20261123``). The ABI and the
+patches below decide whether shirudo works on it.
 
 Kernel source
 ~~~~~~~~~~~~~
@@ -59,8 +120,8 @@ Kernel source
        and ``verdict``, the ``.bpf`` keyring reachable as
        ``KEY_SPEC_BPF_KEYRING`` with the ``bpf.keyring_unsealed``
        parameter, and the kfuncs ``bpf_inode_init_xattr`` and
-       ``bpf_real_data_inode``. The test suite runs bpf-next commit
-       ``57fae4059380``.
+       ``bpf_real_data_inode``. The test suite runs the bpf-next commit
+       that :src:`kernel/bpf-next.commit` names.
    * - Upstream commit ``1041fca2ee8a``
      - ``keys: add KEY_SPEC_DM_VERITY_KEYRING``. ``shirudo init``
        enrolls and seals the config certificate in the ``.dm-verity``
@@ -72,7 +133,7 @@ Kernel source
        7.4. Without it, detaching one BPF program from a hook that others
        share can crash tasks that run the hook during the update, on
        kernels where an ftrace callback starts at an odd address (seen
-       with gcc 13 and ``CONFIG_CC_OPTIMIZE_FOR_SIZE=y``). Unloading a
+       with GCC 13 and ``CONFIG_CC_OPTIMIZE_FOR_SIZE=y``). Unloading a
        upatch detaches its programs from hooks that other programs
        share. Apply it to an x86-64 tree that predates it.
    * - ``tpm_command`` LSM hook
@@ -103,16 +164,48 @@ Kernel source
        there, and ``init`` fails without the hook.
 
 :doc:`/internals/kernel-patches` describes the required changes and
-their status. :src:`testing/kernel/` carries the patches and builds the
-test kernel artifacts. The `shirudo-dev/kernel repository
-<https://github.com/shirudo-dev/kernel>`_ builds the production kernel
-artifacts.
+their status. :src:`kernel/` carries the patches and builds two
+kernels from the pinned bpf-next commit with them:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 40 40
+
+   * - Kernel
+     - Configuration
+     - Artifacts
+   * - Test
+     - ``build-kernel.sh``, the default profile: ``kernel-ci.conf`` and
+       ``kernel-ci.<arch>.conf`` over ``allnoconfig``, for x86-64 and
+       arm64. A small kernel for the test VMs, not for a target.
+     - ``kernel-packages-<arch>-ci``, and the ``test-kernel-<run>``
+       pre-release the test suite pins.
+   * - Production
+     - ``build-kernel.sh --profile full``: ``kernel.conf`` and
+       ``kernel.<arch>.conf`` over the architecture's ``defconfig``, then
+       ``blacklist.conf``, for x86-64, arm64 and riscv64. The options
+       below, the hardening options its comments give a reason for, and
+       only modules signed with ML-DSA-87 (``CONFIG_MODULE_SIG_FORCE``).
+       Check it against :doc:`hardening`, which it does not meet in
+       every item.
+     - ``kernel-packages-<arch>-full`` from the ``Build production kernel
+       packages`` workflow, built every night on ``main`` and kept for 14
+       days, with ``kernel-full-source``.
+
+:doc:`/operate/deploy/production-kernel` builds the production kernel
+with a module signing key you keep, or takes it from CI, and installs it
+on a target.
 
 Identify the kernel
 ~~~~~~~~~~~~~~~~~~~
 
-- Record the source commit and patches from the kernel build artifact's
-  ``<name>-kernel-build`` metadata file.
+- Record the source commit and patches from the ``BUILD-INFO`` file
+  beside the packages of a build of :src:`kernel/`: ``commit=`` is the
+  bpf-next commit, ``patches=`` the carried patches and
+  ``fragments_sha256=`` the SHA-256 of the configuration files of
+  :src:`kernel/` it read, one after the other. The package version ends
+  in ``.g`` and the first 12 hex digits of the commit.
+  :doc:`/operate/deploy/production-kernel` checks a build with it.
 - ``shirudo init --check-only`` checks the ABI of the running kernel
   from its BTF (``signed_loader_kernel_abi``). A load on a kernel
   without it fails with ``kernel_abi_unsupported``. It also checks that
@@ -120,13 +213,14 @@ Identify the kernel
   (``kernel_lsm_hooks``), and names the hooks a kernel built without
   the kernel project patch set lacks.
 - The test harness uses the pinned artifact built from
-  :src:`testing/kernel/`.
+  :src:`kernel/`.
 
 Kernel configuration
 ~~~~~~~~~~~~~~~~~~~~
 
-shirudo needs every option below. The CI kernel configuration sets
-these options and additional ones that the tests use.
+shirudo needs every option below. The test and the production kernel
+configurations set these options, the test kernel with additional ones
+that the tests use.
 
 .. list-table::
    :header-rows: 1
@@ -226,7 +320,7 @@ Kernel command line
      - The kernel leaves the ``.bpf`` keyring unsealed at boot, so that
        ``shirudo init`` in the initrd enrolls the trusted certificates
        and seals it. Without it the kernel seals the keyring empty and
-       ``init`` fails: ``bpf keyring serial=<n> was sealed empty at boot;
+       ``init`` fails: ``init: bpf keyring <n> was sealed empty at boot;
        boot with bpf.keyring_unsealed=1``.
    * - ``dm_verity.keyring_unsealed=1``
      - The same for the ``.dm-verity`` keyring and the config
@@ -245,8 +339,8 @@ Attach points for upatches
 
 shirudo runs without these options. They decide where the upatches a
 fleet runs can attach. ``fentry``, ``fexit``, ``lsm`` and ``tp_btf``
-upatches need nothing beyond the table above. A upatch whose attach
-point is missing fails to load.
+upatches need no kernel option beyond those of `Kernel configuration`_.
+A upatch whose attach point is missing fails to load.
 
 .. list-table::
    :header-rows: 1
@@ -259,11 +353,16 @@ point is missing fails to load.
    * - ``CONFIG_FUNCTION_ERROR_INJECTION``
      - ``fmod_ret`` on kernel functions outside the ``security_*`` hooks
        that are marked for error injection.
+   * - ``CONFIG_BPF_FMODRET_SCAN``
+     - ``fmod_ret`` on the kernel functions that return errors, which the
+       build finds and tags, on x86-64 and arm64. The build host needs a
+       C++17 compiler and the headers and libraries of LLVM 17 or later.
+       See :doc:`/concepts/background/fmod-ret`.
    * - ``CONFIG_BPF_KPROBE_OVERRIDE``
      - ``bpf_override_return()`` from a ``kprobe`` upatch.
    * - ``CONFIG_UPROBE_EVENTS``
-     - ``uprobe``, ``uretprobe``, ``uprobe.multi`` and
-       ``uretprobe.multi`` upatches.
+     - ``uprobe``, ``uretprobe``, ``uprobe.multi``, ``uretprobe.multi``
+       and ``usdt`` upatches.
    * - ``CONFIG_CGROUP_BPF``
      - ``cgroup_skb`` upatches.
    * - ``CONFIG_NETFILTER``, ``CONFIG_NETFILTER_BPF_LINK``
@@ -281,8 +380,9 @@ TPM
    * - Requirement
      - Reason
    * - TPM 2.0 through the kernel resource manager, ``/dev/tpmrm0``
-     - The measurement register and the attestation key. There is no
-       mode without a TPM. An authenticated-image target accepts only a
+     - The measurement register and the attestation key. A target without
+       a TPM needs ``tpm.mode = none`` in both bootstrap files and gives
+       no evidence (:ref:`register-map`). An authenticated-image target accepts only a
        ``device:`` TCTI, so that ``lsm/tpm_command`` sees every command.
        The static target binary contains only the device TCTI.
    * - SHA-256 PCR bank
@@ -292,19 +392,27 @@ TPM
        hierarchy
      - The key that authorizes writes to the register through
        ``TPM2_PolicySigned``.
-   * - ECC NIST P-256 primary keys with ECDSA and SHA-256 in the
+   * - ECC NIST P-384 restricted decryption primary keys with AES-128-CFB in
+       the endorsement hierarchy
+     - The session key that salts every TPM session.
+   * - ECC NIST P-384 primary keys with ECDSA and SHA-384 in the
        endorsement hierarchy
      - The attestation key that ``shirudo attest`` signs evidence with.
-   * - An endorsement key in the RSA-2048 or ECC P-256 template
+   * - An endorsement key in the TCG high-range P-384 template, or the
+       RSA-2048 one
      - Credential activation for ``shirudo attest --challenge``.
    * - NV index ``0x01818E00`` free
      - shirudo defines its register there. The index clears at TPM reset.
    * - Endorsement hierarchy without an authorization value
-     - shirudo creates the attestation and endorsement keys with an
-       empty authorization.
+     - shirudo creates the attestation, endorsement and session keys
+       with an empty authorization.
    * - Owner hierarchy authorization, if set, in ``tpm.owner_auth``
      - shirudo defines the NV index and the writer key under the owner
        hierarchy. See :doc:`/reference/configuration`.
+
+A virtual TPM at a public cloud provider has to meet the same
+requirements. :ref:`tpm-cloud-providers` lists what four providers
+document about theirs and how to check an instance.
 
 Target userspace
 ----------------
@@ -364,6 +472,10 @@ Pre-flight checks
 
    * - Check
      - Passes when
+   * - ``image_settings``
+     - The authenticated bootstrap settings load: from
+       ``/etc/shirudo/shirudo.conf``, or from the frozen identity once
+       enforcement is up.
    * - ``root``
      - The effective UID is 0.
    * - ``bpf_lsm_active``
@@ -385,7 +497,8 @@ Pre-flight checks
      - The primary certificate exists, is a regular file and is not
        empty.
    * - ``cert_algorithm``
-     - Every trusted certificate is ML-DSA-87.
+     - The primary certificate and every certificate under ``trusted/``
+       beside it are ML-DSA-87, with or without a vouch.
    * - ``cert_kernel_support``
      - The kernel accepts every trusted certificate as an
        ``asymmetric`` key, probed in the thread keyring.
@@ -394,28 +507,29 @@ Pre-flight checks
    * - ``embedded_loader``
      - The binary carries its two embedded BPF objects.
    * - ``tpm2_reachable``
-     - ``/dev/tpmrm0`` is readable and writable, or ``tpm.tcti`` names a
-       TCTI.
+     - A TPM 2.0 answers a command on the TCTI ``tpm.tcti`` names, by
+       default ``device:/dev/tpmrm0``. ``NOTE`` with ``tpm.mode = none``.
 
 Run the checks as root on a target:
 
 .. code-block:: console
 
    target# shirudo init --check-only
-   Pre-flight checks:
-     OK    root
-     OK    bpf_lsm_active
-     OK    bpffs_supported
-     OK    signed_loader_kernel_abi
-     OK    kernel_lsm_hooks
-     OK    module_signatures
-     OK    cert_on_disk
-     OK    cert_algorithm
-     OK    cert_kernel_support
-     OK    kernel_keyring
-     OK    embedded_loader
-     OK    tpm2_reachable: TCTI from the config: device:/dev/tpmrm0
-   12 of 12 passed
+   Pre-flight checks (13):
+     OK    the authenticated image settings load
+     OK    init runs as root
+     OK    the BPF LSM is active
+     OK    the kernel supports bpffs
+     OK    the kernel has the signed-loader interface
+     OK    the kernel has every LSM hook shirudo attaches to
+     OK    the kernel checks module signatures or loads none
+     OK    the primary certificate exists
+     OK    every trusted certificate holds an ML-DSA-87 key
+     OK    the kernel can parse every trusted certificate
+     OK    the kernel has keyrings and a .bpf keyring
+     OK    the embedded enforcement objects are present
+     OK    a TPM 2.0 answers: device:/dev/tpmrm0
+   Verdict:               OK
 
 A failed check prints ``FAIL`` and its reason, and the command exits 1
 after ``init: pre-flight failed, <failed> of <total> checks``.
@@ -424,11 +538,13 @@ Network
 -------
 
 Every HTTPS connection to a registry, an OTLP collector or an S3
-endpoint uses TLS 1.3 with the hybrid key exchange ``X25519MLKEM768`` or
-``SecP256r1MLKEM768``. A server that offers neither fails the handshake,
-unless its exact host name is listed in ``tls.classical_hosts``. Then
-shirudo also offers ``X25519`` and ``secp256r1`` and logs a warning when
-the handshake uses one of them.
+endpoint uses TLS 1.3 with one of the hybrid key exchange groups
+``SecP384r1MLKEM1024``, ``X25519MLKEM768`` and ``SecP256r1MLKEM768``. A
+server that offers none of them fails the handshake, unless its exact
+host name is listed in ``tls.classical_hosts``. Then
+shirudo also offers ``secp384r1``, ``secp521r1`` and ``X25519``, with a
+key share for ``secp384r1``, and logs a warning when the handshake uses
+one of them.
 
 Operator host
 -------------
@@ -481,6 +597,43 @@ build from source runs ``/usr/bin/clang``, so point that at clang 23.
 The operator and target packages conflict, so one host cannot install
 both.
 
+Rust BPF sysroot
+----------------
+
+For an experimental Rust upatch build, install the pinned toolchain
+and a matching BPF sysroot. The sysroot release is experimental and
+for testing only. Use the version
+named in the helper's missing-compiler message, or query it from a
+checkout with ``make -s rust-version``. Install the toolchain and
+download the matching BPF sysroot release from GitHub:
+
+.. code-block:: sh
+
+   version=$(make -s rust-version)
+   rustup toolchain install "$version" --profile minimal
+   mkdir -p rust-bpf-assets
+   gh release download "rust-bpf-sysroot-$version-v4" \
+       --repo shirudo-dev/shirudo --dir rust-bpf-assets
+   (cd rust-bpf-assets && sha256sum --strict --check SHA256SUMS)
+
+After the checksums pass, unpack
+``rust-std-<version>-bpfel-unknown-none-v4.tar.zst`` with
+``tar --zstd -xf`` into ``<sharedir>/shirudo/rust-bpf/<version>-v4/``
+as root, or unpack it anywhere and pass that directory with
+``--rust-sysroot``. If using a helper built for Debian's
+``/usr/bin/rustc``, install the matching ``libstd-rust-dev-bpf`` package.
+Publish the matching sysroot release before changing
+``SHIRUDO_RUST_VERSION``.
+
+For Rust upatches, build the separate BPF sysroot package with
+``make -C packaging rust-bpf-deb`` or ``rust-bpf-rpm``. These targets
+download the pinned release and verify its checksums. To build offline,
+pass ``RUST_BPF_ASSETS=<dir>`` with the release assets in that directory.
+Install the resulting ``shirudo-rust-bpf-<version>`` package alongside
+the operator package and install the matching rustc with rustup. The package
+name includes the Rust version, so a new pinned version installs alongside
+the old one; remove the old package once nothing builds with it.
+
 Build host for the target binary
 --------------------------------
 
@@ -494,14 +647,16 @@ target-deps`` first.
 
    * - Requirement
      - Reason
-   * - Network access to the OpenSSL and curl release downloads and to
-       the tpm2-tss Git repository
-     - ``make target-deps`` builds OpenSSL 3.5.9, libcurl 8.18.0 and
-       tpm2-tss 4.2.0 from source as static archives. Set
+   * - Network access to OpenSSL, curl and tpm2-tss release downloads,
+       signatures, and the tpm2-tss signing key
+     - ``make target-deps`` builds OpenSSL 3.5.10, libcurl 8.24.0 and
+       tpm2-tss 4.2.1 from source as static archives. It checks each
+       tarball against the SHA-256 in ``Makefile.target-deps`` and the
+       tpm2-tss signature against its pinned maintainer key. Set
        ``TARGET_DEPS_PREBUILT=1`` and ``SHIRUDO_TARGET_PKG_CONFIG_PATH``
        to use prebuilt ones.
-   * - autoconf, automake, libtool and autoconf-archive
-     - tpm2-tss's ``bootstrap`` script.
+   * - ``gnupg``
+     - Checks the tpm2-tss release signature with ``gpg`` and ``gpgv``.
    * - Static ``libelf.a``, ``libz.a``, ``libzstd.a`` and
        ``libluajit-5.1.a`` with GC64
      - Taken from the first of ``/usr/lib/<multiarch>``, ``/usr/lib64``
@@ -529,6 +684,7 @@ Related
 -------
 
 - :doc:`/operate/deploy/deployment-checklist`
+- :doc:`/operate/deploy/production-kernel`
 - :doc:`/operate/plan/hardening`
 - :doc:`/operate/deploy/boot-integration`
 - :doc:`/internals/kernel-interfaces`

@@ -9,8 +9,9 @@ systemd units and timers
 ========================
 
 The units the target package installs, from ``systemd/*.in`` and
-``systemd/*.timer``. Every service is ``Type=oneshot``: shirudo runs no
-daemon. Every service sets ``SyslogIdentifier=shirudo``, so what it writes
+``systemd/*.timer``. Every service runs one command to its end and none
+is a daemon. All are ``Type=oneshot`` but ``shirudo-enroll.service``,
+which is ``Type=exec`` so that its retries do not hold up the boot. Every service sets ``SyslogIdentifier=shirudo``, so what it writes
 to standard output and standard error reaches the journal under the same
 identifier as the messages it sends to syslog, whatever the name of the
 process that runs the binary. A message is in the journal once: under a
@@ -30,29 +31,34 @@ Units
      - ``@bindir@/shirudo init`` in the initrd
      - ``initrd.target``, once per boot
    * - ``shirudo.service``
-     - ``@bindir@/shirudo init $SHIRUDO_INIT_ARGS``, replaced by the
-       runtime drop-in
+     - ``/run/shirudo/runtime/usr/bin/shirudo init``
      - ``sysinit.target``, once per boot
    * - ``shirudo-keepalive.service``
-     - ``@bindir@/shirudo status --otel``
+     - ``/run/shirudo/runtime/usr/bin/shirudo status --otel``
      - ``shirudo-keepalive.timer``
    * - ``shirudo-xdp-reconcile.service``
-     - ``@bindir@/shirudo upatch reconcile``
+     - ``/run/shirudo/runtime/usr/bin/shirudo upatch reconcile``
      - ``shirudo-xdp-reconcile.timer`` and the udev rule below
    * - ``shirudo-map-export.service``
-     - ``@bindir@/shirudo upatch map --all``
+     - ``/run/shirudo/runtime/usr/bin/shirudo upatch map --all``
      - ``shirudo-map-export.timer``
    * - ``shirudo-bpm-repo-update.service``
-     - ``@bindir@/shirudo bpm repo update``, then
-       ``@bindir@/shirudo bpm upgrade``
+     - ``/run/shirudo/runtime/usr/bin/shirudo bpm repo update``, then
+       ``/run/shirudo/runtime/usr/bin/shirudo bpm upgrade``
      - ``shirudo-bpm-repo-update.timer``
    * - ``shirudo-bpm-tree-sync.service``
-     - ``@bindir@/shirudo bpm tree sync``
+     - ``/run/shirudo/runtime/usr/bin/shirudo bpm tree sync``
      - ``shirudo-bpm-tree-sync.timer``
+   * - ``shirudo-enroll.service``
+     - ``/run/shirudo/runtime/usr/bin/shirudo attest enroll``
+     - ``multi-user.target``, once per boot, and itself after a failure
 
-``@bindir@`` is replaced at build time. It is ``/usr/bin`` in the
-packages that ``make -C packaging`` builds and ``$(prefix)/bin``
-otherwise, ``/usr/local/bin`` with the default prefix.
+``@bindir@`` in ``shirudo-initrd.service`` is replaced at build time.
+It is ``/usr/bin`` in the packages that ``make -C packaging`` builds
+and ``$(prefix)/bin`` otherwise, ``/usr/local/bin`` with the default
+prefix. Every other service starts the mounted runtime image's binary,
+``/run/shirudo/runtime/usr/bin/shirudo``, directly and requires
+``ConditionPathIsMountPoint=/run/shirudo/runtime``.
 
 shirudo-initrd.service
 ----------------------
@@ -71,8 +77,8 @@ shirudo-initrd.service
    * - ``Type``
      - ``oneshot``, ``RemainAfterExit=yes``
    * - ``ConditionPathExists``
-     - ``/etc/initrd-release`` and ``/etc/shirudo/keys/cert.der``. The
-       unit is skipped, not failed, when either is missing.
+     - ``/etc/initrd-release`` and ``/etc/shirudo/keys/cert.der`` (the
+       unit is skipped, not failed, when either is missing)
    * - ``After``
      - ``initrd-root-fs.target``, ``tpm2.target``,
        ``systemd-pcrphase-initrd.service``,
@@ -108,9 +114,7 @@ shirudo.service
    * - Setting
      - Value
    * - ``ExecStart``
-     - ``@bindir@/shirudo init $SHIRUDO_INIT_ARGS``
-   * - ``EnvironmentFile``
-     - ``-/etc/shirudo/init.env`` (optional)
+     - ``/run/shirudo/runtime/usr/bin/shirudo init``
    * - ``Type``
      - ``oneshot``, ``RemainAfterExit=yes``
    * - ``ConditionPathIsMountPoint``
@@ -140,7 +144,7 @@ Runtime drop-in
 ``shirudo-gen-runtime --unit-output <file>`` writes a drop-in for
 ``shirudo.service`` to ``<file>`` when it builds the runtime image. It
 clears ``EnvironmentFile=`` and ``ExecStart=`` and runs ``init`` from the
-runtime image. For a static target binary:
+runtime image:
 
 .. code-block:: ini
 
@@ -149,28 +153,74 @@ runtime image. For a static target binary:
    ExecStart=
    ExecStart=/run/shirudo/runtime/usr/bin/shirudo init
 
-For a dynamic binary the drop-in starts the image's own ELF interpreter:
-
-.. code-block:: ini
-
-   [Service]
-   EnvironmentFile=
-   ExecStart=
-   ExecStart=/run/shirudo/runtime<interpreter> --inhibit-cache --library-path <library-path> /run/shirudo/runtime/usr/bin/shirudo init
-
-``<interpreter>`` is the binary's ELF interpreter path and
-``<library-path>`` the colon-separated library directories under
-``/run/shirudo/runtime`` that the generator copied. With the drop-in
-installed, ``/etc/shirudo/init.env`` and ``SHIRUDO_INIT_ARGS`` have no
-effect.
-
-The generator writes this drop-in for ``shirudo.service`` only. The
-keepalive, reconcile, map-export, repository-update and tree-sync services run
-``@bindir@/shirudo``. On a target that enforces, a shirudo binary outside
-the runtime image is refused with ``shirudo: image state: Permission
-denied`` and exit status 1, so each of these services needs its own
-drop-in whose ``ExecStart=`` runs the runtime image's binary. See
+The shipped ``shirudo.service`` already starts that command, and its
+``EnvironmentFile=`` reset clears a file that an earlier drop-in
+names. No other service needs a drop-in: each starts the runtime
+image's binary itself. See
 :doc:`/operate/deploy/boot-integration`.
+
+shirudo-enroll.service
+----------------------
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Setting
+     - Value
+   * - ``Type``
+     - ``exec``, with ``RemainAfterExit=yes``
+   * - ``ExecStart``
+     - ``/run/shirudo/runtime/usr/bin/shirudo attest enroll``
+   * - ``After``
+     - ``network-online.target``, ``shirudo.service``
+   * - ``Wants``
+     - ``network-online.target``
+   * - ``ConditionPathIsMountPoint``
+     - ``/run/shirudo/runtime``
+   * - ``ConditionPathExists``
+     - ``/run/shirudo/bpffs/lsm_link``
+   * - ``RequiresMountsFor``
+     - ``/var/lib/shirudo``
+   * - ``Restart``
+     - ``on-failure``, after ``RestartSec=10s`` growing over
+       ``RestartSteps=3`` to ``RestartMaxDelaySec=1min``
+   * - ``RestartPreventExitStatus``
+     - ``3``
+   * - ``StartLimitIntervalSec``
+     - ``0``
+   * - ``TimeoutStartSec``
+     - ``2min``
+   * - ``LimitMEMLOCK``
+     - ``infinity``
+   * - ``WantedBy``
+     - ``multi-user.target``
+
+The unit enrolls the target's attestation key with the enrollment
+service of ``enroll.url`` (:doc:`/reference/cli/attest-enroll`). It is
+the one unit that retries itself, where the others run from a timer:
+
+- With ``enroll.url`` unset, or with ``/var/lib/shirudo/enrolled``
+  naming this key and service, the command exits 0 at once and the unit
+  stays ``active (exited)`` for the rest of the boot.
+- When the command fails because the TPM is not ready or the service
+  cannot be reached, systemd starts it again after 10 seconds, then
+  after longer delays up to one minute, with no limit on how often.
+- When the service refuses, the exchange breaks (``enroll_refused``,
+  ``enroll_protocol``), the ``enroll.*`` or ``tenant.*`` settings are
+  invalid or the token file holds no token, the command exits 3 and the
+  unit stays ``failed``: a retry would get the same answer. Once the
+  service or the config changed, ``systemctl restart
+  shirudo-enroll.service`` tries again.
+- With ``tpm.mode = none`` on a target that booted with a TPM, the
+  command is refused with exit status 3 as well, and the unit stays
+  ``failed`` for the rest of the boot.
+- ``Type=exec`` ends the start job as soon as the command runs, so a
+  service that cannot be reached delays neither ``multi-user.target``
+  nor a unit ordered after this one.
+
+``systemctl status shirudo-enroll.service`` shows the outcome, and the
+journal the message of each failed attempt.
 
 shirudo-keepalive.service
 -------------------------
@@ -182,9 +232,11 @@ shirudo-keepalive.service
    * - Setting
      - Value
    * - ``ExecStart``
-     - ``@bindir@/shirudo status --otel``
+     - ``/run/shirudo/runtime/usr/bin/shirudo status --otel``
    * - ``EnvironmentFile``
-     - ``-/etc/shirudo/map-export.env`` (optional)
+     - ``-/run/shirudo/config/etc/shirudo/map-export.env`` (optional)
+   * - ``ConditionPathIsMountPoint``
+     - ``/run/shirudo/runtime``
    * - ``After``
      - ``shirudo.service``
    * - ``TimeoutStartSec``
@@ -195,18 +247,19 @@ shirudo-keepalive.service
 The keepalive is sent only when ``map_export.otel_endpoint``,
 ``OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`` or ``OTEL_EXPORTER_OTLP_ENDPOINT``
 names an endpoint, and only with its TPM quote: a run whose TPM does not
-answer or does not quote fails and sends nothing. See
+answer or does not quote fails and sends no keepalive. A target with
+``tpm.mode = none`` sends it with the signature of its node key, and a
+run before ``attest enroll`` made that key fails. See
 :doc:`/reference/formats/keepalive`.
 
 A keepalive and a ``bpm tree sync`` do not run at once. Every target
 command holds the config operation lock for its whole run, and a sync
 holds it until its last operation is applied. A keepalive that starts
 during a sync waits up to 30 seconds for the lock; when the sync is
-still running then, that run fails and sends nothing, and the next
-run of the timer tries again. A sync that fetches and applies for
+still running then, that run fails without sending a keepalive, and the
+next run of the timer tries again. A sync that fetches and applies for
 minutes therefore leaves a gap of about that length in the node's
-keepalives, which a backend's threshold for a stale node must allow
-for.
+keepalives, which a backend's threshold for a stale node must allow for.
 
 shirudo-xdp-reconcile.service
 -----------------------------
@@ -218,13 +271,15 @@ shirudo-xdp-reconcile.service
    * - Setting
      - Value
    * - ``ExecStart``
-     - ``@bindir@/shirudo upatch reconcile``
+     - ``/run/shirudo/runtime/usr/bin/shirudo upatch reconcile``
    * - ``After``
      - ``shirudo.service``
+   * - ``ConditionPathIsMountPoint``
+     - ``/run/shirudo/runtime``
    * - ``ConditionPathExists``
      - ``/run/shirudo/bpffs/lsm_link``
    * - ``StartLimitIntervalSec``
-     - ``0``, as a burst of new veths would otherwise disable it
+     - ``0``, because a burst of new veths would otherwise disable it
    * - ``TimeoutStartSec``
      - ``2min``
    * - ``LimitMEMLOCK``
@@ -250,9 +305,11 @@ shirudo-map-export.service
    * - Setting
      - Value
    * - ``ExecStart``
-     - ``@bindir@/shirudo upatch map --all``
+     - ``/run/shirudo/runtime/usr/bin/shirudo upatch map --all``
    * - ``EnvironmentFile``
-     - ``-/etc/shirudo/map-export.env`` (optional)
+     - ``-/run/shirudo/config/etc/shirudo/map-export.env`` (optional)
+   * - ``ConditionPathIsMountPoint``
+     - ``/run/shirudo/runtime``
    * - ``ConditionPathExists``
      - ``/run/shirudo/bpffs/lsm_link``
    * - ``After``
@@ -275,8 +332,8 @@ shirudo-bpm-repo-update.service
    * - Setting
      - Value
    * - ``ExecStart``
-     - ``-@bindir@/shirudo bpm repo update`` (a failure is ignored), then
-       ``@bindir@/shirudo bpm upgrade``
+     - ``-/run/shirudo/runtime/usr/bin/shirudo bpm repo update`` (a failure is ignored), then
+       ``/run/shirudo/runtime/usr/bin/shirudo bpm upgrade``
    * - ``EnvironmentFile``
      - ``-/etc/shirudo/bpm/environment`` (optional)
    * - ``Wants``
@@ -285,6 +342,8 @@ shirudo-bpm-repo-update.service
      - ``network-online.target``, ``shirudo.service``
    * - ``RequiresMountsFor``
      - ``/etc/shirudo/bpm``, ``/var/lib/shirudo``
+   * - ``ConditionPathIsMountPoint``
+     - ``/run/shirudo/runtime``
    * - ``TimeoutStartSec``
      - ``30min``
    * - ``LimitMEMLOCK``
@@ -307,7 +366,7 @@ shirudo-bpm-tree-sync.service
    * - Setting
      - Value
    * - ``ExecStart``
-     - ``@bindir@/shirudo bpm tree sync``
+     - ``/run/shirudo/runtime/usr/bin/shirudo bpm tree sync``
    * - ``EnvironmentFile``
      - ``-/etc/shirudo/bpm/environment`` (optional)
    * - ``Wants``
@@ -316,13 +375,16 @@ shirudo-bpm-tree-sync.service
      - ``network-online.target``, ``shirudo.service``
    * - ``RequiresMountsFor``
      - ``/etc/shirudo/bpm``, ``/var/lib/shirudo``
+   * - ``ConditionPathIsMountPoint``
+     - ``/run/shirudo/runtime``
    * - ``TimeoutStartSec``
      - ``30min``
    * - ``LimitMEMLOCK``
      - ``infinity``
 
 ``bpm tree sync`` exits 0 without contacting a registry when no
-``upatch-tree.conf`` is configured.
+``upatch-tree.conf`` is configured. When the file names a tree service,
+each run asks the service first which tree the target follows.
 
 Timers
 ------
@@ -334,20 +396,34 @@ Timers
    * - Timer
      - Schedule
    * - ``shirudo-keepalive.timer``
-     - ``OnBootSec=5s``, ``OnUnitInactiveSec=60s``, ``AccuracySec=1s``
+     - ``OnBootSec=5s``, ``OnUnitInactiveSec=60s``, ``AccuracySec=1s``,
+       ``RandomizedDelaySec=15s``
    * - ``shirudo-xdp-reconcile.timer``
      - ``OnBootSec=5s``, ``OnUnitInactiveSec=60s``, ``AccuracySec=1s``
    * - ``shirudo-map-export.timer``
-     - ``OnBootSec=5s``, ``OnUnitInactiveSec=5s``, ``AccuracySec=1s``
+     - ``OnBootSec=5s``, ``OnUnitInactiveSec=60s``, ``AccuracySec=1s``,
+       ``RandomizedDelaySec=15s``
    * - ``shirudo-bpm-repo-update.timer``
-     - ``OnBootSec=0s``, ``OnUnitInactiveSec=60s``, ``AccuracySec=1s``
+     - ``OnBootSec=0s``, ``OnUnitInactiveSec=60s``, ``AccuracySec=1s``,
+       ``RandomizedDelaySec=15s``
    * - ``shirudo-bpm-tree-sync.timer``
      - ``OnBootSec=60s``, ``OnUnitActiveSec=60s``, ``Persistent=true``,
-       ``AccuracySec=1s``
+       ``AccuracySec=1s``, ``RandomizedDelaySec=15s``
 
 Each timer starts the service of the same name and is
 ``WantedBy=timers.target``. ``OnUnitInactiveSec=`` counts from the end of
 the previous run, ``OnUnitActiveSec=`` from its start.
+``RandomizedDelaySec=`` adds a delay of 0 to 15 seconds that systemd
+draws again for each run, the first after boot included, so targets that
+boot together do not reach the registry, the tree service or the OTLP
+endpoint together. ``shirudo-xdp-reconcile.timer`` reaches no server and
+has no delay.
+
+``shirudo-bpm-tree-sync.timer`` starts the next sync 60 to 75 seconds
+after the start of the last one, whether that one failed or not. A sync that fails
+because the tree service gives no answer applies no operation and leaves
+the target on its tree with what that tree loaded, and the next one asks
+again (``t9121``).
 
 Memory lock
 -----------
@@ -367,11 +443,13 @@ Enablement
    * - Installer
      - What it enables
    * - Target ``.deb`` and ``.rpm``
-     - On install: ``systemctl enable`` of ``shirudo.service`` and the
-       five timers, for the next boot, and ``udevadm control --reload``.
-       Nothing is started. On removal: ``disable --now`` of the five
-       timers and ``disable`` of
-       ``shirudo.service``.
+     - On install, the ``.rpm`` on its first installation only and the
+       ``.deb`` on every installation and upgrade: ``systemctl enable``
+       of ``shirudo.service``, ``shirudo-enroll.service`` and the five
+       timers, for the next boot, and ``udevadm control --reload``.
+       Nothing is started, and a masked unit stays masked. On removal:
+       ``disable --now`` of the five timers and
+       ``shirudo-enroll.service``, and ``disable`` of ``shirudo.service``.
    * - Target tarball (``install.sh``)
      - ``systemctl daemon-reload`` only.
    * - dracut module ``90shirudo``
@@ -387,7 +465,8 @@ Related
 - :doc:`/reference/configuration` for the settings the services
   read
 - :doc:`/reference/cli/init`, :doc:`/reference/cli/status`,
-  :doc:`/reference/cli/upatch-map` and :doc:`/reference/cli/bpm` for the
-  commands the services run
+  :doc:`/reference/cli/upatch-map`, :doc:`/reference/cli/bpm-install`
+  and :doc:`/reference/cli/bpm-tree-sync` for the commands the services
+  run
 - :doc:`/operate/deploy/boot-integration` for installing the units with the
   runtime image

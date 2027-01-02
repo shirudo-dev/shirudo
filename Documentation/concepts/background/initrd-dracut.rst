@@ -19,7 +19,7 @@ shirudo uses all three.
 What the initramfs is
 ---------------------
 
-The kernel always has a root file system of its own, rootfs, an instance
+The kernel always has a root file system in memory, rootfs, an instance
 of tmpfs or ramfs. At boot it unpacks a cpio archive into it: the one
 linked into the kernel image, which is usually empty, and the one the
 boot loader passes in, which distributions build. Files from the passed
@@ -168,5 +168,5 @@ UKI.
 
 When ``shirudo-gen-initrd`` receives any of ``--cert``,
 ``--trusted-dir``, ``--binary``, ``--unit`` or ``--bootstrap-conf``, it
-runs dracut with a configuration of its own, and dracut then ignores the
+runs dracut with its own configuration, and dracut then ignores the
 host's ``/etc/dracut.conf`` and ``/etc/dracut.conf.d``.

@@ -10,11 +10,11 @@ Package and index formats
 
 shirudo publishes packages (``.bee`` files) to an OCI registry and lists
 them in a signed repository index. The operator writes them with ``bpm
-build`` and ``bpm push`` (see :doc:`/reference/cli/bpm`). The target reads
-them with ``bpm repo update``, ``bpm install`` and ``bpm upgrade``. The
-Beefile a package is built from is in :doc:`beefile`, the ``.upatch``
-files inside in :doc:`upatch-format`, and the upatch tree, which
-publishes single upatches of a package, in :doc:`upatch-tree`.
+build`` and ``bpm push`` (see :doc:`/reference/cli/bpm-build`). The
+target reads them with ``bpm repo update``, ``bpm install`` and ``bpm
+upgrade``. The Beefile a package is built from is in :doc:`beefile`, the
+``.upatch`` files inside in :doc:`upatch-format`, and the upatch tree,
+which publishes single upatches of a package, in :doc:`upatch-tree`.
 
 CBMC proves the target's readers of these formats within the bounds
 :doc:`/contribute/testing/proof-coverage` lists: the tar headers and
@@ -115,7 +115,7 @@ Names
        their bytes.
    * - upatch name
      - The source file's basename without ``.bpf.c``, ``.bpf.o`` or ``.o``
-     - The Beefile cannot override it. 1 to 255 characters of
+     - The Beefile cannot override it. It has 1 to 255 characters of
        ``[A-Za-z0-9._-]``, each ``.`` counting as two, not starting with
        ``.``.
 
@@ -156,10 +156,11 @@ reserved and cannot be ``[[files]]`` or upatch targets.
 
 On install the target loads every regular file in the archive's
 ``upatches/`` whose name ends in ``.upatch`` but not in
-``.unload.upatch``, in name order. Uninstall
-and upgrade apply the package's ``<base>.unload.upatch`` files in reverse
-name order, and a rolled back install or upgrade reloads each one's
-``<base>.upatch``. A name that starts with ``.`` is neither.
+``.unload.upatch``, in name order, config upatches after the others.
+Uninstall and upgrade apply the package's ``<base>.unload.upatch`` files
+in reverse name order, those of config upatches first, and a rolled back
+install or upgrade reloads each one's ``<base>.upatch``. A name that
+starts with ``.`` is neither.
 
 Archive reader rules
 ~~~~~~~~~~~~~~~~~~~~
@@ -171,8 +172,8 @@ The target refuses an archive that breaks any of these:
   size field of octal digits.
 - Every member lies under the one top-level directory. No path is
   absolute or has an empty, ``.`` or ``..`` component, so an archive
-  rooted at ``./`` is refused, as the member readers would find nothing
-  in it.
+  rooted at ``./`` is refused, because the member readers would find no
+  member they look for in it.
 - Every member is a regular file or a directory.
 - At most 4096 members and 256 MiB of content.
 - No regular file appears twice.
@@ -199,6 +200,9 @@ build-environment.json
      - ``uname`` system name and machine of the build host.
    * - ``bpm_version``
      - shirudo version of the builder.
+   * - ``rust_toolchain.rustc_version``, ``rust_toolchain.llc_version``
+     - The output of ``rustc -vV`` and ``llc --version`` when the package
+       was built from Rust source.
    * - ``shirudo.path``, ``shirudo.version``
      - Path and version of the building binary.
    * - ``shirudo.spki_sha256_fingerprint``

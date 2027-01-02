@@ -86,6 +86,13 @@ def examples(page):
         raise ValueError(f"{page}: guide-check comment has no block")
 
 
+def captured(output, name):
+    """The hex value of the line labeled like name, else of the last line."""
+    label = re.escape(name.replace("-", " "))
+    return (re.search(rf"^(?i:{label}): +([0-9a-f]{{64}})$", output, re.MULTILINE) or
+            re.search(r"^(?:\w+: )?([0-9a-f]{64})$", output.rstrip().split("\n")[-1]))
+
+
 def plan():
     for step in examples(START / "quickstart.rst"):
         if step[3] == "guides":
@@ -160,6 +167,9 @@ def run(steps):
                 shell_command.append("VM_SSH_COMMAND=" + shlex.join(bash))
                 shell_command.insert(1, "-s")
                 guest = Shell(shell_command)
+                # make vm-ssh sets this alias in a terminal's shell only.
+                if guest.run("alias shirudo=shirudo-runtime")[0]:
+                    raise RuntimeError("could not name the runtime binary")
                 continue
             if mode == "guides":
                 if guest.close(command):
@@ -194,7 +204,7 @@ def run(steps):
             if mode == "match" and not re.search(argument, output, re.MULTILINE):
                 raise RuntimeError(f"output did not match {argument!r}")
             if mode == "capture":
-                match = re.search(r"^(?:\w+: )?([0-9a-f]{64})$", output.rstrip().split("\n")[-1])
+                match = captured(output, argument)
                 if not match:
                     raise RuntimeError(f"expected a hex value for <{argument}>")
                 values[argument] = match[1]

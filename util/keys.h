@@ -38,7 +38,11 @@ struct trusted_cert {
  * verifies under the primary or under a member admitted before it;
  * one without is counted in n_unvouched and is not a member, nor is
  * one whose fingerprint the revoked directory names. n_revoked counts
- * that directory's certificates.
+ * that directory's certificates. A set holds ML-DSA-87 keys alone: each
+ * loader below refuses the whole set, with -EKEYREJECTED after the
+ * message of keys_require_mldsa87(), when cert.der or a certificate
+ * under trusted/ holds another key. They return that error for nothing
+ * else: the pre-flight check cert_algorithm tells the refusal by it.
  */
 struct trusted_set {
 	struct trusted_cert	certs[KEYS_MAX];
@@ -82,10 +86,27 @@ const struct trusted_cert *keys_member(const struct trusted_set *set,
 int keys_cert_read(const struct trusted_cert *c,
 		   struct cert *cert);
 
+/*
+ * The certificate, DER or PEM, of an authority a setting names with an
+ * absolute path. With a config image active the path is taken beneath
+ * the image's verified root, as image_open_relative() opens it, so a
+ * path or a link that leaves the image is refused; otherwise it is opened
+ * as open_trusted() does.
+ */
+int keys_read_authority(const char *path, struct cert *cert) __must_check;
+
 /* A whole file of at most KEYS_DER_MAX bytes, xmalloc'd. */
 int keys_read_der(const char *path, __u8 **out,
 		  size_t *out_sz);
 int keys_read_der_fd(int fd, __u8 **out, size_t *out_sz);
+
+/*
+ * 0 for a certificate that holds an ML-DSA-87 key, the only kind shirudo
+ * trusts. -EKEYREJECTED for any other, and the error of cert_read_der()
+ * for bytes that are no certificate, each after a message that names
+ * what.
+ */
+int keys_require_mldsa87(const __u8 *der, size_t der_sz, const char *what);
 
 int keys_digest_der(const __u8 *der, size_t der_sz,
 		    __u8 sha256[32], __u8 fingerprint[32]);

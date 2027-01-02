@@ -21,9 +21,9 @@ Usage
 
 .. code-block:: none
 
-   shirudo upatch unload [--expect-chain=<register>] [--expect-version-id=<version-id>]
-                         [--no-precheck] [--no-version-check] [--report=<path>]
-                         <directive>
+   shirudo upatch unload [--expect-chain <register>]
+                         [--expect-version-id <version-id>]
+                         [--report <path>] <directive>
 
 The options are those of :doc:`upatch-load`, with the same meaning.
 
@@ -37,7 +37,8 @@ both in signed sections (see :doc:`build`). ``unload``:
 #. Reads the directive once into a private staging file and refuses a
    LOAD artifact, a directive whose target name is not signed or differs
    from the header, and an unsafe name (``parser_rejected``).
-#. Runs the pre-flight checks of ``load``, unless ``--no-precheck``.
+#. Runs the pre-flight checks of ``load``, which ``bpm`` skips when it
+   removes a package.
 #. Refuses when the eventlog would exceed ``eventlog.max_bytes``
    (``eventlog_full``).
 #. Takes the register lock, which it holds to the end, and undoes the
@@ -50,6 +51,8 @@ both in signed sections (see :doc:`build`). ``unload``:
    directory and compares it with the signed one. A difference, or a
    digest that cannot be read, is refused with ``payload_mismatch``. A
    directive signed with an all-zero digest never matches.
+#. Refuses a base upatch that loaded config upatches still name
+   (``base_in_use``): their slots are in its outer map.
 #. When the upatch has no pin, it removes the archive copy if it holds
    the directive's payload and is a BPF upatch, reports
    ``already_unloaded`` and exits with 0 without measuring. An archive of
@@ -59,7 +62,10 @@ both in signed sections (see :doc:`build`). ``unload``:
    it to the eventlog. The event comes first: a failed extend leaves the
    upatch attached.
 #. It removes the pin directory, which detaches the links, and then
-   ``/var/lib/shirudo/upatches/<name>.upatch``. When the pin cannot be
+   ``/var/lib/shirudo/upatches/<name>.upatch``. For a config upatch it
+   first puts an empty map of the config's shape, all zeros, into the
+   slot of the base's outer map when the slot still holds the config's
+   map. When the pin cannot be
    removed after the event was measured, the report says
    ``detach_failed``. Repeat the unload.
 
@@ -70,11 +76,22 @@ phase), and refuses with ``payload_mismatch`` unless the archive is the
 Java upatch with the directive's payload. Without an archive it reports
 ``already_unloaded``. It then extends the register with the
 ``java_unload`` event, replaces ``/run/shirudo-java/<name>.jar`` with a
-jar whose agent does nothing, removes the archive, and rewrites
-``/run/environment.d/shirudo.conf``. The jar stays until the next boot:
-a user manager started before the unload still names it in
-``JAVA_TOOL_OPTIONS``, and a JVM does not start when a ``-javaagent``
-jar is missing. A BPF unload directive that names a Java upatch is
+placeholder jar whose agent changes no class, removes the archive, and
+rewrites the index of shields ``/run/shirudo-java/index`` and
+``/run/environment.d/shirudo.conf`` without the upatch. While
+``java-agent`` is loaded it then writes the index's digest to
+``/run/shirudo-java/apply`` and asks each JVM already running whose
+agent does not apply it from there to load the agent again, which takes
+the shield out, as a load does (:ref:`java-agents-running`). A JVM whose
+properties name neither ``shirudo.agent`` nor ``shirudo.watch`` runs no
+agent and no shield, and is not asked: the unload counts it
+``no_agent``. ``unload`` takes no ``--no-java-attach``. The unload of ``java-agent`` removes the
+index, ``apply`` and the options file and asks no JVM, except about the
+upatches a ``bpm`` command or a tree sync that runs it changed before
+and has not asked about yet. The agent in each running JVM finds the index gone within about a
+second and takes every shield out; its stub stays until the JVM restarts. The jar stays until the next boot: a user manager started
+before the unload still names the agent's jar in ``JAVA_TOOL_OPTIONS``,
+and a JVM does not start when a ``-javaagent`` jar is missing. A BPF unload directive that names a Java upatch is
 refused with ``payload_mismatch``.
 
 An unload moves the register forward. It never returns the register to
@@ -100,14 +117,6 @@ Options
      - none
      - Refuse unless this binary's ``SHIRUDO_VERSION_ID`` equals the
        value.
-   * - ``--no-version-check``
-     - none
-     - off
-     - Skip the ``--expect-version-id`` comparison.
-   * - ``--no-precheck``
-     - none
-     - off
-     - Skip the pre-flight checks, with a warning.
    * - ``--report``
      - ``<path>`` or ``-``
      - none
@@ -137,7 +146,7 @@ Exit status and failure categories
 ``kernel_abi_unsupported``, ``keyring_missing``, ``tampered``,
 ``eventlog_full``, ``parser_rejected``, ``signature_rejected``,
 ``signature_unsupported``, ``lsm_denied``, ``verifier_rejected``,
-``payload_mismatch``, ``detach_failed``, ``tpm_error``,
+``payload_mismatch``, ``base_in_use``, ``detach_failed``, ``tpm_error``,
 ``already_unloaded`` and ``unknown``. See
 :doc:`/reference/failure-categories`.
 
@@ -170,8 +179,8 @@ A directive that expects a different payload is refused:
 
    target# shirudo upatch unload --report=- shirudo-test-basic-mismatch.unload.upatch
    upatch unload: signed loader accepted, keyring 272801410, 165 instructions
-   upatch unload: payload_mismatch, the upatch loaded under 'shirudo-test-basic' is not what the directive expects; refused
-   upatch unload failed: name=shirudo-test-basic phase=pin category=payload_mismatch err=1 (Operation not permitted) message=loaded payload does not match directive
+   upatch unload: refused (category: payload_mismatch): the upatch loaded under 'shirudo-test-basic' is not what the directive expects
+   upatch unload: shirudo-test-basic was not unloaded (phase: pin, category: payload_mismatch): loaded payload does not match directive
 
 The report of that refusal carries ``"phase":"pin"``,
 ``"errno_name":"EPERM"`` and ``"category":"payload_mismatch"``.
@@ -183,3 +192,4 @@ Related
 - :doc:`build`
 - :doc:`upatch-list`
 - :doc:`/reference/failure-categories`
+- :doc:`/reference/json-output`

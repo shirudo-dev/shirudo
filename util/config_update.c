@@ -146,7 +146,7 @@ static int checkpoint(struct config_update *update,
  * and map-export timers start one every few seconds, so a short wait lets
  * them take turns instead of failing each other.
  */
-static int lock_wait(int fd, __u32 wait_ms)
+static int lock_wait(int fd, __u32 wait_ms, const char *command)
 {
 	struct timespec pause = { .tv_nsec = 100 * 1000 * 1000 };
 	bool told = false;
@@ -160,7 +160,8 @@ static int lock_wait(int fd, __u32 wait_ms)
 		if (err != EWOULDBLOCK || waited >= wait_ms)
 			return -err;
 		if (!told && waited >= 1000) {
-			pr_info("image: waiting for another shirudo command to release the config operation lock");
+			pr_info("%s: waiting for another shirudo command to release the config operation lock",
+				command);
 			told = true;
 		}
 		nanosleep(&pause, NULL);
@@ -172,6 +173,7 @@ int config_update_open(const char *directory,
 		       const struct config_update_ops *ops,
 		       void *ctx, struct config_update *out)
 {
+	const char *command;
 	struct stat st;
 	int ret;
 
@@ -212,11 +214,12 @@ int config_update_open(const char *directory,
 	ret = regular_file(out->lock_fd);
 	if (ret)
 		goto fail;
-	ret = lock_wait(out->lock_fd, ops->lock_wait_ms);
+	command = ops->command ? ops->command(ctx) : "image";
+	ret = lock_wait(out->lock_fd, ops->lock_wait_ms, command);
 	if (ret) {
 		if (ret == -EWOULDBLOCK)
-			pr_err("image: another shirudo command still holds the config operation lock %s/lock after %u seconds",
-			       directory, ops->lock_wait_ms / 1000);
+			pr_err("%s: another shirudo command still holds the config operation lock %s/lock after %u seconds",
+			       command, directory, ops->lock_wait_ms / 1000);
 		goto fail;
 	}
 	ret = ops->seal(ctx, out->lock_fd);
@@ -684,9 +687,9 @@ int config_update_stage(struct config_update *update,
 			      false);
 }
 
-int config_update_staged(struct config_update *update,
-			 const struct config_update_record *previous,
-			 __u32 reset, struct config_update_target *target)
+static int next_boot_target(struct config_update *update,
+			    const struct config_update_record *previous,
+			    struct config_update_target *target, const __u32 *reset)
 {
 	struct config_update_record staged = {};
 	int ret;
@@ -698,17 +701,31 @@ int config_update_staged(struct config_update *update,
 		return ret == -ENOENT ? 0 : ret;
 	if (staged.pending)
 		return -EBADMSG;
-	if (staged.reset_count == reset)
-		return 0;
-	if (same_target(&staged.target, &previous->target))
+	if ((reset && staged.reset_count == *reset) ||
+	    same_target(&staged.target, &previous->target))
 		return 0;
 	if (staged.sequence != previous->sequence ||
 	    !same_boot(&staged, previous)) {
-		pr_warn("image: ignoring staged config because the active selection changed");
+		if (reset)
+			pr_warn("image: ignoring staged config because the active selection changed");
 		return 0;
 	}
 	*target = staged.target;
 	return 1;
+}
+
+int config_update_next_boot(struct config_update *update,
+			    const struct config_update_record *previous,
+			    struct config_update_target *target)
+{
+	return next_boot_target(update, previous, target, NULL);
+}
+
+int config_update_staged(struct config_update *update,
+			 const struct config_update_record *previous,
+			 __u32 reset, struct config_update_target *target)
+{
+	return next_boot_target(update, previous, target, &reset);
 }
 
 static int complete_staged(struct config_update *update)

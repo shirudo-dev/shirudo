@@ -5,13 +5,19 @@ on:
     branches:
       - main
   pull_request:
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
 
-# A new push to the pull request supersedes the run in progress.
+# A newer push to a pull request supersedes its run. Any other run is
+# keyed on its ref and commit, so a merge never cancels another's run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: |
+    ${{ github.workflow }}
+    ${{ github.event_name }}
+    ${{ github.event.pull_request.number || format('{0}@{1}', github.ref, github.sha) }}
   cancel-in-progress: true
 
 jobs:
@@ -33,14 +39,14 @@ jobs:
       # same LVH VM as the package build. The guest does not inherit the
       # runner's environment; GITHUB_ACTIONS is set for the annotations.
       - name: Build every commit the pull request or push adds in LVH VM
-        uses: cilium/little-vm-helper@c8b0bfbae3bdda7bc69fb9cd370e4b74ce84986d # v0.0.33
+        uses: ./.github/actions/lvh
         with:
           test-name: shirudo-build-commits
           image: kind
           image-version: bpf-next-20260603.072225
           kernel-version: bpf-next-main
           host-mount: ${{ github.workspace }}
-          images-folder-parent: ${{ github.workspace }}/../lvh
+          images-folder-parent: ${{ runner.temp }}/lvh
           install-dependencies: true
           cmd: |
             systemctl start host.mount
@@ -48,4 +54,4 @@ jobs:
             .github/scripts/vm-toolchain.sh
             . build/vm-toolchain.env
             GITHUB_ACTIONS=true .github/scripts/build-commits.sh \
-              ${{ github.event_name == 'pull_request' && format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || format('{0}..{1}', github.event.before, github.sha) }}
+              ${{ (github.event.pull_request.base.sha || github.event.merge_group.base_sha) && format('{0}..{1}', github.event.pull_request.base.sha || github.event.merge_group.base_sha, github.event.pull_request.head.sha || github.event.merge_group.head_sha) || format('{0}..{1}', github.event.before, github.sha) }}

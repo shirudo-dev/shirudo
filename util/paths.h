@@ -37,6 +37,11 @@
  * jars they name, so that options never outlive the jars across a boot.
  */
 #define JAVA_DIR		"/run/shirudo-java"
+#define JAVA_INDEX_PATH		JAVA_DIR "/index"
+#define JAVA_APPLY_PATH		JAVA_DIR "/apply"
+#define JAVA_UNASKED_PATH	JAVA_DIR "/unasked"
+/* Beside <name>.jar: the shield is held back from the JVMs that ran before its load. */
+#define JAVA_HELD_SUFFIX	".held"
 #define JAVA_ENV_DIR		"/run/environment.d"
 #define JAVA_ENV_PATH		JAVA_ENV_DIR "/shirudo.conf"
 #define LOCKS_DIR		VAR_LIB "/locks"
@@ -51,6 +56,8 @@
 #define BPFFS_DIR		RUN_DIR "/bpffs"
 #define XDP_PROG_PIN_PREFIX	"xdp_prog_"
 #define LINK_PIN_PREFIX		"link_"
+/* A config upatch's .rodata, which the slot in its base's map holds. */
+#define CONFIG_PIN		"config"
 /* The init record written from the initrd, until the root adopts it. */
 #define EVENTLOG_PENDING_PATH	RUN_DIR "/eventlog.pending"
 /* On a target with a config image these are the image's, opened from its root. */
@@ -63,14 +70,21 @@
 #define BPM_STAGING_DIR	BPM_VAR_DIR "/staging"
 #define BPM_STATE_PATH	BPM_VAR_DIR "/state.json"
 #define BPM_TREE_ETC_PATH	"/etc/shirudo/bpm/upatch-tree.conf"
-#define BPM_TREE_VAR_DIR	BPM_VAR_DIR "/upatch-tree"
+#define BPM_TREE_DIR_NAME	"upatch-tree"
+#define BPM_TREE_VAR_DIR	BPM_VAR_DIR "/" BPM_TREE_DIR_NAME
 #define BPM_TREE_STATE_PATH	BPM_TREE_VAR_DIR "/state.json"
 #define BPM_TREE_EVENTLOG_PATH BPM_TREE_VAR_DIR "/tree-eventlog"
 #define BPM_TREE_OUTCOMES_PATH BPM_TREE_VAR_DIR "/outcomes"
 #define BPM_TREE_PENDING_PATH BPM_TREE_VAR_DIR "/pending.json"
 #define BPM_TREE_ARTIFACTS_DIR BPM_TREE_VAR_DIR "/artifacts"
 #define BPM_TREE_STATUS_DIR BPM_TREE_VAR_DIR "/status"
+#define BPM_TREE_LEAVING_NAME "tree-leaving.json"
+#define BPM_TREE_LEAVING_PATH BPM_VAR_DIR "/" BPM_TREE_LEAVING_NAME
+#define BPM_TREE_LEFT_PATH BPM_VAR_DIR "/tree-left.json"
+#define BPM_TREE_LEFT_DIR_NAME BPM_TREE_DIR_NAME ".left"
 #define BPM_LOCK_PATH	LOCKS_DIR "/bpm.lock"
+#define REGISTER_PIN_NAME	"register"
+#define REGISTER_PIN		BPFFS_DIR "/" REGISTER_PIN_NAME
 #define LSM_LINK_PIN		BPFFS_DIR "/lsm_link"
 #define LSM_PROG_LOAD_LINK_PIN	BPFFS_DIR "/bpf2_bpf_prog_load_link"
 #define LSM_BPF_MAP_LINK_PIN	BPFFS_DIR "/bpf2_bpf_map_link"
@@ -147,6 +161,36 @@
  * unforgeable by the bpf2 inode_setxattr guard.
  */
 #define XATTR_PAYLOAD		"security.bpf.shirudo.payload"
+
+/*
+ * On the pin directory beside the payload: the file each uprobe program
+ * of the upatch probes. The same guard makes it unforgeable.
+ */
+#define XATTR_PROBED		"security.bpf.shirudo.probed"
+
+/*
+ * Beside them: the signed path of the first uprobe or uretprobe program,
+ * for the location. The kernel names the file of such a link by the
+ * descriptor the load attached through.
+ */
+#define XATTR_UPROBE_PATH	"security.bpf.shirudo.uprobe"
+
+/*
+ * On a config upatch's pin directory: its signed binding, a struct
+ * upatch_config_binding, so that an unload empties the slot it filled
+ * and a base's unload finds the configs it holds.
+ */
+#define XATTR_CONFIG		"security.bpf.shirudo.config"
+
+/*
+ * Boot restore's marks, kept until the next boot: a directory for each
+ * upatch it left out, with the uprobe target it did not find as built
+ * and what it found there, which is the mark. The bpffs guards make them
+ * unforgeable.
+ */
+#define BPFFS_UNRESTORED_DIR	BPFFS_DIR "/unrestored"
+#define XATTR_UNRESTORED_TARGET	"security.bpf.shirudo.target"
+#define XATTR_UNRESTORED_WHY	"security.bpf.shirudo.why"
 
 /*
  * TPM2 NV index of the measurement register (owner-defined range).

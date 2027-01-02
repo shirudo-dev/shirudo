@@ -4,7 +4,10 @@
 #include <errno.h>
 #include <string.h>
 
-#include "tools/shirudo-build/jar.h"
+#include <shirudo/misc.h>
+#include <shirudo/string.h>
+
+#include "util/jar.h"
 #include "unit.h"
 
 /* Jars python3's zipfile wrote: a manifest and one class each. */
@@ -156,6 +159,50 @@ static const __u8 no_manifest[] = {
 	0x01, 0x00, 0x37, 0x00, 0x00, 0x00, 0x2b, 0x00, 0x00, 0x00, 0x00, 0x00,
 };
 
+/* Premain-Class and Agent-Class in the main section, stored. */
+static const __u8 attach_agent[] = {
+	0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x7a, 0x5d, 0x57, 0x5d, 0x53, 0x1e, 0x3f, 0x00, 0x00, 0x00, 0x3f, 0x00,
+	0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x4d, 0x45, 0x54, 0x41, 0x2d, 0x49,
+	0x4e, 0x46, 0x2f, 0x4d, 0x41, 0x4e, 0x49, 0x46, 0x45, 0x53, 0x54, 0x2e,
+	0x4d, 0x46, 0x4d, 0x61, 0x6e, 0x69, 0x66, 0x65, 0x73, 0x74, 0x2d, 0x56,
+	0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e, 0x3a, 0x20, 0x31, 0x2e, 0x30, 0x0d,
+	0x0a, 0x50, 0x72, 0x65, 0x6d, 0x61, 0x69, 0x6e, 0x2d, 0x43, 0x6c, 0x61,
+	0x73, 0x73, 0x3a, 0x20, 0x61, 0x2e, 0x41, 0x0d, 0x0a, 0x41, 0x67, 0x65,
+	0x6e, 0x74, 0x2d, 0x43, 0x6c, 0x61, 0x73, 0x73, 0x3a, 0x20, 0x61, 0x2e,
+	0x41, 0x0d, 0x0a, 0x0d, 0x0a, 0x50, 0x4b, 0x01, 0x02, 0x14, 0x03, 0x14,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x7a, 0x5d, 0x57, 0x5d, 0x53,
+	0x1e, 0x3f, 0x00, 0x00, 0x00, 0x3f, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x01, 0x00,
+	0x00, 0x00, 0x00, 0x4d, 0x45, 0x54, 0x41, 0x2d, 0x49, 0x4e, 0x46, 0x2f,
+	0x4d, 0x41, 0x4e, 0x49, 0x46, 0x45, 0x53, 0x54, 0x2e, 0x4d, 0x46, 0x50,
+	0x4b, 0x05, 0x06, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x42,
+	0x00, 0x00, 0x00, 0x71, 0x00, 0x00, 0x00, 0x00, 0x00,
+};
+
+/* A Premain-Class in the main section, an Agent-Class in an entry's. */
+static const __u8 agent_class_in_entry_section[] = {
+	0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x7a, 0x5d, 0x4f, 0xf3, 0x3c, 0x6a, 0x52, 0x00, 0x00, 0x00, 0x52, 0x00,
+	0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x4d, 0x45, 0x54, 0x41, 0x2d, 0x49,
+	0x4e, 0x46, 0x2f, 0x4d, 0x41, 0x4e, 0x49, 0x46, 0x45, 0x53, 0x54, 0x2e,
+	0x4d, 0x46, 0x4d, 0x61, 0x6e, 0x69, 0x66, 0x65, 0x73, 0x74, 0x2d, 0x56,
+	0x65, 0x72, 0x73, 0x69, 0x6f, 0x6e, 0x3a, 0x20, 0x31, 0x2e, 0x30, 0x0d,
+	0x0a, 0x50, 0x72, 0x65, 0x6d, 0x61, 0x69, 0x6e, 0x2d, 0x43, 0x6c, 0x61,
+	0x73, 0x73, 0x3a, 0x20, 0x61, 0x2e, 0x41, 0x0d, 0x0a, 0x0d, 0x0a, 0x4e,
+	0x61, 0x6d, 0x65, 0x3a, 0x20, 0x61, 0x2f, 0x41, 0x2e, 0x63, 0x6c, 0x61,
+	0x73, 0x73, 0x0d, 0x0a, 0x41, 0x67, 0x65, 0x6e, 0x74, 0x2d, 0x43, 0x6c,
+	0x61, 0x73, 0x73, 0x3a, 0x20, 0x61, 0x2e, 0x41, 0x0d, 0x0a, 0x0d, 0x0a,
+	0x50, 0x4b, 0x01, 0x02, 0x14, 0x03, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x7a, 0x5d, 0x4f, 0xf3, 0x3c, 0x6a, 0x52, 0x00, 0x00, 0x00,
+	0x52, 0x00, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+	0x00, 0x00, 0x00, 0x00, 0x80, 0x01, 0x00, 0x00, 0x00, 0x00, 0x4d, 0x45,
+	0x54, 0x41, 0x2d, 0x49, 0x4e, 0x46, 0x2f, 0x4d, 0x41, 0x4e, 0x49, 0x46,
+	0x45, 0x53, 0x54, 0x2e, 0x4d, 0x46, 0x50, 0x4b, 0x05, 0x06, 0x00, 0x00,
+	0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x42, 0x00, 0x00, 0x00, 0x84, 0x00,
+	0x00, 0x00, 0x00, 0x00,
+};
+
 static void agent_jar_is_accepted_stored_or_deflated(void)
 {
 	EXPECT_EQ(jar_premain_class(stored_agent, sizeof(stored_agent)), 0);
@@ -178,6 +225,21 @@ static void premain_of_an_entry_section_does_not_count(void)
 	EXPECT_EQ(jar_premain_class(premain_in_entry_section,
 				    sizeof(premain_in_entry_section)),
 		  -ENOENT);
+}
+
+static void attach_agent_has_both_classes(void)
+{
+	EXPECT_EQ(jar_premain_class(attach_agent, sizeof(attach_agent)), 0);
+	EXPECT_EQ(jar_agent_class(attach_agent, sizeof(attach_agent)), 0);
+}
+
+/* A jar for JVM start only takes no attach, nor one named elsewhere. */
+static void startup_agent_has_no_agent_class(void)
+{
+	EXPECT_EQ(jar_agent_class(stored_agent, sizeof(stored_agent)), -ENOENT);
+	EXPECT_EQ(jar_agent_class(agent_class_in_entry_section,
+				  sizeof(agent_class_in_entry_section)), -ENOENT);
+	EXPECT_EQ(jar_agent_class(no_manifest, sizeof(no_manifest)), -ENOENT);
 }
 
 static void file_that_is_no_zip_is_refused(void)
@@ -212,13 +274,373 @@ static void damaged_directory_is_refused(void)
 	}
 }
 
+#define ZIP_NAME	"META-INF/MANIFEST.MF"
+#define ZIP_NAME_LEN	(sizeof(ZIP_NAME) - 1)
+#define ZIP_LOCAL_LEN	30
+#define ZIP_ENTRY_LEN	46
+#define ZIP_END_LEN	22
+
+static void put_le16(__u8 *p, __u16 v)
+{
+	p[0] = (__u8)v;
+	p[1] = (__u8)(v >> 8);
+}
+
+static void put_le32(__u8 *p, __u32 v)
+{
+	put_le16(p, (__u16)v);
+	put_le16(p + 2, (__u16)(v >> 16));
+}
+
+struct jar_file {
+	const char *name;
+	const char *data;
+	bool descriptor;
+};
+
+/* A jar of these files in this order, stored, with no checksums: its length. */
+static size_t jar_of_files(const struct jar_file *files, size_t n, __u8 *jar, size_t cap)
+{
+	__u8 dir[256] = {}, *entry = dir;
+	size_t at = 0, i;
+
+	memset(jar, 0, cap);
+	for (i = 0; i < n; i++) {
+		__u32 name_len = (__u32)strlen(files[i].name);
+		__u32 len = (__u32)strlen(files[i].data);
+
+		ASSERT_TRUE(entry + ZIP_ENTRY_LEN + name_len <= dir + sizeof(dir));
+		ASSERT_TRUE(at + ZIP_LOCAL_LEN + name_len + len + 16 <= cap);
+		put_le32(entry, 0x02014b50);
+		put_le32(entry + 20, len);
+		put_le32(entry + 24, len);
+		put_le16(entry + 28, (__u16)name_len);
+		put_le32(entry + 42, (__u32)at);
+		memcpy(entry + ZIP_ENTRY_LEN, files[i].name, name_len);
+		entry += ZIP_ENTRY_LEN + name_len;
+		put_le32(jar + at, 0x04034b50);
+		put_le16(jar + at + 6, files[i].descriptor ? 8 : 0);
+		put_le32(jar + at + 18, files[i].descriptor ? 0 : len);
+		put_le32(jar + at + 22, files[i].descriptor ? 0 : len);
+		put_le16(jar + at + 26, (__u16)name_len);
+		at += ZIP_LOCAL_LEN;
+		memcpy(jar + at, files[i].name, name_len);
+		memcpy(jar + at + name_len, files[i].data, len);
+		at += name_len + len;
+		if (files[i].descriptor) {
+			put_le32(jar + at, 0x08074b50);
+			put_le32(jar + at + 8, len);
+			put_le32(jar + at + 12, len);
+			at += 16;
+		}
+	}
+	ASSERT_TRUE(at + (size_t)(entry - dir) + ZIP_END_LEN <= cap);
+	memcpy(jar + at, dir, (size_t)(entry - dir));
+	put_le32(jar + at + (entry - dir) + 16, (__u32)at);
+	at += (size_t)(entry - dir);
+	put_le32(jar + at, 0x06054b50);
+	put_le16(jar + at + 8, (__u16)n);
+	put_le16(jar + at + 10, (__u16)n);
+	put_le32(jar + at + 12, (__u32)(entry - dir));
+	return at + ZIP_END_LEN;
+}
+
+static size_t jar_of(const char *manifest, __u8 *jar, size_t cap)
+{
+	const struct jar_file file = { .name = ZIP_NAME, .data = manifest };
+
+	return jar_of_files(&file, 1, jar, cap);
+}
+
+#define AGENT		"Premain-Class: a.A\r\n"
+#define VERSIONED	AGENT "Shirudo-Agent-Version: %s\r\n\r\n"
+
+static int version_of(const char *manifest, __u32 *version)
+{
+	__u8 jar[512];
+
+	return jar_agent_version(jar, jar_of(manifest, jar, sizeof(jar)), version);
+}
+
+static void agent_jar_gives_its_version(void)
+{
+	__u32 version = 0;
+
+	ASSERT_EQ(version_of(AGENT "Shirudo-Agent-Version: 1\r\n\r\n", &version), 0);
+	EXPECT_EQ(version, 1);
+	ASSERT_EQ(version_of("shirudo-agent-version: 27\r\nPREMAIN-CLASS: a.A\r\n", &version), 0);
+	EXPECT_EQ(version, 27);
+	ASSERT_EQ(version_of(AGENT "Shirudo-Agent-Version: 4294967295", &version), 0);
+	EXPECT_EQ(version, 4294967295u);
+}
+
+static void jar_that_names_no_version_has_none(void)
+{
+	__u32 version = 7;
+
+	EXPECT_EQ(version_of(AGENT "\r\n", &version), -ENOENT);
+	EXPECT_EQ(version_of(AGENT "\r\nName: a\r\nShirudo-Agent-Version: 1\r\n", &version),
+		  -ENOENT);
+	EXPECT_EQ(jar_agent_version(no_manifest, sizeof(no_manifest), &version), -ENOENT);
+	EXPECT_EQ(version, 7);
+}
+
+/* A JVM joins a continuation line to the value: "1" and " 0" are 10 to it. */
+static void version_that_is_no_number_from_one_up_is_refused(void)
+{
+	static const char *const values[] = {
+		"", "0", "01", "x", "1x", "-1", "+1", "1.0", "1 2", "4294967296",
+		"99999999999999999999", "1\r\n 0",
+	};
+	char manifest[256];
+	__u32 version = 7;
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(values); i++) {
+		ASSERT_TRUE(strsprintf(manifest, sizeof(manifest), VERSIONED, values[i]) > 0);
+		EXPECT_EQ(version_of(manifest, &version), -EBADMSG);
+	}
+	EXPECT_EQ(version, 7);
+}
+
+static int shield_of(const char *manifest)
+{
+	__u8 jar[512];
+
+	return jar_shield_class(jar, jar_of(manifest, jar, sizeof(jar)));
+}
+
+static void shield_jar_names_its_class(void)
+{
+	EXPECT_EQ(shield_of("Shirudo-Agent-Version: 2\r\nShirudo-Shield-Class: a.S\r\n\r\n"), 0);
+	EXPECT_EQ(shield_of("shirudo-shield-class: a.S\r\n"), 0);
+}
+
+/* The agent is no shield, and a class named for one entry names none for the jar. */
+static void jar_without_a_shield_class_is_no_shield(void)
+{
+	EXPECT_EQ(shield_of(AGENT "Shirudo-Agent-Version: 2\r\n\r\n"), -ENOENT);
+	EXPECT_EQ(shield_of("Shirudo-Shield-Class: \r\n"), -ENOENT);
+	EXPECT_EQ(shield_of(AGENT "\r\nName: a\r\nShirudo-Shield-Class: a.S\r\n"), -ENOENT);
+	EXPECT_EQ(jar_shield_class(no_manifest, sizeof(no_manifest)), -ENOENT);
+}
+
+#define SHIELD		"Shirudo-Shield-Class: a.S\r\n"
+#define AFFECTS		SHIELD "Shirudo-Shield-Affects: %s\r\n\r\n"
+
+static int affects_of(const char *value)
+{
+	char manifest[256];
+	__u8 jar[512];
+
+	if (strsprintf(manifest, sizeof(manifest), AFFECTS, value) <= 0)
+		return -E2BIG;
+	return jar_shield_affects(jar, jar_of(manifest, jar, sizeof(jar)));
+}
+
+static void affects_takes_ranges_of_java_versions(void)
+{
+	static const char *const values[] = {
+		"..8", "24..", "21..21", "21.0.7..21", "21..21.0.0.1",
+		"..17.0.14 18..21.0.6 22..25.0.1", "..8   25..", "8.999999999..",
+		"\r\n ..17 21..", "..1\r\n 7",
+	};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(values); i++) {
+		if (affects_of(values[i]))
+			fprintf(stderr, "refused: \"%s\"\n", values[i]);
+		EXPECT_EQ(affects_of(values[i]), 0);
+	}
+}
+
+/* A JVM joins a continuation line to the value: "..1" and " 7" are ..17 to it. */
+static void affects_that_is_no_range_is_refused(void)
+{
+	static const char *const values[] = {
+		"..", "8", "8.0", "..8 ..", "1.8..", "7..", "..7", "08..", "-8..",
+		"+8..", "21..17", "21.0.7..21.0.6", "21...", "21....22", "..21..",
+		"21.0.0.0.0..", "21...22", "21..x", "..21 junk", "21.", "21.0...",
+		"8.1234567890..", "..8\t", "..8,9..", "\r\n 21",
+	};
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(values); i++) {
+		if (affects_of(values[i]) != -EBADMSG)
+			fprintf(stderr, "accepted: \"%s\"\n", values[i]);
+		EXPECT_EQ(affects_of(values[i]), -EBADMSG);
+	}
+}
+
+static void jar_without_affects_has_none(void)
+{
+	__u8 jar[512];
+
+	EXPECT_EQ(jar_shield_affects(jar, jar_of(SHIELD "\r\n", jar, sizeof(jar))), -ENOENT);
+	EXPECT_EQ(jar_shield_affects(jar, jar_of(SHIELD "\r\nName: a\r\nShirudo-Shield-Affects: ..8\r\n",
+						 jar, sizeof(jar))),
+		  -ENOENT);
+	EXPECT_EQ(jar_shield_affects(no_manifest, sizeof(no_manifest)), -ENOENT);
+}
+
+#define MANIFEST	{ .name = ZIP_NAME, .data = SHIELD "\r\n" }
+#define CLASS		{ .name = "a/S.class", .data = "x" }
+
+static int shield_of_files(const struct jar_file *files, size_t n)
+{
+	__u8 jar[512];
+
+	return jar_shield_class(jar, jar_of_files(files, n, jar, sizeof(jar)));
+}
+
+static void manifest_leads_the_jar(void)
+{
+	static const struct jar_file first[] = { MANIFEST, CLASS };
+	static const struct jar_file after_dir[] = {
+		{ .name = "META-INF/", .data = "" }, MANIFEST, CLASS,
+	};
+	static const struct jar_file after_deflated_dir[] = {
+		{ .name = "meta-inf/", .data = "\3", .descriptor = true }, MANIFEST,
+	};
+
+	EXPECT_EQ(shield_of_files(first, ARRAY_SIZE(first)), 0);
+	EXPECT_EQ(shield_of_files(after_dir, ARRAY_SIZE(after_dir)), 0);
+	EXPECT_EQ(shield_of_files(after_deflated_dir, ARRAY_SIZE(after_deflated_dir)), 0);
+}
+
+static void manifest_the_agent_does_not_find_is_refused(void)
+{
+	static const struct jar_file last[] = { CLASS, MANIFEST };
+	static const struct jar_file dir_later[] = {
+		CLASS, { .name = "META-INF/", .data = "" }, MANIFEST,
+	};
+	static const struct jar_file file_between[] = {
+		{ .name = "META-INF/", .data = "" }, CLASS, MANIFEST,
+	};
+	static const struct jar_file other_dir[] = { { .name = "a/", .data = "" }, MANIFEST };
+
+	EXPECT_EQ(shield_of_files(last, ARRAY_SIZE(last)), -EPROTO);
+	EXPECT_EQ(shield_of_files(dir_later, ARRAY_SIZE(dir_later)), -EPROTO);
+	EXPECT_EQ(shield_of_files(file_between, ARRAY_SIZE(file_between)), -EPROTO);
+	EXPECT_EQ(shield_of_files(other_dir, ARRAY_SIZE(other_dir)), -EPROTO);
+}
+
+static void shirudo_attribute_given_twice_is_refused(void)
+{
+	static const char *const twice[] = {
+		SHIELD SHIELD,
+		SHIELD "shirudo-shield-class: \r\n",
+		SHIELD "Shirudo-Agent-Version: 2\r\nA: b\r\nShirudo-Agent-Version: 2\r\n",
+		SHIELD "Shirudo-Shield-Affects: ..8\r\n 9\r\nShirudo-Shield-Affects: 21..\r\n",
+		SHIELD "Shirudo-Shield-Required: true\r\nShirudo-Shield-Required: false\r\n",
+	};
+	__u32 version;
+	__u8 jar[512];
+	size_t len, i;
+
+	for (i = 0; i < ARRAY_SIZE(twice); i++) {
+		len = jar_of(twice[i], jar, sizeof(jar));
+		EXPECT_EQ(jar_shield_class(jar, len), -ENOTUNIQ);
+		EXPECT_EQ(jar_shield_affects(jar, len), -ENOTUNIQ);
+		EXPECT_EQ(jar_agent_version(jar, len, &version), -ENOTUNIQ);
+	}
+	EXPECT_EQ(shield_of(SHIELD "A: b\r\nA: b\r\n"), 0);
+	EXPECT_EQ(shield_of(SHIELD "\r\nName: a\r\n" SHIELD), 0);
+}
+
+/*
+ * To a JVM "true " is not "true" and " 2" is not "2", and a line without the
+ * space makes it refuse the whole manifest.
+ */
+static void attribute_not_set_off_by_one_space_is_refused(void)
+{
+	static const char *const spaced[] = {
+		"Shirudo-Shield-Class:a.S\r\n",
+		"Shirudo-Shield-Class:\r\n",
+		"Shirudo-Shield-Class:  a.S\r\n",
+		"Shirudo-Shield-Class: a.S \r\n",
+		SHIELD "Shirudo-Agent-Version:2\r\n",
+		SHIELD "Shirudo-Agent-Version:  2\r\n",
+		SHIELD "Shirudo-Agent-Version: 2 \r\n",
+		SHIELD "Shirudo-Shield-Affects:  ..8\r\n",
+		SHIELD "Shirudo-Shield-Affects: ..8\r\n  \r\n",
+		SHIELD "Shirudo-Shield-Affects: \r\n  ..8\r\n",
+		SHIELD "Shirudo-Shield-Required: true \r\n",
+		SHIELD "Shirudo-Shield-Required:true\r\n",
+		SHIELD "Premain-Class:a.A\r\n",
+		SHIELD "Agent-Class: a.A \r\n",
+	};
+	__u32 version;
+	__u8 jar[512];
+	size_t len, i;
+
+	for (i = 0; i < ARRAY_SIZE(spaced); i++) {
+		len = jar_of(spaced[i], jar, sizeof(jar));
+		if (jar_shield_class(jar, len) != -EILSEQ)
+			fprintf(stderr, "accepted: \"%s\"\n", spaced[i]);
+		EXPECT_EQ(jar_shield_class(jar, len), -EILSEQ);
+		EXPECT_EQ(jar_agent_version(jar, len, &version), -EILSEQ);
+		EXPECT_EQ(jar_shield_affects(jar, len), -EILSEQ);
+		EXPECT_EQ(jar_shield_required(jar, len), -EILSEQ);
+	}
+	EXPECT_EQ(shield_of(SHIELD "Created-By:  x \r\n"), 0);
+	EXPECT_EQ(shield_of(SHIELD "\r\nName: a\r\nAgent-Class:  x \r\n"), 0);
+}
+
+static int required_of(const char *line)
+{
+	char manifest[256];
+	__u8 jar[512];
+
+	if (strsprintf(manifest, sizeof(manifest), SHIELD "%s\r\n", line) <= 0)
+		return -E2BIG;
+	return jar_shield_required(jar, jar_of(manifest, jar, sizeof(jar)));
+}
+
+static void required_is_true_or_false(void)
+{
+	EXPECT_EQ(required_of("Shirudo-Shield-Required: true"), 0);
+	EXPECT_EQ(required_of("shirudo-shield-required: false"), 0);
+	EXPECT_EQ(required_of("Shirudo-Shield-Required: tr\r\n ue"), 0);
+	EXPECT_EQ(required_of("A: b"), -ENOENT);
+	EXPECT_EQ(required_of("Shirudo-Shield-Required: "), -EBADMSG);
+	EXPECT_EQ(required_of("Shirudo-Shield-Required: True"), -EBADMSG);
+	EXPECT_EQ(required_of("Shirudo-Shield-Required: yes"), -EBADMSG);
+	EXPECT_EQ(required_of("Shirudo-Shield-Required: true\r\n x"), -EBADMSG);
+}
+
+static void refused_manifest_has_a_reason(void)
+{
+	EXPECT_TRUE(jar_manifest_fault(-EILSEQ));
+	EXPECT_TRUE(jar_manifest_fault(-EPROTO));
+	EXPECT_TRUE(jar_manifest_fault(-ENOTUNIQ));
+	EXPECT_FALSE(jar_manifest_fault(-ENOENT));
+	EXPECT_FALSE(jar_manifest_fault(0));
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(agent_jar_is_accepted_stored_or_deflated),
 	UNIT_CASE(jar_without_premain_is_no_agent),
 	UNIT_CASE(premain_of_an_entry_section_does_not_count),
+	UNIT_CASE(attach_agent_has_both_classes),
+	UNIT_CASE(startup_agent_has_no_agent_class),
 	UNIT_CASE(file_that_is_no_zip_is_refused),
 	UNIT_CASE(truncated_jar_is_never_an_agent),
 	UNIT_CASE(damaged_directory_is_refused),
+	UNIT_CASE(agent_jar_gives_its_version),
+	UNIT_CASE(jar_that_names_no_version_has_none),
+	UNIT_CASE(version_that_is_no_number_from_one_up_is_refused),
+	UNIT_CASE(shield_jar_names_its_class),
+	UNIT_CASE(jar_without_a_shield_class_is_no_shield),
+	UNIT_CASE(affects_takes_ranges_of_java_versions),
+	UNIT_CASE(affects_that_is_no_range_is_refused),
+	UNIT_CASE(jar_without_affects_has_none),
+	UNIT_CASE(manifest_leads_the_jar),
+	UNIT_CASE(manifest_the_agent_does_not_find_is_refused),
+	UNIT_CASE(shirudo_attribute_given_twice_is_refused),
+	UNIT_CASE(attribute_not_set_off_by_one_space_is_refused),
+	UNIT_CASE(required_is_true_or_false),
+	UNIT_CASE(refused_manifest_has_a_reason),
 	{}
 };
 

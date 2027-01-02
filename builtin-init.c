@@ -53,28 +53,37 @@
 #include "util/options.h"
 #include "util/malloc.h"
 #include "util/nv_writer.h"
+#include "util/register_map.h"
 #include "util/paths.h"
 #include "util/preflight.h"
 #include "util/measured.h"
 #include "util/seal.h"
 #include "util/tpm.h"
 #include "util/upatch.h"
+#include "util/upatch_files.h"
 #include "util/upatch_pins.h"
 #include "util/upatch_resolve.h"
 #include "util/upatch_verify.h"
 
+static const char *preflight_result(const struct preflight_check *c)
+{
+	return !c->ok ? "fail" : c->skipped ? "note" : "ok";
+}
+
 static void print_preflight(const struct preflight_result *r)
 {
+	static const char *const mark[] = { "OK", "FAIL", "NOTE" };
 	int i;
 
-	printf("Pre-flight checks:\n");
+	printf("Pre-flight checks (%d):\n", r->n);
 	for (i = 0; i < r->n; i++) {
 		const struct preflight_check *c = &r->checks[i];
 
-		printf("  %-4s  %s%s%s\n", c->ok ? "OK" : "FAIL", c->name,
+		printf("  %-4s  %s%s%s\n",
+		       mark[!c->ok ? 1 : c->skipped ? 2 : 0], c->text,
 		       c->detail[0] ? ": " : "", c->detail);
 	}
-	printf("%d of %d passed\n", r->n - r->n_failed, r->n);
+	printf("%-22s %s\n", "Verdict:", r->n_failed ? "FAIL" : "OK");
 }
 
 static int print_preflight_json(const struct preflight_result *r)
@@ -85,6 +94,7 @@ static int print_preflight_json(const struct preflight_result *r)
 
 	json_obj_open(&e);
 	json_kv_int(&e, "schema", 1);
+	json_kv_string(&e, "verdict", r->n_failed ? "fail" : "ok");
 	json_kv_int(&e, "passed", r->n - r->n_failed);
 	json_kv_int(&e, "failed", r->n_failed);
 	json_arr_open(&e, "checks");
@@ -93,7 +103,8 @@ static int print_preflight_json(const struct preflight_result *r)
 
 		json_obj_open(&e);
 		json_kv_string(&e, "name", c->name);
-		json_kv_bool(&e, "ok", c->ok);
+		json_kv_string(&e, "result", preflight_result(c));
+		json_kv_string(&e, "text", c->text);
 		if (c->detail[0])
 			json_kv_string(&e, "detail", c->detail);
 		else
@@ -132,7 +143,7 @@ static int keyring_holds_set(key_serial_t ring,
  * The bpf keyring is the trust anchor a signed loader is verified
  * against once it is sealed. Booted with bpf.keyring_unsealed=1 it
  * takes keys until the first seal, which is init's job from the initrd:
- * enrol every trusted certificate and seal. Found sealed, it was sealed
+ * enroll every trusted certificate and seal. Found sealed, it was sealed
  * by init earlier this boot (-EEXIST: use it) or empty by the kernel at
  * boot (-ENOKEY). Either way it must then hold exactly the trusted set;
  * a key another task linked before the seal, or a restriction init did
@@ -152,27 +163,25 @@ static int init_bpf_keyring(key_serial_t ring,
 
 		ret = keys_cert_der(&set->certs[i], &der, &der_sz);
 		if (ret) {
-			pr_err("read %s: %s", set->certs[i].path,
+			pr_err("init: read %s: %s", set->certs[i].path,
 			       strerror(-ret));
 			return ret;
 		}
 		key = keyring_bpf_add_cert(der, der_sz);
 		if (key >= 0) {
-			pr_info("bpf keyring serial=%d: %s enrolled (key "
-				"serial=%d)", (int)ring, set->certs[i].path,
-				(int)key);
+			pr_info("init: bpf keyring %d: %s enrolled as key %d",
+				(int)ring, set->certs[i].path, (int)key);
 			continue;
 		}
 		if (key != -EPERM && key != -EACCES) {
 			pr_err("bpf keyring: add %s: %s", set->certs[i].path,
 			       strerror(-key));
 			if (key == -ENOENT || key == -ENOPKG)
-				pr_err("kernel cannot verify this cert's public-key algorithm (ML-DSA needs CONFIG_CRYPTO_MLDSA=y and CONFIG_CRYPTO_SHA512=y)");
+				pr_err("init: the kernel cannot verify the certificate's ML-DSA key; it needs CONFIG_CRYPTO_MLDSA=y and CONFIG_CRYPTO_SHA512=y");
 			return key;
 		}
 		if (i > 0) {
-			pr_err("bpf keyring serial=%d was sealed while init "
-			       "enrolled the certificates (tampered)",
+			pr_err("init: bpf keyring %d was sealed while init enrolled the certificates (tampered)",
 			       (int)ring);
 			return -EKEYREJECTED;
 		}
@@ -181,13 +190,12 @@ static int init_bpf_keyring(key_serial_t ring,
 	if (!sealed) {
 		ret = keyring_bpf_seal();
 		if (ret == -EEXIST) {
-			pr_err("bpf keyring serial=%d carries a restriction "
-			       "init did not install (tampered)", (int)ring);
+			pr_err("init: bpf keyring %d carries a restriction init did not install (tampered)",
+			       (int)ring);
 			return -EKEYREJECTED;
 		}
 		if (ret) {
-			pr_err("bpf keyring: certificates enrolled but the "
-			       "keyring could not be sealed: %s",
+			pr_err("init: bpf keyring: certificates enrolled but the keyring could not be sealed: %s",
 			       strerror(-ret));
 			return ret;
 		}
@@ -198,23 +206,21 @@ static int init_bpf_keyring(key_serial_t ring,
 		return ret;
 	}
 	if (!ret && sealed && keyring_holds_exactly(ring, NULL, 0) == 1) {
-		pr_err("bpf keyring serial=%d was sealed empty at boot; boot "
-		       "with bpf.keyring_unsealed=1", (int)ring);
+		pr_err("init: bpf keyring %d was sealed empty at boot; boot with bpf.keyring_unsealed=1",
+		       (int)ring);
 		return -ENOKEY;
 	}
 	if (!ret) {
-		pr_err("bpf keyring serial=%d is sealed around keys other than "
-		       "the %zu trusted certificate%s (tampered)", (int)ring,
-		       set->n, set->n == 1 ? "" : "s");
+		pr_err("init: bpf keyring %d is sealed around keys other than the %zu trusted certificate%s (tampered)",
+		       (int)ring, set->n, set->n == 1 ? "" : "s");
 		return -EKEYREJECTED;
 	}
 	if (sealed) {
-		pr_info("bpf keyring serial=%d: already holds the %zu trusted "
-			"certificate%s, sealed this boot", (int)ring, set->n,
-			set->n == 1 ? "" : "s");
+		pr_info("init: bpf keyring %d already holds the %zu trusted certificate%s, sealed this boot",
+			(int)ring, set->n, set->n == 1 ? "" : "s");
 		return -EEXIST;
 	}
-	pr_info("bpf keyring serial=%d: %zu certificate%s enrolled and sealed",
+	pr_info("init: bpf keyring %d: %zu certificate%s enrolled and sealed",
 		(int)ring, set->n, set->n == 1 ? "" : "s");
 	return 0;
 }
@@ -256,12 +262,12 @@ static int init_bpffs(void)
 
 	ret = seal_mkdir_p(VAR_LIB, 0700);
 	if (ret) {
-		pr_err("mkdir %s: %s", VAR_LIB, strerror(-ret));
+		pr_err("init: mkdir %s: %s", VAR_LIB, strerror(-ret));
 		return ret;
 	}
 	ret = seal_mkdir_p(RUN_DIR, 0700);
 	if (ret) {
-		pr_err("mkdir %s: %s", RUN_DIR, strerror(-ret));
+		pr_err("init: mkdir %s: %s", RUN_DIR, strerror(-ret));
 		return ret;
 	}
 	ret = bpffs_mounted_at(BPFFS_DIR);
@@ -297,23 +303,23 @@ static int init_bpffs(void)
 
 	ret = bpffs_mounted_at(BPFFS_DIR);
 	if (ret < 0) {
-		pr_err("check the bpffs at %s: %s", BPFFS_DIR, strerror(-ret));
+		pr_err("init: check the bpffs at %s: %s", BPFFS_DIR, strerror(-ret));
 		return ret;
 	}
 	if (ret) {
-		pr_info("bpffs already mounted at %s", BPFFS_DIR);
+		pr_info("init: bpffs already mounted at %s", BPFFS_DIR);
 		return 0;
 	}
 
 	if (mount("bpf", BPFFS_DIR, "bpf",
 		  MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0700") != 0) {
-		pr_err("mount bpffs at %s: %s",
+		pr_err("init: mount bpffs at %s: %s",
 		       BPFFS_DIR, strerror(errno));
 		return -errno;
 	}
 
-	pr_info("mounted private bpffs at %s "
-		"(mode=0700,nosuid,nodev,noexec)", BPFFS_DIR);
+	pr_info("init: mounted the private bpffs at %s, mode 0700, nosuid, nodev, noexec",
+		BPFFS_DIR);
 	return 0;
 }
 
@@ -347,7 +353,7 @@ static int find_gate_programs(struct bpf_object *obj,
 
 		programs[guard] = bpf_object__find_program_by_name(obj, name);
 		if (!programs[guard]) {
-			pr_err("expected programs missing in bpf2 object");
+			pr_err("init: the embedded LSM object lacks one of its programs");
 			return -ENOENT;
 		}
 	}
@@ -370,7 +376,7 @@ static int attach_gates(struct bpf_program *const programs[GATE_HOOK_COUNT],
 		err = attach_pin(program, shirudo_gate_guards[guard].pin,
 				 &links[guard]);
 		if (err) {
-			pr_err("attach %s: %s",
+			pr_err("init: attach %s: %s",
 			       bpf_program__section_name(program),
 			       strerror(-err));
 			return err;
@@ -388,6 +394,9 @@ static int share_policy_maps(struct bpf_object *source,
 	int ret;
 
 	for (i = 0; i < ARRAY_SIZE(shirudo_guard_maps); i++) {
+		/* No program reads the register, so the seal object lacks it. */
+		if (i == GUARD_REGISTER)
+			continue;
 		from = bpf_object__find_map_by_name(source,
 						    shirudo_guard_maps[i].name);
 		to = bpf_object__find_map_by_name(destination,
@@ -413,15 +422,27 @@ static int attach_guard_group(struct bpf_object *obj,
 	for (i = 0; i < count; i++) {
 		program = bpf_object__find_program_by_name(obj, guards[i].prog);
 		if (!program) {
-			pr_err("program %s missing", guards[i].prog);
+			pr_err("init: program %s missing", guards[i].prog);
 			return -ENOENT;
 		}
 		ret = attach_pin(program, guards[i].pin, &links[i]);
 		if (ret) {
-			pr_err("attach %s: %s", guards[i].prog, strerror(-ret));
+			pr_err("init: attach %s: %s", guards[i].prog, strerror(-ret));
 			return ret;
 		}
 	}
+	return 0;
+}
+
+static int mount_id_unique(const char *path, __u64 *id)
+{
+	struct statx stx;
+
+	if (statx(AT_FDCWD, path, 0, STATX_MNT_ID_UNIQUE, &stx))
+		return -errno;
+	if (!(stx.stx_mask & STATX_MNT_ID_UNIQUE) || !stx.stx_mnt_id)
+		return -EOPNOTSUPP;
+	*id = stx.stx_mnt_id;
 	return 0;
 }
 
@@ -435,7 +456,7 @@ static int record_bpffs_mount(struct bpf_object *obj)
 	struct mount_record rec = {};
 	struct bpf_map *map;
 	__u32 zero = 0;
-	int fd;
+	int fd, ret;
 
 	fd = open(BPFFS_DIR, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
 	if (fd < 0)
@@ -446,8 +467,19 @@ static int record_bpffs_mount(struct bpf_object *obj)
 		return -ENOENT;
 	if (bpf_map_lookup_elem(bpf_map__fd(map), &zero, &rec))
 		return -errno;
-	if (!rec.mount)
+	if (!rec.mount || !rec.mount_ns)
 		return -ENOENT;
+	if (initrd_mode) {
+		ret = mount_id_unique("/", &rec.initrd_root_id);
+		if (!ret)
+			ret = mount_id_unique(SYSROOT, &rec.sysroot_id);
+		if (ret)
+			return ret;
+		if (rec.initrd_root_id == rec.sysroot_id)
+			return -EINVAL;
+		if (bpf_map_update_elem(bpf_map__fd(map), &zero, &rec, BPF_EXIST))
+			return -errno;
+	}
 	return bpf_map_freeze(bpf_map__fd(map)) ? -errno : 0;
 }
 
@@ -461,7 +493,7 @@ static int attach_mount_guards(struct bpf_object *obj, struct bpf_link **links)
 		return err;
 	err = record_bpffs_mount(obj);
 	if (err)
-		pr_err("record the bpffs mount: %s", strerror(-err));
+		pr_err("init: record the bpffs mount: %s", strerror(-err));
 	return err;
 }
 
@@ -475,7 +507,7 @@ static int attach_seal(struct bpf_object *policy, struct bpf_object **obj_out,
 
 	*obj_out = NULL;
 	if (!blob || !blob->data || !blob->size) {
-		pr_err("embedded seal blob missing");
+		pr_err("init: the embedded seal object is missing");
 		return -ENOENT;
 	}
 	obj = bpf_object__open_mem(blob->data, blob->size, NULL);
@@ -552,7 +584,7 @@ static int bpf_anchor(struct identity *id)
 	id->keyring_type = SIG_KEYRING_BPF;
 	if (keyring <= 0) {
 		err = keyring ? keyring : -ENOKEY;
-		pr_err("resolve the bpf keyring serial: %s", strerror(-err));
+		pr_err("init: resolve the bpf keyring serial: %s", strerror(-err));
 		return err;
 	}
 	id->keyring_serial = (__s32)keyring;
@@ -564,12 +596,12 @@ static int bpf_anchor(struct identity *id)
 	 */
 	err = keyring_list(keyring, collect_asymmetric, &keys);
 	if (err) {
-		pr_err("list the anchor keyring %d: %s", (int)keyring,
+		pr_err("init: list the anchor keyring %d: %s", (int)keyring,
 		       strerror(-err));
 		return err;
 	}
 	if (keys.overflow || keys.n == 0) {
-		pr_err("anchor keyring %d holds %s asymmetric keys",
+		pr_err("init: anchor keyring %d holds %s asymmetric keys",
 		       (int)keyring, keys.overflow ? "too many" : "no");
 		return keys.overflow ? -E2BIG : -ENOKEY;
 	}
@@ -588,18 +620,18 @@ static int dm_verity_anchor(struct identity *id)
 	ring = keyring_dm_verity_serial();
 	if (ring <= 0) {
 		err = ring ? ring : -ENOKEY;
-		pr_err("resolve the dm-verity keyring serial: %s",
+		pr_err("init: resolve the dm-verity keyring serial: %s",
 		       strerror(-err));
 		return err;
 	}
 	err = keyring_list(ring, collect_asymmetric, &keys);
 	if (err) {
-		pr_err("list the dm-verity keyring %d: %s", (int)ring,
+		pr_err("init: list the dm-verity keyring %d: %s", (int)ring,
 		       strerror(-err));
 		return err;
 	}
 	if (!keys.n || keys.overflow) {
-		pr_err("dm-verity keyring %d has an invalid key count %zu",
+		pr_err("init: dm-verity keyring %d has an invalid key count %zu",
 		       (int)ring, keys.n);
 		return -EKEYREJECTED;
 	}
@@ -610,7 +642,14 @@ static int dm_verity_anchor(struct identity *id)
 	return 0;
 }
 
-/* Seed bootstrap and freeze shared state except the expected config root. */
+/* Expected roots change for each mapping, a register in a map per event. */
+static bool guard_map_written(enum guard_map_index i)
+{
+	return i == GUARD_ROOTS || i == GUARD_RUNTIME_ENTRY ||
+	       (i == GUARD_REGISTER && image_tpm_mode() == TPM_MODE_NONE);
+}
+
+/* Seed bootstrap and freeze shared state that no later command writes. */
 static int freeze_task_maps(struct bpf_object *obj)
 {
 	struct task_authority authority = {
@@ -638,8 +677,12 @@ static int freeze_task_maps(struct bpf_object *obj)
 			ret = -errno;
 			break;
 		}
-		/* Expected roots change for each mapping. */
-		if ((i != GUARD_ROOTS && bpf_map_freeze(fd)) ||
+		if (i == GUARD_REGISTER && guard_map_written(i)) {
+			ret = register_map_seed(fd, image_boot_count());
+			if (ret)
+				break;
+		}
+		if ((!guard_map_written(i) && bpf_map_freeze(fd)) ||
 		    bpf_obj_pin(fd, expected->pin)) {
 			ret = -errno;
 			break;
@@ -653,7 +696,7 @@ static int freeze_task_maps(struct bpf_object *obj)
  * Initial TPM contact is trusted in the authenticated initrd. Later
  * connections salt their sessions with the key whose name we freeze here.
  */
-static int record_ek_name(struct identity *id)
+static int record_session_key(struct identity *id)
 {
 	struct tpm *tpm;
 	int ret;
@@ -661,7 +704,7 @@ static int record_ek_name(struct identity *id)
 	ret = tpm_open(&tpm);
 	if (ret)
 		return ret;
-	tpm_ek_name(tpm, id->ek_name);
+	tpm_session_key_name(tpm, id->session_key_name);
 	tpm_close(tpm);
 	return 0;
 }
@@ -673,14 +716,56 @@ static int identity_devices(struct identity *id)
 
 	if (stat(BPFFS_DIR, &st) != 0) {
 		err = -errno;
-		pr_err("stat %s: %s", BPFFS_DIR, strerror(errno));
+		pr_err("init: stat %s: %s", BPFFS_DIR, strerror(errno));
 		return err;
 	}
 	id->sb_dev = kernel_dev(st.st_dev);
 	if (stat(RUN_DIR, &st))
 		return -errno;
 	id->run_dev = kernel_dev(st.st_dev);
+	if (stat(VAR_LIB, &st))
+		return -errno;
+	id->state_dev = st.st_dev;
+	id->state_ino = st.st_ino;
 	return 0;
+}
+
+/*
+ * A boot that kept its register in a TPM leaves two traces. Root chooses
+ * the /var the next boot reads the eventlog from, so the log alone says
+ * little. The register's index stays defined in the TPM over every boot,
+ * and the TPM guard keeps root from removing it under any boot of
+ * shirudo's.
+ *
+ * A log that cannot be read is no trace: the bind that follows reads it
+ * too, and fails init over it as it does on a target with a TPM. A TPM
+ * that answers and cannot say what it holds is none either, or a target
+ * whose settings do without a TPM would fail over one.
+ */
+static bool tpm_rolled_back(void)
+{
+	bool logged = false;
+	int ret;
+
+	ret = eventlog_had_tpm(&logged);
+	if (ret)
+		pr_warn("init: whether %s records a boot with a TPM is not checked: %s",
+			eventlog_path(), strerror(-ret));
+	if (logged) {
+		pr_err("init: tpm.mode is none, but %s records a boot with a TPM; upatches are restored and no command but status runs",
+		       eventlog_path());
+		return true;
+	}
+	ret = tpm_nv_defined(NV_INDEX);
+	if (ret < 0) {
+		pr_warn("init: whether the TPM holds a register is not checked: %s",
+			strerror(-ret));
+		return false;
+	}
+	if (ret)
+		pr_err("init: tpm.mode is none, but the TPM holds register 0x%08x of a boot with tpm.mode = required; upatches are restored and no command but status runs",
+		       NV_INDEX);
+	return ret;
 }
 
 static int identity_build(struct identity *id)
@@ -694,6 +779,7 @@ static int identity_build(struct identity *id)
 	memcpy(id->runtime_root, image_runtime_root(), 32);
 	id->nv_index = NV_INDEX;
 	id->config_pcr = shirudo_image_config_pcr();
+	id->tpm_mode = image_tpm_mode();
 
 	err = bpf_anchor(id);
 	if (err)
@@ -701,14 +787,18 @@ static int identity_build(struct identity *id)
 	err = dm_verity_anchor(id);
 	if (err)
 		return err;
+	if (id->tpm_mode == TPM_MODE_NONE) {
+		id->tpm_rollback = tpm_rolled_back();
+		return 0;
+	}
 	err = nv_writer_create(id->nv_writer_seed, id->nv_writer_public);
 	if (err) {
 		pr_err("init: create TPM RSA-3072 NV writer: %s", strerror(-err));
 		return err;
 	}
-	err = record_ek_name(id);
+	err = record_session_key(id);
 	if (err) {
-		pr_err("init: record the endorsement key name: %s (tpm_error)",
+		pr_err("init: record the session key name: %s (tpm_error)",
 		       strerror(-err));
 		return err;
 	}
@@ -723,18 +813,18 @@ static int identity_publish(struct bpf_object *obj, const struct identity *id)
 
 	m_sb = bpf_object__find_map_by_name(obj, "shirudo_bpffs_sb");
 	if (!m_sb) {
-		pr_err("shirudo_bpffs_sb map not in embedded bpf2");
+		pr_err("init: the embedded LSM object lacks the shirudo_bpffs_sb map");
 		return -ENOENT;
 	}
 	map_fd = bpf_map__fd(m_sb);
 	if (bpf_map_update_elem(map_fd, &zero, id, BPF_ANY) != 0) {
 		err = -errno;
-		pr_err("populate sb-identity map: %s", strerror(errno));
+		pr_err("init: populate the bpffs identity map: %s", strerror(errno));
 		return err;
 	}
 	if (bpf_map_freeze(map_fd) != 0) {
 		err = -errno;
-		pr_err("freeze sb-identity map: %s", strerror(errno));
+		pr_err("init: freeze the bpffs identity map: %s", strerror(errno));
 		return err;
 	}
 	err = freeze_task_maps(obj);
@@ -747,7 +837,7 @@ static int identity_publish(struct bpf_object *obj, const struct identity *id)
 	 */
 	if (bpf_obj_pin(map_fd, IDENTITY_PIN) != 0) {
 		err = -errno;
-		pr_err("pin identity map at %s: %s", IDENTITY_PIN,
+		pr_err("init: pin the bpffs identity map at %s: %s", IDENTITY_PIN,
 		       strerror(errno));
 		return err;
 	}
@@ -835,7 +925,7 @@ static int lsm_attach(struct bpf_object *obj, struct lsm_links *links)
 
 	err = bpf_object__load(obj);
 	if (err) {
-		pr_err("bpf_object__load: %d", err);
+		pr_err("init: load the embedded LSM object: %s", strerror(-err));
 		return err;
 	}
 	err = identity_build(&id);
@@ -863,11 +953,13 @@ static const enum guard_map_index map_release_order[] = {
 	GUARD_IDENTITY,
 	GUARD_TAMPER,
 	GUARD_INTEGRITY,
+	GUARD_UNLINK_GRANT,
 	GUARD_TASKS,
 	GUARD_POLICY,
 	GUARD_SOCKET_POLICY,
 	GUARD_DEVICES,
 	GUARD_ROOTS,
+	GUARD_REGISTER,
 };
 
 static void release_link_group(struct bpf_link **links, size_t count,
@@ -916,14 +1008,14 @@ static int lsm_check_attached(void)
 	int err;
 
 	err = identity_read(&id);
-	if (err || !(id.nv_writer_public[0] & 0x80) ||
+	if (err || (id.tpm_mode != TPM_MODE_NONE &&
+		    !(id.nv_writer_public[0] & 0x80)) ||
 	    id.nv_index != NV_INDEX ||
 	    access(TPM_COMMAND_LINK_PIN, F_OK)) {
-		pr_err("init: TPM NV index guard missing or changed; reboot "
-		       "with the updated initrd");
+		pr_err("init: TPM NV index guard missing or changed; reboot with the updated initrd");
 		return err ? err : -EACCES;
 	}
-	pr_info("bpf2 already attached (%s exists)",
+	pr_info("init: the LSM is already attached, %s exists",
 		shirudo_gate_guards[GUARD_BPF].pin);
 	return 0;
 }
@@ -943,7 +1035,7 @@ static int unlink_stale_pins(void)
 
 		if (unlink(pin) != 0 && errno != ENOENT) {
 			err = -errno;
-			pr_err("unlink stale %s: %s", pin, strerror(-err));
+			pr_err("init: unlink the stale pin %s: %s", pin, strerror(-err));
 			return err;
 		}
 	}
@@ -964,20 +1056,20 @@ static int init_lsm(void)
 		return err;
 
 	if (!blob || !blob->data || !blob->size) {
-		pr_err("embedded bpf2 blob missing");
+		pr_err("init: the embedded LSM object is missing");
 		return -ENOENT;
 	}
 
 	obj = bpf_object__open_mem(blob->data, blob->size, NULL);
 	err = libbpf_get_error(obj);
 	if (err) {
-		pr_err("bpf_object__open_mem: %d", err);
+		pr_err("init: open the embedded LSM object: %s", strerror(-err));
 		return err;
 	}
 
 	err = lsm_attach(obj, &links);
 	if (!err)
-		pr_info("%s and seal attached: lsm/bpf gate live, writable state sealed",
+		pr_info("init: %s and seal attached: the lsm/bpf gate is live and writable state is sealed",
 			blob->name);
 	lsm_links_release(&links, err != 0);
 	bpf_object__close(obj);
@@ -992,7 +1084,8 @@ static int init_lsm(void)
  * BPF upatch without its pins is: JVMs may have started without the agent
  * meanwhile, which writing the jar again would hide.
  */
-static int java_restore(const char *name, const char *path, bool recorded)
+static int java_restore(const char *name, const char *path, bool recorded,
+			int root_fd)
 {
 	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
 	int ret;
@@ -1008,16 +1101,116 @@ static int java_restore(const char *name, const char *path, bool recorded)
 		return ret;
 	}
 	if (recorded) {
-		pr_err("boot-restore: the jar of %s is missing or another "
-		       "after the register was bound this boot (tampered); "
-		       "unload it or reboot", name);
+		pr_err("boot-restore: the jar of %s is missing or another after the register was bound this boot (tampered)",
+		       name);
 		return -EPERM;
 	}
-	if (upatch_restore(path) != 0) {
+	if (upatch_restore(path, root_fd, NULL) != 0) {
 		pr_err("boot-restore: failed to install %s", name);
 		return -EINVAL;
 	}
 	return 0;
+}
+
+/* What a uprobe target whose check failed with err is, or NULL. */
+static const char *target_left_out(int err)
+{
+	switch (err) {
+	case ENOENT:
+	case ENOTDIR:
+		return "missing";
+	case ESTALE:
+	case ERANGE:
+		return "another build";
+	default:
+		return NULL;
+	}
+}
+
+/*
+ * A config upatch whose base is not loaded when its turn comes, as the
+ * base was left out this boot or an earlier one, is left out as well:
+ * its slot went with the base. A base whose archive is still there is
+ * only not restored yet, when the order of the restore could not read
+ * the config as one, and the restore fails rather than remove the
+ * config's archive.
+ */
+static int leave_out_config(const char *name, const char *file,
+			    const char *path, const struct upatch_config *config)
+{
+	char base_path[PATH_MAX];
+	int ret;
+
+	ret = upatch_loaded_pins(config->base);
+	if (ret)
+		return min(ret, 0);
+	if (strsprintf(base_path, sizeof(base_path), "%s/%s.upatch",
+		       UPATCHES_DIR, config->base) < 0)
+		return -ENAMETOOLONG;
+	if (path_exists(base_path)) {
+		pr_err("boot-restore: %s comes before its base %s, whose archive is not restored yet",
+		       file, config->base);
+		return -EAGAIN;
+	}
+	ret = upatch_unrestored_note(name, config->base,
+				     "not restored at boot: base not loaded");
+	if (!ret && unlink(path))
+		ret = -errno;
+	if (ret) {
+		pr_err("boot-restore: cannot leave out %s, whose base %s is not loaded: %s",
+		       file, config->base, strerror(-ret));
+		return ret;
+	}
+	pr_audit("boot-restore: %s is not restored and its archive is removed, its base %s is not loaded",
+		 name, config->base);
+	return 1;
+}
+
+/*
+ * A upatch whose uprobe target is gone or another build than it was
+ * made for loads at no boot until the old file is back, and a restore
+ * that fails on it every time leaves a host no command can take the
+ * upatch from. It is left out of the set this boot measures and its
+ * archive removed, as a later boot would find an archive without a
+ * record of its load; the mark tells status until then. The mark comes
+ * first: a run stopped after it tries the restore again.
+ * 0 when the upatch name in file was restored, 1 when it was left out,
+ * or -errno.
+ */
+static int restore_or_leave_out(const char *name, const char *file,
+				const char *path, int root_fd,
+				const struct upatch_config *config)
+{
+	struct upatch_target_err target = {};
+	const char *found;
+	char why[64];
+	int ret;
+
+	if (config) {
+		ret = leave_out_config(name, file, path, config);
+		if (ret)
+			return ret;
+	}
+	if (!upatch_restore(path, root_fd, &target))
+		return 0;
+	found = target_left_out(target.err);
+	if (!found) {
+		pr_err("boot-restore: failed to apply %s", file);
+		return -EINVAL;
+	}
+	ret = strsprintf(why, sizeof(why), "not restored at boot: %s", found);
+	if (ret >= 0)
+		ret = upatch_unrestored_note(name, target.path, why);
+	if (!ret && unlink(path))
+		ret = -errno;
+	if (ret) {
+		pr_err("boot-restore: cannot leave out %s, whose uprobe target %s is %s: %s",
+		       file, target.path, found, strerror(-ret));
+		return ret;
+	}
+	pr_audit("boot-restore: %s is not restored and its archive is removed, its uprobe target %s is %s",
+		 name, target.path, found);
+	return 1;
 }
 
 /*
@@ -1026,16 +1219,17 @@ static int java_restore(const char *name, const char *path, bool recorded)
  * restore: those whose load it records without a later unload. One it
  * does not, an archive root brought back through a hard link after its
  * unload or one a stopped load left without a record, carries the
- * label and is ignored. On a re-run an upatch already pinned this boot
+ * label and is ignored. On a re-run a upatch already pinned this boot
  * with the archived payload is counted and left alone; loading it again
  * would only attach a second link to fail at the pin. Once this boot's
  * init event is on record the restore has happened and the register
  * covers what it loaded, so an archived artifact that is not loaded
  * cannot be applied any more: nothing would measure it. It was renamed
  * into the archive since, or left behind by an unload cut short, and
- * either is for the operator to resolve.
+ * either is for the operator to resolve. A upatch
+ * restore_or_leave_out() leaves out is no failure.
  */
-static int boot_restore_locked(bool recorded,
+static int boot_restore_locked(bool recorded, int root_fd,
 			       struct measured_upatch **out_set, size_t *out_n)
 {
 	struct measured_upatch *set = NULL;
@@ -1062,7 +1256,10 @@ static int boot_restore_locked(bool recorded,
 	}
 
 	set = xcalloc((size_t)n, sizeof(*set));
-	if (!set) {
+	/* A config fills a slot of its base, which has to be loaded. */
+	if (!set || upatch_order_configs(UPATCHES_DIR, names, n, false,
+					 seal_open_read)) {
+		xfree(set, (size_t)n * sizeof(*set));
 		for (i = 0; i < n; i++)
 			libc_free(names[i]);
 		libc_free(names);
@@ -1084,8 +1281,11 @@ static int boot_restore_locked(bool recorded,
 
 	for (i = 0; i < n; i++) {
 		char pinned_hex[2 * UPATCH_PAYLOAD_HASH_LEN + 1];
+		struct upatch_config config;
 		char path[PATH_MAX];
 		struct upatch u;
+		bool is_config;
+		int loaded;
 
 		if (ret)
 			goto next;
@@ -1097,45 +1297,49 @@ static int boot_restore_locked(bool recorded,
 			goto next;
 		}
 		if (!seal_owns(path)) {
-			pr_warn("boot-restore: %s is not shirudo's own "
-				"(foreign entry); ignored", names[i]->d_name);
+			pr_warn("boot-restore: %s is not shirudo's own (foreign entry); ignored",
+				names[i]->d_name);
 			goto next;
 		}
 		if (upatch_open(path, &u) != 0) {
-			pr_warn("boot-restore: %s is not an artifact shirudo "
-				"archived (foreign entry); ignored",
+			pr_warn("boot-restore: %s is not an artifact shirudo archived (foreign entry); ignored",
 				names[i]->d_name);
 			goto next;
 		}
 		measured_upatch_of(&set[cnt], &u);
+		is_config = upatch_signed_config(&u, &config);
 		upatch_close(&u);
 		if (!measured_holds(measured, set[cnt].name,
 				    set[cnt].payload_hex)) {
-			pr_warn("boot-restore: %s is archived without a "
-				"record of its load (returned or foreign "
-				"entry); ignored", names[i]->d_name);
+			pr_warn("boot-restore: %s is archived without a record of its load (returned or foreign entry); ignored",
+				names[i]->d_name);
 			goto next;
 		}
 		if (set[cnt].type == UPATCH_TYPE_JAVA) {
-			ret = java_restore(set[cnt].name, path, recorded);
+			ret = java_restore(set[cnt].name, path, recorded,
+					   root_fd);
 			if (!ret)
 				cnt++;
 			goto next;
 		}
-		if (upatch_loaded_pins(set[cnt].name)) {
+		loaded = upatch_loaded_pins(set[cnt].name);
+		if (loaded < 0) {
+			pr_err("boot-restore: cannot read the pins of %s: %s",
+			       set[cnt].name, strerror(-loaded));
+			ret = loaded;
+			goto next;
+		}
+		if (loaded) {
 			upatch_payload_sha256(set[cnt].name, pinned_hex,
 					      sizeof(pinned_hex));
 			if (strcmp(pinned_hex, set[cnt].payload_hex) != 0) {
-				pr_err("boot-restore: %s is loaded with a "
-				       "payload other than the archived one "
-				       "(tampered)", set[cnt].name);
+				pr_err("boot-restore: %s is loaded with a payload other than the archived one (tampered)",
+				       set[cnt].name);
 				ret = -EINVAL;
 				goto next;
 			}
 			if (upatch_links_complete(set[cnt].name, path) != 1) {
-				pr_err("boot-restore: %s is loaded without every "
-				       "link its signed metadata implies "
-				       "(tampered); unload it or reboot",
+				pr_err("boot-restore: %s is loaded without every link its signed metadata implies (tampered)",
 				       set[cnt].name);
 				ret = -EPERM;
 				goto next;
@@ -1146,20 +1350,17 @@ static int boot_restore_locked(bool recorded,
 			goto next;
 		}
 		if (recorded) {
-			pr_err("boot-restore: %s is archived but not loaded "
-			       "after the register was bound this boot "
-			       "(tampered); unload it or reboot",
+			pr_err("boot-restore: %s is archived but not loaded after the register was bound this boot (tampered)",
 			       names[i]->d_name);
 			ret = -EPERM;
 			goto next;
 		}
-		if (upatch_restore(path) != 0) {
-			pr_err("boot-restore: failed to apply %s",
-			       names[i]->d_name);
-			ret = -EINVAL;
-			goto next;
-		}
-		cnt++;
+		ret = restore_or_leave_out(set[cnt].name, names[i]->d_name,
+					   path, root_fd,
+					   is_config ? &config : NULL);
+		if (!ret)
+			cnt++;
+		ret = min(ret, 0);
 next:
 		libc_free(names[i]);
 	}
@@ -1184,7 +1385,7 @@ next:
  */
 static void java_restore_options(void)
 {
-	int ret = java_agents_sync();
+	int ret = java_agents_sync(false);
 
 	if (ret)
 		pr_warn("boot-restore: cannot bring the Java agents and %s in line: %s",
@@ -1200,26 +1401,80 @@ static void java_restore_options(void)
 static int boot_restore(bool recorded,
 			struct measured_upatch **out_set, size_t *out_n)
 {
-	int lock = -1, ret;
+	int lock = -1, root_fd = -1, ret;
 
+	*out_set = NULL;
+	*out_n = 0;
+	/*
+	 * The files a upatch probes or labels are the root file system's,
+	 * which the initrd has below it until the switch.
+	 */
+	if (initrd_mode) {
+		root_fd = open(SYSROOT, O_PATH | O_DIRECTORY | O_CLOEXEC);
+		if (root_fd < 0) {
+			ret = -errno;
+			pr_err("boot-restore: cannot open %s: %s", SYSROOT,
+			       strerror(-ret));
+			return ret;
+		}
+	}
 	if (recorded) {
 		lock = eventlog_lock();
 		if (lock < 0) {
 			pr_err("boot-restore: cannot take the register lock: %s",
 			       strerror(-lock));
-			*out_set = NULL;
-			*out_n = 0;
+			if (root_fd >= 0)
+				close(root_fd);
 			return lock;
 		}
 	}
-	ret = boot_restore_locked(recorded, out_set, out_n);
+	ret = boot_restore_locked(recorded, root_fd, out_set, out_n);
 	if (!ret)
 		java_restore_options();
 	eventlog_unlock(lock);
+	if (root_fd >= 0)
+		close(root_fd);
 	return ret;
 }
 
+static const char *bound_in(const struct chain_init_info *info)
+{
+	return info->initrd ? "initrd" : "root";
+}
+
 /* The binding a verifier needs to recompute the register's public area. */
+static void init_event_tpm(struct json_emit *e,
+			   const struct chain_init_info *info)
+{
+	char pcr_hex[HEXLEN(32)], phase_hex[HEXLEN(32)], anchor_hex[HEXLEN(32)];
+	char writer_hex[HEXLEN(TPM_NV_RSA_BYTES)], name_hex[HEXLEN(TPM_NAME_LEN)];
+
+	hex_encode(info->pcr_before, 32, pcr_hex);
+	hex_encode(info->phase_before, 32, phase_hex);
+	hex_encode(info->name, TPM_NAME_LEN, name_hex);
+	hex_encode(info->anchor_digest, 32, anchor_hex);
+	hex_encode(info->writer_public, sizeof(info->writer_public), writer_hex);
+	json_kv_int(e, "pcr", CHAIN_PCR);
+	json_kv_string(e, "pcr_before", pcr_hex);
+	json_kv_int(e, "phase_pcr", CHAIN_PHASE_PCR);
+	json_kv_string(e, "phase_before", phase_hex);
+	json_kv_string(e, "bound_in", bound_in(info));
+	json_kv_string(e, "nv_name", name_hex);
+	json_kv_string(e, "nv_writer_public", writer_hex);
+	json_kv_string(e, "anchor", info->anchor);
+	json_kv_string(e, "anchor_digest", anchor_hex);
+}
+
+static void init_event_map(struct json_emit *e,
+			   const struct chain_init_info *info)
+{
+	char epoch_hex[HEXLEN(32)];
+
+	hex_encode(info->epoch, sizeof(info->epoch), epoch_hex);
+	json_kv_string(e, "bound_in", bound_in(info));
+	json_kv_string(e, "register_epoch", epoch_hex);
+}
+
 static int append_init_event(const struct measured_upatch *set,
 			     size_t n,
 			     const __u8 cert_sha[32],
@@ -1228,14 +1483,11 @@ static int append_init_event(const struct measured_upatch *set,
 			     const __u8 init_digest[32],
 			     const struct chain_init_info *info)
 {
-	char pcr_hex[HEXLEN(32)], anchor_hex[HEXLEN(32)], chain_hex[HEXLEN(32)];
+	char chain_hex[HEXLEN(32)], tree_hex[HEXLEN(32)];
 	/* Every set entry is a name, its digest and their keys. */
 	size_t cap = size_add(64 * 1024, size_mul(n, UPATCH_NAME_MAX + 128));
-	char name_hex[HEXLEN(TPM_NAME_LEN)], tree_hex[HEXLEN(32)];
-	char writer_hex[HEXLEN(TPM_NV_RSA_BYTES)];
 	char cert_hex[HEXLEN(32)], set_hex[HEXLEN(32)];
 	struct json_emit e = { .cap = cap };
-	char phase_hex[HEXLEN(32)];
 	size_t i;
 	int ret;
 
@@ -1246,15 +1498,11 @@ static int append_init_event(const struct measured_upatch *set,
 	hex_encode(cert_sha, 32, cert_hex);
 	hex_encode(set_digest, 32, set_hex);
 	hex_encode(tree_root, 32, tree_hex);
-	hex_encode(info->pcr_before, 32, pcr_hex);
-	hex_encode(info->phase_before, 32, phase_hex);
-	hex_encode(info->name, TPM_NAME_LEN, name_hex);
-	hex_encode(info->anchor_digest, 32, anchor_hex);
 	hex_encode(info->value, 32, chain_hex);
-	hex_encode(info->writer_public, sizeof(info->writer_public), writer_hex);
 
 	eventlog_record_open(&e, "init", init_digest);
-	json_kv_int(&e, "tpm_reset_count", info->reset_count);
+	if (!info->in_map)
+		json_kv_int(&e, "tpm_reset_count", info->reset_count);
 	json_kv_string(&e, "cert_sha256", cert_hex);
 	json_arr_open(&e, "certs");
 	for (i = 0; i < enrolled.n; i++) {
@@ -1277,16 +1525,10 @@ static int append_init_event(const struct measured_upatch *set,
 		json_obj_close(&e);
 	}
 	json_arr_close(&e);
-	json_kv_int(&e, "pcr", CHAIN_PCR);
-	json_kv_string(&e, "pcr_before", pcr_hex);
-	json_kv_int(&e, "phase_pcr", CHAIN_PHASE_PCR);
-	json_kv_string(&e, "phase_before", phase_hex);
-	json_kv_string(&e, "bound_in",
-		       info->initrd ? "initrd" : "root");
-	json_kv_string(&e, "nv_name", name_hex);
-	json_kv_string(&e, "nv_writer_public", writer_hex);
-	json_kv_string(&e, "anchor", info->anchor);
-	json_kv_string(&e, "anchor_digest", anchor_hex);
+	if (info->in_map)
+		init_event_map(&e, info);
+	else
+		init_event_tpm(&e, info);
 	json_kv_string(&e, "chain", chain_hex);
 	json_obj_close(&e);
 
@@ -1334,17 +1576,55 @@ static int tree_root_at_boot(__u8 out[32])
 	return ret;
 }
 
+static int chain_init_failed(int ret)
+{
+	if (ret == -EEXIST)
+		pr_err("init: the register and this boot's record of it do not match; refusing to bind another before the next %s (tampered)",
+		       register_in_map() ? "boot" : "TPM reset");
+	else if (register_in_map())
+		pr_err("init: the register was not bound: %s", strerror(-ret));
+	else if (ret == -ENODEV)
+		pr_err("tpm: not usable; shirudo requires a TPM 2.0 (tpm_error)");
+	else if (ret == -EACCES)
+		pr_err("tpm: register 0x%08X cannot be bound (tpm_error); on a TPM with owner auth set, supply it via tpm.owner_auth in /etc/shirudo/shirudo.conf",
+		       NV_INDEX);
+	else
+		pr_err("tpm: register extend failed while the LSM is active, so the chain did not advance (tpm_error)");
+	return ret;
+}
+
+static void chain_init_report(const struct chain_init_info *info, size_t n)
+{
+	const char *where = info->initrd ? "initrd" : "root file system";
+
+	if (info->in_map) {
+		pr_info("init: register bound in the %s without a TPM (tpm.mode = none, %zu upatch%s in set); this target can prove its state to no one else",
+			where, n, n == 1 ? "" : "es");
+		return;
+	}
+	pr_info("tpm: register bound in the %s and extended (index 0x%08X, PCR %u anchored, %zu upatch%s in set)",
+		where, NV_INDEX, CHAIN_PCR, n, n == 1 ? "" : "es");
+	if (!info->initrd)
+		pr_warn("tpm: init ran after the initrd; the register's binding can be told from an initrd one by PCR %u",
+			CHAIN_PHASE_PCR);
+	else if (phase_unmeasured(info->phase_before))
+		pr_warn("tpm: PCR %u holds no phase measurement; systemd measures enter-initrd only for a measured UKI boot, so a verifier cannot pin this binding to the initrd by it",
+			CHAIN_PHASE_PCR);
+}
+
 /*
  * Bind this boot's register and extend it by one "init" event covering
  * the restored set, then append the matching eventlog entry. One
  * extension per boot regardless of upatch count (architecture.rst,
  * boot restore); a re-run of init finds the register written and on
- * record and leaves it alone. The register is mandatory: a TPM that
- * cannot be opened or an index that cannot be bound is a hard error
+ * record and leaves it alone. The register is mandatory, in a BPF map
+ * where the images set tpm.mode = none and in the TPM otherwise: a TPM
+ * that cannot be opened or an index that cannot be bound is a hard error
  * (category tpm_error), never an unmeasured init, because an
  * unmeasured target is indistinguishable from a tampered one.
  */
-static int chain_extend_init(struct measured_upatch *set, size_t n)
+static int chain_extend_init(struct measured_upatch *set, size_t n,
+			     bool bootstrap)
 {
 	__u8 cert_sha[32], set_digest[32], tree_root[32], init_digest[32];
 	struct chain_init_info info;
@@ -1364,8 +1644,7 @@ static int chain_extend_init(struct measured_upatch *set, size_t n)
 		max_bytes = cfg.eventlog_max_bytes;
 		full = eventlog_would_exceed(max_bytes);
 		if (full) {
-			pr_err("eventlog %s would exceed eventlog.max_bytes=%llu; "
-			       "refusing chain extend (eventlog_full)",
+			pr_err("eventlog: %s would exceed eventlog.max_bytes %llu; the chain is not extended (eventlog_full)",
 			       eventlog_path(), max_bytes);
 			return -ENOSPC;
 		}
@@ -1399,58 +1678,26 @@ static int chain_extend_init(struct measured_upatch *set, size_t n)
 		pr_err("chain: cannot hash the init event: %s", strerror(-ret));
 		return ret;
 	}
-	ret = chain_init(init_digest, &info);
-	if (ret == -ENODEV) {
-		pr_err("tpm: not usable; shirudo requires a TPM 2.0 "
-		       "(tpm_error)");
-		return ret;
-	}
-	if (ret == -EEXIST) {
-		pr_err("tpm: the register this boot recorded is gone or "
-		       "replaced; refusing to bind another before the next "
-		       "TPM reset (tampered)");
-		return ret;
-	}
-	if (ret == -EACCES) {
-		pr_err("tpm: register 0x%08X cannot be bound (tpm_error); on "
-		       "a TPM with owner auth set, supply it via "
-		       "tpm.owner_auth in /etc/shirudo/shirudo.conf or "
-		       "SHIRUDO_TPM_OWNER_AUTH", NV_INDEX);
-		return ret;
-	}
-	if (ret) {
-		pr_err("tpm: register extend failed, the chain did not advance "
-		       "while the LSM is active (tpm_error); the operator must "
-		       "reconcile");
-		return ret;
-	}
+	ret = chain_init(init_digest, bootstrap, &info);
+	if (ret)
+		return chain_init_failed(ret);
 	if (info.reused) {
-		pr_info("tpm: register already bound this boot; chain "
-			"unchanged (index 0x%08X)", NV_INDEX);
+		if (info.in_map)
+			pr_info("init: register already bound this boot; chain unchanged");
+		else
+			pr_info("tpm: register already bound this boot; chain unchanged (index 0x%08X)",
+				NV_INDEX);
 		return 0;
 	}
 
 	ret = append_init_event(set, n, cert_sha, set_digest, tree_root,
 				init_digest, &info);
 	if (ret) {
-		pr_err("eventlog: append failed after the extend: register and "
-		       "log disagree; the operator must reconcile");
+		pr_err("eventlog: append failed after the extend, so the register is ahead of the log");
 		return ret;
 	}
 
-	pr_info("tpm: register bound in the %s and extended (index 0x%08X, "
-		"PCR %u anchored, %zu upatch%s in set)",
-		info.initrd ? "initrd" : "root file system", NV_INDEX,
-		CHAIN_PCR, n, n == 1 ? "" : "es");
-	if (!info.initrd)
-		pr_warn("tpm: init ran after the initrd; the register's binding "
-			"can be told from an initrd one by PCR %u",
-			CHAIN_PHASE_PCR);
-	else if (phase_unmeasured(info.phase_before))
-		pr_warn("tpm: PCR %u holds no phase measurement; systemd "
-			"measures enter-initrd only for a measured UKI boot, so "
-			"a verifier cannot pin this binding to the initrd by it",
-			CHAIN_PHASE_PCR);
+	chain_init_report(&info, n);
 	return 0;
 }
 
@@ -1463,7 +1710,7 @@ static const struct opt_spec init_opts[] = {
 	[INIT_CHECK_ONLY] = { "--check-only", 0, 0, NULL,
 		"run the pre-flight only; never touch kernel state" },
 	[INIT_JSON] = { "--json", 0, 0, NULL,
-		"with --check-only, print the checks as JSON" },
+		"with --check-only, print the checks as one JSON document" },
 };
 
 static const struct help_section init_help_sections[] = {
@@ -1476,6 +1723,10 @@ static const struct help init_help = {
 		      "to re-run.\nThe pinned link survives the process exit.",
 	.sections   = init_help_sections,
 	.n_sections = ARRAY_SIZE(init_help_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo init --check-only\n"
+		      "  shirudo init --check-only --json\n"
+		      "  shirudo init",
 };
 
 /* Where the state tree is on the root file system, which the initrd binds. */
@@ -1483,7 +1734,14 @@ static int state_source(char *buf, size_t cap)
 {
 	if (!initrd_mode)
 		return strscpy(buf, VAR_LIB, cap);
-	return strsprintf(buf, cap, "%s%s", sysroot(), VAR_LIB);
+	return strsprintf(buf, cap, "%s%s", SYSROOT, VAR_LIB);
+}
+
+static void initrd_leave(void)
+{
+	if (umount2(VAR_LIB, MNT_DETACH) != 0)
+		pr_warn("initrd: detach %s: %s", VAR_LIB,
+			strerror(errno));
 }
 
 /*
@@ -1516,9 +1774,8 @@ static int initrd_enter(void)
 	if (state_source(src, sizeof(src)) < 0)
 		return -ENAMETOOLONG;
 	if (stat(src, &st) != 0 || !S_ISDIR(st.st_mode)) {
-		pr_err("initrd: %s is not a directory; the root file system "
-		       "must be mounted at %s with /var on it or mounted "
-		       "there (x-initrd.mount)", src, sysroot());
+		pr_err("initrd: %s is not a directory; the root file system must be mounted at %s with /var on it or mounted there (x-initrd.mount)",
+		       src, SYSROOT);
 		return -ENOENT;
 	}
 	ret = seal_mkdir_p(VAR_LIB, 0700);
@@ -1541,19 +1798,12 @@ static int initrd_enter(void)
 		ret = 0;
 	}
 	if (ret) {
-		umount2(VAR_LIB, MNT_DETACH);
+		initrd_leave();
 		return ret;
 	}
 	pr_info("initrd: %s bound writable at %s for config recovery",
 		src, VAR_LIB);
 	return 0;
-}
-
-static void initrd_leave(void)
-{
-	if (umount2(VAR_LIB, MNT_DETACH) != 0)
-		pr_warn("initrd: detach %s: %s", VAR_LIB,
-			strerror(errno));
 }
 
 static int init_phase_error(int ret, const char *phase)
@@ -1571,7 +1821,10 @@ static int run_init(void)
 	size_t n = 0;
 	int ret;
 
-	/* Only the run that brings enforcement up may label an unlabelled tree. */
+	/*
+	 * Only the run that brings enforcement up may label an unlabelled
+	 * tree or bind over a register that is already written.
+	 */
 	ret = enforcement_active();
 	if (ret < 0)
 		return init_phase_error(ret, "reading the enforcement state");
@@ -1628,8 +1881,8 @@ static int run_init(void)
 
 	/*
 	 * The record is the eventlog's, which root can hide behind a mount;
-	 * the register is the TPM's, written once this boot by whoever bound
-	 * it. Either says the restore has happened.
+	 * the register is the TPM's, or in the private bpffs, written once
+	 * this boot by whoever bound it. Either says the restore has happened.
 	 */
 	ret = eventlog_boot_init(&rec);
 	if (ret && ret != -ENOENT) {
@@ -1640,18 +1893,16 @@ static int run_init(void)
 	recorded = ret == 0 || chain_bound();
 	ret = boot_restore(recorded, &set, &n);
 	if (ret) {
-		pr_err("init: boot-restore failed; further changes "
-		       "and attestation remain blocked");
+		pr_err("init: boot-restore failed; further changes and attestation remain blocked");
 		xfree(set, n * sizeof(*set));
 		return init_phase_error(ret, "restoring boot upatches");
 	}
 
-	ret = chain_extend_init(set, n);
+	ret = chain_extend_init(set, n, bootstrap);
 	xfree(set, n * sizeof(*set));
 	if (ret) {
-		pr_err("init: incomplete: LSM active and upatches loaded, but "
-		       "the TPM register did not advance");
-		return init_phase_error(ret, "binding the TPM register");
+		pr_err("init: incomplete: LSM active and upatches loaded, but the register did not advance");
+		return init_phase_error(ret, "binding the register");
 	}
 
 	ret = image_boot_complete();
@@ -1688,17 +1939,17 @@ int cmd_init(int argc, const char **argv)
 		}
 	}
 
-	initrd_mode = in_initrd();
-	ret = image_bootstrap_load();
-	if (ret < 0) {
-		pr_err("init: authenticated image settings: %s", strerror(-ret));
-		return 1;
-	}
 	if (json && !check_only) {
 		opt_usage(&p, "--json takes --check-only");
 		return EXIT_USAGE;
 	}
-	preflight_run(&res);
+	initrd_mode = in_initrd();
+	ret = image_bootstrap_load();
+	if (ret < 0 && !check_only) {
+		pr_err("init: authenticated image settings: %s", strerror(-ret));
+		return 1;
+	}
+	preflight_run(&res, min(ret, 0));
 	if (json) {
 		if (print_preflight_json(&res))
 			return 1;

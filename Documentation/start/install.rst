@@ -43,7 +43,8 @@ Packages
      - - ``/usr/bin/shirudo``, linked against the host's shared libraries
        - the helper ``/usr/libexec/shirudo/shirudo-build``
        - ``/usr/bin/shirudo-quote-check``, a static PIE that checks
-         keepalive quotes for a telemetry backend
+         keepalive quotes and node key signatures for a telemetry
+         backend
        - the image generators ``shirudo-gen-image``,
          ``shirudo-gen-runtime`` and ``shirudo-gen-verity`` under
          ``/usr/libexec/shirudo/gen-image/``
@@ -102,6 +103,11 @@ Build the packages
    downloads and builds a static OpenSSL for ``shirudo-quote-check``
    and needs ``perl`` and ``glibc-static`` for it.
 
+   For Rust upatches, see :doc:`/operate/plan/system-requirements`
+   for the BPF sysroot. The operator package suggests
+   ``shirudo-rust-bpf-<version>``, so apt and dnf do not install it
+   automatically.
+
 Install the operator package
 ----------------------------
 
@@ -119,11 +125,15 @@ Install the operator package
    .. code-block:: console
 
       operator$ shirudo build --help
+      usage: shirudo build <input.bpf.c|.bpf.rs|.bpf.o|.jar> [-o <path>] [options]
       ...
-      SHIRUDO_BUILD, /usr/libexec/shirudo/shirudo-build, then shirudo-build on PATH.
+      options:
+        -o, --output <path>          where to write the upatch instead of beside the input, or
       ...
 
-   The second path is where the package installed the helper.
+   The helper prints its options. Where ``shirudo`` finds no helper,
+   it prints the usage and the places it looked instead, the second of
+   them where the package installs it.
 
 Install the target package
 --------------------------
@@ -141,16 +151,19 @@ Install the target package
       shirudo: shirudo-xdp-reconcile.timer enabled for the next boot
       shirudo: shirudo-bpm-repo-update.timer enabled for the next boot
       shirudo: shirudo-bpm-tree-sync.timer enabled for the next boot
+      shirudo: shirudo-enroll.service enabled for the next boot
 
    On an RPM distribution, run
    ``dnf install ./shirudo-target-<version>-<release>.<arch>.rpm``. The RPM
    prints the same lines on its first installation.
 
-   The package enables ``shirudo.service`` and the five timers for the next
-   boot and starts none of them. Starting ``shirudo.service`` by hand does
-   nothing yet, whatever the message says: the unit runs only when
-   ``/run/shirudo/runtime`` is mounted, and the shirudo initrd mounts it at
-   boot. Removing the package disables the units again.
+   The package enables ``shirudo.service``, ``shirudo-enroll.service``
+   and the five timers for the next boot and starts none of them. The
+   ``.deb`` enables them again on every upgrade; mask a unit to keep it
+   off. Starting ``shirudo.service`` by hand does not run
+   ``shirudo init`` yet, whatever the message says. The unit runs only
+   when ``/run/shirudo/runtime`` is mounted, and the shirudo initrd
+   mounts it at boot. Removing the package disables the units again.
 
 2. Check the pre-flight on the target:
 
@@ -224,7 +237,7 @@ packages, with the binaries under ``/usr/local`` unless you set
 Before a target enforces
 ------------------------
 
-Installing ``shirudo-target`` protects nothing by itself. A target
+Installing ``shirudo-target`` starts no enforcement. A target
 enforces once it boots through the shirudo initrd with everything that
 ``init`` verifies there:
 
@@ -232,7 +245,8 @@ enforces once it boots through the shirudo initrd with everything that
   the BPF LSM active and with ``bpf.keyring_unsealed=1
   dm_verity.keyring_unsealed=1``, so that ``init`` can enroll the trusted
   certificates and then seal the ``.bpf`` and ``.dm-verity`` keyrings.
-- A TPM 2.0 that the kernel exposes as ``/dev/tpmrm0``.
+- A Trusted Platform Module (TPM) 2.0 that the kernel exposes as
+  ``/dev/tpmrm0``.
 - The operator's certificate in ``/var/lib/shirudo/keys/cert.der``, which
   the dracut module copies into the initrd.
 - A dm-verity runtime image and a signed config image, built on the
@@ -240,11 +254,8 @@ enforces once it boots through the shirudo initrd with everything that
   configuration that names them.
 - An initrd built with ``shirudo-gen-initrd``, booted from an
   authenticated unified kernel image.
-- A drop-in that makes ``shirudo.service`` run the binary on the runtime
-  image instead of ``/usr/bin/shirudo``, which ``shirudo-gen-runtime``
-  writes. On a protected target shirudo runs only from the runtime image,
-  so the timer services need the same change to work. The generator does
-  not write drop-ins for them.
+- The shipped root-filesystem units, which start
+  ``/run/shirudo/runtime/usr/bin/shirudo`` and need no drop-in.
 
 :doc:`/operate/deploy/boot-integration` sets these up. After the reboot,
 ``shirudo status`` on the target shows ``Status: ok`` with every

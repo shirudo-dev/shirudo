@@ -6,7 +6,8 @@
  * testing/proofs/lean4/Shirudo/Events.lean, with SHA-256 modelled as
  * recording what it is given: for every name of LEN bytes, payload,
  * digest, sequence number and register, chain_upatch_event(),
- * chain_key_event(), chain_tree_event(), chain_fold(),
+ * chain_key_event(), chain_tree_event(), chain_tree_leave_event() with
+ * a tree ID of LEN bytes, chain_fold(),
  * chain_history_step() and chain_init_event() of an empty set hand SHA-256
  * exactly the bytes of the model, and give its digest, or zeros and its
  * error.
@@ -179,9 +180,10 @@ static void upatch_event(const char *tag)
 /* The tag each payload type and direction takes, as the model names it. */
 static void upatch_tags(void)
 {
-	__CPROVER_assert(!strcmp(chain_upatch_tag(UPATCH_TYPE_BPF, true),
+	__CPROVER_assert(!strcmp(chain_upatch_tag(UPATCH_TYPE_SIGNED_BPF, true),
 				 "shirudo-upatch") &&
-			 !strcmp(chain_upatch_tag(UPATCH_TYPE_BPF, false),
+			 !strcmp(chain_upatch_tag(UPATCH_TYPE_SIGNED_BPF,
+						  false),
 				 "shirudo-unload") &&
 			 !strcmp(chain_upatch_tag(UPATCH_TYPE_JAVA, true),
 				 "shirudo-java") &&
@@ -232,6 +234,37 @@ static void tree_event(void)
 				 "seq modulo 2^64, most significant first");
 		at += 8;
 		check_bytes(operation, 32, &at);
+		check_end(at);
+	}
+	check_result(ret, 1, event);
+}
+
+/*
+ * leaveBytes: the tag and its NUL, be64 (u64OfS64 seq), the projection
+ * root, and the tree ID up to strnlen(tree_id, CHAIN_TREE_ID_MAX).
+ */
+static void tree_leave_event(void)
+{
+	size_t cut = min_t(size_t, LEN, CHAIN_TREE_ID_MAX), at = 0, i;
+	__u8 *root = any_bytes(32), event[32];
+	char *tree_id = any_name();
+	__u64 u, v = 0;
+	__s64 seq;
+	int ret;
+
+	u = seq >= 0 ? (__u64)seq :
+	    (__u64)(seq + INT64_MAX + 1) + ((__u64)INT64_MAX + 1);
+	start();
+	ret = chain_tree_leave_event(tree_id, seq, root, event);
+	if (!ret) {
+		check_tag("shirudo-tree-leave", &at);
+		for (i = 0; i < 8; i++)
+			v = v * 256 + hashed[at + i];
+		__CPROVER_assert(v == u,
+				 "seq modulo 2^64, most significant first");
+		at += 8;
+		check_bytes(root, 32, &at);
+		check_bytes(tree_id, cut, &at);
 		check_end(at);
 	}
 	check_result(ret, 1, event);
@@ -312,6 +345,7 @@ void harness(void)
 	upatch_event("shirudo-java-unload");
 	key_event();
 	tree_event();
+	tree_leave_event();
 	fold();
 	history_step();
 	init_event();

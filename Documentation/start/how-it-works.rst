@@ -10,17 +10,18 @@ How it works
 
 This page follows one upatch from a kernel fix to a measured load on a
 target, and back out again. Figure 1 shows the path: the operator host
-builds and signs, an OCI registry stores, the target pulls and loads, its
-kernel checks the signature, its TPM records the change, and the operator
-verifies the record. The numbers in the figure match the steps below. The
-background and internals pages linked from each step explain the
-mechanisms in depth.
+builds and signs, an Open Container Initiative (OCI) registry stores,
+the target pulls and loads, its kernel checks the signature, its Trusted
+Platform Module (TPM) records the change, and the operator verifies the
+record. The numbers in the figure match the steps below. The background
+and internals pages linked from each step explain the mechanisms in
+depth.
 
 .. figure:: /images/start-how-it-works.svg
    :alt: The operator host builds, signs and pushes to an OCI registry. The
-         target pulls, its kernel checks the signature and runs the loader,
-         its TPM extends the register and signs evidence, which the
-         operator verifies.
+         target pulls from the registry, its kernel checks the signature
+         and runs the loader, and its TPM extends the register and signs
+         evidence, which the operator verifies.
 
    Figure 1. The life of a upatch. Only the operator host holds the
    signing key, and only the target's TPM signs evidence.
@@ -28,16 +29,17 @@ mechanisms in depth.
 Before the first upatch
 -----------------------
 
-A target enforces nothing until ``shirudo init`` has run. In production,
-systemd runs it from the initrd of a measured unified kernel image (UKI),
-before the root file system starts other workloads. ``init`` mounts the
-runtime image whose dm-verity root hash the UKI carries, and the config
-image whose signed root hash the kernel checks against its trusted keys,
-among them the sealed ``.dm-verity`` keyring. It enrolls the trusted certificates in the kernel's
-``.bpf`` keyring and seals it, loads the BPF LSM programs embedded in the
-binary, restores the upatches archived on earlier boots and binds this
-boot's measurement register in the TPM. The root file system runs ``init``
-a second time to take over what the initrd set up.
+A target enforces only once ``shirudo init`` has run. In production,
+systemd runs it from the initrd of a measured unified kernel image
+(UKI), before the root file system starts other workloads. ``init``
+mounts the runtime image whose dm-verity root hash the UKI carries, and
+the config image whose signed root hash the kernel checks against its
+trusted keys, among them the sealed ``.dm-verity`` keyring. It enrolls
+the trusted certificates in the kernel's ``.bpf`` keyring and seals it,
+loads the BPF LSM programs embedded in the binary, restores the upatches
+archived on earlier boots and binds this boot's measurement register in
+the TPM. The root file system runs ``init`` a second time to take over
+what the initrd set up.
 
 From then on, the kernel accepts BPF programs from userspace only through
 a signed loader. :doc:`/internals/boot-flow` describes the two runs, and
@@ -67,7 +69,7 @@ Build and sign
 
    The same command with ``--unload`` builds the unload directive that
    removes the upatch later. :doc:`/concepts/background/bpf-signing`
-   explains the kernel's side of the scheme.
+   explains how the kernel checks the signature.
 
 Package and publish
 -------------------
@@ -151,14 +153,16 @@ Attest
 
 7. The operator chooses a fresh nonce, and ``shirudo attest
    --nonce=<hex>`` on the target produces evidence: a TPM quote over the
-   PCRs and a TPM certification of the register, both signed by the TPM's
+   platform configuration registers (PCRs) and matching register
+   certifications on either side of the quote, all signed by the TPM's
    attestation key, together with this boot's eventlog records. On the
    operator host, ``shirudo attest predict`` computes the register value
    the shipped certificates and artifacts must produce, and ``shirudo
-   attest verify`` checks the signatures and the nonce, replays the records
-   to the certified value and compares it with that expectation. Neither
-   command opens a TPM. :doc:`/operate/run/attest` shows the procedure, and
-   :doc:`/concepts/background/tpm` explains the TPM operations.
+   attest verify`` checks the signatures and the nonce, replays the
+   records to the certified value and compares it with that expectation.
+   Neither command opens a TPM. :doc:`/operate/run/attest` shows the
+   procedure, and :doc:`/concepts/background/tpm` explains the TPM
+   operations.
 
 Export
 ------
@@ -167,11 +171,11 @@ Two more timers send telemetry while upatches run.
 ``shirudo-map-export.timer`` runs ``shirudo upatch map --all``, which reads
 the maps of every loaded upatch, runs their serializers and signed Lua
 decoders, and sends the records to the destinations the config image's
-``map_export`` settings name. It runs five seconds after the previous run
-ends. ``shirudo-keepalive.timer`` runs ``shirudo status --otel`` a minute
-after the previous run ends, which sends the target's status record and
-the TPM's quote of it as an OTLP log record when an endpoint is
-configured.
+``map_export`` settings name. It runs 60 to 75 seconds after the previous
+run ends. ``shirudo-keepalive.timer`` runs ``shirudo status --otel`` 60 to
+75 seconds after the previous run ends, which sends the target's status record and
+the TPM's quote of it as an OpenTelemetry Protocol (OTLP) log record
+when an endpoint is configured.
 
 Telemetry carries no proof of origin. The quote shows that a keepalive
 arrived as the target's attestation key signed it, but the record is

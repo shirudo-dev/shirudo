@@ -2,15 +2,28 @@
 # Copyright (c) 2026 Authors of shirudo
 # shellcheck shell=bash
 
+# A script run through a shirudo command sets prog to that command.
 die()
 {
-	printf '%s: %s\n' "${0##*/}" "$*" >&2
+	printf '%s: %s\n' "${prog:-${0##*/}}" "$*" >&2
 	exit 1
 }
 
 require_command()
 {
 	command -v "$1" >/dev/null || die "$2"
+}
+
+# A target takes only ML-DSA-87 certificates and refuses any other at
+# boot, when it no longer comes up protected: have the helper find one
+# among the certificates while the image is still being made.
+check_certificates()
+{
+	local builder=$1
+
+	shift
+	[ $# -eq 0 ] || "$builder" keys check "$@" ||
+		die 'an image takes only ML-DSA-87 certificates'
 }
 
 require_new_output()

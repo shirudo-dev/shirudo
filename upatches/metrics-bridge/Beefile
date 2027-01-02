@@ -1,0 +1,11 @@
+[package]
+name = "metrics-bridge"
+description = "shirudo metrics bridge: counters and gauges that Java shields report with a stat() under the nonce their JVM bound"
+license = "GPL-2.0 OR BSD-2-Clause"
+authors = ["Authors of shirudo"]
+
+[[upatches]]
+source = "metrics-bridge.bpf.c"
+
+[upatches.tree]
+id = "metrics-bridge"

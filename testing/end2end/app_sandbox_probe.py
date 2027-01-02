@@ -6,6 +6,12 @@
     app_sandbox_probe.py setup <dir>   make the files the checks work on
     app_sandbox_probe.py run <dir>     print "<check> allowed|denied" for
                                        each operation the sandbox rules on
+    app_sandbox_probe.py stack <dir> <program>
+                                       run the checks in a child that
+                                       executes <program>, the probe's
+                                       interpreter, then make the files
+                                       again and run them here, each
+                                       line after "child " or "parent "
 
 A check is denied when the kernel refuses it with EACCES, and allowed
 with any other outcome: a connection nobody accepts was still let out.
@@ -103,20 +109,32 @@ def checks(work):
     ]
 
 
-def run(work):
+def run(work, prefix=""):
     for name, check in checks(work):
         try:
             check()
             verdict = "allowed"
         except OSError as error:
             verdict = "denied" if error.errno == errno.EACCES else "allowed"
-        print(name, verdict)
+        print(prefix + name, verdict, flush=True)
+
+
+def stack(work, program):
+    child = subprocess.run([program, os.path.abspath(__file__), "run", work],
+                           check=True, stdout=subprocess.PIPE, text=True)
+    for line in child.stdout.splitlines():
+        print("child", line, flush=True)
+    setup(work)
+    run(work, "parent ")
 
 
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] not in ("setup", "run"):
+    if len(sys.argv) == 4 and sys.argv[1] == "stack":
+        stack(sys.argv[2], sys.argv[3])
+    elif len(sys.argv) == 3 and sys.argv[1] in ("setup", "run"):
+        {"setup": setup, "run": run}[sys.argv[1]](sys.argv[2])
+    else:
         sys.exit(__doc__)
-    {"setup": setup, "run": run}[sys.argv[1]](sys.argv[2])
 
 
 if __name__ == "__main__":

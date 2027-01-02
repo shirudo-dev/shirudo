@@ -14,8 +14,11 @@
 #include <shirudo/types.h>
 #include <shirudo/upatch.h>
 
+struct upatch_config;
+
 struct upatch_pins {
 	bool	has_link;
+	bool	has_config;
 	__u32	nr_links;
 	__u32	first_link;
 	__u32	last_link;
@@ -26,21 +29,47 @@ struct upatch_pins {
 void upatch_pins_note(struct upatch_pins *pins, const char *entry);
 bool upatch_pins_loaded(const struct upatch_pins *pins);
 
-/* Whether the pins are the links of an upatch of nr_attach non-XDP programs. */
+/* Whether the pins are the links of a upatch of nr_attach non-XDP programs. */
 bool upatch_pins_complete(const struct upatch_pins *pins, __u32 nr_attach);
 
-/* 0, or a negative errno; -ENOENT when the upatch has no pin directory. */
+/*
+ * 0, or a negative errno; -ENOENT when the upatch has no pin directory.
+ * On an error out holds no pins, whatever was read before it.
+ */
 int upatch_pins_read(const char *name, struct upatch_pins *out);
 
 /*
  * By name alone, so a caller without the task mark adds no denied
- * BPF_OBJ_GET to the tamper counters.
+ * BPF_OBJ_GET to the tamper counters. 1 when loaded, 0 when not or
+ * without a pin directory, -errno when the directory cannot be read.
  */
-bool upatch_loaded_pins(const char *name);
+int upatch_loaded_pins(const char *name);
+
+/*
+ * 1 when the upatch has its pin directory, loaded or part way there, 0
+ * when it has none, otherwise -errno: a pin directory that cannot be
+ * looked at may hold a link, so it is never taken for none.
+ */
+int upatch_pinned(const char *name);
+
+/*
+ * The binding a config upatch's pin directory records: 0, -ENODATA for
+ * a upatch that is no config, -ENOENT without a pin directory, -EINVAL
+ * for a record that does not parse.
+ */
+int upatch_pin_config(const char *name, struct upatch_config *out);
+
+/*
+ * The number of loaded config upatches whose binding names base, with
+ * the first one's name in first; -errno when the pin directories cannot
+ * be read.
+ */
+int upatch_configs_of(const char *base, char *first, size_t cap);
 
 /*
  * Calls cb for each link_<n> pin, in directory order, and stops at the
- * first nonzero return, which it returns.
+ * first nonzero return, which it returns; -errno when a read of the
+ * directory fails.
  */
 int upatch_each_link(const char *name,
 		     int (*cb)(__u32 index, const char *pin, void *ctx),
@@ -63,6 +92,14 @@ int upatch_xdp_prog_open(const char *name, __u32 index, __u32 *id);
  * -ENAMETOOLONG, -EINVAL when it is not a hash, or the -errno of the read.
  */
 int upatch_pin_payload(const char *name, __u8 out[UPATCH_PAYLOAD_HASH_LEN]);
+
+/*
+ * The path a load recorded for the first uprobe or uretprobe program of
+ * name, a string in out: 0, -ENAMETOOLONG, -ENODATA when the upatch has
+ * none, -EINVAL for a NUL in it, -ERANGE when it does not fit in cap, or
+ * the -errno of the read.
+ */
+int upatch_pin_uprobe_path(const char *name, char *out, size_t cap);
 
 /*
  * Calls cb with the name of each upatch that has a pin directory and stops

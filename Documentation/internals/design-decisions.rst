@@ -69,12 +69,21 @@ shirudo.
 The cost is latency: a fix reaches a target at its next update run, not
 when the operator publishes it.
 
+Which tree a target follows is part of its signed config, or the answer
+of a tree service the signed config names. The service is asked, never
+connects in, and chooses among trees the operator signed: what a target
+loads still comes from the registry and is verified as before, and a
+target leaves the tree it follows for another one only when the other
+tree's signed publication accepts it. The record of which target
+follows which tree lives with whoever runs the service. shirudo itself
+still holds no inventory.
+
 Stateless operator
 ------------------
 
-The operator writes only its keypair (``shirudo genkey``) and the
+The operator writes only its key pair (``shirudo genkey``) and the
 artifacts and reports the caller names. It keeps no caches, no state
-files, no logs of its own and no record of targets.
+files, no logs and no record of targets.
 
 An operator host can then be rebuilt from the key alone, and there is no
 operator state to tamper with or to leak. Every expectation a verifier
@@ -98,7 +107,7 @@ ML-DSA-87 only
 --------------
 
 shirudo signs with ML-DSA-87 (FIPS 204, the largest parameter set) and
-nothing else. ``shirudo genkey`` has no algorithm option, and the
+no other algorithm. ``shirudo genkey`` has no algorithm option, and the
 signer, ``shirudo keys vouch`` and ``shirudo image verify`` refuse other
 keys.
 
@@ -106,14 +115,14 @@ One algorithm means no negotiation and no downgrade. A key that anchors
 a fleet's trust has to outlive hardware generations, so it gets the
 largest margin of the post-quantum parameter sets, for about 2 KiB more
 per signature than the smallest. The kernel verifies ML-DSA natively, so
-the target needs no code of its own for it.
+the target needs no code for it.
 
 The costs: OpenSSL 3.5 or later on both sides, ``CONFIG_CRYPTO_MLDSA``
 in the target kernel, and signatures of several kilobytes. TPM evidence
-stays classical, because TPMs sign with ECDSA and RSA. The target checks
-the algorithm of the certificates its pre-flight reads; it does not check
-repository certificates or certificates a signed config adds, which
-:doc:`/security/threat-model` lists.
+stays classical, because TPMs sign with ECDSA and RSA. The kernel does
+not know the rule: it verifies with whatever key its keyrings hold, so
+the target keeps it by enrolling ML-DSA-87 certificates alone and by
+verifying its own signatures only under one.
 
 A per-boot NV register
 ----------------------
@@ -133,8 +142,16 @@ whose extension command the kernel guards. The register follows the
 construction of systemd's NvPCRs and adds the authorized writer.
 :doc:`measurement-register` has the details.
 
-A TPM 2.0 is mandatory. There is no unmeasured mode, because an
-unmeasured target cannot be told from a tampered one.
+A TPM 2.0 is mandatory unless the authenticated bootstrap settings say
+``tpm.mode = none``. A TPM that does not answer is never taken for that
+setting: ``init`` fails, because a target that fell back by itself could
+not be told from a tampered one. Without a TPM the same events go to a
+register in a BPF map, which catches drift on the target and proves
+nothing to anyone else (:ref:`register-map`). A mode without a register
+was rejected, since the undo of an interrupted load and the check of the
+eventlog both compare with it. So was a sealed file, which outlives the
+boot whose state it describes and which a write to the block device
+changes.
 
 Enforcement from the initrd
 ---------------------------
@@ -228,12 +245,13 @@ A tree key the node never parses
 
 The node's parser of a tree publication, ``tree_parse()``, skips an
 operation's ``fixes``. ``bpm tree append`` carries each earlier
-operation's ``fixes`` into the next generation from a second read of
-its own over the previous publication's bytes, with the JSON reader of
+operation's ``fixes`` into the next generation from a second read of the
+previous publication's bytes, with the JSON reader of
 :src:`util/json.c`, in the operator's helper. The shared emitter,
 ``tree_emit_publication()``, takes an optional callback that adds keys
-after an operation's ``artifact``, which the publisher passes and
-nothing else does.
+after an operation's ``artifact``, and one that adds keys to the
+publication before its ``base``, which the publisher passes and nothing
+else does.
 
 ``tree_parse()`` is the node's parser of registry input. A key it reads
 is a key a malformed document can make the node refuse, and ``fixes`` is
@@ -245,6 +263,32 @@ operation keys that the publisher passes and the node leaves ``NULL``,
 would read it once, at the price of a change to the node's parser and
 to the ``bpm-tree-reader`` and ``bpm-tree-sync-model`` proofs that
 include it.
+
+A merged tree is a tree of copies
+---------------------------------
+
+A tree that follows other trees, such as one for a fleet that takes a
+base tree and a network tree, could be a list of trees the node syncs.
+Every check of a node is computed for one tree and one sequence number:
+the operation digest covers ``seq``, and the history root, the
+projection root, the ``tree_op`` event in the register and the status
+a backend derives from them are keyed by tree and ``seq``. A node on
+several trees would need all of them changed, in the target.
+
+A merged tree is instead an ordinary signed tree that holds the union
+of what its sources hold: copies of their operations in effect, and
+deletes of what they no longer hold, with its own sequence numbers and
+digests. The union reads each source's snapshot, not its history, so
+its result does not depend on the order the sources are named in or on
+when each published, and a merged tree named as a source counts as the
+sources it merges. The publisher does the merge, on the operator's side: the
+target, ``tree sync``, the register and ``attest verify`` do not know a
+merged tree from any other, and the target's code does not grow. The
+two keys that record the merge, ``merge`` and ``from``, are keys
+``tree_parse()`` skips, like ``fixes`` above, and their parser is
+linked into ``shirudo-build`` alone. The cost is that a merged tree
+lags its sources until the publisher copies them, and that its
+artifacts are named in two trees.
 
 A keepalive key for each run
 ----------------------------
@@ -263,6 +307,35 @@ cost matters is to keep the key under a persistent handle,
 a persistent index concerns the measurement register and does not
 forbid it, but it adds TPM state that outlives a boot: a handle to
 allocate, to find taken, and to clear on decommission.
+
+No file state in the evidence
+-----------------------------
+
+A uprobe works in the inode its load found at the signed path, and a
+policy label is an xattr of an inode. Whether that path still names
+that inode changes with a rename, and no register event records it
+(:ref:`R21 <tm-r21>` and :ref:`R23 <tm-r23>` of
+:doc:`/security/threat-model`). ``status`` reports it as
+``BinariesCovered``, and the keepalive carries that condition and the
+verdict in the body the TPM quotes.
+
+The evidence of ``shirudo attest`` does not carry it. ``attest verify``
+checks what the operator can compute or pin: the register from the
+certificate, the artifacts and the eventlog, and the PCR values the
+operator expects. The device and inode of a file, or the build ID read
+from it when the evidence is collected, are values the target reads in
+its own mount namespace and writes about itself. The operator has no
+input to compute them from, so a line of the verifier that passed on
+them would claim a check that did not happen. The keepalive is no
+different in that: its quote says which node sent the body and when by
+the TPM's clock, but not whether the body is true. The backend lists the
+conditions under the check it calls ``reported``.
+
+The cost is that an operator who reads evidence alone does not learn of
+a replaced file. The next boot probes and labels the file it finds at
+the path, and the evidence changes only when that boot leaves a upatch
+out of the measured set, for a uprobe target that is gone or another
+build.
 
 Related
 -------

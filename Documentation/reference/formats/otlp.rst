@@ -52,44 +52,47 @@ Transport
      - ``Content-Type: application/json``,
        ``Content-Encoding: gzip`` when compression is on,
        ``User-Agent: shirudo OTel-OTLP-Exporter-C/1``, the configured
-       headers and ``X-Tenant-ID``.
+       headers and ``Authorization: Bearer <token>``
+       with the token of the file ``tenant.token_file`` names, when it
+       names one, or the node token (:doc:`node-token`) with
+       ``enroll.provider = token``. A collector that answers 401 to a
+       node token gets the request once more, with a new one.
    * - Compression
      - ``none`` (default) or ``gzip``.
    * - TLS
      - TLS 1.3 only, hybrid ML-KEM key exchange
-       (``X25519MLKEM768``, ``SecP256r1MLKEM768``). A host listed in
-       ``tls.classical_hosts`` may also use ``X25519`` and
-       ``secp256r1``, see :doc:`/reference/configuration`.
+       (``SecP384r1MLKEM1024``, ``X25519MLKEM768``,
+       ``SecP256r1MLKEM768``). A host listed in
+       ``tls.classical_hosts`` may also use ``secp384r1``,
+       ``secp521r1`` and ``X25519``, see :doc:`/reference/configuration`.
    * - Cleartext
      - ``http://`` only to ``localhost``, ``127.0.0.1`` or ``[::1]``,
        unless insecure mode is on. Other schemes are refused.
    * - Insecure mode
-     - ``--otel-insecure`` or ``map_export.otel_insecure = true``
-       allows ``http://`` to any host and turns off certificate and
-       host name verification for ``https://``. shirudo prints a
-       warning for each export.
+     - ``map_export.otel_insecure = true`` allows ``http://`` to any
+       host and turns off certificate and host name verification for
+       ``https://``. shirudo prints a warning for each export.
    * - Credentials in the URL
      - Refused.
    * - Timeout
      - Per attempt, ``OTEL_EXPORTER_OTLP_TIMEOUT`` in milliseconds, 1
-       to 120000, default 10000.
+       to 120000, default ``10000``.
    * - Success
      - HTTP ``200`` only, unless the response reports
        ``partialSuccess`` with ``rejectedLogRecords`` or
        ``rejectedDataPoints`` above zero.
    * - Retries
-     - ``map_export.otel_retries`` or ``--otel-retries``, 0 to 10,
-       default 3, after the first attempt. Retried: HTTP ``429``,
-       ``502``, ``503``, ``504``, and failures to resolve, connect,
-       send or receive, and timeouts. Any other response fails at
-       once.
+     - ``map_export.otel_retries``, 0 to 10, default 3, after the first
+       attempt. Retried: HTTP ``429``, ``502``, ``503``, ``504``, and
+       failures to resolve, connect, send or receive, and timeouts. Any
+       other response fails at once.
    * - Backoff
      - The response's ``Retry-After``, at most 30 seconds, else a
        random delay up to 250 ms doubled per retry, at most 4 s.
    * - Response size
-     - A response body over 65535 bytes fails the export.
+     - A response body over 65,535 bytes fails the export.
    * - Request size
-     - ``map_export.otlp_max_bytes``, default 4194304, at most
+     - ``map_export.otlp_max_bytes``, default ``4194304``, at most
        8388608, before compression. A larger document fails with
        ``E2BIG``.
 
@@ -104,10 +107,8 @@ shirudo picks the first that is set:
 
    * - Source
      - URL used
-   * - ``--otel-endpoint=<url>`` (``upatch map`` only)
-     - ``<url>`` plus the signal path
    * - ``map_export.otel_endpoint`` (``status --otel`` and
-       ``upatch map --all``)
+       ``upatch map``)
      - The value plus the signal path
    * - ``OTEL_EXPORTER_OTLP_LOGS_ENDPOINT``,
        ``OTEL_EXPORTER_OTLP_METRICS_ENDPOINT``
@@ -131,7 +132,8 @@ Environment
 For each ``OTEL_EXPORTER_OTLP_<setting>`` below, the signal variable
 ``OTEL_EXPORTER_OTLP_LOGS_<setting>`` or
 ``OTEL_EXPORTER_OTLP_METRICS_<setting>`` takes precedence. The systemd
-services read them from ``/etc/shirudo/map-export.env``.
+services read them from ``etc/shirudo/map-export.env`` of the config
+image.
 
 .. list-table::
    :header-rows: 1
@@ -146,15 +148,14 @@ services read them from ``/etc/shirudo/map-export.env``.
    * - ``OTEL_EXPORTER_OTLP_COMPRESSION``
      - ``none`` or ``gzip``
    * - ``OTEL_EXPORTER_OTLP_HEADERS``
-     - ``<name>=<value>[,<name>=<value>...]``, at most 16384 bytes.
+     - ``<name>=<value>[,<name>=<value>...]``, at most 16,384 bytes.
        Blanks around names and values are dropped and values are
        percent-decoded. Refused: a name that is not an HTTP token (RFC
        9110), a value that holds a control character other than tab
        before or after decoding, ``%00`` included, and the names
        ``Content-Type``, ``Content-Encoding``, ``Content-Length``,
-       ``Host`` and ``User-Agent``. One ``X-Tenant-ID`` is allowed and
-       must be a valid tenant id. A tenant id from the command line or
-       the config replaces it.
+       ``Host`` and ``User-Agent``. ``Authorization`` is refused when
+       ``tenant.token_file`` names a file.
    * - ``OTEL_EXPORTER_OTLP_CERTIFICATE``
      - CA bundle for the collector's certificate.
    * - ``OTEL_EXPORTER_OTLP_CLIENT_CERTIFICATE``,
@@ -162,10 +163,6 @@ services read them from ``/etc/shirudo/map-export.env``.
      - Client certificate and key for mutual TLS. Both or neither.
    * - ``OTEL_EXPORTER_OTLP_TIMEOUT``
      - Milliseconds, 1 to 120000.
-
-A tenant id, from ``--tenant-id=<id>`` or ``map_export.tenant_id``, is 1
-to 128 characters from ``A-Z``, ``a-z``, ``0-9``, ``.``, ``_`` and
-``-``. shirudo sends it as ``X-Tenant-ID``.
 
 .. _otlp-resource-scope:
 

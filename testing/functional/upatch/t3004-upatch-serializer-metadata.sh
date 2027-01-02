@@ -34,13 +34,11 @@ case "$SHB" in
 *)  B="$(pwd)/$SHB" ;;
 esac
 
-( cd .. && "$B" testing/fixtures/arena-tree-serializer.bpf.c \
-	-o "$WORK/arena-tree-serializer.upatch" \
-	--vmlinux vendor/linux/vmlinux.h --name arena-tree-serializer \
-	--key "$WORK/k.pem" --cert "$WORK/c.der" ) >/dev/null 2>&1 ||
-	test_skip_all "arena serializer build failed (kernel/toolchain lacks arena support?)"
-
 test_expect_success 'arena serializer upatch carries UPGM serializer metadata' '
+	(cd .. && "$B" testing/fixtures/arena-tree-serializer.bpf.c \
+		-o "$WORK/arena-tree-serializer.upatch" \
+		--vmlinux vendor/linux/vmlinux.h --name arena-tree-serializer \
+		--key "$WORK/k.pem" --cert "$WORK/c.der" >&2) &&
 	"$CHECK" "$WORK/arena-tree-serializer.upatch"
 '
 
@@ -104,6 +102,11 @@ expect_build_error() {
 		>"$WORK/build.log" 2>&1; then return 1; fi
 	grep -Fq "$message" "$WORK/build.log"
 }
+test_expect_success 'builder rejects arena globals it cannot initialize' '
+	cp fixtures/arena-tree-serializer.bpf.c "$WORK/arena-global.bpf.c" &&
+	printf "%s\n" "int initial_value SEC(\".addr_space.1\") = 7;" >>"$WORK/arena-global.bpf.c" &&
+	expect_build_error arena-global.bpf.c "gen_loader does not support global __arena variables"
+'
 test_expect_success 'builder rejects serializers without output map' '
 	expect_build_error no-output.bpf.c "requires shirudo_ser output map"
 '

@@ -4,7 +4,8 @@
 #
 # jobs/tree-ingest refuses input that is not what `bpm tree show
 # --walk` prints, a walk whose segments do not join up, a failed `bpm
-# tree show` and another manifest for a generation it has loaded, each
+# tree show`, a tenant that is not a tenant's name or not known, and
+# another manifest for a generation it has loaded for the tenant, each
 # with a message and without inserting anything. The first form of the
 # job, which runs the command, is shown with test/stub-shirudo.sh.
 
@@ -49,11 +50,13 @@ refused 'cut short' -e 's/"head".*//'
 refused 'an array' -e 's/^/[/' -e 's/$/]/'
 refused 'two objects' -e p
 refused 'a line per value' -e 's/^.*"document"://' -e 's/}$//'
+refused 'no schema' -e 's/^{"schema":1,/{/'
+refused 'input schema 2' -e 's/^{"schema":1/{"schema":2/'
 refused 'no manifest digest' -e 's/"manifest_digest":"sha256:4c1d[0-9a-f]*",//'
 refused 'no document' -e 's/"document"/"documents"/'
 refused 'digest without algorithm' -e 's/"manifest_digest":"sha256:4c1d/"manifest_digest":"4c1d/'
 refused 'short digest' -e 's/"layer_digest":"sha256:9ecc/"layer_digest":"sha256:9ec/'
-refused 'schema 2' -e 's/"schema":1/"schema":2/'
+refused 'schema 2' -e 's/"document":{"schema":1/"document":{"schema":2/'
 refused 'tree_id' -e 's/"tree_id":"fleet-base"/"tree_id":"fleet base"/'
 refused 'generation' -e 's/"generation":3/"generation":"3"/'
 refused 'negative seq' -e 's/"seq":2/"seq":-2/'
@@ -83,6 +86,10 @@ refused 'generation going back' -e '3s/"generation":5/"generation":4/'
 refused 'another tree' -e '3s/"tree_id":"fleet-segments"/"tree_id":"fleet-base"/'
 refused 'operation below base' -e '3s/{"seq":5,/{"seq":4,/'
 refused 'no operations' -e '3s/"operations":\[.*\],"head"/"operations":[],"head"/'
+refused 'a segment after the head' -e '$p' \
+	-e '$s/{"schema":1,"manifest_digest":"sha256:d3a7/{"schema":1,"manifest_digest":"sha256:e3a7/' \
+	-e '$s/"segment_manifest_digest":"sha256:6d874c2a441593d937a66d27d58cca6543b135e2acf935d266549cb05560bcf9"/"segment_manifest_digest":"sha256:d3a73b8567e64b41fccdb4f8c7376c18ca7f863b7363ae12091fbe4e82f01e0f"/' \
+	-e '$s/"generation":6/"generation":7/'
 refused 'key twice in a segment' -e '2s/"generation":4/"generation":4,"generation":4/'
 input=$show
 echo 'rows after the refusals:'
@@ -107,6 +114,18 @@ STUB_SHOW_OUTPUT=$show SHIRUDO=$test/stub-shirudo.sh \
 	TREE_REFERENCE=tree TREE_CERT=/certs/operator.pem "$job" 2>&1
 
 refused 'another manifest' -e 's/"manifest_digest":"sha256:4c1d/"manifest_digest":"sha256:5c1d/'
+
+status=0
+"$job" --tenant Acme --input "$show" 2>&1 || status=$?
+printf 'tenant not a name: status %d\n' "$status"
+status=0
+"$job" --tenant initech --input "$show" 2>&1 || status=$?
+printf 'unknown tenant: status %d\n' "$status"
+"$job" --tenant acme --input "$show" 2>&1
+status=0
+sed 's/"manifest_digest":"sha256:4c1d/"manifest_digest":"sha256:5c1d/' "$show" |
+	"$job" --tenant acme --input - 2>&1 || status=$?
+printf 'another manifest in a tenant: status %d\n' "$status"
 
 # One segment of a walk under another manifest than the loaded one
 # refuses the whole walk, also the segments that are new.

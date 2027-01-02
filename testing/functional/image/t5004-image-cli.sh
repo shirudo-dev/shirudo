@@ -29,7 +29,7 @@ refused() {
 	if "$H" "$ROOT" "$@" >"$WORK/output" 2>"$WORK/error"; then
 		return 1
 	fi
-	grep -Eq "image mode:|target:|keys revoke:" "$WORK/error" &&
+	grep -Eq "^(image mode|bpm [a-z ]+|keys add|keys revoke):" "$WORK/error" &&
 	grep -q "signed.*config" "$WORK/error"
 }
 
@@ -38,7 +38,7 @@ test_expect_success 'local repository mutations fail before changing config or k
 	cp "$REG/keep.conf" "$WORK/before.conf" &&
 	refused bpm config register add new oci://example.invalid --cert "$WORK/host.der" &&
 	refused bpm config register remove keep &&
-	refused bpm config register rm keep &&
+	refused bpm config register remove keep &&
 	cmp "$REG/keep.conf" "$WORK/before.conf" &&
 	grep -qx host-key "$WORK/host.der" &&
 	test ! -e "$REG/new.conf"
@@ -56,7 +56,7 @@ test_expect_success 'local key changes explain signed revocation and reboot enro
 
 test_expect_success 'read-only repository listing and command help remain available' '
 	"$H" "$ROOT" bpm config register list >"$WORK/list" &&
-	grep -qx "  keep" "$WORK/list" &&
+	grep -q "^  keep " "$WORK/list" &&
 	"$H" "$ROOT" keys add --help &&
 	"$H" "$ROOT" keys revoke --help &&
 	"$H" "$ROOT" bpm key add --help &&

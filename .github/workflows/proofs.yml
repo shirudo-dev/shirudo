@@ -1,21 +1,21 @@
 name: Proofs
 
 # The proofs take hours of CPU, longer than a pull request should wait:
-# they run on what lands on main, and a series runs the ones its change
-# reaches before it is sent, as Documentation/contribute/testing/proofs.rst
-# says.
+# they run every night on what main holds, and a series runs the ones its
+# change reaches before it is sent, as
+# Documentation/contribute/testing/proofs.rst says. A failure names its
+# proof and the function it reads, so a night of merges needs no
+# bisecting.
 on:
-  push:
-    branches:
-      - main
+  schedule:
+    - cron: '17 2 * * *'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A push while the proofs run queues its run behind them rather than
-# cancelling them: pushes closer together than a run takes would leave
-# main without a finished one. GitHub keeps only the newest run waiting.
+# A run started while the proofs run waits behind them rather than
+# cancelling them. GitHub keeps only the newest run waiting.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
@@ -23,7 +23,7 @@ concurrency:
 jobs:
   # Shard <k> of <n> runs every <n>th proof of proofs.list from the
   # <k>th, but those ci-skip.list names, one at a time: the runner's
-  # 7 GB is for one proof, not two. proofs.sh caps each proof's memory
+  # 16 GB is for one proof, not two. proofs.sh caps each proof's memory
   # and time well within the job's. CBMC reads the headers of the C
   # library and of the libraries the harnesses include through the
   # runner's gcc, so the job runs on the Ubuntu release the proofs are

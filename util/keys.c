@@ -66,6 +66,26 @@ static int keys_read_der_at(int dirfd, const char *name, __u8 **out,
 	return ret;
 }
 
+int keys_read_authority(const char *path, struct cert *cert)
+{
+	size_t len;
+	__u8 *buf;
+	int fd, ret;
+
+	if (!image_config_active())
+		return cert_read_file(path, cert);
+	fd = image_open_relative(path[0] == '/' ? path + 1 : path, O_RDONLY);
+	if (fd < 0)
+		return fd;
+	ret = keys_read_der_fd(fd, &buf, &len);
+	close(fd);
+	if (ret)
+		return ret;
+	ret = cert_read_memory(buf, len, cert);
+	xfree(buf, len + 1);
+	return ret;
+}
+
 int keys_read_der(const char *path, __u8 **out,
 		  size_t *out_sz)
 {
@@ -104,6 +124,34 @@ int keys_read_der(const char *path, __u8 **out,
 	return 0;
 }
 
+static int keys_cert_require_mldsa87(const struct cert *cert, const char *what)
+{
+	char name[64] = {};
+	bool named;
+
+	if (cert_is_mldsa87(cert))
+		return 0;
+	named = !cert_key_algorithm(cert, name, sizeof(name));
+	pr_err("keys: %s is %s; shirudo accepts only ML-DSA-87", what,
+	       named ? name : "of an unknown algorithm");
+	return -EKEYREJECTED;
+}
+
+int keys_require_mldsa87(const __u8 *der, size_t der_sz, const char *what)
+{
+	struct cert cert = {};
+	int ret;
+
+	ret = cert_read_der(der, der_sz, &cert);
+	if (ret) {
+		pr_err("keys: %s is not a DER certificate", what);
+		return ret;
+	}
+	ret = keys_cert_require_mldsa87(&cert, what);
+	cert_free(&cert);
+	return ret;
+}
+
 int keys_digest_der(const __u8 *der, size_t der_sz,
 		    __u8 sha256[32], __u8 fingerprint[32])
 {
@@ -123,7 +171,7 @@ int keys_digest_der(const __u8 *der, size_t der_sz,
 
 /*
  * The DER of every certificate a set took, by its digest. Whoever needs
- * the bytes later, to enrol, to look in the keyring or to check a vouch,
+ * the bytes later, to enroll, to look in the keyring or to check a vouch,
  * takes them from here: a path reopened then may name other bytes, and
  * a member read from a config image has no path at all.
  */
@@ -196,6 +244,20 @@ int keys_cert_read(const struct trusted_cert *c,
 	return ret ? ret : cert_read_der(der, len, cert);
 }
 
+/*
+ * The digests of a certificate a set is about to take. init enrolls
+ * every member in .bpf, where the kernel verifies a loader with whatever
+ * algorithm the signer's key has, so a set takes ML-DSA-87 alone.
+ */
+static int member_digest_der(const char *path, const __u8 *der, size_t der_sz,
+			     __u8 sha256[32], __u8 fingerprint[32])
+{
+	int ret;
+
+	ret = keys_digest_der(der, der_sz, sha256, fingerprint);
+	return ret ? ret : keys_require_mldsa87(der, der_sz, path);
+}
+
 /* The certificate at path, its digests, and its bytes kept for the set. */
 static int keys_take_file(const char *path, __u8 sha256[32],
 			  __u8 fingerprint[32])
@@ -207,7 +269,7 @@ static int keys_take_file(const char *path, __u8 sha256[32],
 	ret = keys_read_der(path, &der, &der_sz);
 	if (ret)
 		return ret;
-	ret = keys_digest_der(der, der_sz, sha256, fingerprint);
+	ret = member_digest_der(path, der, der_sz, sha256, fingerprint);
 	if (!ret)
 		ret = der_keep(sha256, der, der_sz);
 	xfree(der, der_sz);
@@ -508,8 +570,8 @@ static int scan_trusted(const char *keys_dir, const char *revoked_dir,
 		ret = keys_read_der(c->path, &c->der, &c->der_sz);
 		if (ret)
 			break;
-		ret = keys_digest_der(c->der, c->der_sz, c->sha256,
-				      c->fingerprint);
+		ret = member_digest_der(c->path, c->der, c->der_sz, c->sha256,
+					c->fingerprint);
 		if (ret) {
 			xfree(c->der, c->der_sz);
 			c->der = NULL;
@@ -566,8 +628,8 @@ static int scan_trusted_at(int keys_fd, const char *display,
 				       &c->der_sz);
 		if (ret)
 			break;
-		ret = keys_digest_der(c->der, c->der_sz, c->sha256,
-				      c->fingerprint);
+		ret = member_digest_der(c->path, c->der, c->der_sz, c->sha256,
+					c->fingerprint);
 		if (ret) {
 			xfree(c->der, c->der_sz);
 			c->der = NULL;

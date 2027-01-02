@@ -8,41 +8,42 @@
 shirudo build
 =============
 
-Compile and sign a BPF program, or sign a Java agent ``.jar``, into a
-``.upatch`` artifact, or sign an unload directive for a loaded upatch.
+Write a ``.upatch`` containing a SignedBPF loader, a signed Java agent
+``.jar``, an unsigned BPF object, or a signed unload directive.
 
 Runs on: operator host, without the image gate. Requires: the
-``shirudo-build`` helper, the signing key and certificate, and for a
-``.bpf.c`` input clang 23 and a ``vmlinux.h``. Changes measured
-state: no.
+``shirudo-build`` helper, a key and certificate for signing, and clang
+23 and a ``vmlinux.h`` for a ``.bpf.c`` input. Rust input requires rustc,
+a matching BPF sysroot and LLVM 23. Changes measured state: no.
 
 Usage
 -----
 
 .. code-block:: none
 
-   shirudo build <input> [-o <output> | --output <output>] [--name <name>]
-                 [--keys-dir <dir> | --keys-dir=<dir>]
-                 [--key <signing-key>] [--cert <certificate>]
-                 [--vmlinux <vmlinux-h>] [--extra-cflags <flags>]
-                 [--emit-artifacts]
-   shirudo build --unload <name> [-o <output> | --output <output>]
-                 [--payload-sha256 <digest> [--java]]
-                 [--keys-dir <dir> | --keys-dir=<dir>]
-                 [--key <signing-key>] [--cert <certificate>]
+   shirudo build <input.bpf.c|.bpf.rs|.bpf.o|.jar> [-o <path>] [--name <upatch-name>]
+                 [--keys-dir <dir>] [--key <signing_key.pem>] [--cert <cert.der>]
+                 [--vmlinux <vmlinux.h>] [--extra-cflags '<flags>']
+                 [--sysroot <dir>] [--uprobe-file <path>=<file>]...
+                 [--rust-sysroot <dir>] [--experimental-rust-core]
+                 [--emit-artifacts] [--bpf]
+                 [--config-base <upatch-name> --config-map <map>
+                  --config-key <n>]
+   shirudo build --unload <upatch-name> [-o <path>]
+                 [--payload-sha256 <hex> [--java]]
+                 [--keys-dir <dir>] [--key <signing_key.pem>] [--cert <cert.der>]
    shirudo build --help
    shirudo-build --help
 
-Every option except ``--keys-dir`` takes its value as the next argument.
-The form ``--option=<value>`` is refused as an unknown option, except
+An option takes its value as the next argument or after ``=``, as in
 ``--keys-dir=<dir>``. ``-o`` and ``--output`` are the same option.
 Options and the input may come in any order.
 
 ``shirudo build`` executes the ``shirudo-build`` helper with the same
-arguments (see :doc:`shirudo` for how it finds the helper).
-``shirudo build --help`` prints a short summary and the helper path.
-``shirudo-build --help``, or ``--help`` after any other argument, prints
-the helper's full option list.
+arguments (see :doc:`shirudo` for how it finds the helper), ``--help``
+included, which prints the helper's options. Where shirudo finds no
+helper, ``shirudo build --help`` prints the usage and the places it
+looked.
 
 Description
 -----------
@@ -50,15 +51,17 @@ Description
 Building a upatch
 ~~~~~~~~~~~~~~~~~
 
-#. The helper resolves the signing key and the certificate: ``--key`` and
-   ``--cert``, else ``signing_key.pem`` and ``cert.der`` in the keys
+#. For signed artifacts, the helper resolves the signing key and
+   certificate from ``--key`` and ``--cert``, else ``signing_key.pem`` and
+   ``cert.der`` in the keys
    directory, which is ``--keys-dir``, else ``$SHIRUDO_KEYS_DIR``, else
    ``/var/lib/shirudo/keys``. The key must be a regular file with mode
    0600 and the certificate readable.
 #. It selects the output: ``-o``, else the input path with a trailing
-   ``.c``, ``.o`` or ``.jar`` replaced by ``.upatch``, beside the input
-   (``fix.bpf.c`` becomes ``fix.bpf.upatch``, ``agent.jar``
-   ``agent.upatch``).
+   ``.c``, ``.rs``, ``.o`` or ``.jar`` replaced by ``.upatch``, beside the input.
+   For example, ``foo.bpf.c`` and ``foo.bpf.rs`` each produce
+   ``foo.bpf.upatch``, and ``agent.jar`` produces ``agent.upatch``.
+   A plain ``foo.rs`` input is refused.
 #. For a ``.bpf.c`` input, it finds ``vmlinux.h``: ``--vmlinux``, else
    ``./vmlinux.h``, else ``./vendor/linux/vmlinux.h``, else the installed
    ``vmlinux.h`` (``/usr/share/shirudo/vmlinux.h`` in the operator
@@ -67,7 +70,17 @@ Building a upatch
    -fno-jump-tables -O2 -g -Wall -Wextra -Wshadow -Wtype-limits
    -Wno-missing-declarations -Wno-unused-parameter`` with the
    ``vmlinux.h`` directory, the libbpf headers and the shirudo BPF
-   headers on the include path, plus ``--extra-cflags``. ``-mcpu=v4``
+   headers on the include path, then ``-idirafter
+   /usr/include/<machine>-linux-gnu`` where the host that built the helper
+   has that multiarch directory, as Debian does, for the
+   ``<asm/errno.h>`` that libbpf's ``usdt.bpf.h`` reaches, plus
+   ``--extra-cflags``. It takes the libbpf and shirudo headers from the
+   shirudo checkout that holds the input, or else the current directory:
+   the nearest directory up with ``vendor/libbpf/`` and ``bpf/lib/``.
+   Outside a checkout it takes them from the installed
+   ``/usr/share/shirudo/bpf/include``, and without either it fails
+   rather than let clang find another libbpf in
+   ``/usr/include``. ``-mcpu=v4``
    selects BPF instruction set v4, the newest clang knows and one every
    target kernel runs. ``-fno-jump-tables`` keeps a ``switch`` in
    branches, where clang would otherwise read its results from a table in
@@ -75,33 +88,148 @@ Building a upatch
    ``/usr/lib/llvm-23/bin/clang`` in the Debian package, and ``PATH`` is
    not searched. The object goes to a temporary file in
    ``/tmp``, or with ``--emit-artifacts`` beside the output.
+#. For a Rust crate root ending in ``.bpf.rs``, rustc compiles the source as a
+   2024-edition library for ``bpfel-unknown-none``. The helper asks for
+   optimized LLVM bitcode with debug information, BPF v4, abort on panic
+   and jump tables disabled. It runs LLVM 23's ``llc`` to emit the BPF
+   object. At build time the helper selects ``/usr/bin/llc-23`` if present,
+   otherwise ``llc`` beside the configured clang. Set ``SHIRUDO_LLC_PATH``
+   to override that choice when building the helper. The selected ``llc``
+   must support the LLVM major version reported by ``rustc -vV``. The
+   helper reads ``llc --version`` before compiling and refuses a rustc
+   that uses a newer LLVM major version.
+
+   The operator package uses the pinned stable rustup toolchain under
+   ``$RUSTUP_HOME/toolchains/``. When building the helper from source,
+   set ``SHIRUDO_RUSTC_PATH`` to select an absolute compiler path.
+   ``RUSTUP_HOME`` defaults
+   to ``$HOME/.rustup``. If the toolchain is missing, the error gives the
+   ``rustup toolchain install`` command. The helper uses neither a
+   rustup command nor a search of ``PATH``.
+
+   The helper looks for the BPF sysroot in this order.
+
+   #. The directory given by ``--rust-sysroot``. If it contains
+      ``rustc-vV.txt``, its commit hash must match the compiler's.
+   #. rustc's own sysroot, if it has ``lib/rustlib/bpfel-unknown-none/lib/``.
+      Debian's ``libstd-rust-dev-bpf`` installs there.
+   #. The Shirudo sysroot under ``<sharedir>/shirudo/rust-bpf/<version>-v4/``,
+      where ``<version>`` is the Rust version pinned by Shirudo. If this
+      sysroot is selected, it must contain ``rustc-vV.txt`` with the
+      compiler's commit hash.
+
+   See :doc:`/operate/plan/system-requirements` for sysroot setup.
+
+   The source can include sibling modules with ``mod``.
+   Use a ``#![no_std]`` crate with a BPF hook section and a license
+   section. For Cargo dependencies, build scripts or a linked C accessor,
+   build the object separately and pass it to this command.
 #. A ``.bpf.o`` or ``.o`` input is packaged as it is. A ``.jar`` input is
    a Java agent, see `Building a Java upatch`_. Any other input is
    refused.
 #. It names the upatch: ``--name``, else the input file name without
-   ``.bpf.c``, ``.bpf.o``, ``.o`` or ``.jar``.
-#. It generates the loader for the object, signs it with the key and
-   writes the artifact. The detached CMS signature covers the loader
+   ``.bpf.c``, ``.bpf.rs``, ``.bpf.o``, ``.o`` or ``.jar``.
+#. For SignedBPF, it generates the loader for the object, signs it with
+   the key and writes the artifact. The detached CMS signature covers the loader
    instructions and the loader's data, which hold the payload and the
    signed sections: the name, the attach metadata and any decoders (see
    :doc:`/reference/formats/upatch-format`).
+#. With ``--config-base``, it builds a config upatch: the object has no
+   programs and a ``.rodata``, and the signed ``UCFG`` section binds that
+   ``.rodata`` map to the slot ``--config-key`` of the base's pinned
+   outer map ``--config-map``. See `Building a config upatch`_.
 
-The helper prints ``wrote <output> (insns=<n> sig=<n> data=<n>
-sections=<n> maps=<n> progs=<n> decoders=<n> name=<name>)``.
+The helper prints ``build: wrote <output>, upatch <name>, <n> programs,
+<n> maps, <n> decoders, <n> loader instructions``, with ``unload
+directive of <name>`` for an unload directive. ``bpm build`` prints no
+such line for the artifacts it stages, and names the package it wrote.
+
+With ``--bpf``, the helper writes the ELF object directly into the
+container after its header. For example, to wrap a precompiled object:
+
+.. code-block:: sh
+
+   shirudo build --bpf basic.bpf.o -o basic.upatch
+
+Building a config upatch
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+A config upatch carries only values for another upatch, its base. The
+base declares an outer map, a ``BPF_MAP_TYPE_ARRAY_OF_MAPS`` with
+``__u32`` keys whose inner map is an array of one element with the value of the config's ``.rodata`` and the
+flags ``BPF_F_RDONLY_PROG | BPF_F_MMAPABLE``. The config is a ``.bpf.c``
+with ``const volatile`` globals and no programs:
+
+.. code-block:: c
+
+   const volatile struct policy_config config = { .mode = 7 };
+
+.. code-block:: console
+
+   operator$ shirudo build policy.bpf.c --keys-dir <keys-dir> --config-base <base-upatch> --config-map <outer-map> --config-key 0
+
+The helper refuses an object with a program or without ``.rodata``, a
+base named as the config itself, a ``--config-map`` that is no map name
+the base can pin, and a ``.rodata`` map past the 64th. The target loads
+the config only into a free slot of a loaded base that the same key
+signed (:doc:`/reference/cli/upatch-load`).
+
+Reading the binary of a uprobe
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+A ``uprobe`` or ``uprobe.multi`` section names the binary it probes by
+its path on the target. The helper reads a binary for that path, finds
+the function or the glob in it and signs the file offsets with the
+binary's GNU build ID (:doc:`/upatches/write/attach-kinds`). For each
+path, it reads the first of these that applies:
+
+#. the ``<file>`` of a ``--uprobe-file <path>=<file>`` whose ``<path>``
+   is the path as the section spells it;
+#. else, with ``--sysroot <dir>``, the path inside ``<dir>``, a copy of
+   the target's root. A symbolic link there resolves inside ``<dir>``,
+   an absolute one too, and ``..`` does not lead out of it;
+#. else the path on the host the helper runs on.
+
+From a ``--uprobe-file`` or the sysroot, it prints ``uprobe target
+<path>: reading <file>`` for each section. The upatch keeps ``<path>``,
+which the target opens at the load. A target whose binary there has
+another build ID refuses the load with ``binary_mismatch``, so a build
+for a library the build host does not run needs one of the two options
+and a copy of that library. The helper refuses a ``--uprobe-file`` that
+no section of the upatch reads, before it writes the artifact.
 
 Building a Java upatch
 ~~~~~~~~~~~~~~~~~~~~~~
 
-A ``.jar`` input is signed as it is, with no compiler. The helper refuses
-a file that is no zip archive, and a jar whose manifest names no
-``Premain-Class``: a JVM given such a jar as ``-javaagent`` does not
-start. It also refuses a zip64 archive and a manifest that is neither
-stored nor deflated. The jar and its signature must fit the 16 MiB a
-``.upatch`` may have. The
-artifact carries no loader: its data holds the signed name, the payload
-type and the jar, and the detached CMS signature covers that data alone
-(see the Java payloads of :doc:`/reference/formats/upatch-format`).
-The helper prints ``wrote <output> (java sig=<n> data=<n> name=<name>)``.
+A ``.jar`` input is signed as it is, with no compiler. The helper
+refuses a file that is no zip archive. For the upatch ``java-agent`` it
+refuses a jar whose manifest names no ``Premain-Class`` and
+``Agent-Class``: a JVM given such a jar as ``-javaagent`` does not
+start. For any other name it refuses a jar whose manifest names no
+``Shirudo-Shield-Class``, from which the agent installs the shield, or a
+``Shirudo-Shield-Affects`` that is no list of Java version ranges
+(:ref:`java-agents-affects`), printing ``build: <jar> names a
+Shirudo-Shield-Affects that is no list of Java version ranges such as
+..17.0.14 21..21.0.6``, or a ``Shirudo-Shield-Required`` that is neither
+``true`` nor ``false``. It refuses a jar whose manifest does not say
+``Shirudo-Agent-Version: 2``, the version of what shirudo, the agent and
+the shields expect of each other that this ``build`` signs
+(:ref:`java-agents-property`). It refuses a jar whose manifest is
+neither its first entry nor right after a first entry ``META-INF/``,
+because the agent does not find the manifest there, and a manifest that
+gives ``Shirudo-Agent-Version``, ``Shirudo-Shield-Class``,
+``Shirudo-Shield-Affects`` or ``Shirudo-Shield-Required`` twice. It
+refuses a manifest in which one of these, ``Premain-Class`` or
+``Agent-Class`` has not exactly one space between its colon and its
+value, or has one after the value: a JVM takes a further space for a
+part of the value, and reads no manifest that lacks the one. It also
+refuses a zip64 archive and a manifest that is neither stored nor
+deflated. The jar and its signature must fit the 16 MiB a ``.upatch``
+may have. The artifact carries no loader: its data holds the signed
+name, the payload type and the jar, and the detached CMS signature
+covers that data alone (see the Java payloads of
+:doc:`/reference/formats/upatch-format`). The helper prints ``wrote
+<output> (java sig=<n> data=<n> name=<name>)``.
 :doc:`/upatches/write/java-agents` describes what a target does with it.
 
 Signing an unload directive
@@ -132,21 +260,21 @@ Other helper commands
 ~~~~~~~~~~~~~~~~~~~~~
 
 The helper also serves ``keys vouch``, ``image build``, ``image verify``
-and the operator ``bpm`` commands, and two commands that only scripts and
-tooling call:
+and the operator ``bpm`` commands, and two commands that only scripts
+and tooling call:
 
 .. code-block:: none
 
+   shirudo-build keys check <cert.der>...
    shirudo-build image sign-root <root-hash-file> -o <signature>
-                 [--keys-dir <dir>] [--key <signing-key>] [--cert <certificate>]
-   shirudo-build upatch rewrite-rodata <original> <modified> -o <output>
-                 --data-range <offset>:<length> [--data-range ...]
-                 [--keys-dir <dir>] [--key <signing-key>] [--cert <certificate>]
+                 [--keys-dir <dir>] [--key <signing_key.pem>] [--cert <cert.der>]
 
-``image sign-root`` signs the 64 lowercase hexadecimal characters of a
-dm-verity root hash. ``shirudo-gen-verity`` calls it. ``upatch
-rewrite-rodata`` re-signs an artifact whose ``.rodata`` changed inside the
-given ranges.
+``keys check`` exits 0 when every DER certificate named holds an
+ML-DSA-87 key and 1 otherwise, after a line for each that does not or
+cannot be read. ``shirudo-gen-image`` and ``shirudo-gen-runtime`` call
+it for the certificates of an image. ``image sign-root`` signs the 64
+lowercase hexadecimal characters of a dm-verity root hash.
+``shirudo-gen-verity`` calls it.
 
 Options
 -------
@@ -182,17 +310,59 @@ Options
    * - ``--vmlinux``
      - ``<vmlinux-h>``
      - see above
-     - ``vmlinux.h`` of the kernel the upatch is for.
+     - ``vmlinux.h`` of the kernel the upatch is for. Refused for Rust input.
+   * - ``--rust-sysroot``
+     - ``<dir>``
+     - see above
+     - Root containing ``lib/rustlib/bpfel-unknown-none/lib/`` with
+       ``core`` and ``compiler_builtins`` for that compiler.
+   * - ``--experimental-rust-core``
+     - flag
+     - off
+     - Use the experimental Rust CO-RE driver. Requires a ``.bpf.rs`` input.
    * - ``--extra-cflags``
      - ``<flags>``, one argument
      - none
      - Further clang flags. They come after the built-in ones, so a
-       ``-mcpu`` among them replaces ``-mcpu=v4``.
+       ``-mcpu`` among them replaces ``-mcpu=v4``. Refused for Rust input.
+   * - ``--sysroot``
+     - ``<dir>``
+     - the host's root
+     - A copy of the target's root, where the helper reads the binary of
+       each uprobe section. Only with a ``.bpf.c`` or ``.bpf.o`` input.
+   * - ``--uprobe-file``
+     - ``<path>=<file>``, repeatable, once per ``<path>``
+     - none
+     - The file to read for the uprobe binary ``<path>``, over
+       ``--sysroot``. ``<path>`` is absolute and ends at the first ``=``.
+       At most 64. Only with a ``.bpf.c`` or ``.bpf.o`` input.
    * - ``--emit-artifacts``
      - none
      - off
      - Keep the compiled object as ``<output without .upatch>.o`` and
        print the emitted paths on standard output.
+   * - ``--bpf``
+     - none
+     - off
+     - Embed the compiled ``.bpf.c`` or the supplied ``.bpf.o`` as an
+       unsigned ELF object in a ``.upatch``. This mode writes no
+       signature and takes none of ``--keys-dir``, ``--key``,
+       ``--cert``, ``--sysroot`` and ``--uprobe-file``. See
+       :doc:`/reference/formats/upatch-format`.
+   * - ``--config-base``
+     - ``<upatch-name>``
+     - none
+     - Build a config upatch for the base upatch ``<upatch-name>``. Takes
+       ``--config-map`` and ``--config-key`` with it, and a BPF input
+       without ``--bpf``.
+   * - ``--config-map``
+     - ``<map>``, at most 15 characters
+     - none
+     - The base's outer map that takes the config's ``.rodata``.
+   * - ``--config-key``
+     - ``<n>``, 0 to 4294967295
+     - none
+     - The key of the slot in that map.
    * - ``--unload``
      - ``<name>``
      - none
@@ -225,24 +395,45 @@ Exit status
    * - 1
      - The key or certificate is unusable, ``vmlinux.h`` or clang is
        missing, compilation failed, a ``.jar`` input is no zip archive,
-       or packaging and signing failed.
+       the ``--sysroot`` is no directory, a ``--uprobe-file`` names no
+       regular file or a path no uprobe section probes, the binary of a
+       uprobe cannot be read, the ``--bpf`` input does not produce a
+       relocatable BPF ELF object, a config upatch's object has a
+       program, no ``.rodata`` or a base or map it cannot name, or
+       packaging or signing failed. Rust input also fails if rustc or llc
+       is missing or fails.
    * - 2
      - A usage error: an unknown option or one given twice, a value
        missing or empty, a second input, an input that is not
-       ``.bpf.c``, ``.bpf.o``, ``.o`` or ``.jar``, no input, an input
+       ``.bpf.c``, ``.bpf.rs``, ``.bpf.o``, ``.o`` or ``.jar``, no input, an input
        together with ``--unload``, ``--java`` without ``--unload`` and
-       ``--payload-sha256``, or a ``--payload-sha256`` that is not 64
-       hexadecimal characters. Also a usage error of ``image sign-root`` or ``upatch
-       rewrite-rodata``.
+       ``--payload-sha256``, a ``--payload-sha256`` that is not 64
+       hexadecimal characters, a ``--uprobe-file`` that is not
+       ``<path>=<file>`` with an absolute ``<path>``, or names a
+       ``<path>`` twice or a 65th one, or ``--sysroot`` or
+       ``--uprobe-file`` with ``--unload`` or a ``.jar`` input. The
+       ``--bpf`` option refuses ``.jar`` input, ``--unload``,
+       ``--keys-dir``, ``--key``, ``--cert``, ``--sysroot`` and
+       ``--uprobe-file``. ``--config-base``, ``--config-map`` and
+       ``--config-key`` are refused one without the others, with
+       ``--bpf``, ``--unload`` or a ``.jar`` input, and ``--config-key``
+       past 4294967295. Also a usage error of ``image sign-root``.
+       ``--rust-sysroot`` requires a ``.bpf.rs`` input, and ``--vmlinux``
+       and ``--extra-cflags`` cannot be used with Rust input.
    * - 127
      - ``shirudo`` cannot execute the helper.
 
 Files and environment
 ---------------------
 
-- Reads the key and certificate, ``vmlinux.h``, and for ``--unload``
-  without a digest ``/var/lib/shirudo/upatches/<name>.upatch``
+- Reads the key and certificate for signing, ``vmlinux.h``, the binary
+  of each uprobe section (see `Reading the binary of a uprobe`_), and for
+  ``--unload`` without a digest
+  ``/var/lib/shirudo/upatches/<name>.upatch``
 - Writes the output, and ``/tmp/shirudo-build-*.bpf.o`` while it compiles
+- For Rust input, rustc writes bitcode to ``/tmp/shirudo-build-*.bc``.
+  The helper removes it after compilation succeeds or fails, including
+  when ``--emit-artifacts`` keeps the object.
 - ``SHIRUDO_KEYS_DIR``: the default keys directory
 - ``SHIRUDO_BUILD``: the helper ``shirudo`` executes
 
@@ -254,14 +445,14 @@ Build and sign a upatch for the kernel whose ``vmlinux.h`` you name:
 .. code-block:: console
 
    operator$ shirudo build basic.bpf.c --keys-dir <keys-dir> --vmlinux <vmlinux-h> -o basic.upatch
-   wrote basic.upatch (insns=992 sig=4853 data=2456 sections=2 maps=0 progs=1 decoders=0 name=basic)
+   build: wrote basic.upatch, upatch basic, 1 program, 0 maps, 0 decoders, 124 loader instructions
 
 Sign the directive that unloads it, bound to its payload digest:
 
 .. code-block:: console
 
    operator$ shirudo build --unload basic --payload-sha256 <payload-sha256> --keys-dir <keys-dir> -o basic.unload.upatch
-   wrote basic.unload.upatch (insns=1320 sig=4853 data=2808 sections=2 maps=1 progs=1 decoders=0 name=basic UNLOAD)
+   build: wrote basic.unload.upatch, unload directive of basic, 1 program, 1 map, 0 decoders, 165 loader instructions
 
 ``<keys-dir>`` holds the key pair, ``<vmlinux-h>`` is the target kernel's
 ``vmlinux.h`` and ``<payload-sha256>`` is the ``payload_sha256`` that

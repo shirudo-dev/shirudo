@@ -1,6 +1,10 @@
 ---
 name: bpf-concurrency
-description: Write or review BPF code in a shirudo upatch whose runs share state, across CPUs at once or interleaved on one. Covers shared map values, per-CPU scratch, inserting and deleting entries, compare-and-swap, publishing records, double buffers, user memory, and the runs the kernel skips. Use when a upatch program updates state other runs read, when a lock, atomic, acquire or release is involved, or to check such code with the Coccinelle rules and blitmus.
+description: Writes or reviews BPF code in a shirudo upatch whose runs share state, across CPUs at once or interleaved on one. Covers shared map values, per-CPU scratch, inserting and deleting entries, compare-and-swap, publishing records, double buffers, user memory, and the runs the kernel skips. Use when a upatch program updates state other runs read, when a lock, atomic, acquire or release is involved, or to check such code with the Coccinelle rules and blitmus.
+paths:
+  - "upatches/**/*.bpf.c"
+  - "upatches/**/*.bpf.rs"
+  - "upatches/**/*.h"
 ---
 
 # Concurrent BPF code in upatches
@@ -13,6 +17,10 @@ not see. `memory-consistency/blitmus.rst` shows how to test ordering
 between CPUs. Read the sections for the hazards the code meets; this
 skill is the order to work in.
 
+The same rules apply to Rust hooks and their C shims. Coccinelle
+checks the C sources, including shims. Review the Rust accesses to
+shared state for the same hazards.
+
 ## 1. Map the shared state
 
 For every map value, arena record or variable more than one run
@@ -22,9 +30,9 @@ socket or cgroup storage, an arena, or the stack.
 
 ## 2. Fix the model
 
-Ask which kernels the upatch is for when the task does not say, and
-without an answer write for preemptible RCU, which is right on every
-model; the `upatch` skill says how to read a target's model. Runs on
+When the task does not say which kernels the upatch is for, write for
+preemptible RCU, which is right on every model, as the `upatch` skill
+says; it also says how to read a target's model. Runs on
 different CPUs at once happen on every kernel. A second run on
 the same CPU before the first ends depends on the kernel's preemption
 model and the program types, as the table in "Where each hazard
@@ -41,7 +49,7 @@ sleepable programs. When the code is correct only under one model, its
 | Updates of shared values | `__sync_fetch_and_add()` and its kin on a value other CPUs share |
 | Inserting a missing key | `BPF_NOEXIST`, and on `-EEXIST` look it up again |
 | Using a value after deleting its entry | read or copy the value first |
-| Compare-and-swap | check every result; a failed one changes and orders nothing |
+| Compare-and-swap | check every result; a failed one writes no memory and orders no access |
 | Publishing a record | `__atomic_store_n(&p, v, __ATOMIC_RELEASE)` or a value-returning atomic, never `WRITE_ONCE()`; read through `READ_ONCE()` and an address dependency, or a load-acquire where the index is compared with a constant first |
 | Switching buffers | expect writes into the half being drained |
 | Reading user memory twice | read it once |
@@ -60,9 +68,10 @@ instances and `uretprobe` and `uretprobe.multi` returns beyond the
 task's 64, so a detector can miss what it looks for; on a target,
 `shirudo status` (`MISSED`, `missed_runs`) and `shirudo upatch get`
 show the skips the kernel counts, and `-` or `null` for the uprobe
-kinds, whose skips it does not count. Refuse an
-operation in an `lsm` program, never in `fmod_ret`: a skipped
-`fmod_ret` run lets the call through, and a task can arrange the skip.
+kinds, `usdt` among them, whose skips it does not count. Refuse an
+operation in an `lsm` program wherever a hook covers it, and in
+`fmod_ret` only where none does: a skipped `fmod_ret` run lets the
+call through, and a task can arrange the skip.
 An `lsm` program does not see what an LSM before it refused, and its
 hook runs before the operation, which can still fail. In a softirq the
 current task is whichever one was interrupted. Walk RCU pointers under
@@ -75,8 +84,8 @@ compiler inlined. `pitfalls.rst` explains each.
 ## 5. Check
 
 ```sh
-.github/scripts/check-coccinelle.sh bpf_cas_unchecked bpf_check_then_insert \
-	bpf_map_rmw bpf_map_use_after_delete bpf_publish bpf_user_double_fetch
+make coccinelle COCCI_RULES="bpf_cas_unchecked bpf_check_then_insert \
+	bpf_map_rmw bpf_map_use_after_delete bpf_publish bpf_user_double_fetch"
 ```
 
 The `bpf-coccinelle` skill shows how to run them on files the tree does

@@ -22,17 +22,21 @@
 #define ATTEST_NONCE_MAX	64
 #define ATTEST_MEMBERS_MAX	256
 #define ATTEST_REPORT_MAX	8192
+/* The "type" of the P-384 endorsement key in evidence and in a challenge. */
+#define ATTEST_EK_TYPE		"ecc-p384"
 
 /*
  * A challenge an operator made with `shirudo attest challenge`: the
  * blob and the encrypted seed TPM2_ActivateCredential takes, for the
  * attestation key of the given name under the endorsement key of the
- * given type.
+ * given name, the one on P-384 or, with ek_rsa, the RSA one.
  */
 struct attest_challenge {
 	bool		ek_rsa;
+	__u8		ek_name[TPM_EK_NAME_LEN];
+	size_t		ek_name_len;
 	__u8		ak_name[TPM_NAME_LEN];
-	__u8		blob[TPM_ID_OBJECT_LEN];
+	__u8		blob[TPM_ID_OBJECT_SHA384_LEN];
 	size_t		blob_len;
 	__u8		secret[256];
 	size_t		secret_len;
@@ -40,6 +44,14 @@ struct attest_challenge {
 
 #define ATTEST_CHALLENGE_MAX	(16 * 1024)
 
+/*
+ * -EINVAL for a document that is not a shirudo-credential challenge or
+ * is longer than ATTEST_CHALLENGE_MAX; attest_challenge_read() also
+ * returns what reading the file does, standard input for a path of "-".
+ * Nothing vouches for either: only this TPM can activate the credential.
+ */
+int attest_challenge_parse(const char *doc, size_t len,
+			   struct attest_challenge *out);
 int attest_challenge_read(const char *path,
 			  struct attest_challenge *out);
 
@@ -60,13 +72,17 @@ int attest_evidence_config(const __u8 *nonce, size_t nonce_len,
 /*
  * Operator side. The credential the target has to recover is handed
  * to the caller and kept nowhere else; ek_ca is a PEM bundle or NULL.
- * -EKEYREJECTED when a check failed and no challenge was made.
+ * -EKEYREJECTED when a check failed and no challenge was made, -EBADMSG
+ * for a document that is no evidence, -ENOKEY for evidence without an
+ * endorsement key, -EINVAL for keys that do not parse.
  */
 struct attest_challenge_policy {
 	const char	*ek_ca;		/* issuer bundle, or NULL */
 	const __u8	*ak_name;	/* pinned attestation key, or NULL */
 	const __u8	*ek_name;	/* pinned endorsement key, or NULL */
+	size_t		ek_name_len;
 	bool		trust_presented; /* accept an unvouched endorsement key */
+	bool		require_p384_ek; /* refuse a key that is not on P-384 */
 };
 
 int attest_challenge_make(const char *evidence, size_t len,
@@ -91,7 +107,9 @@ struct attest_expect {
 	bool		have_credential;
 	__u8		credential[TPM_CREDENTIAL_LEN] __sensitive;
 	bool		have_ek_name;
-	__u8		ek_name[TPM_NAME_LEN];
+	__u8		ek_name[TPM_EK_NAME_LEN];
+	size_t		ek_name_len;
+	bool		require_p384_ek; /* fail on a key that is not on P-384 */
 	bool		require_initrd;	/* the binding must be the initrd's */
 	__u32		bind_expect_mask;	/* PCR values at binding time */
 	__u8		bind_values[24][32];
@@ -111,6 +129,12 @@ int attest_verify(const char *evidence, size_t len,
 		  const struct attest_expect *expect,
 		  char *report, size_t report_cap);
 
+/*
+ * An endorsement key's name in hex: TPM_NAME_LEN bytes, or
+ * TPM_EK_NAME_LEN for a key on P-384. 0 or -EINVAL.
+ */
+int attest_parse_ek_name(const char *hex, __u8 name[TPM_EK_NAME_LEN],
+			 size_t *len) __must_check;
 /* --pcrs: PCRs 0 to 23 apart by commas, into a mask. 0 or -EINVAL. */
 int attest_parse_pcrs(const char *list, __u32 *mask);
 /* "<pcr>=<value>": the PCR, below 24, and where its value starts. */

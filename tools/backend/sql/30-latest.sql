@@ -6,13 +6,15 @@
 -- kept up to date as records arrive.
 
 -- The record with the highest order_key of each node, which is its
--- newest by the TPM's own counters. A record that arrives late does not
+-- newest by the TPM's own counters, or by the node key's. A record that arrives late does not
 -- replace a newer one. The newest record sent again does replace itself,
 -- received included, which is why no check reads received here for the
--- age of a record: boot_first has when it came first.
+-- age of a record: boot_first has when it came first. tenant is the
+-- tenant checked_mv filed the newest record under.
 CREATE TABLE IF NOT EXISTS shirudo.keepalive_latest
 (
     ak_name String,
+    tenant String DEFAULT '',
     order_key UInt64,
     received DateTime64(3),
     time DateTime64(9),
@@ -20,6 +22,7 @@ CREATE TABLE IF NOT EXISTS shirudo.keepalive_latest
     body String CODEC(ZSTD(1)),
     reset_count UInt32,
     clock UInt64,
+    signed_by LowCardinality(String) DEFAULT 'tpm',
     schema LowCardinality(String),
     boot_id String,
     version_id String,
@@ -37,6 +40,7 @@ CREATE TABLE IF NOT EXISTS shirudo.keepalive_latest
     base_seq Nullable(UInt64),
     last_seq Nullable(UInt64),
     base_root Nullable(String),
+    join_seq Nullable(UInt64),
     projection_root Nullable(String),
     mask Nullable(String),
     set_sha256 String,

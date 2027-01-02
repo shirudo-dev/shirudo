@@ -8,7 +8,8 @@
 Post-quantum cryptography
 =========================
 
-shirudo signs everything it ships with ML-DSA-87 and negotiates TLS
+shirudo signs upatch loaders, config image roots, vouches, repository
+indexes and tree publications with ML-DSA-87 and negotiates TLS
 with a hybrid post-quantum key exchange. This page explains why a
 fleet that exists today has to care about quantum computers, what the
 new algorithms are, where the industry stands, and exactly which parts
@@ -49,19 +50,20 @@ NIST standards
 NIST published three post-quantum standards on August 13, 2024:
 
 ML-KEM (FIPS 203)
-    A key-encapsulation mechanism built on module lattices. One side
+    The Module-Lattice-Based Key-Encapsulation Mechanism. One side
     publishes an encapsulation key, the other returns a ciphertext, and
     both derive the same shared secret. Parameter sets ML-KEM-512, -768
     and -1024 target NIST security categories 1, 3 and 5.
 
 ML-DSA (FIPS 204)
-    A lattice-based signature scheme. ML-DSA-44, -65 and -87 target
+    The Module-Lattice-Based Digital Signature Algorithm, a signature
+    scheme built on module lattices. ML-DSA-44, -65 and -87 target
     categories 2, 3 and 5. ML-DSA-87 has a 2592-byte public key and a
     4627-byte signature, against 64 bytes for an ECDSA P-256 signature.
 
 SLH-DSA (FIPS 205)
     A stateless hash-based signature scheme whose security rests only
-    on its hash function. Its signatures take 7856 to 49856 bytes, and
+    on its hash function. Its signatures take 7,856 to 49,856 bytes, and
     signing is slower. shirudo does not use it.
 
 Hybrid key exchange
@@ -92,7 +94,7 @@ Where the industry is
   ML-KEM-1024 and ML-DSA-87, with LMS and XMSS for firmware signing,
   and schedules software and firmware signing to use only CNSA 2.0
   algorithms by 2030 [#cnsa]_.
-- OpenSSL 3.5, released on April 8, 2025 and supported until April
+- OpenSSL 3.5, released on April 8, 2025, and supported until April
   2030, implements ML-KEM, ML-DSA and SLH-DSA, prefers hybrid groups,
   and sends ``X25519MLKEM768`` and ``X25519`` key shares by default
   [#openssl]_.
@@ -109,6 +111,36 @@ Where the industry is
   Android Verified Boot, the Keystore (ML-DSA-65 and ML-DSA-87) and APK
   signing, and starts moving remote attestation to post-quantum
   certificate chains [#android]_.
+
+On December 2, 2026, the Office of the National Cyber Director, the NSA
+and CISA published a joint statement [#joint]_. It says that U.S.
+developers of frontier AI models have disclosed discoveries that affect
+the security of some cryptography in use. It names no algorithm. The
+agencies assess that the recent advances "do not present an immediate
+and widespread threat to that cryptography". Amazon, Anthropic, Apple,
+Cloudflare, Google, Microsoft, OpenAI and Oracle said in a separate
+statement that they support the government's guidance to move to NIST's
+post-quantum standards and to accelerate the migration [#schneier]_.
+
+The NSA advised an immediate transition to post-quantum cryptography
+for national security systems. Its advisory says to check each system
+for algorithms that neither CNSA 1.0 nor CNSA 2.0 approves, for example
+DSA, elliptic curves other than P-384 or P-521 for ECDH or ECDSA,
+EdDSA, deprecated Diffie-Hellman groups and pairing-based cryptography.
+For hybrid key exchange it refers to RFC 10024 [#schneier]_.
+
+The NSA's examples do not include RSA, P-384 or P-521. Commentary that
+Bruce Schneier quotes concludes that the list points to P-256 and to
+Curve25519, the curve of Ed25519 and X25519. Schneier thinks that the
+discovery significantly weakens elliptic-curve cryptography at current
+parameters, and that it almost certainly does not expose systems in
+operation. In a later update he writes that a source he calls reliable
+told him P-256 was broken. He does not know the details. He also notes
+that the post-quantum algorithms are newer and less studied, so they
+may be more vulnerable to cryptanalysis by AI models [#schneier]_.
+`Transport`_ lists where shirudo uses X25519 and P-256.
+:ref:`R25 <tm-r25>` of the :doc:`/security/threat-model` describes the
+effect of a break of ML-DSA-87.
 
 What shirudo signs
 ------------------
@@ -141,10 +173,12 @@ verify either form.
    * - upatch tree publications
      - shirudo, against the active config's trusted set
 
-``init``'s pre-flight check refuses a certificate in the trust set it
-reads whose key is not ML-DSA-87, and ``shirudo keys vouch`` refuses to
-vouch for or with any other key. shirudo identifies certificates by the
-SHA-256 of their public key. Payload digests, OCI digests, the
+Each of shirudo's own checks verifies only under an ML-DSA-87
+certificate, and a trust set takes no other: ``init`` refuses a set in
+which the runtime image's certificate or a vouched signer holds another
+key, before it enrolls one in ``.bpf``. ``shirudo keys vouch`` refuses
+to vouch for or with any other key. shirudo identifies certificates by
+the SHA-256 of their public key. Payload digests, OCI digests, the
 measurement register, the TPM PCR bank and the dm-verity hash trees use
 SHA-256.
 
@@ -152,39 +186,63 @@ Transport
 ---------
 
 Every HTTPS client in shirudo, for registries, config image downloads
-and OTLP export, requires TLS 1.3 and offers only ``X25519MLKEM768``
-and ``SecP256r1MLKEM768``. A server that supports neither fails the
-handshake.
+and OTLP export, requires TLS 1.3 and offers only the hybrid groups
+``SecP384r1MLKEM1024``, ``X25519MLKEM768`` and ``SecP256r1MLKEM768``, in
+this order of preference. The client sends key shares for the first
+two, so a server that selects one of them does not need a second round
+trip. The handshake fails with a server that supports none of the
+three.
 
 ``tls.classical_hosts`` lists exact DNS names for which shirudo also
-offers ``X25519`` and ``secp256r1``, for servers that do not support
-hybrid groups yet. Wildcards and IP addresses are refused, a redirect
-must reach a listed host itself, and shirudo logs a warning when such a
-connection negotiates a classical group. On a target the list comes
-from the runtime image's ``etc/shirudo/shirudo.conf``, on the operator
-host from ``/etc/shirudo/shirudo.conf``.
+offers ``secp384r1``, ``secp521r1`` and ``X25519``, for servers that do
+not support hybrid groups yet. The client sends its classical key share
+for ``secp384r1``. A server that has the curve can select it at once,
+and one that has only ``secp521r1`` or ``X25519`` asks for a second
+ClientHello. Plain ``secp256r1`` is not offered. Wildcards and IP
+addresses are refused, a redirect must reach a listed host itself, and
+shirudo logs a warning when such a connection negotiates a classical
+group. On a target the list comes from the runtime image's
+``etc/shirudo/shirudo.conf``, on the operator host from
+``/etc/shirudo/shirudo.conf``.
 
 What stays classical
 --------------------
 
-- The TPM keys. The attestation key is ECDSA P-256 with SHA-256, the
-  endorsement key shirudo accepts is RSA-2048 or ECC P-256, credential
-  activation uses RSA-OAEP or ECDH P-256 with AES-128-CFB and
-  HMAC-SHA256, and the NV writer key, created at each boot, is
-  RSA-3072. TPM evidence and the register's write authorization rest on
+- The TPM keys. The attestation key is ECDSA P-384 with SHA-384, the
+  endorsement key shirudo accepts is P-384 or RSA-2048, credential
+  activation uses ECDH on P-384 with AES-256-CFB and HMAC-SHA-384 or
+  RSA-OAEP with AES-128-CFB and HMAC-SHA256, and the NV writer
+  key, created at each boot, is RSA-3072. TPM evidence and the
+  register's write authorization rest on
   classical assumptions.
 - TLS server authentication. Registries and collectors present WebPKI
   certificates, usually RSA or ECDSA.
 
+The TPM keys are classical because of the hardware. shirudo has to work
+with the TPM 2.0 chips in deployed machines, and they implement RSA and
+elliptic curves and no post-quantum algorithm. Version 185 of the TPM
+2.0 library specification, which the TCG announced in March 2026, adds
+ML-DSA for attestation keys and ML-KEM for endorsement keys
+[#tcg185]_. libtpms is the library behind ``swtpm``, which gives a
+QEMU guest its virtual TPM and which shirudo's tests run against. Its
+releases up to 0.10.3 have neither algorithm. Both are planned for
+version 0.11, which has no release date [#libtpms]_.
+
+We are looking into ML-DSA attestation keys and ML-KEM endorsement keys
+for TPMs that have them. tpm2-tss and the kernel have to change as
+well. tpm2-tss 4.2.1, which the target build pins, defines neither
+algorithm. The kernel that shirudo requires limits a TPM command or
+response to 4096 bytes, and an ML-DSA-87 signature has 4627.
+
 Limits
 ------
 
-shirudo requires ML-DSA-87 when it creates a key, when it signs, when
-it vouches and in ``init``'s pre-flight check, but not everywhere it
-verifies a signature.
-Index and tree signatures are verified with whatever key the configured
-certificate holds, and no step refuses a classical repository
-certificate.
+The kernel does not know the ML-DSA-87 rule. It verifies a signed
+loader with whatever algorithm a key in ``.bpf`` has, so the rule holds
+there by what ``init`` enrolls, ML-DSA-87 certificates alone. Its
+dm-verity check of a config root takes any algorithm the kernel
+supports; shirudo checks the root itself first, under an ML-DSA-87
+config certificate.
 
 Certificate validity periods are not enforced. shirudo's own checks
 skip them, and its signatures carry no signing time for the kernel to
@@ -216,6 +274,22 @@ References
 .. [#android] Google, `Security for the Quantum Era: Implementing
    Post-Quantum Cryptography in Android
    <https://blog.google/security/security-for-the-quantum-era-implementing-post-quantum-cryptography-in-android/>`__.
+.. [#joint] ONCD, NSA and CISA, `Joint Statement on Recent Advances in
+   Cryptographic and Cybersecurity Capabilities
+   <https://www.cisa.gov/news-events/news/joint-statement-recent-advances-cryptographic-and-cybersecurity-capabilities>`__,
+   December 2, 2026.
+.. [#schneier] Bruce Schneier, `NSA Urging Rapid Transition to
+   Post-Quantum Cryptography
+   <https://www.schneier.com/blog/archives/2026/12/nsa-urging-transition-to-post-quantum-cryptography.html>`__,
+   December 3, 2026. The post quotes and links the NSA's press release
+   and advisory, the commentary and the companies' statement.
+.. [#tcg185] Trusted Computing Group, `New spec implements PQC measures
+   to mitigate quantum attacks
+   <https://trustedcomputinggroup.org/new-computing-specification-implements-pqc-measures-to-protect-users-from-quantum-attacks/>`__,
+   March 22, 2026.
+.. [#libtpms] libtpms, `TODO list for v0.11
+   <https://github.com/stefanberger/libtpms/issues/475>`__, as of
+   November 30, 2026.
 
 The standards are `FIPS 203 <https://csrc.nist.gov/pubs/fips/203/final>`__,
 `FIPS 204 <https://csrc.nist.gov/pubs/fips/204/final>`__ and

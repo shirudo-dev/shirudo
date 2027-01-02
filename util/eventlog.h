@@ -56,9 +56,12 @@ int eventlog_replay(__u8 out[TPM_DIGEST_LEN]);
 /*
  * What the last init record of this boot says about the register, and
  * how many init records the boot holds: more than one for the TPM reset
- * the last one names means the register was bound again.
+ * the last one names means the register was bound again. -EINVAL for a
+ * boot that holds records of a register in the TPM and of one in a map.
  */
 struct eventlog_init {
+	bool		in_map;		/* tpm.mode = none: only epoch, initrd, records */
+	__u8		epoch[32];
 	__u8		writer_public[TPM_NV_RSA_BYTES];
 	__u32		pcr;
 	bool		initrd;		/* bound while the initrd ran */
@@ -75,15 +78,31 @@ struct eventlog_init {
 
 int eventlog_boot_init(struct eventlog_init *out);
 
+/*
+ * Whether init bound a TPM's register on any boot the log holds. A line
+ * that does not parse says neither and is skipped.
+ */
+int eventlog_had_tpm(bool *out) __must_check;
+
 int eventlog_boot_lines(int (*cb)(const char *line, size_t len,
 				  void *ctx), void *ctx);
 
 /*
  * Whether this boot's records hold the tree_op of operation seq with
- * operation_digest: 1, 0, or -errno when the log cannot be read. A boot
- * without an init record holds none.
+ * operation_digest since the last tree_leave record, if there is one: 1,
+ * 0, or -errno when the log cannot be read. A boot without an init record
+ * holds none.
  */
 int eventlog_tree_op_measured(__s64 seq, const char *operation_digest);
+
+/*
+ * Whether the last tree record of this boot, a tree_op or a tree_leave,
+ * is the leave of tree_id at last_seq and projection_root, 64 hex digits:
+ * 1, 0, or -errno when the log cannot be read. A leave of the same tree
+ * at the same cursor measured before a later tree record is another one.
+ */
+int eventlog_tree_leave_last(const char *tree_id, __s64 last_seq,
+			     const char *projection_root);
 
 enum eventlog_upatch_event {
 	EVENTLOG_UPATCH_INIT,
@@ -92,7 +111,7 @@ enum eventlog_upatch_event {
 };
 
 /*
- * The record type of an upatch load or unload of a payload of type:
+ * The record type of a upatch load or unload of a payload of type:
  * "upatch_load" and "upatch_unload" for BPF, "java_load" and
  * "java_unload" for Java. NULL for a type with none.
  */

@@ -28,8 +28,9 @@
 #define DIRECTIVE_UNLOAD	(1u << 0)
 
 enum upatch_type {
-	UPATCH_TYPE_BPF = 1,
+	UPATCH_TYPE_SIGNED_BPF = 1,
 	UPATCH_TYPE_JAVA = 2,
+	UPATCH_TYPE_PLAIN_BPF = 3,
 };
 
 #define UPATCH_NAME_MAX		256
@@ -52,8 +53,8 @@ struct upatch_header {
 	__le32		loader_insns_len;
 	__le32		signature_off;
 	__le32		signature_len;
-	__le32		metadata_off;
-	__le32		metadata_len;
+	__le32		reserved2;		/* zero */
+	__le32		reserved3;		/* zero */
 	__le32		data_off;		/* gen_loader_opts.data */
 	__le32		data_len;
 	__le32		log_buf_sz;		/* verifier-log buf size */
@@ -76,7 +77,8 @@ BUILD_BUG_ON(sizeof(struct upatch_header) != UPATCH_HEADER_SIZE);
  * the name of its target and the payload digest it expects, and a LOAD
  * carries decoders when its programs declare any. A Java upatch carries
  * its payload type, which the header's type must match, and a Java LOAD
- * its agent .jar.
+ * its agent .jar. A config LOAD carries its binding to the base whose
+ * outer map takes its .rodata, and no programs.
  */
 #define UPATCH_SIGNED_TRAILER_MAGIC	0x52544753u	/* "SGTR" le */
 #define UPATCH_SIGNED_VERSION		1u
@@ -90,6 +92,7 @@ enum upatch_section_tag {
 	UPATCH_SECTION_POLICY_LABELS	= 0x4c504853u,	/* "SHPL" le */
 	UPATCH_SECTION_TYPE	= 0x50595450u,	/* "PTYP" le */
 	UPATCH_SECTION_JAR	= 0x4156414au,	/* "JAVA" le */
+	UPATCH_SECTION_CONFIG	= 0x47464355u,	/* "UCFG" le */
 };
 
 #define UPATCH_POLICY_LABELS_MAGIC	0x4c504853u	/* "SHPL" le */
@@ -116,6 +119,25 @@ struct upatch_policy_label_entry {
 
 BUILD_BUG_ON(sizeof(struct upatch_policy_label_header) != 20);
 BUILD_BUG_ON(sizeof(struct upatch_policy_label_entry) != 4168);
+
+#define UPATCH_CONFIG_MAGIC		0x47464355u	/* "UCFG" le */
+#define UPATCH_CONFIG_VERSION		1u
+#define UPATCH_CONFIG_MAP_MAX		16u		/* BPF_OBJ_NAME_LEN */
+
+/*
+ * A config upatch puts its map at map_idx, its .rodata, into the slot
+ * key of the outer map named map that the loaded upatch base pinned.
+ */
+struct upatch_config_binding {
+	__le32	magic;
+	__le32	version;
+	__le32	map_idx;	/* in the loader's map descriptors */
+	__le32	key;
+	char	base[UPATCH_NAME_MAX];
+	char	map[UPATCH_CONFIG_MAP_MAX];
+};
+
+BUILD_BUG_ON(sizeof(struct upatch_config_binding) != 288);
 
 struct upatch_signed_section {
 	__le32		tag;		/* enum upatch_section_tag */
@@ -204,6 +226,10 @@ struct upatch_decoder_blob {
 #define UPATCH_KPROBE_TARGET_VERSION	1u
 #define UPATCH_KPROBE_SYM_MAX		512u		/* KSYM_NAME_LEN */
 #define UPATCH_KPROBE_SYMS_MAX		(1u << 20)	/* MAX_KPROBE_MULTI_CNT */
+#define UPATCH_USDT_MAGIC		0x53555055u /* "UPUS" le */
+#define UPATCH_USDT_VERSION		1u
+#define UPATCH_USDT_SPECS_MAX		4096u
+#define UPATCH_USDT_ARGS_MAX		12u		/* BPF_USDT_MAX_ARG_CNT */
 
 enum upatch_attach_kind {
 	UPATCH_ATTACH_RAW_TRACEPOINT = 0,
@@ -220,6 +246,7 @@ enum upatch_attach_kind {
 	UPATCH_ATTACH_URETPROBE = 11,
 	UPATCH_ATTACH_KPROBE_MULTI = 12,
 	UPATCH_ATTACH_KRETPROBE_MULTI = 13,
+	UPATCH_ATTACH_USDT = 14,
 };
 
 /* Bit 4 is not a class: loopback has no native XDP, so nothing selects it. */
@@ -301,6 +328,52 @@ struct upatch_kprobe_target {
 	__le32		prog_idx;
 	__le32		nr_syms;
 	__le32		syms_len;
+};
+
+/*
+ * One UPUS block follows the UPKS block, or the blocks before it when
+ * there is none. It is required when any program has the usdt attach
+ * kind and absent otherwise. nr_specs specs follow the header, each with
+ * nr_args args, then nr_targets records, each with one site per offset
+ * the program's UPUT record holds, in that order. A site's spec_id is
+ * the BPF cookie of its offset, and its ref_ctr_offset the file offset of
+ * its semaphore, or 0. Registers are numbered as util/usdt.h numbers them
+ * for the machine. Nothing has padding.
+ */
+struct upatch_usdt_specs {
+	__le32		magic;		/* UPATCH_USDT_MAGIC */
+	__le32		version;	/* UPATCH_USDT_VERSION */
+	__le32		machine;	/* e_machine of the binaries */
+	__le32		nr_specs;
+	__le32		nr_targets;
+	__le32		reserved;
+};
+
+struct upatch_usdt_spec {
+	__le32		nr_args;
+	__le32		reserved;
+};
+
+struct upatch_usdt_arg {
+	__u8		type;
+	__u8		size;
+	__u8		is_signed;
+	__u8		scale_shift;
+	__u8		reg;
+	__u8		idx_reg;
+	__le16		reserved;
+	__le64		val_off;
+};
+
+struct upatch_usdt_target {
+	__le32		prog_idx;
+	__le32		nr_sites;
+};
+
+struct upatch_usdt_site {
+	__le32		spec_id;
+	__le32		reserved;
+	__le64		ref_ctr_offset;
 };
 
 

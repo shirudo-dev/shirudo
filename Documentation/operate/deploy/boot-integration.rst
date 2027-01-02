@@ -12,7 +12,9 @@ A production target starts shirudo from an authenticated initrd, before
 any workload runs. The initrd verifies a dm-verity runtime image that
 holds the trusted ``shirudo`` binary, and a signed config image that
 holds the settings you may change later. This page takes one target
-from operator keys to a verified first boot.
+from operator keys to a verified first boot. For Amazon EC2,
+:doc:`ec2-target-image` builds an image with these files from the
+project's CI artifacts, without a Secure Boot signature.
 
 Figure 1 shows what you build on which host and where each file goes.
 :doc:`/internals/boot-flow` explains what happens at boot, and
@@ -38,7 +40,8 @@ Before you begin
 
 - A target that meets :doc:`/operate/plan/system-requirements`, with the
   kernel options and command line from :doc:`/operate/plan/hardening`
-  planned.
+  planned, and its kernel installed, for example the production kernel
+  of :doc:`/operate/deploy/production-kernel`.
 - The target package installed on the target. It installs the static
   ``shirudo`` binary, the systemd units, ``shirudo-gen-initrd`` and the
   dracut module ``90shirudo``. dracut must be installed.
@@ -53,8 +56,11 @@ Before you begin
   image.
 - The BPF signing certificate and the config signing key, created as
   described in :doc:`/operate/maintain/keys`. They may be the same key.
-- Tooling to build and sign a UKI for Secure Boot, for example systemd's
-  ``ukify``.
+- A Secure Boot signing key, an RSA key in PEM form, and its
+  certificate, on a host you trust to sign what the target boots. On
+  Debian and Ubuntu the packages ``systemd-ukify``, ``systemd-boot-efi``
+  and ``sbsigntool`` install the tools that `Build and sign the UKI`_
+  runs there. The steps use ``ukify`` as systemd 256 documents it.
 
 On the operator host, put the generators and the helper where the
 commands below find them:
@@ -82,11 +88,12 @@ A target reads two different bootstrap files. Both are called
        ``/run/shirudo/runtime/etc/shirudo/shirudo.conf``
      - Required: ``config.image``, ``config.verification_key``,
        ``config.pcr``. Optional: ``tpm.tcti``, ``tpm.owner_auth``,
-       ``tls.classical_hosts``. A ``runtime.*`` key is refused.
+       ``tpm.mode``, ``tls.classical_hosts``. A ``runtime.*`` key is refused.
    * - UKI bootstrap file
      - ``/etc/shirudo/shirudo.conf`` in the initrd, inside the signed UKI
      - Required: ``runtime.image``, ``runtime.root_hash``. Optional:
-       ``tpm.owner_auth``.
+       ``tpm.owner_auth``, and ``tpm.mode`` with the value of the
+       runtime bootstrap file.
 
 At boot each file authenticates the next, as Figure 2 shows. Write the
 runtime bootstrap file first: the UKI bootstrap file names the root hash
@@ -120,7 +127,8 @@ Build the config image
 
 The config image holds the settings you can replace later with
 ``shirudo image update``. Its ``etc/shirudo/shirudo.conf`` is mandatory
-and accepts only ``eventlog.max_bytes`` and ``map_export.*`` keys.
+and accepts only ``eventlog.max_bytes``, ``map_export.*``, ``enroll.*``
+and ``tenant.*`` keys.
 
 1. Create the source tree of the config image on the operator host:
 
@@ -140,7 +148,7 @@ and accepts only ``eventlog.max_bytes`` and ``map_export.*`` keys.
    labels and further trusted keys go in the same tree.
    :doc:`/operate/run/deliver-packages` and :doc:`/operate/maintain/keys`
    describe them. The tree holds only regular files and directories, at
-   most 65536 entries and 32 levels deep.
+   most 65,536 entries and 32 levels deep.
 
 3. Build and sign the image:
 
@@ -194,7 +202,8 @@ Build the runtime image
 
    .. code-block:: console
 
-      operator$ shirudo-gen-runtime --binary <target-binary> \
+      operator$ shirudo-gen-runtime --binary <runtime-binary> \
+          --bootstrap-binary <target-binary> \
           --bootstrap-conf runtime.conf --cert <bpf-cert> \
           --config-cert <config-keys-dir>/cert.der --output runtime \
           --keys-dir <config-keys-dir> --unit-output runtime-service.conf
@@ -292,85 +301,34 @@ writes the activation record there before it extends the config PCR.
 
 .. _unit-drop-ins:
 
-Install the unit drop-ins
--------------------------
+Unit drop-ins
+-------------
 
-The shipped units start the installed binary, ``/usr/bin/shirudo`` from
-the package. On an enforcing target that binary has no runtime authority, and shirudo refuses it before it does
-anything. Every target service needs a drop-in that runs the runtime
-image's binary instead. ``shirudo-initrd.service`` needs none: it runs in
-the initrd, from the binary the UKI authenticates.
+The shipped target units start ``/run/shirudo/runtime/usr/bin/shirudo``
+directly and gate on ``ConditionPathIsMountPoint=/run/shirudo/runtime``,
+so no service needs a drop-in. ``shirudo-initrd.service`` runs in the
+initrd, from the binary the UKI authenticates.
 
-1. Install the drop-in that ``shirudo-gen-runtime`` wrote:
+``make runtime`` builds ``<runtime-binary>``, the entry the services start
+directly (``shirudo-runtime``, installed by the target package as
+``/usr/libexec/shirudo/shirudo-runtime``). It never runs through a loader:
+only exec of that entry gets shirudo's full role.
 
-   .. code-block:: console
+The drop-in that ``shirudo-gen-runtime`` wrote for ``shirudo.service``
+starts the same command and also clears an ``EnvironmentFile=`` that an
+earlier drop-in names. To install it:
 
-      target# install -D -m 0644 runtime-service.conf \
-          /etc/systemd/system/shirudo.service.d/runtime.conf
+.. code-block:: console
 
-   For the static binary its directives are:
+   target# install -D -m 0644 runtime-service.conf \
+       /etc/systemd/system/shirudo.service.d/runtime.conf
+   target# systemctl daemon-reload
 
-   .. code-block:: ini
+A drop-in or override you add keeps every ``ExecStart=`` on the
+runtime image's binary. A shirudo binary outside the image has no
+runtime authority on an enforcing target, and shirudo refuses it before
+it runs the command.
 
-      [Service]
-      EnvironmentFile=
-      ExecStart=
-      ExecStart=/run/shirudo/runtime/usr/bin/shirudo init
-
-2. Write ``/etc/systemd/system/shirudo-keepalive.service.d/runtime.conf``:
-
-   .. code-block:: ini
-
-      [Service]
-      ExecStart=
-      ExecStart=/run/shirudo/runtime/usr/bin/shirudo status --otel
-
-3. Write ``/etc/systemd/system/shirudo-map-export.service.d/runtime.conf``:
-
-   .. code-block:: ini
-
-      [Service]
-      ExecStart=
-      ExecStart=/run/shirudo/runtime/usr/bin/shirudo upatch map --all
-
-4. Write ``/etc/systemd/system/shirudo-bpm-repo-update.service.d/runtime.conf``:
-
-   .. code-block:: ini
-
-      [Service]
-      ExecStart=
-      ExecStart=-/run/shirudo/runtime/usr/bin/shirudo bpm repo update
-      ExecStart=/run/shirudo/runtime/usr/bin/shirudo bpm upgrade
-
-   The leading ``-`` keeps the upgrade running when one registry cannot
-   be reached, as in the shipped unit.
-
-5. Write ``/etc/systemd/system/shirudo-bpm-tree-sync.service.d/runtime.conf``:
-
-   .. code-block:: ini
-
-      [Service]
-      ExecStart=
-      ExecStart=/run/shirudo/runtime/usr/bin/shirudo bpm tree sync
-
-6. Write ``/etc/systemd/system/shirudo-xdp-reconcile.service.d/runtime.conf``:
-
-   .. code-block:: ini
-
-      [Service]
-      ExecStart=
-      ExecStart=/run/shirudo/runtime/usr/bin/shirudo upatch reconcile
-
-7. Reload systemd:
-
-   .. code-block:: console
-
-      target# systemctl daemon-reload
-
-For a dynamically linked binary, use the invocation that
-``shirudo-gen-runtime`` printed, which runs the binary through the
-image's own loader and libraries, in place of
-``/run/shirudo/runtime/usr/bin/shirudo``.
 :doc:`/reference/systemd-units` lists the units and their schedules.
 
 The deb and rpm packages enable ``shirudo.service`` and the five timers
@@ -397,8 +355,8 @@ Build the initrd
    ``shirudo-initrd.service`` enabled, the TPM drivers and the dm-verity,
    loop and ext4 modules.
 
-   With ``--bootstrap-conf`` or ``--cert``, the generator runs dracut with
-   a configuration of its own and ignores ``/etc/dracut.conf`` and
+   With ``--bootstrap-conf`` or ``--cert``, the generator runs dracut
+   with its own configuration and ignores ``/etc/dracut.conf`` and
    ``/etc/dracut.conf.d/``. Pass further dracut options after ``--``.
 
 2. Check the result:
@@ -415,8 +373,15 @@ The generator also says that the kernel command line lacks
 ``bpf.keyring_unsealed=1`` and ``dm_verity.keyring_unsealed=1`` when the
 running kernel was booted without them. The next step adds them.
 
+.. _build-uki:
+
 Build and sign the UKI
 ----------------------
+
+The UKI bundles systemd's stub, the kernel, the initrd and the command
+line into one EFI executable, and the Secure Boot signature covers all
+four (:doc:`/concepts/background/boot`). Build it on the host that holds
+your Secure Boot signing key, the operator host in most deployments.
 
 1. Print the kernel parameters the initrd needs:
 
@@ -425,18 +390,109 @@ Build and sign the UKI
       target# shirudo-gen-initrd --print-cmdline
       bpf.keyring_unsealed=1 dm_verity.keyring_unsealed=1
 
-2. Copy the initrd and the kernel image of ``<kernel-release>`` to the
-   host that holds your Secure Boot signing key, the operator host in
-   most deployments. There, build a UKI from them and a command line that
-   carries both parameters, and sign it for Secure Boot.
+2. Write the command line of the UKI, starting from the one the target
+   runs, without the ``BOOT_IMAGE=`` entry a boot loader adds:
 
-   Without the parameters the kernel seals both keyrings empty at boot,
-   and init fails. The command line also needs ``bpf`` in the ``lsm=``
-   list, unless ``CONFIG_LSM`` has it already, and the settings from
-   :doc:`/operate/plan/hardening`.
+   .. code-block:: console
 
-3. Copy the signed UKI to the target's EFI system partition and make it
-   the default boot entry.
+      target# sed 's/^BOOT_IMAGE=[^ ]* //' /proc/cmdline > cmdline.txt
+
+   Edit ``cmdline.txt``. Add both parameters of step 1 where they are
+   missing, ``bpf`` to the ``lsm=`` list unless the kernel's
+   ``CONFIG_LSM`` has it, and the settings of
+   :doc:`/operate/plan/hardening`, which also removes ``resume=``. The
+   production kernel sets ``CONFIG_LSM="bpf"``
+   (:doc:`/operate/deploy/production-kernel`). Without the two parameters
+   the kernel seals both keyrings empty at boot, and init fails.
+
+3. Copy these files from the target to the signing host:
+
+   - ``/boot/vmlinuz-<kernel-release>``;
+   - ``/boot/initrd-shirudo-<kernel-release>.img``;
+   - ``cmdline.txt``;
+   - ``/etc/os-release``, which names the target's distribution in the
+     UKI.
+
+4. On the signing host, build the UKI:
+
+   .. code-block:: console
+
+      $ ukify build --linux=vmlinuz-<kernel-release> \
+          --initrd=initrd-shirudo-<kernel-release>.img \
+          --cmdline=@cmdline.txt --os-release=@os-release \
+          --uname=<kernel-release> \
+          --output=shirudo-<kernel-release>.unsigned.efi
+
+   ``--cmdline=@`` and ``--os-release=@`` read a file; without
+   ``--os-release`` the UKI names the signing host's distribution.
+   ``ukify`` takes the stub for the architecture of the host it runs on,
+   from ``/usr/lib/systemd/boot/efi/``. For a target of another
+   architecture, pass ``--efi-arch`` and ``--stub`` with the stub of the
+   target's architecture.
+
+5. Sign the UKI:
+
+   .. code-block:: console
+
+      $ sbsign --key <sb-key> --cert <sb-cert> \
+          --output shirudo-<kernel-release>.efi \
+          shirudo-<kernel-release>.unsigned.efi
+
+   ``<sb-key>`` is the Secure Boot private key and ``<sb-cert>`` its
+   certificate, both PEM files. ``ukify build`` can run ``sbsign`` itself
+   when you add ``--secureboot-private-key=<sb-key>`` and
+   ``--secureboot-certificate=<sb-cert>`` to step 4.
+
+6. Check the signature and the sections:
+
+   .. code-block:: console
+
+      $ sbverify --cert <sb-cert> shirudo-<kernel-release>.efi
+      Signature verification OK
+      $ ukify inspect shirudo-<kernel-release>.efi
+
+   ``ukify inspect`` prints the name, size and SHA-256 of each section,
+   and the text of ``.cmdline``, ``.osrel`` and ``.uname``. Check that
+   ``.cmdline`` holds the command line of step 2.
+
+7. Copy the signed UKI to the target, and install it on the EFI system
+   partition:
+
+   .. code-block:: console
+
+      target# install -D -m 0644 shirudo-<kernel-release>.efi \
+          <esp>/EFI/Linux/shirudo-<kernel-release>.efi
+
+   ``<esp>`` is the mount point of the EFI system partition, for
+   example ``/boot/efi``.
+
+8. Make the UKI the default boot entry. systemd-boot lists every UKI in
+   ``/EFI/Linux/`` itself: ``bootctl list`` shows each entry with its
+   ID, and ``bootctl set-default <id>`` makes one the default. GRUB
+   needs an entry that starts the UKI. The AWS image script
+   :src:`infra/aws/packer/scripts/configure-shirudo-initrd.sh` writes
+   it to ``/etc/grub.d/41_shirudo_uki``, mode ``0755``:
+
+   .. code-block:: sh
+
+      #!/bin/sh
+      cat <<'GRUB_EOF'
+      menuentry 'shirudo UKI (<kernel-release>)' {
+          insmod part_gpt
+          insmod fat
+          search --no-floppy --fs-uuid --set=root <esp-uuid>
+          chainloader /EFI/Linux/shirudo-<kernel-release>.efi
+      }
+      GRUB_EOF
+
+   ``<esp-uuid>`` is what ``grub-probe --target=fs_uuid <esp>`` prints.
+   Set ``GRUB_DEFAULT=saved`` in ``/etc/default/grub``, and make the
+   entry the default:
+
+   .. code-block:: console
+
+      target# update-grub
+      target# grub-set-default 'shirudo UKI (<kernel-release>)'
 
 The UKI must boot through systemd's stub, so that
 ``systemd-pcrphase-initrd.service`` measures the ``enter-initrd`` phase
@@ -448,6 +504,35 @@ No other unit may seal ``.bpf`` or ``.dm-verity`` before
 ``shirudo-initrd.service`` runs, for example systemd's
 ``systemd-keyring-setup`` where your systemd ships it. Init refuses a
 keyring that another task restricted, and fails.
+
+Enroll the Secure Boot certificate
+----------------------------------
+
+The firmware, or shim, starts the UKI only when it trusts the
+certificate that signed it. Enroll it once per target, in one of two
+ways that :doc:`/concepts/background/boot` describes.
+
+- In the firmware's signature database ``db``, through the firmware's
+  setup, or for a cloud instance with the image where the provider
+  takes Secure Boot keys (:ref:`tpm-cloud-providers`).
+- As a Machine Owner Key, when the target boots through shim. Convert
+  the certificate to DER and import it on the target:
+
+  .. code-block:: console
+
+     $ openssl x509 -in <sb-cert> -outform DER -out sb-cert.der
+     target# mokutil --import sb-cert.der
+
+  ``mokutil`` asks for a password for this request. At the next boot,
+  shim's ``MokManager`` asks on the console to confirm the enrollment,
+  with that password. Afterwards ``mokutil --test-key sb-cert.der``
+  reports the key as enrolled, and ``mokutil --sb-state`` whether Secure
+  Boot is on.
+
+  When shim exports ``MokListTrustedRT``, the kernel also accepts
+  modules signed with a Machine Owner Key, as :ref:`Build the
+  production kernel <module-signing-key>` describes. Whoever holds the
+  Secure Boot key can then load kernel code on the target as well.
 
 .. _runtime-invocation:
 
@@ -464,7 +549,7 @@ the command starts:
 .. code-block:: console
 
    target# /usr/bin/shirudo status
-   shirudo: image state: Permission denied
+   status: image state: Permission denied
 
 The exit status is 1. No wrapper ships for interactive use. Define an
 alias in your root shell:
@@ -473,9 +558,7 @@ alias in your root shell:
 
    target# alias shirudo=/run/shirudo/runtime/usr/bin/shirudo
 
-The operate pages write ``target# shirudo`` for this binary. A
-dynamically linked runtime binary runs through the image's loader, with
-the invocation that ``shirudo-gen-runtime`` prints. Of the target
+The operate pages write ``target# shirudo`` for this binary. Of the target
 commands, only ``version`` and ``help`` work from another copy.
 
 Boot and verify
@@ -495,34 +578,40 @@ Boot and verify
       Host:                  docs
       Roles:                 target
       Status:                ok
-      Version ID:            d0d7aa800303439023907d1979d917d46a21bec21f816689c138728a28e84af9
+      Version ID:            f6bdf3bac00f389e530f79e9c13ecb59df583dd60b6c2e491fb641f7c3e9b7d3
+      Initialized:           2026-12-11T16:41:31Z, in the initrd
 
       Conditions:
         TYPE               STATUS  DETAIL
         LsmAttached        OK      lsm/bpf link present and pinned
-        KeyringSealed      OK      bpf serial 272801410, dm-verity serial 799624487, pins match
+        KeyringSealed      OK      bpf serial 225748000, dm-verity serial 1067510859, pins match
         ChainIntact        OK      live register equals the eventlog replay
         UpatchesMeasured   OK      every pinned or archived upatch is in this boot's records
         TpmMeasured        OK      NV index 0x01818E00 readable
-        ConfigActive       OK      config 6d5ed552f448.. is active
+        ConfigActive       OK      config 0bf6491fdc7b.. is active
         XdpCovered         OK      every device an XDP upatch selects runs it
+        BinariesCovered    OK      every labeled or probed file has its label or its probes
+        TreeApplied        OK      no upatch tree configured
 
       Tamper attempts (this boot):
+        COUNTER               COUNT  MEANING
         LoadNotLoader            15  program load that is not a signed loader
         MapCreate                 1  map creation by another executable
         BpfCommand                8  detach, update, delete or unclassified bpf() command
-        BpffsUmount               1  unmount of the private bpffs
-        SealWrite                 1  write open of a sealed file
-        SealEntry                 2  entry into a sealed directory, or a sealed inode linked
 
       Integrity attempts (this boot):
         none
 
       Loaded upatches (1):
-        NAME                      LOCATION                       MAPS  MISSED  STATUS                        AGE
-        shirudo-test-basic        fentry/do_nanosleep               0       0  success                       1s
+        NAME                      LOCATION                       MAPS  MISSED  AGE
+        shirudo-test-basic        fentry/do_nanosleep               0       0  2s
 
-      Folded: keyrings, TPM measurement, assets (--show-full)
+      Events (this boot, 2):
+        TIME                  TYPE           NAME                DIGEST
+        2026-12-11T16:41:31Z  init           -                   781f2bbe0f725a1d..
+        2026-12-11T16:41:48Z  upatch_load    shirudo-test-basic  e318631b0aa5c94e..
+
+      Folded: keyrings, TPM measurement, config, assets (--show-full)
 
    Check for ``Status: ok`` and every condition ``OK``. The
    ``LsmAttached`` condition confirms the LSM link is pinned.
@@ -536,16 +625,17 @@ Boot and verify
    .. code-block:: console
 
       target# shirudo image status
-      Config root hash:      6d5ed552f4487728d1ccec8604ddb44b66b18e3430614c20bb4d284995f99f63
+      Root hash:             0bf6491fdc7bf8035c6a2ab68f205e966fd6e930003968d76b68c7cd357ad1cc
+      Next boot root hash:   none
       PCR:                   14
       Sequence:              1
-      TPM reset count:       1
-      Restart count:         0
-      Pending:               no
+      Reset count:           1
+      Restart count:         1
+      Activation pending:    no
       Consistent:            yes
 
-   ``Config root hash`` is the root of ``initial``, ``PCR`` is
-   ``config.pcr``, ``Pending`` is ``no`` and ``Consistent`` is ``yes``.
+   ``Root hash`` is the root of ``initial``, ``PCR`` is
+   ``config.pcr``, ``Activation pending`` is ``no`` and ``Consistent`` is ``yes``.
    The command exits 1 when the activation is pending or inconsistent,
    and ``--json`` prints the same fields as one JSON document.
 

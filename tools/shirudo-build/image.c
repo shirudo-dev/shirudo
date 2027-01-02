@@ -55,23 +55,35 @@ static const struct opt_spec image_sign_opts[] = {
 		"the certificate, over --keys-dir" },
 };
 
-static const struct help_section image_sections[] = {
-	HELP_OPTIONS("verify options:", image_verify_opts),
-};
-
 static const struct help image_help = {
 	.usage	    = "shirudo image build <filesystem.img> -o <prefix> "
-		      "[--kind config|runtime]\n"
-		      "                     [--keys-dir <dir>] "
-		      "[--key <private.pem>] [--cert <cert.der>]\n"
-		      "                     [--salt <64-hex>]\n"
+		      "[<options>]\n"
 		      "       shirudo image verify <prefix> --cert <cert.der>",
-	.summary    = "build writes <prefix>.img, .verity, .roothash and .p7s "
-		      "from a 4096-byte\naligned ext4 file system image and "
-		      "refuses files that exist. Build and\noffline "
-		      "verification require veritysetup.",
-	.sections   = image_sections,
-	.n_sections = ARRAY_SIZE(image_sections),
+	.summary    = "Build a signed dm-verity image from a file system image, "
+		      "or verify one.\nBoth need veritysetup.",
+	.footer	    = "Examples:\n"
+		      "  shirudo image build config.ext4 -o config "
+		      "--keys-dir ~/shirudo-keys\n"
+		      "  shirudo image verify config --cert "
+		      "~/shirudo-keys/cert.der",
+};
+
+static const struct help_section image_verify_sections[] = {
+	HELP_OPTIONS("options:", image_verify_opts),
+};
+
+static const struct help image_verify_help = {
+	.usage	    = "shirudo image verify <prefix> --cert <cert.der>",
+	.summary    = "Check that <prefix>.p7s signs the root hash in "
+		      "<prefix>.roothash under\n--cert, and that the hash tree "
+		      "<prefix>.verity matches <prefix>.img, with\n"
+		      "veritysetup. Prints the root hash. Runs on the operator "
+		      "host.",
+	.sections   = image_verify_sections,
+	.n_sections = ARRAY_SIZE(image_verify_sections),
+	.footer	    = "Examples:\n"
+		      "  shirudo image verify config --cert "
+		      "~/shirudo-keys/cert.der",
 };
 
 static int __build_image(int argc, const char **argv)
@@ -146,20 +158,17 @@ static int verify_verity(int data_fd, int hash_fd, const char *root)
 	return WEXITSTATUS(status) ? -EIO : 0;
 }
 
+/* -EKEYREJECTED when the signature is not the certificate's. */
 static int verify_root_signature(const char root[65], const __u8 *signature,
 				 size_t size, const char *path)
 {
 	struct cert cert = {};
-	char algorithm[32];
 	int ret;
 
 	ret = cert_read_file(path, &cert);
-	if (!ret)
-		ret = cert_key_algorithm(&cert, algorithm,
-					 sizeof(algorithm));
-	if (!ret && strcmp(algorithm, "ML-DSA-87"))
-		ret = -EKEYREJECTED;
-	if (!ret && cms_signed_by(signature, size, &cert) != 1)
+	if (ret)
+		return ret;
+	if (cms_signed_by(signature, size, &cert) != 1)
 		ret = -EKEYREJECTED;
 	if (!ret)
 		ret = verify_detached((const __u8 *)root, 64,
@@ -180,8 +189,11 @@ static int verify_image(const char *prefix, const char *cert)
 	int ret;
 
 	ret = config_image_open(prefix, &image);
-	if (ret)
+	if (ret) {
+		pr_err("image verify: cannot open the files of %s: %s", prefix,
+		       strerror(-ret));
 		return ret;
+	}
 	while (size < sizeof(signature)) {
 		n = pread(image.signature_fd, signature + size,
 			  sizeof(signature) - size, size);
@@ -189,6 +201,8 @@ static int verify_image(const char *prefix, const char *cert)
 			if (errno == EINTR)
 				continue;
 			ret = -errno;
+			pr_err("image verify: read %s.p7s: %s", prefix,
+			       strerror(-ret));
 			goto out;
 		}
 		if (!n)
@@ -196,15 +210,29 @@ static int verify_image(const char *prefix, const char *cert)
 		size += n;
 	}
 	if (!size || size > CONFIG_IMAGE_SIG_MAX) {
+		pr_err("image verify: %s.p7s is empty or larger than %u bytes",
+		       prefix, CONFIG_IMAGE_SIG_MAX);
 		ret = -EINVAL;
 		goto out;
 	}
 	hex_encode(image.image.root_hash, sizeof(image.image.root_hash),
 		   root);
 	ret = verify_root_signature(root, signature, size, cert);
-	if (!ret)
-		ret = verify_verity(image.data_fd, image.hash_fd, root);
-	if (!ret)
+	if (ret == -EKEYREJECTED || ret == -EBADMSG)
+		pr_err("image verify: %s.p7s does not sign %s.roothash under %s",
+		       prefix, prefix, cert);
+	else if (ret)
+		pr_err("image verify: cannot check %s.p7s against %s: %s",
+		       prefix, cert, strerror(-ret));
+	if (ret)
+		goto out;
+	ret = verify_verity(image.data_fd, image.hash_fd, root);
+	if (ret == -ENOENT)
+		pr_err("image verify: veritysetup did not run");
+	else if (ret)
+		pr_err("image verify: the hash tree %s.verity does not match %s.img",
+		       prefix, prefix);
+	else
 		puts(root);
 out:
 	config_image_close(&image);
@@ -272,10 +300,10 @@ static int image_verify_cmd(int argc, const char **argv)
 {
 	const char *prefix = NULL, *cert = NULL;
 	struct opt_parser p;
-	int opt, ret;
+	int opt;
 
-	OPT_INIT(&p, "image verify", image_verify_opts, &image_help, argc,
-		 argv, 2);
+	OPT_INIT(&p, "image verify", image_verify_opts, &image_verify_help,
+		 argc, argv, 2);
 	for (opt = opt_next(&p); opt != OPT_END; opt = opt_next(&p)) {
 		switch (opt) {
 		case IMAGE_VERIFY_CERT:
@@ -299,10 +327,7 @@ static int image_verify_cmd(int argc, const char **argv)
 		opt_usage(&p, "takes <prefix> and --cert <cert.der>");
 		return EXIT_USAGE;
 	}
-	ret = verify_image(prefix, cert);
-	if (ret)
-		pr_err("image verify: %s", strerror(-ret));
-	return ret ? 1 : 0;
+	return verify_image(prefix, cert) ? 1 : 0;
 }
 
 /* What shirudo-gen-verity calls back with for the root hash it made. */

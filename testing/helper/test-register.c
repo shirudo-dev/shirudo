@@ -212,12 +212,15 @@ int main(int argc, char **argv)
 		return 0;
 	}
 
-	if (strcmp(argv[1], "init") == 0 && argc == 3) {
+	/* init-again is a run of init that found enforcement up. */
+	if ((strcmp(argv[1], "init") == 0 ||
+	     strcmp(argv[1], "init-again") == 0) && argc == 3) {
+		bool bootstrap = strcmp(argv[1], "init") == 0;
 		struct chain_init_info info;
 
 		if (hex_decode(argv[2], event, 32))
 			return 2;
-		ret = chain_init(event, &info);
+		ret = chain_init(event, bootstrap, &info);
 		printf("rc=%d\n", ret);
 		if (ret)
 			return 1;
@@ -240,7 +243,7 @@ int main(int argc, char **argv)
 	if ((strcmp(argv[1], "load") == 0 ||
 	     strcmp(argv[1], "java-load") == 0) && argc == 4) {
 		__u32 type = argv[1][0] == 'j' ? UPATCH_TYPE_JAVA :
-						 UPATCH_TYPE_BPF;
+						 UPATCH_TYPE_SIGNED_BPF;
 		__u8 payload[32];
 
 		if (hex_decode(argv[3], payload, 32))
@@ -335,16 +338,16 @@ int main(int argc, char **argv)
 		return 0;
 	}
 	/*
-	 * The endorsement key of a type, as a target without a certificate
-	 * presents it.
+	 * The P-384 endorsement key, as a target without a certificate
+	 * presents it, or with "rsa" the RSA one.
 	 */
-	if (strcmp(argv[1], "ek-public") == 0 && argc == 3) {
+	if (strcmp(argv[1], "ek-public") == 0 && argc <= 3) {
 		struct tpm_key ek = { .handle = 0 };
 		struct tpm *tpm = NULL;
 
 		if (tpm_open(&tpm))
 			return 1;
-		ret = tpm_ek_create(tpm, strcmp(argv[2], "rsa") == 0,
+		ret = tpm_ek_create(tpm, argc == 3 && !strcmp(argv[2], "rsa"),
 				    &ek);
 		if (!ret) {
 			printf("public=");
@@ -356,6 +359,12 @@ int main(int argc, char **argv)
 		tpm_close(tpm);
 		printf("rc=%d\n", ret);
 		return ret ? 1 : 0;
+	}
+	/* What a boot with tpm.mode = none asks a TPM that answers. */
+	if (strcmp(argv[1], "index-defined") == 0) {
+		ret = tpm_nv_defined(NV_INDEX);
+		printf("rc=%d\n", ret);
+		return ret < 0;
 	}
 	/* The attack: recreate the index with the same public area. */
 	if (strcmp(argv[1], "recreate") == 0) {
@@ -425,7 +434,8 @@ int main(int argc, char **argv)
 		struct tpm_key ak = { .handle = 0 }, ek = { .handle = 0 };
 		char hex[2 * TPM_ATTEST_MAX + 1], buf[32 * 1024];
 		struct json_emit e = { .buf = buf, .cap = sizeof(buf) };
-		struct tpm_attestation quote = {}, certify = {};
+		struct tpm_attestation quote = {}, certify = {}, after = {};
+		__u8 hashes[2][32] = {}, quote_nonce[32], after_nonce[32];
 		__u8 values[24][32] = {}, before[64], anchor_digest[32];
 		__u8 branch_written[32], branch_init[32], policy[32];
 		__u32 index, pcr, phase, mask, quoted, reset = 0, i;
@@ -488,12 +498,28 @@ int main(int argc, char **argv)
 			if (quoted & (1u << i))
 				ret = tpm_pcr_read(tpm, i, values[i]);
 		}
-		if (!ret)
-			ret = tpm_quote(tpm, &ak, nonce, nonce_len, quoted,
-					&quote);
+		/*
+		 * As attest collects: the certification answers the nonce,
+		 * the quote commits to its signature and the closing
+		 * certification to the quote's. No config register here.
+		 */
 		if (!ret)
 			ret = tpm_nv_certify(tpm, &ak, index, nonce, nonce_len,
 					     &certify);
+		if (!ret)
+			ret = sha256_buffer(certify.signature,
+					    certify.signature_len, hashes[0]);
+		if (!ret)
+			ret = sha256_buffer(hashes, sizeof(hashes), quote_nonce);
+		if (!ret)
+			ret = tpm_quote(tpm, &ak, quote_nonce,
+					sizeof(quote_nonce), quoted, &quote);
+		if (!ret)
+			ret = sha256_buffer(quote.signature, quote.signature_len,
+					    after_nonce);
+		if (!ret)
+			ret = tpm_nv_certify(tpm, &ak, index, after_nonce,
+					     sizeof(after_nonce), &after);
 		/* Flushing scrubs the key; keep the public parts. */
 		memcpy(&ak_copy, &ak, sizeof(ak_copy));
 		memcpy(&ek_copy, &ek, sizeof(ek_copy));
@@ -536,7 +562,7 @@ int main(int argc, char **argv)
 		json_kv_string(&e, "name", hex);
 		json_obj_close(&e);
 		json_obj_open_key(&e, "ek");
-		json_kv_string(&e, "type", "ecc");
+		json_kv_string(&e, "type", "ecc-p384");
 		hex_encode(ek_copy.public, ek_copy.public_len, hex);
 		json_kv_string(&e, "public", hex);
 		hex_encode(ek_copy.name, ek_copy.name_len, hex);
@@ -559,6 +585,10 @@ int main(int argc, char **argv)
 		json_kv_string(&e, "attest", hex);
 		hex_encode(certify.signature, certify.signature_len, hex);
 		json_kv_string(&e, "signature", hex);
+		hex_encode(after.attest, after.attest_len, hex);
+		json_kv_string(&e, "after_attest", hex);
+		hex_encode(after.signature, after.signature_len, hex);
+		json_kv_string(&e, "after_signature", hex);
 		json_obj_close(&e);
 		json_arr_open(&e, "eventlog");
 		json_obj_open(&e);

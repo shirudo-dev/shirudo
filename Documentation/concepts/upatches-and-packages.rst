@@ -37,10 +37,11 @@ Load artifacts
 
 A load artifact is the ``.upatch`` file that installs a upatch. It holds
 a fixed header, the instructions of a signed loader, the loader's data,
-and a CMS signature over the instructions followed by the data. The data
-carries what the loader installs: the payload programs and the map
-definitions. :doc:`/concepts/background/bpf-signing` explains why the
-signature covers a loader and not the BPF object itself.
+and a Cryptographic Message Syntax (CMS) signature over the instructions
+followed by the data. The data carries what the loader installs: the
+payload programs and the map definitions.
+:doc:`/concepts/background/bpf-signing` explains why the signature
+covers a loader and not the BPF object itself.
 
 The data also carries the sections the target reads for itself: ``NAME``
 with the upatch's name, ``UPGM`` with the attach metadata and, when the
@@ -128,7 +129,7 @@ artifacts and directives under ``upatches/``, the package's ``README.md``
 when it has one, the signing certificate ``cert.der``, a
 ``build-environment.json`` and the extra files.
 
-A package carries no signature of its own. A repository's signed index
+A package itself is not signed. A repository's signed index
 lists its digest, and every upatch inside carries its own signature, which
 the kernel checks at load. A package installed from a direct ``oci://``
 reference bypasses the index, and then only the upatch signatures protect
@@ -164,31 +165,31 @@ version's upatches, and restores the old set when a load fails.
 upatch tree
 -----------
 
-An index says which versions exist. It does not say which target should
-run what, or in which order. The upatch tree does.
+An index says which versions exist. The upatch tree says which target
+should run what, and in which order.
 
 The tree is an append-only, ordered list of operations. Each operation
-adds or deletes one upatch and carries a selector over the target's
-architecture, kernel release prefix, kernel build ID, kernel configuration
-values and node labels. ``shirudo bpm tree append`` pushes each upatch as
-an OCI manifest of its own and publishes the next generation of the list,
-the tree publication, as a JSON document with a detached CMS signature.
-Each generation names the one it replaces.
+adds or deletes one upatch on the targets its selector matches.
+``shirudo bpm tree append`` pushes each upatch as a separate OCI
+manifest and publishes the next generation of the list, the tree
+publication, as a JSON document with a detached CMS signature. Each
+generation names the one it replaces.
 
-A target subscribes to a tree through its config image. ``shirudo bpm
-tree sync`` verifies the publication against the active config's non-revoked BPF
-signer set, evaluates each new operation's selector on the target, and
-applies the matching operations in sequence order. Each applied operation
-loads or unloads the upatch and is then measured as a tree operation
-event. An operation whose selector does not match is passed over for good:
-the target's position moves beyond it, and a later kernel or label change
-does not bring it back.
-
+A target follows one tree at a time, which its config image or a tree
+service names. ``shirudo bpm tree sync`` verifies the publication
+against the active config's signer set and applies the new operations
+that match the target in sequence order. Each applied operation loads
+or unloads the upatch and is then measured as a tree operation event.
 The target keeps a projection root, a hash chain over the operations it
-applied, and the next boot's init event includes it. The register value
-an operator predicts therefore covers the tree as well as the archived
-upatches. :doc:`/upatches/publish/publishing` shows how to publish to a tree,
-and :doc:`/reference/formats/upatch-tree` gives the document formats.
+applied, and the next boot's ``init`` event includes it, so the
+register value an operator predicts covers the tree as well as the
+archived upatches.
+
+:doc:`/concepts/upatch-trees` explains selectors, segments and
+snapshots, merged trees, tree services and tenants, and how a target
+leaves a tree. :doc:`/upatches/publish/publishing` shows how to publish
+to a tree, and :doc:`/reference/formats/upatch-tree` gives the document
+formats.
 
 How the objects relate
 ----------------------
@@ -227,12 +228,12 @@ checks it, and what the measurement register records.
    * - Load artifact
      - CMS signature over the loader instructions and data
      - The kernel at ``BPF_PROG_LOAD``, against the ``.bpf`` keyring
-     - An ``upatch_load`` event
+     - A ``upatch_load`` event
    * - Unload directive
      - The same
      - The kernel at ``BPF_PROG_LOAD``, then the payload digest against
        the pin's attribute
-     - An ``upatch_unload`` event
+     - A ``upatch_unload`` event
    * - Package
      - Not signed as a whole
      - Its digests against the signed index, then each upatch as above
@@ -253,7 +254,7 @@ Limits
 ------
 
 A signature proves who built a upatch and that it was not tampered with.
-It says nothing about whether the upatch is correct. The kernel's verifier
+It does not show that the upatch is correct. The kernel's verifier
 checks memory safety, and the rest is the author's responsibility.
 
 A signature does not expire. A target accepts any artifact that verifies
@@ -270,4 +271,5 @@ Related
 - :doc:`/start/how-it-works` for the path of one upatch
 - :doc:`/upatches/learn/concepts` for authoring upatches
 - :doc:`/concepts/measurement-register` for the events
+- :doc:`/concepts/upatch-trees` for upatch trees and tenants
 - :doc:`/internals/signed-loader` for the load in detail

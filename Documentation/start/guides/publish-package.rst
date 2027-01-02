@@ -9,9 +9,9 @@ Publish and install a package
 =============================
 
 In this tutorial you put a upatch into a package, publish the package to
-an OCI registry on your host and install it on the test target from
-there. Targets always pull: the operator publishes to a registry, and the
-target fetches, checks and loads.
+an Open Container Initiative (OCI) registry on your host and install it
+on the test target from there. Targets always pull: the operator
+publishes to a registry, and the target fetches, checks and loads.
 
 A package is a ``.bee`` archive built from a ``Beefile``. It holds the
 ``Beefile``, the signed upatches, the signed unload directive of each,
@@ -27,12 +27,14 @@ Before you begin
   with ``shirudo`` and ``shirudo-build`` on ``PATH`` and ``KEYS`` naming
   the test VM's key directory
 - Docker on the operator host, for a local registry
-- A root shell on the target (``make -C testing vm-ssh
-  VM_NAME=quickstart``) in which ``shirudo`` runs the runtime binary:
+- A root shell on the target, in which ``shirudo`` runs the runtime
+  binary:
+
+  .. guide-check: skip
 
   .. code-block:: console
 
-     target# alias shirudo=shirudo-runtime
+     operator$ make vm-ssh VM_NAME=quickstart
 
 Start a registry
 ----------------
@@ -95,7 +97,7 @@ Build the package
       # hello
 
       The hello package installs the hello upatch, an fentry program on
-      do_nanosleep that does nothing.
+      do_nanosleep that only returns 0.
 
    ``shirudo bpm info`` prints this file from a package archive or an
    ``oci://`` reference, for whoever inspects the package.
@@ -106,12 +108,9 @@ Build the package
 
       operator$ cd ~
       operator$ shirudo bpm build hello --version 1.0.0 --keys-dir "$KEYS"
-      wrote /tmp/shirudo-bpm-build.<random>/0.upatch (insns=992 sig=4853 data=2376 sections=2 maps=0 progs=1 decoders=0 name=hello)
-      wrote /tmp/shirudo-bpm-build.<random>/0.unload.upatch (insns=1320 sig=4853 data=2808 sections=2 maps=1 progs=1 decoders=0 name=hello UNLOAD)
       /root/hello-1.0.0.bee
 
-   ``<random>`` is the suffix of a temporary directory. The builder
-   compiles and signs the upatch, signs an unload directive bound to its
+   The builder compiles and signs the upatch, signs an unload directive bound to its
    payload, and writes ``<name>-<version>.bee`` to the current directory.
    The archive itself is not signed: what protects the target are the
    signatures on its upatches and directives.
@@ -129,10 +128,11 @@ Publish it
    The push tags the package with its version. With ``--keys-dir``, it
    also adds the package to the registry's signed index,
    ``<namespace>/bpm-index:stable``, which targets read when they install from
-   a registered repository. ``--new-index`` starts that index, as this is
-   the namespace's first package; later pushes leave it out. ``BPM_OCI_SCHEME=http`` drops TLS, which suits
-   only a registry on your own host. Without it, shirudo speaks HTTPS with
-   TLS 1.3 and a hybrid ML-KEM key exchange.
+   a registered repository. ``--new-index`` starts that index, because
+   this is the namespace's first package; later pushes leave it out.
+   ``BPM_OCI_SCHEME=http`` drops TLS, which suits only a registry on
+   your own host. Without it, shirudo speaks HTTPS with TLS 1.3 and a
+   hybrid ML-KEM key exchange.
 
 Install it on the target
 ------------------------
@@ -146,20 +146,20 @@ none, so here the target installs by direct reference.
    .. code-block:: console
 
       target# BPM_OCI_SCHEME=http shirudo bpm install oci://10.0.2.2:5000/example/hello:1.0.0
-      upatch load: --no-precheck, pre-flight state check skipped
       upatch load: signed loader accepted, keyring 272801410, 124 instructions
-      upatch load: loader ran, 0 maps and 1 programs
-      upatch load: program 0 (raw_tracepoint) pinned at /run/shirudo/bpffs/upatches/hello/link
-      upatch load: hello loaded, 1 programs, keyring 272801410
+      upatch load: loader ran, 0 maps and 1 program
+      upatch load: program 0 (fentry) pinned at /run/shirudo/bpffs/upatches/hello/link
+      upatch load: hello loaded, 1 program, keyring 272801410
       upatch load: hello measured, register 55a8c670eb10d9bc6a9dc7475e3fc94407066016798dddbc59870138525f61b6
+      bpm install: hello 1.0.0 installed from oci://10.0.2.2:5000/example/hello:1.0.0
 
    The target honors ``BPM_OCI_SCHEME`` as the operator does. It
    downloads the package and checks its digest against the registry's
    manifest. It refuses the package unless the package's certificate
    holds the same public key as the target's
    ``/var/lib/shirudo/keys/cert.der``. Then it loads every upatch in the
-   package as ``shirudo upatch load --no-precheck`` does: the kernel checks
-   each signature and the target measures each load.
+   package as ``shirudo upatch load`` does without its pre-flight checks:
+   the kernel checks each signature and the target measures each load.
 
 2. List the installed packages:
 
@@ -168,7 +168,7 @@ none, so here the target installs by direct reference.
    .. code-block:: console
 
       target# shirudo bpm list
-      Installed packages:
+      Installed packages (1):
         NAME                      VERSION       SOURCE
         hello                     1.0.0         direct
 
@@ -182,9 +182,9 @@ none, so here the target installs by direct reference.
    .. code-block:: console
 
       target# shirudo upatch list
-      Archived upatches (/var/lib/shirudo/upatches):
-        NAME                      LOADED  TYPE    KIND  PAYLOAD
-        hello                     yes     load    bpf   109848737a32f431..
+      upatches (1):
+        NAME                      LOADED  ARCHIVED  TYPE    KIND  PAYLOAD
+        hello                     yes     yes       load    bpf   109848737a32f431..
 
 Remove it
 ---------
@@ -196,11 +196,11 @@ Remove it
    .. code-block:: console
 
       target# shirudo bpm uninstall hello
-      upatch unload: --no-precheck, pre-flight state check skipped
       upatch unload: signed loader accepted, keyring 272801410, 165 instructions
       upatch unload: hello carries the directive's payload
       upatch unload: hello measured, register f4f9b2f7cb9b442d78acc3b0527ad79a4cf9dd1eae1eaedffce9263c53571c05
       upatch unload: hello detached and unpinned
+      bpm uninstall: hello 1.0.0 removed
 
    The target runs the unload directives that shipped in the package and
    removes the package. ``shirudo bpm list`` no longer lists it.
@@ -210,7 +210,7 @@ Remove it
    .. code-block:: console
 
       target# shirudo bpm list
-      Installed packages:
+      Installed packages (0):
         none
 
 2. Stop the registry on the host:
@@ -229,4 +229,5 @@ Next steps
   upatch tree.
 - :doc:`/operate/run/deliver-packages` registers repositories in the signed
   config and lets the timers keep targets up to date.
-- :doc:`/reference/cli/bpm` describes every ``shirudo bpm`` command.
+- :doc:`/reference/cli/bpm` lists every ``shirudo bpm`` command and
+  links its page.

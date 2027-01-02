@@ -126,10 +126,12 @@ static void values_matched(void)
 {
 	char *want = any_bytes(TEXT_MAX + 1);
 	struct tree_selector_kv pair;
+	char rows[PAIRS_MAX][TREE_STRING_MAX];
 	bool no_pair, no_want;
 	int ret;
 
 	__CPROVER_assume(pair.n_values >= 0 && pair.n_values <= PAIRS_MAX);
+	pair.values = rows;
 	short_text(want);
 	for (int i = 0; i < PAIRS_MAX; i++)
 		short_text(pair.values[i]);

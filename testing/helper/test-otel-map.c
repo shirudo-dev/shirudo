@@ -35,7 +35,7 @@ struct fixture {
 	struct map_entry entry;
 	struct btf *btf;
 	__u32 key;
-	__u8 values[16];
+	__u8 values[32];
 };
 
 /* Build the smallest valid artifact carrying a decoder for offline tests. */
@@ -106,7 +106,7 @@ static int make_decoder(bool metric, bool counter, bool snapshot,
 
 	header.magic = cpu_to_le64(UPATCH_MAGIC);
 	header.version = cpu_to_le32(UPATCH_VERSION);
-	header.type = cpu_to_le32(UPATCH_TYPE_BPF);
+	header.type = cpu_to_le32(UPATCH_TYPE_SIGNED_BPF);
 	strncpy(header.name, "test-upatch", sizeof(header.name) - 1);
 	header.loader_insns_off = cpu_to_le32(loader_off);
 	header.loader_insns_len = cpu_to_le32(sizeof(struct bpf_insn));
@@ -264,14 +264,22 @@ static int print_payload(bool metric, bool counter, bool with_location)
 	return ret != 0;
 }
 
-static int print_local_json(void)
+/* A wide value is 12 bytes on each CPU, a width no sum is formed for. */
+static int print_local_json(bool wide)
 {
 	struct fixture f;
 	struct json_emit e = {};
 	char buf[4096];
 
-	if (fixture_init(&f, BPF_MAP_TYPE_PERCPU_ARRAY, false, true))
+	if (fixture_init(&f, BPF_MAP_TYPE_PERCPU_ARRAY, false, !wide))
 		return 1;
+	if (wide) {
+		f.view.value_size = 12;
+		f.view.value_stride = 16;
+		memset(f.values, 0, sizeof(f.values));
+		f.values[0] = 5;
+		f.values[16] = 7;
+	}
 	e.buf = buf;
 	e.cap = sizeof(buf);
 	json_obj_open(&e);
@@ -291,6 +299,9 @@ static int send_log_limits(const char *url, __u32 retries, __u32 record_max,
 		.retries = retries,
 		.log_record_max_bytes = record_max,
 		.otlp_max_bytes = request_max,
+		/* What tenant.token_file would give, for t8006. */
+		.bearer = use_environment ?
+			getenv("SHIRUDO_TEST_TENANT_TOKEN") : NULL,
 	};
 	struct fixture f;
 	char decoder_path[128] = {};
@@ -496,7 +507,6 @@ static int send_s3(const char *endpoint, __u32 retries, bool large)
 	struct otel_opts opts = {
 		.s3_uri = getenv("SHIRUDO_TEST_S3_URI") ?
 			  getenv("SHIRUDO_TEST_S3_URI") : "s3://test-bucket/prefix",
-		.tenant_id = large ? NULL : "tenant-uuid-1234",
 		.otlp_max_bytes = large ? 1024 : 0,
 		.retries = retries,
 	};
@@ -526,43 +536,6 @@ static int send_s3(const char *endpoint, __u32 retries, bool large)
 	large_serialized_destroy(&f);
 	fixture_destroy(&f);
 	return ret ? 1 : 0;
-}
-
-static int tenant_validation(void)
-{
-	struct otel_opts opts = {
-		.endpoint = "http://127.0.0.1:1",
-		.retries = 0,
-	};
-	struct fixture f;
-	int ret, failed = 0;
-
-	if (fixture_init(&f, BPF_MAP_TYPE_PERCPU_ARRAY, false, true))
-		return 1;
-	opts.tenant_id = "bad tenant";
-	ret = upatch_maps_otel_send(&f.view, OTEL_FORCE_LOG,
-				    &opts);
-	failed += ret != -EINVAL;
-	opts.tenant_id = NULL;
-	setenv("OTEL_EXPORTER_OTLP_LOGS_HEADERS",
-	       "X-Tenant-ID=bad%20tenant", 1);
-	ret = upatch_maps_otel_send(&f.view, OTEL_FORCE_LOG,
-				    &opts);
-	failed += ret != -EINVAL;
-	setenv("OTEL_EXPORTER_OTLP_LOGS_HEADERS",
-	       "X-Tenant-ID=one,x-tenant-id=two", 1);
-	ret = upatch_maps_otel_send(&f.view, OTEL_FORCE_LOG,
-				    &opts);
-	failed += ret != -EINVAL;
-	opts.tenant_id = "tenant-cli-1234";
-	setenv("OTEL_EXPORTER_OTLP_LOGS_HEADERS",
-	       "X-Tenant-ID=ignored%20invalid", 1);
-	ret = upatch_maps_otel_send(&f.view, OTEL_FORCE_LOG,
-				    &opts);
-	failed += ret == -EINVAL;
-	unsetenv("OTEL_EXPORTER_OTLP_LOGS_HEADERS");
-	fixture_destroy(&f);
-	return failed ? 1 : 0;
 }
 
 static int s3_validation(void)
@@ -642,15 +615,31 @@ static int security_check(void)
 		.endpoint = "http://collector.example",
 		.retries = 0,
 	};
+	static const char *const endpoints[] = {
+		"http://collector.example", "https://collector.example",
+	};
 	struct fixture f;
-	int ret;
+	int ret, failed = 0;
+	size_t i;
 
 	if (fixture_init(&f, BPF_MAP_TYPE_PERCPU_ARRAY, false, true))
 		return 1;
 	ret = upatch_maps_otel_send(&f.view, OTEL_FORCE_LOG,
 				    &opts);
+	failed += ret != -EPERM;
+	/*
+	 * map_export.otel_insecure allows both, but not with the tenant token, which
+	 * is refused before anything is sent.
+	 */
+	opts.allow_insecure = true;
+	opts.bearer = "YWNtZS10ZW5hbnQtdG9rZW4tMDE";
+	for (i = 0; i < ARRAY_SIZE(endpoints); i++) {
+		opts.endpoint = endpoints[i];
+		ret = upatch_maps_otel_send(&f.view, OTEL_FORCE_LOG, &opts);
+		failed += ret != -EPERM;
+	}
 	fixture_destroy(&f);
-	return ret != -EPERM;
+	return failed != 0;
 }
 
 int main(int argc, char **argv)
@@ -709,7 +698,9 @@ int main(int argc, char **argv)
 	if (strcmp(argv[1], "counter") == 0)
 		return print_payload(true, true, true);
 	if (strcmp(argv[1], "local-json") == 0)
-		return print_local_json();
+		return print_local_json(false);
+	if (strcmp(argv[1], "local-json-wide") == 0)
+		return print_local_json(true);
 	if (strcmp(argv[1], "send-log") == 0 && argc == 4)
 		return send_log(argv[2], (__u32)strtoul(argv[3], NULL, 10),
 				false);
@@ -730,8 +721,6 @@ int main(int argc, char **argv)
 			       (__u32)strtoul(argv[3], NULL, 10), true);
 	if (strcmp(argv[1], "s3-validation") == 0)
 		return s3_validation();
-	if (strcmp(argv[1], "tenant-validation") == 0)
-		return tenant_validation();
 	if (strcmp(argv[1], "security") == 0)
 		return security_check();
 	return 2;

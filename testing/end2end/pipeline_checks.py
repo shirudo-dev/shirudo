@@ -8,10 +8,17 @@ neither side is taken on trust."""
 import base64
 import hashlib
 import json
+import pathlib
 import re
 import ssl
 import sys
 import urllib.request
+
+# The module is beside the other helpers of the tests, and importing it
+# leaves no cache in the tree.
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "helper"))
+from tree_snapshot_rule import in_effect  # noqa: E402
 
 ZERO = bytes(32)
 HISTORY_TAG = b"shirudo-tree-history\0"
@@ -36,12 +43,27 @@ def roots(digests):
     return projection.hex(), history.hex()
 
 
-def mask(outcomes, head_seq, base_seq=0):
-    """The keepalive mask of a node over the window past base_seq."""
-    codes = {line["seq"]: line["outcome"] for line in outcomes}
-    pairs = [codes.get(seq, 0) for seq in range(base_seq + 1, head_seq + 1)]
-    raw = bytearray((len(pairs) + 3) // 4)
-    for i, code in enumerate(pairs):
+# KEEPALIVE_MASK_OPS of util/keepalive.h.
+WINDOW = 512
+
+
+def window(snapshot, later, join, width):
+    """The window of a keepalive: the last width of the operations a node
+    has to process, those of the snapshot it joined through at seq join
+    first, (seq, code) each in snapshot, then every seq past join, whose
+    codes later holds up to the head. Returns the seq of the operation
+    before the window, 0 when it holds them all, whether that operation
+    is one of the snapshot, and the window's codes."""
+    entries = list(snapshot) + list(enumerate(later, join + 1))
+    first = max(0, len(entries) - width)
+    base = entries[first - 1][0] if first else 0
+    return base, 0 < first <= len(snapshot), [code for _, code in entries[first:]]
+
+
+def mask(codes):
+    """The keepalive mask of the codes of a window."""
+    raw = bytearray((len(codes) + 3) // 4)
+    for i, code in enumerate(codes):
         raw[i // 4] |= code << (6 - 2 * (i % 4))
     return base64.b64encode(bytes(raw)).decode()
 
@@ -67,42 +89,86 @@ def quote_extra(quote):
     return attest[offset + 2:offset + 2 + size].hex()
 
 
-def node(state_path, outcomes_path, eventlog_path, window=None):
-    """A node's view: its roots, the window of its keepalive, which starts
-    at seq 1 without a window size, and the digests it chained."""
+def snapshot_lines(outcomes_path):
+    """The lines of the operations of the snapshot a node joined through,
+    which have no history root and come first, in rising seq."""
+    outcomes = lines(outcomes_path)
+    snapshot = [line for line in outcomes if "history_root" not in line]
+    seqs = [line["seq"] for line in snapshot]
+    assert outcomes[:len(snapshot)] == snapshot, outcomes_path
+    assert seqs == sorted(set(seqs)), seqs
+    return snapshot
+
+
+def history_lines(outcomes_path):
+    """The lines of a node's history: every line of its outcomes but those
+    of the operations of a snapshot it joined through."""
+    return lines(outcomes_path)[len(snapshot_lines(outcomes_path)):]
+
+
+def node(state_path, outcomes_path, eventlog_path, width=WINDOW):
+    """A node's view: its roots, the window of its keepalive, of width
+    operations, and the digests it chained. The outcomes of a node that
+    joined through a snapshot start with a line for each operation of
+    the snapshot and one line at the join: the view leaves both out of
+    its outcomes, and its window holds the operations of the snapshot
+    before the ones past the join."""
     with open(state_path, encoding="utf-8") as f:
         state = json.load(f)
-    outcomes = lines(outcomes_path)
+    snapshot = snapshot_lines(outcomes_path)
+    outcomes = history_lines(outcomes_path)
+    by_seq = {line["seq"]: line for line in outcomes}
+    join = state.get("join_seq", 0)
+    if join:
+        assert (outcomes[0]["seq"], outcomes[0]["outcome"]) == (join, 4), outcomes[0]
+        newest, outcomes = outcomes[-1], outcomes[1:]
+    else:
+        assert not snapshot, outcomes_path
+        newest = outcomes[-1]
     seqs = [line["seq"] for line in outcomes]
-    assert seqs == list(range(1, state["last_seq"] + 1)), seqs
-    base = max(0, state["head_seq"] - int(window)) if window else 0
+    assert seqs == list(range(join + 1, state["last_seq"] + 1)), seqs
+    later = [line["outcome"] for line in outcomes]
+    later += [0] * (state["head_seq"] - state["last_seq"])
+    base, in_snapshot, codes = window(
+        [(line["seq"], line["outcome"]) for line in snapshot],
+        later, join, int(width))
     base_root = ZERO.hex()
-    if base:
-        base_root = hexdigest(outcomes[base - 1]["projection_root"])
+    if in_snapshot:
+        base_root = [hexdigest(line["projection_root"]) for line in snapshot
+                     if line["seq"] == base][0]
+    elif base:
+        base_root = hexdigest(by_seq[base]["projection_root"])
     return {
+        "join_seq": join,
         "last_seq": state["last_seq"],
         "head_seq": state["head_seq"],
         "segment_base_seq": state["segment_base_seq"],
         "generation": state["generation"],
         "projection_root": hexdigest(state["projection_root"]),
         "outcomes": [line["outcome"] for line in outcomes],
-        "history_root": hexdigest(outcomes[-1]["history_root"]),
+        "history_root": hexdigest(newest["history_root"]),
         "history_roots": [hexdigest(line["history_root"]) for line in outcomes],
-        "outcome_root": hexdigest(outcomes[-1]["projection_root"]),
+        "outcome_root": hexdigest(newest["projection_root"]),
+        "window": int(width),
         "base_seq": base,
         "base_root": base_root,
-        "mask": mask(outcomes, state["head_seq"], base),
+        "mask": mask(codes),
         "chained": [hexdigest(line["digest"]) for line in lines(eventlog_path)],
     }
 
 
 def history(outcomes_path, gap):
-    """The rows of node_ops for a node's outcomes: from seq 1 with gap 0,
-    else from a gap row at seq gap that holds the root there."""
-    outcomes = lines(outcomes_path)
+    """The rows of node_ops for a node's outcomes: every operation the
+    node processed with gap 0, those of a snapshot it joined through
+    before the ones past its join, else from a gap row at seq gap that
+    holds the root there. The line at a join is no operation."""
+    snapshot = snapshot_lines(outcomes_path)
+    outcomes = snapshot + [line for line in history_lines(outcomes_path)
+                           if line["outcome"] != 4]
+    by_seq = {line["seq"]: line for line in outcomes}
     rows = []
     if gap:
-        rows.append((gap, 0, outcomes[gap - 1]["projection_root"]))
+        rows.append((gap, 0, by_seq[gap]["projection_root"]))
     rows += [(line["seq"], line["outcome"], line["projection_root"])
              for line in outcomes if line["seq"] > gap]
     return [f"{seq}\t{code}\t{hexdigest(root)}" for seq, code, root in rows]
@@ -124,10 +190,12 @@ def walk(path):
 
 
 def segments(path):
-    """One line per segment of a walk, oldest first: base, head,
-    generation, manifest digest, the sealed segment it names (- for none)
-    and its history_root. Each segment continues the one before it, and
-    its history_root is the fold of every earlier operation."""
+    """One line per publication of a walk, its segments oldest first and
+    then the head: base, head, generation, manifest digest, the segment it
+    names (- for none) and its history_root. Each continues the one
+    before it, its history_root is the fold of every earlier operation,
+    and the head holds no operation and starts where the segment it names
+    ends."""
     history_root = ZERO
     previous, head, out = None, 0, []
     for segment in walk(path):
@@ -143,7 +211,10 @@ def segments(path):
             raw = bytes.fromhex(hexdigest(op["operation_digest"]))
             history_root = hashlib.sha256(HISTORY_TAG + history_root + raw).digest()
         head = document["head"]["seq"]
-        assert document["operations"][-1]["seq"] == head, document
+        if document["operations"]:
+            assert document["operations"][-1]["seq"] == head, document
+        else:
+            assert previous is not None and head == base["seq"], document
         manifest = hexdigest(segment["manifest_digest"])
         sealed = hexdigest(base.get("segment_manifest_digest", "-"))
         root = base.get("history_root", ZERO.hex())
@@ -183,25 +254,53 @@ def expect(view_path, walk_path, *labels):
     labels, key=value each: a node whose upatches all load applies every
     operation it selects (01) and passes over the others (10), chains the
     digests it applies into its projection_root and every digest into
-    the history_root of each line of its outcomes. Prints its mask."""
+    the history_root of each line of its outcomes. A node that joined
+    through a snapshot first applied and chained the operations in
+    effect there that it selects, and its window holds those operations
+    before the ones past the join. Prints its mask."""
     with open(view_path, encoding="utf-8") as f:
         view = json.load(f)
     labels = dict(label.split("=", 1) for label in labels)
     ops = [op for segment in walk(walk_path)
            for op in segment["document"]["operations"]]
     ops = ops[:view["last_seq"]]
-    codes = [1 if selected(op.get("selector", {}), labels) else 2 for op in ops]
-    assert view["outcomes"] == codes, (view["outcomes"], codes)
+    join = view["join_seq"]
     digests = [hexdigest(op["operation_digest"]) for op in ops]
-    applied = [d for d, code in zip(digests, codes) if code == 1]
+    applied = [hexdigest(op["operation_digest"]) for op in in_effect(ops[:join])
+               if selected(op.get("selector", {}), labels)]
+    codes = [1 if selected(op.get("selector", {}), labels) else 2
+             for op in ops[join:]]
+    assert view["outcomes"] == codes, (view["outcomes"], codes)
+    applied += [d for d, code in zip(digests[join:], codes) if code == 1]
     assert view["chained"] == applied, (view["chained"], applied)
     assert view["projection_root"] == roots(applied)[0], view
     assert view["outcome_root"] == view["projection_root"], view
     assert view["history_roots"] == [roots(digests[:seq])[1]
-                                     for seq in range(1, len(digests) + 1)], view
-    return mask([{"seq": seq, "outcome": code}
-                 for seq, code in enumerate(codes, 1)],
-                view["head_seq"], view["base_seq"])
+                                     for seq in range(join + 1, len(digests) + 1)], view
+    snapshot = [(op["seq"], 1 if selected(op.get("selector", {}), labels) else 2)
+                for op in in_effect(ops[:join])]
+    later = codes + [0] * (view["head_seq"] - view["last_seq"])
+    base, _, codes = window(snapshot, later, join, view["window"])
+    assert view["base_seq"] == base, (view["base_seq"], base)
+    return mask(codes)
+
+
+def joins_at(publications):
+    """The publication of a walk a node without a state joins at: the
+    newest that names a snapshot, at its base. A head without operations
+    names none, and the segment it names holds the one at its base."""
+    for publication in reversed(publications):
+        if "snapshot" in publication["document"]["base"]:
+            return publication
+    raise SystemExit("pipeline_checks.py: no publication of the walk names a snapshot")
+
+
+def snapshot(path):
+    """The manifest digest of the snapshot a node without a state joins
+    through, the one the newest publication of a walk that names one
+    names."""
+    base = joins_at(walk(path))["document"]["base"]
+    return hexdigest(base["snapshot"]["manifest_digest"])
 
 
 def loaded(upatch_list):
@@ -218,6 +317,27 @@ def tree_events(evidence_path):
     with open(evidence_path, encoding="utf-8") as f:
         records = json.load(f)["eventlog"]
     return [r["tree"]["seq"] for r in records if r["type"] == "tree_op"]
+
+
+def tree_records(evidence_path):
+    """What the eventlog in evidence holds of the node's trees, in order:
+    "op <seq>" for a tree_op record, "unload <name> <payload>" for an
+    unload a leave caused and "leave <tree> <last_seq> <projection_root>"
+    for a tree_leave record."""
+    with open(evidence_path, encoding="utf-8") as f:
+        records = json.load(f)["eventlog"]
+    out = []
+    for r in records:
+        if r["type"] == "tree_op":
+            out.append(f"op {r['tree']['seq']}")
+        elif r["type"] == "tree_leave":
+            leave = r["leave"]
+            out.append(f"leave {leave['tree_id']} {leave['last_seq']} "
+                       f"{leave['projection_root']}")
+        elif r.get("reason") == "tree_leave":
+            upatch = r["upatch"]
+            out.append(f"unload {upatch['name']} {upatch['payload_sha256']}")
+    return out
 
 
 ACCESS = re.compile(r'"([A-Z]+) /v2/(\S+) HTTP/[0-9.]+" ')
@@ -242,17 +362,71 @@ def requests(log, start, end, repository):
     raise SystemExit(f"pipeline_checks.py: no marks {start} and {end} in order")
 
 
+TREE_DOCUMENT = "application/vnd.shirudo.upatch.tree.v1+json"
+TREE_SIGNATURE = "application/vnd.shirudo.upatch.tree.signature.v1"
+
+
+def fetch(registry, ca, repository, kind, reference):
+    """What the registry serves at /v2/<repository>/<kind>/<reference>."""
+    ctx = ssl.create_default_context(cafile=ca)
+    request = urllib.request.Request(
+        f"https://{registry}/v2/{repository}/{kind}/{reference}",
+        headers={"Accept": "application/vnd.oci.image.manifest.v1+json"})
+    with urllib.request.urlopen(request, context=ctx) as response:
+        return response.read()
+
+
+def by_digest(registry, ca, repository, kind, digest):
+    """What the registry serves at a digest, held to it."""
+    raw = fetch(registry, ca, repository, kind, digest)
+    assert hashlib.sha256(raw).hexdigest() == hexdigest(digest), digest
+    return raw
+
+
 def tags(registry, ca, repository, count):
     """The manifest digests of the tags segment-1 to segment-<count>."""
-    ctx = ssl.create_default_context(cafile=ca)
+    return [hashlib.sha256(fetch(registry, ca, repository, "manifests",
+                                 f"segment-{k}")).hexdigest()
+            for k in range(1, count + 1)]
+
+
+def signed(registry, ca, repository, walk_path):
+    """For each publication of a walk, fetched by its manifest digest,
+    "signed" when its manifest holds the document and its signature and
+    "unsigned" when it holds the document alone."""
+    forms = {(TREE_DOCUMENT, TREE_SIGNATURE): "signed",
+             (TREE_DOCUMENT,): "unsigned"}
     out = []
-    for k in range(1, count + 1):
-        request = urllib.request.Request(
-            f"https://{registry}/v2/{repository}/manifests/segment-{k}",
-            headers={"Accept": "application/vnd.oci.image.manifest.v1+json"})
-        with urllib.request.urlopen(request, context=ctx) as response:
-            out.append(hashlib.sha256(response.read()).hexdigest())
+    for segment in walk(walk_path):
+        raw = by_digest(registry, ca, repository, "manifests",
+                        segment["manifest_digest"])
+        layers = tuple(layer["mediaType"] for layer in json.loads(raw)["layers"])
+        out.append(forms[layers])
     return out
+
+
+def held(registry, ca, repository, walk_path):
+    """The seq of each operation in the snapshot a node without a state
+    joins through, fetched by its digest. The snapshot is the one of the
+    base of the publication that names it, with its history_root and as
+    many operations as it says, and holds what is in effect there."""
+    publications = walk(walk_path)
+    at = joins_at(publications)
+    base = at["document"]["base"]
+    named = base["snapshot"]
+    manifest = json.loads(by_digest(registry, ca, repository, "manifests",
+                                    named["manifest_digest"]))
+    layer, = manifest["layers"]
+    snapshot = json.loads(by_digest(registry, ca, repository, "blobs",
+                                    layer["digest"]))
+    assert snapshot["seq"] == base["seq"], snapshot["seq"]
+    assert snapshot["history_root"] == base["history_root"], snapshot
+    assert len(snapshot["operations"]) == named["operations"], named
+    ops = [op for publication in publications
+           for op in publication["document"]["operations"]]
+    ops = ops[:base["seq"]]
+    assert snapshot["operations"] == in_effect(ops), snapshot["operations"]
+    return [op["seq"] for op in snapshot["operations"]]
 
 
 def main():
@@ -271,12 +445,20 @@ def main():
         print(*artifacts(args[0], *args[1:]), sep="\n")
     elif command == "tags":
         print(*tags(args[0], args[1], args[2], int(args[3])), sep="\n")
+    elif command == "signed":
+        print(*signed(*args), sep="\n")
+    elif command == "held":
+        print(*held(*args))
+    elif command == "snapshot":
+        print(snapshot(args[0]))
     elif command == "expect":
         print(expect(*args))
     elif command == "loaded":
         sys.stdout.writelines(f"{line}\n" for line in loaded(args[0]))
     elif command == "tree-events":
         print(*tree_events(args[0]))
+    elif command == "tree-records":
+        sys.stdout.writelines(f"{line}\n" for line in tree_records(args[0]))
     elif command == "requests":
         sys.stdout.writelines(f"{line}\n" for line in requests(sys.stdin, *args))
     elif command == "set":

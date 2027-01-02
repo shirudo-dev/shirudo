@@ -32,6 +32,7 @@
 #include "config_update.h"
 #include "crypto.h"
 #include "dm_verity.h"
+#include "enroll_service.h"
 #include "hex.h"
 #include "identity.h"
 #include "image_bootstrap.h"
@@ -47,11 +48,15 @@
 #include "malloc.h"
 #include "log.h"
 #include "paths.h"
+#include "register_map.h"
+#include "runtime_entry.h"
 #include "seal.h"
 #include "tpm.h"
 
 enum config_prepare {
 	CONFIG_PREPARE_BOOT,
+	/* The boot's activation event, of the config init just enrolled. */
+	CONFIG_PREPARE_BOOT_EVENT,
 	CONFIG_PREPARE_UPDATE,
 	CONFIG_PREPARE_STAGE,
 };
@@ -72,9 +77,11 @@ struct image_context {
 	struct config bootstrap_config;
 	struct image_bootstrap bootstrap;
 	struct tpm *tpm;
+	__u32 boot_count;	/* without a TPM, until init seeds the register */
 	int candidate_fd;
 	struct config_certificate certificates[KEYS_MAX];
 	int config_state;	/* what current_config() refused status with */
+	char command[48];	/* the running command, for messages */
 	bool loaded;
 	bool boot_keys_open;
 	bool boot_target_valid;
@@ -104,9 +111,9 @@ static int reject_overrides(void)
 		"SHIRUDO_EVENTLOG_PATH",
 		"SHIRUDO_EVENTLOG_PENDING_PATH",
 		"SHIRUDO_INITRD_RELEASE",
-		"SHIRUDO_SYSROOT",
 		"TSS2_LOGFILE",
 		"SSLKEYLOGFILE",
+		"SYSTEMD_MEASURE_LOG_USERSPACE",
 	};
 	size_t i;
 
@@ -138,6 +145,7 @@ int image_bootstrap_load(void)
 	if (!ret) {
 		memcpy(image.bootstrap.runtime_root, identity.runtime_root, 32);
 		image.bootstrap.have_root = true;
+		image.bootstrap.tpm_mode = identity.tpm_mode;
 		ret = load_runtime_config(false);
 	} else {
 		ret = image_bootstrap_read(CONF_PATH,
@@ -295,7 +303,6 @@ static void close_config_certificates(void)
 static int read_config_certificate(size_t index, dev_t device)
 {
 	struct config_certificate *key = &image.certificates[index];
-	char algorithm[32];
 	int fd, ret;
 	size_t i;
 
@@ -306,9 +313,7 @@ static int read_config_certificate(size_t index, dev_t device)
 	close(fd);
 	if (!ret)
 		ret = cert_read_der(key->der, key->size, &key->parsed);
-	if (!ret)
-		ret = cert_key_algorithm(&key->parsed, algorithm, sizeof(algorithm));
-	if (!ret && strcmp(algorithm, "ML-DSA-87"))
+	if (!ret && !cert_is_mldsa87(&key->parsed))
 		ret = -EKEYREJECTED;
 	if (!ret)
 		ret = cert_pubkey_digest(&key->parsed, key->fingerprint);
@@ -348,8 +353,23 @@ static int verify_config_root(const struct config_image_open *opened, void *ctx)
 	return ret;
 }
 
+/*
+ * The initrd acts on its own setting before the runtime image is mounted,
+ * and init freezes that one, so the two files must agree.
+ */
+static int tpm_mode_check(enum tpm_mode booted)
+{
+	if (image.bootstrap.tpm_mode == booted)
+		return 0;
+	pr_err("image: tpm.mode is %s in %s, but this boot uses %s",
+	       tpm_mode_name(image.bootstrap.tpm_mode), RUNTIME_CONF_PATH,
+	       tpm_mode_name(booted));
+	return -EINVAL;
+}
+
 static int load_runtime_config(bool trusted_boot)
 {
+	enum tpm_mode booted = image.bootstrap.tpm_mode;
 	struct stat root;
 	int fd, ret;
 	size_t i;
@@ -363,6 +383,8 @@ static int load_runtime_config(bool trusted_boot)
 		return -errno;
 	if (!trusted_boot) {
 		ret = runtime_observed(root.st_dev);
+		if (!ret)
+			ret = shirudo_runtime_entry_check(RUNTIME_DIR);
 		if (ret)
 			return ret;
 	}
@@ -372,6 +394,8 @@ static int load_runtime_config(bool trusted_boot)
 		return fd;
 	image.bootstrap.n_certificates = 0;
 	ret = image_bootstrap_read_fd(fd, &image.bootstrap, false);
+	if (!ret)
+		ret = tpm_mode_check(booted);
 	if (!ret)
 		ret = config_load_fd(&image.bootstrap_config, fd,
 				     RUNTIME_CONF_PATH);
@@ -445,6 +469,12 @@ static int mount_runtime(bool trusted_boot)
 		step = "inspect runtime dm-verity mapping";
 		ret = dm_verity_inspect("shirudo-runtime", &opened.image,
 					&device);
+		if (ret == -EKEYREJECTED &&
+		    !dm_verity_remove_incomplete("shirudo-runtime")) {
+			ret = dm_verity_create(&opened, "shirudo-runtime",
+					       &device);
+			created = !ret;
+		}
 	}
 	if (!ret) {
 		step = "verify runtime image";
@@ -455,6 +485,8 @@ static int mount_runtime(bool trusted_boot)
 		ret = dm_verity_mount(&device, RUNTIME_DIR,
 				      true);
 	}
+	if (!ret && !trusted_boot)
+		ret = shirudo_runtime_entry_bind(RUNTIME_DIR, &device);
 	if (ret && created) {
 		cleanup = dm_verity_remove(&device, false);
 		if (cleanup)
@@ -494,13 +526,21 @@ static int boot_identity(void *ctx, __u32 *reset, __u32 *restart)
 {
 	struct image_context *current = ctx;
 
-	return tpm_boot_identity(current->tpm, reset, restart);
+	if (current->bootstrap.tpm_mode != TPM_MODE_NONE)
+		return tpm_boot_identity(current->tpm, reset, restart);
+	*restart = 0;
+	if (!current->boot_count)
+		return register_map_boot_count(reset);
+	*reset = current->boot_count;
+	return 0;
 }
 
 static int pcr_read(void *ctx, __u32 pcr, __u8 out[32])
 {
 	struct image_context *current = ctx;
 
+	if (current->bootstrap.tpm_mode == TPM_MODE_NONE)
+		return register_map_config_read(out);
 	if (config_measure_nvpcr(pcr))
 		return tpm_nv_read(current->tpm, pcr, out);
 	return tpm_pcr_read(current->tpm, pcr, out);
@@ -535,6 +575,8 @@ static int pcr_extend(void *ctx, __u32 pcr, const __u8 event[32])
 	__u8 authorize[32];
 	int ret;
 
+	if (current->bootstrap.tpm_mode == TPM_MODE_NONE)
+		return register_map_config_extend(event);
 	if (!config_measure_nvpcr(pcr))
 		return tpm_pcr_extend(current->tpm, pcr, event);
 	ret = nvpcr_authorize(authorize);
@@ -553,11 +595,23 @@ static int collect_mapping(const char *name, dev_t device, void *ctx)
 		.hash_loop_fd = -1,
 	};
 	const dev_t *active = ctx;
+	const char *root = name;
+	__u8 digest[32];
 	int ret;
 
-	if (device == *active ||
-	    device_observed(device, NULL, DEVICE_CONFIG))
+	if (device == *active)
 		return 0;
+	if (device_observed(device, NULL, DEVICE_CONFIG)) {
+		if (str_skip_prefix(&root, "shirudo-config-") &&
+		    !hex_decode(root, digest, sizeof(digest))) {
+			ret = dm_verity_remove_incomplete(name);
+			if (ret && ret != -ENXIO && ret != -ENODEV &&
+			    ret != -EKEYREJECTED)
+				pr_warn("image: cannot remove incomplete mapping %s: %s",
+					name, strerror(-ret));
+		}
+		return 0;
+	}
 	if (strscpy(retired.name, name, sizeof(retired.name)) < 0)
 		return -ENAMETOOLONG;
 	retired.device = device;
@@ -613,14 +667,21 @@ static int remove_candidate(struct dm_verity *device)
 	return ret;
 }
 
-static noinline_for_stack int candidate_keys(int fd, bool enrolled)
+static noinline_for_stack int candidate_keys(int fd,
+					     enum config_prepare purpose)
 {
 	struct trusted_set set = {};
 	int ret;
 
 	ret = keys_validate_image_set(RUNTIME_CERT_PATH, fd, &set);
-	if (!ret && enrolled)
+	if (!ret && purpose != CONFIG_PREPARE_STAGE)
 		ret = keys_check_image_set(&set);
+	/*
+	 * Before the activation PCR is extended, which nothing takes back.
+	 * A boot enrolled no revoked key and purges what it can.
+	 */
+	if (!ret && purpose == CONFIG_PREPARE_UPDATE)
+		ret = keys_check_image_purge(fd);
 	if (ret == -ENOKEY)
 		pr_err("image: BPF signer was not enrolled at boot; "
 		       "reboot with the new trusted key set required");
@@ -706,6 +767,8 @@ static int prepare_config(struct image_context *current,
 		return ret;
 	ret = dm_verity_inspect(name, &current->candidate.image,
 				device);
+	if (ret == -EKEYREJECTED && !dm_verity_remove_incomplete(name))
+		ret = -ENXIO;
 	if (ret == -ENXIO || ret == -ENODEV || ret == -ENOENT) {
 		ret = dm_verity_create(&current->candidate, name,
 				       device);
@@ -726,8 +789,7 @@ static int prepare_config(struct image_context *current,
 	if (!ret)
 		ret = image_config_validate(current->candidate_fd);
 	if (!ret && !trusted_boot)
-		ret = candidate_keys(current->candidate_fd,
-				     purpose == CONFIG_PREPARE_UPDATE);
+		ret = candidate_keys(current->candidate_fd, purpose);
 out:
 	if (ret && created) {
 		close_candidate();
@@ -778,6 +840,12 @@ static int prepare_update(void *ctx,
 	return prepare_config(ctx, target, CONFIG_PREPARE_UPDATE);
 }
 
+static int prepare_boot_event(void *ctx,
+			      const struct config_update_target *target)
+{
+	return prepare_config(ctx, target, CONFIG_PREPARE_BOOT_EVENT);
+}
+
 static int activate_update(void *ctx,
 			   const struct config_update_target *target)
 {
@@ -790,6 +858,13 @@ static int activate_boot(void *ctx,
 	return activate_config(ctx, true);
 }
 
+static const char *update_command(void *ctx)
+{
+	const struct image_context *context = ctx;
+
+	return context->command[0] ? context->command : "image";
+}
+
 static const struct config_update_ops update_ops = {
 	.boot_identity = boot_identity,
 	.pcr_read = pcr_read,
@@ -798,13 +873,14 @@ static const struct config_update_ops update_ops = {
 	.activate = activate_update,
 	.seal = seal_fd,
 	.lock_wait_ms = 30 * 1000,
+	.command = update_command,
 };
 
 static const struct config_update_ops boot_ops = {
 	.boot_identity = boot_identity,
 	.pcr_read = pcr_read,
 	.pcr_extend = pcr_extend,
-	.prepare = prepare_update,
+	.prepare = prepare_boot_event,
 	.activate = activate_boot,
 	.seal = seal_fd,
 };
@@ -816,13 +892,36 @@ static int open_update(void)
 	if (image.update.lock_fd >= 0)
 		return 0;
 	ret = mkdir_owned(CONFIG_UPDATE_DIR);
-	if (!ret)
+	if (!ret && image.bootstrap.tpm_mode != TPM_MODE_NONE)
 		ret = tpm_open(&image.tpm);
 	if (!ret)
 		ret = config_update_open(CONFIG_UPDATE_DIR,
 					 &update_ops, &image,
 					 &image.update);
 	return ret;
+}
+
+/*
+ * The journal tells boots apart by the TPM's reset count. Without a TPM,
+ * init counts on from the journal's last boot, from a start no TPM's count
+ * reaches, so that a later boot with a TPM is never taken for this one.
+ */
+#define BOOT_COUNT_BASE		(1U << 31)
+
+static int boot_count_next(__u32 *out)
+{
+	struct config_update_record previous = {};
+	__u32 last;
+	int ret;
+
+	ret = config_update_read(&image.update, &previous);
+	if (ret && ret != -ENOENT)
+		return ret;
+	last = max(previous.reset_count, BOOT_COUNT_BASE);
+	if (last == UINT32_MAX)
+		return -EOVERFLOW;
+	*out = last + 1;
+	return 0;
 }
 
 static int boot_target(struct config_update_target *target)
@@ -841,7 +940,7 @@ static int boot_target(struct config_update_target *target)
 	if (ret && ret != -ENOENT)
 		return ret;
 	if (selected) {
-		ret = tpm_boot_identity(image.tpm, &reset, &restart);
+		ret = boot_identity(&image, &reset, &restart);
 		if (!ret)
 			ret = config_update_staged(&image.update, &previous,
 						   reset, &staged);
@@ -928,10 +1027,14 @@ int image_boot_keys(struct trusted_set *set)
 		return boot_keys_error("mount runtime", ret);
 	ret = enroll_config_keys();
 	if (ret)
-		return boot_keys_error("enrol config certificate", ret);
+		return boot_keys_error("enroll config certificate", ret);
 	ret = open_update();
 	if (ret)
 		return boot_keys_error("open config update state", ret);
+	if (image.bootstrap.tpm_mode == TPM_MODE_NONE)
+		ret = boot_count_next(&image.boot_count);
+	if (ret)
+		return boot_keys_error("count this boot", ret);
 	ret = boot_target(&image.boot_target);
 	if (ret)
 		return boot_keys_error("select boot config", ret);
@@ -1065,7 +1168,9 @@ int image_boot_complete(void)
 	struct config_update_record record;
 	int ret;
 
-	ret = config_update_read(&image.update, &record);
+	ret = shirudo_runtime_entry_check(RUNTIME_DIR);
+	if (!ret)
+		ret = config_update_read(&image.update, &record);
 	if (!ret)
 		ret = config_mount_check(&record);
 	if (!ret)
@@ -1101,10 +1206,60 @@ static int status_config(int state)
 	return 0;
 }
 
-int image_enter(const char *command, int argc, const char **argv)
+/* An option whose value a target takes only from its authenticated images. */
+static const char *operator_option(const char *arg)
 {
+	if (str_has_prefix(arg, "--keys-dir"))
+		return "--keys-dir";
+	if (str_has_prefix(arg, "--cert"))
+		return "--cert";
+	if (str_has_prefix(arg, "--tcti"))
+		return "--tcti";
+	return NULL;
+}
+
+static bool refuse_operator_option(const char *command, int argc,
+				   const char **argv)
+{
+	const char *sub = argc > 1 && argv[1][0] != '-' ? argv[1] : NULL;
+
+	for (int i = 1; i < argc; i++) {
+		const char *name = operator_option(argv[i]);
+
+		if (!name)
+			continue;
+		pr_err("%s%s%s: %s is refused on a target, which takes keys and TPM settings only from its authenticated images",
+		       command, sub ? " " : "", sub ? sub : "", name);
+		return true;
+	}
+	return false;
+}
+
+static bool runs_after_rollback(const char *command, int argc,
+				const char **argv)
+{
+	return !strcmp(command, "status") ||
+	       (!strcmp(command, "image") && argc > 1 &&
+		!strcmp(argv[1], "status"));
+}
+
+/* The lock holds until the next boot, so an enrollment is not retried. */
+static int rollback_exit(const char *command, int argc, const char **argv)
+{
+	return !strcmp(command, "attest") && argc > 1 &&
+	       !strcmp(argv[1], "enroll") ? ENROLL_EXIT_FINAL : 1;
+}
+
+static int image_gate(const char *command, int argc, const char **argv)
+{
+	const char *sub = argc > 1 && argv[1][0] != '-' ? argv[1] : NULL;
 	struct identity identity;
 	int mode, ret;
+
+	if (strsprintf(image.command, sizeof(image.command), "%s%s%s",
+		       command, sub ? " " : "", sub ? sub : "") < 0 &&
+	    strscpy(image.command, command, sizeof(image.command)) < 0)
+		image.command[0] = '\0';
 
 	if (!strcmp(command, "image") && argc > 1 &&
 	    (!strcmp(argv[1], "build") || !strcmp(argv[1], "verify") ||
@@ -1125,18 +1280,19 @@ int image_enter(const char *command, int argc, const char **argv)
 		return ret == -ENOENT || ret == -EPERM || ret == -EACCES ? 0 : ret;
 	if (!mode)
 		return -EPROTO;
+	if (identity.tpm_rollback && !runs_after_rollback(command, argc, argv)) {
+		pr_err("%s: refused: tpm.mode is none on a target that booted with a TPM; boot it with tpm.mode = required",
+		       image.command);
+		return rollback_exit(command, argc, argv);
+	}
 	ret = image_bootstrap_load();
 	if (ret < 0)
 		return ret;
 	ret = load_runtime_config(false);
 	if (ret)
 		return ret;
-	for (int i = 1; i < argc; i++) {
-		if (str_has_prefix(argv[i], "--keys-dir") ||
-		    str_has_prefix(argv[i], "--cert") ||
-		    str_has_prefix(argv[i], "--tcti"))
-			return -EPERM;
-	}
+	if (refuse_operator_option(command, argc, argv))
+		return 1;
 	if (!strcmp(command, "image"))
 		return open_update();
 	ret = current_config();
@@ -1145,6 +1301,16 @@ int image_enter(const char *command, int argc, const char **argv)
 	     ret == -EKEYREJECTED))
 		return status_config(ret);
 	return ret;
+}
+
+int image_enter(const char *command, int argc, const char **argv)
+{
+	int ret = image_gate(command, argc, argv);
+
+	if (ret >= 0)
+		return ret;
+	pr_err("%s: image state: %s", update_command(&image), strerror(-ret));
+	return 1;
 }
 
 int image_config_state(__u8 root[32])
@@ -1160,9 +1326,57 @@ int image_config_state(__u8 root[32])
 	return image.config_state;
 }
 
+int image_config_next_boot(__u8 root[32])
+{
+	struct config_update_record record;
+	struct config_update_target staged;
+	int ret;
+
+	if (image.update.lock_fd < 0)
+		return -ENODEV;
+	ret = config_update_read(&image.update, &record);
+	if (ret)
+		return ret;
+	ret = config_update_next_boot(&image.update, &record, &staged);
+	if (ret == 1)
+		memcpy(root, staged.root_hash, 32);
+	return ret;
+}
+
+/* A host without activation state, before init or an operator's. */
+static int image_status_absent(bool json)
+{
+	static const char *const keys[] = {
+		"root_hash", "next_boot_root_hash", "pcr", "sequence",
+		"reset_count", "restart_count", "activation_pending",
+		"consistent",
+	};
+	char buffer[256];
+	struct json_emit emit = {
+		.buf = buffer,
+		.cap = sizeof(buffer),
+	};
+
+	if (!json) {
+		printf("%-22s %s\n", "Present:", "no");
+		return 0;
+	}
+	json_obj_open(&emit);
+	json_kv_int(&emit, "schema", 1);
+	json_kv_bool(&emit, "present", false);
+	for (size_t i = 0; i < ARRAY_SIZE(keys); i++)
+		json_kv_null(&emit, keys[i]);
+	json_obj_close(&emit);
+	if (emit.err)
+		return emit.err;
+	puts(buffer);
+	return 0;
+}
+
 int image_status(bool json)
 {
-	struct config_update_record record, staged;
+	struct config_update_record record;
+	struct config_update_target staged;
 	char buffer[768], root[65], next_root[65];
 	struct json_emit emit = {
 		.buf = buffer,
@@ -1171,35 +1385,39 @@ int image_status(bool json)
 	int ret;
 
 	if (image.update.lock_fd < 0)
-		return -ENODEV;
+		return image_status_absent(json);
 	ret = config_update_read(&image.update, &record);
 	if (ret)
 		return ret;
-	ret = config_update_stage_read(&image.update, &staged);
-	if (ret && ret != -ENOENT)
+	ret = config_update_next_boot(&image.update, &record, &staged);
+	if (ret < 0)
 		return ret;
-	if (ret == -ENOENT)
-		next_root[0] = 0;
+	if (ret == 1)
+		hex_encode(staged.root_hash, 32, next_root);
 	else
-		hex_encode(staged.target.root_hash, 32, next_root);
+		next_root[0] = 0;
 	hex_encode(record.target.root_hash, 32, root);
-	ret = record.pending ? -EINPROGRESS : current_config();
+	/* A pending selection is checked by the next boot's init. */
+	ret = record.pending ? 0 : current_config();
 	if (!json) {
-		printf("%-22s %s\n", "Config root hash:", root);
+		printf("%-22s %s\n", "Root hash:", root);
 		printf("%-22s %s\n", "Next boot root hash:",
 		       next_root[0] ? next_root : "none");
 		printf("%-22s %d\n", "PCR:", record.pcr);
 		printf("%-22s %lld\n", "Sequence:", (long long)record.sequence);
-		printf("%-22s %lld\n", "TPM reset count:",
+		printf("%-22s %lld\n", "Reset count:",
 		       (long long)record.reset_count);
 		printf("%-22s %lld\n", "Restart count:",
 		       (long long)record.restart_count);
-		printf("%-22s %s\n", "Pending:", record.pending ?
+		printf("%-22s %s\n", "Activation pending:", record.pending ?
 		       "yes, until the next reboot" : "no");
-		printf("%-22s %s\n", "Consistent:", ret ? "no" : "yes");
+		printf("%-22s %s\n", "Consistent:", record.pending ?
+		       "not checked while pending" : ret ? "no" : "yes");
 		return ret;
 	}
 	json_obj_open(&emit);
+	json_kv_int(&emit, "schema", 1);
+	json_kv_bool(&emit, "present", true);
 	json_kv_string(&emit, "root_hash", root);
 	if (next_root[0])
 		json_kv_string(&emit, "next_boot_root_hash", next_root);
@@ -1209,8 +1427,11 @@ int image_status(bool json)
 	json_kv_int(&emit, "sequence", record.sequence);
 	json_kv_int(&emit, "reset_count", record.reset_count);
 	json_kv_int(&emit, "restart_count", record.restart_count);
-	json_kv_bool(&emit, "pending", record.pending);
-	json_kv_bool(&emit, "consistent", !ret);
+	json_kv_bool(&emit, "activation_pending", record.pending);
+	if (record.pending)
+		json_kv_null(&emit, "consistent");
+	else
+		json_kv_bool(&emit, "consistent", !ret);
 	json_obj_close(&emit);
 	if (emit.err)
 		return emit.err;
@@ -1243,7 +1464,8 @@ int image_update(const char *prefix)
 	if (!ret)
 		ret = mkdir_owned(IMAGE_CACHE_DIR);
 	if (!ret)
-		ret = image_cache_fetch(prefix, &target, verify_config_root, &image);
+		ret = image_cache_fetch(IMAGE_CACHE_DIR, prefix, &target,
+					verify_config_root, &image);
 	if (!ret)
 		ret = config_update_begin(&image.update, &target,
 					  image.bootstrap.pcr);
@@ -1261,7 +1483,8 @@ int image_stage(const char *prefix)
 	if (!ret)
 		ret = mkdir_owned(IMAGE_CACHE_DIR);
 	if (!ret)
-		ret = image_cache_fetch(prefix, &target, verify_config_root, &image);
+		ret = image_cache_fetch(IMAGE_CACHE_DIR, prefix, &target,
+					verify_config_root, &image);
 	if (!ret)
 		ret = prepare_config(&image, &target, CONFIG_PREPARE_STAGE);
 	if (!ret)
@@ -1282,4 +1505,14 @@ int image_stage_cancel(void)
 __u32 shirudo_image_config_pcr(void)
 {
 	return image.bootstrap.pcr;
+}
+
+__u32 image_boot_count(void)
+{
+	return image.boot_count;
+}
+
+enum tpm_mode image_tpm_mode(void)
+{
+	return image.bootstrap.tpm_mode;
 }

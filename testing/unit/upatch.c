@@ -1,11 +1,21 @@
 // SPDX-License-Identifier: BSD-2-Clause
 /* Copyright (c) 2026 Authors of shirudo */
 
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stddef.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
+#include <shirudo/string.h>
+
+#include "config_test.h"
+#include "io.h"
+#include "malloc.h"
 #include "unit.h"
 #include "upatch.h"
 
@@ -160,6 +170,198 @@ static void kprobe_multi_block_is_exact(void)
 	prog.offset = cpu_to_le64(1);
 	memcpy(buf + sizeof(struct upatch_prog_metadata), &prog, sizeof(prog));
 	EXPECT_EQ(parse_one(buf, len), -EINVAL);
+}
+
+/*
+ * One usdt program at /b with two sites, 0x10 and 0x20, the first taking
+ * spec 1 and a semaphore at 0x3000, the second spec 0; spec 0 has no
+ * args and spec 1 reads x86-64's rdi.
+ */
+struct usdt_md {
+	__u8	buf[1024];
+	__u32	len;
+	__u32	block;		/* where the UPUS block starts */
+	__u32	arg;		/* where the arg of spec 1 starts */
+	__u32	site;		/* where the first site starts */
+};
+
+static void put(struct usdt_md *md, const void *p, size_t n)
+{
+	memcpy(md->buf + md->len, p, n);
+	md->len += (__u32)n;
+}
+
+static void one_usdt(struct usdt_md *md)
+{
+	struct upatch_uprobe_targets uput = {
+		.magic = cpu_to_le32(UPATCH_UPROBE_TARGET_MAGIC),
+		.version = cpu_to_le32(UPATCH_UPROBE_TARGET_VERSION),
+		.nr_targets = cpu_to_le32(1),
+	};
+	struct upatch_uprobe_target record = {
+		.path_len = cpu_to_le32(2),
+		.build_id_len = cpu_to_le32(1),
+		.nr_offsets = cpu_to_le32(2),
+	};
+	struct upatch_usdt_specs header = {
+		.magic = cpu_to_le32(UPATCH_USDT_MAGIC),
+		.version = cpu_to_le32(UPATCH_USDT_VERSION),
+		.machine = cpu_to_le32(USDT_EM_X86_64),
+		.nr_specs = cpu_to_le32(2),
+		.nr_targets = cpu_to_le32(1),
+	};
+	struct upatch_usdt_spec none = {}, one = { .nr_args = cpu_to_le32(1) };
+	struct upatch_usdt_arg rdi = {
+		.type = USDT_ARG_REG, .size = 8, .reg = USDT_X86_RDI,
+	};
+	struct upatch_usdt_target target = { .nr_sites = cpu_to_le32(2) };
+	struct upatch_usdt_site first = {
+		.spec_id = cpu_to_le32(1), .ref_ctr_offset = cpu_to_le64(0x3000),
+	};
+	struct upatch_usdt_site second = {};
+	__le64 off0 = cpu_to_le64(0x10), off1 = cpu_to_le64(0x20);
+	struct upatch_prog_entry prog;
+
+	memset(md, 0, sizeof(*md));
+	one_raw_tracepoint(md->buf, 0);
+	memcpy(&prog, md->buf + sizeof(struct upatch_prog_metadata), sizeof(prog));
+	prog.kind = cpu_to_le32(UPATCH_ATTACH_USDT);
+	memcpy(prog.target, "app:req", sizeof("app:req"));
+	memcpy(md->buf + sizeof(struct upatch_prog_metadata), &prog, sizeof(prog));
+	md->len = ONE_PROG_LEN;
+	put(md, &uput, sizeof(uput));
+	put(md, &record, sizeof(record));
+	put(md, "/b", 2);
+	put(md, "\xab", 1);
+	put(md, &off0, sizeof(off0));
+	put(md, &off1, sizeof(off1));
+	md->block = md->len;
+	put(md, &header, sizeof(header));
+	put(md, &none, sizeof(none));
+	put(md, &one, sizeof(one));
+	md->arg = md->len;
+	put(md, &rdi, sizeof(rdi));
+	put(md, &target, sizeof(target));
+	md->site = md->len;
+	put(md, &first, sizeof(first));
+	put(md, &second, sizeof(second));
+}
+
+static void set_prog(struct usdt_md *md, __u32 kind, __u64 offset)
+{
+	struct upatch_prog_entry prog;
+
+	memcpy(&prog, md->buf + sizeof(struct upatch_prog_metadata), sizeof(prog));
+	prog.kind = cpu_to_le32(kind);
+	prog.offset = cpu_to_le64(offset);
+	memcpy(md->buf + sizeof(struct upatch_prog_metadata), &prog, sizeof(prog));
+}
+
+static void usdt_specs_and_sites_are_parsed(void)
+{
+	struct prog_spec *specs = NULL;
+	struct usdt_md md;
+
+	one_usdt(&md);
+	ASSERT_EQ(prog_specs_parse(md.buf, md.len, 0, 1, &specs), 0);
+	EXPECT_UEQ(specs[0].kind, UPATCH_ATTACH_USDT);
+	EXPECT_STREQ(specs[0].target, "app:req");
+	EXPECT_STREQ(specs[0].uprobe_path, "/b");
+	ASSERT_UEQ(specs[0].nr_uprobe_offsets, 2);
+	EXPECT_UEQ(specs[0].usdt_machine, USDT_EM_X86_64);
+	ASSERT_UEQ(specs[0].nr_usdt_specs, 2);
+	EXPECT_UEQ(specs[0].usdt_specs[0].nr_args, 0);
+	ASSERT_UEQ(specs[0].usdt_specs[1].nr_args, 1);
+	EXPECT_UEQ(specs[0].usdt_specs[1].args[0].type, USDT_ARG_REG);
+	EXPECT_UEQ(specs[0].usdt_specs[1].args[0].reg, USDT_X86_RDI);
+	EXPECT_UEQ(specs[0].usdt_specs[1].args[0].size, 8);
+	EXPECT_UEQ(specs[0].usdt_spec_ids[0], 1);
+	EXPECT_UEQ(specs[0].usdt_ref_ctr_offsets[0], 0x3000);
+	EXPECT_UEQ(specs[0].usdt_spec_ids[1], 0);
+	EXPECT_UEQ(specs[0].usdt_ref_ctr_offsets[1], 0);
+	prog_specs_free(specs, 1);
+}
+
+static void usdt_block_is_exact(void)
+{
+	struct usdt_md md;
+
+	one_usdt(&md);
+	EXPECT_EQ(parse_one(md.buf, md.len), 0);
+	EXPECT_EQ(parse_one(md.buf, md.block), -EINVAL);
+	EXPECT_EQ(parse_one(md.buf, md.len - 1), -EINVAL);
+	EXPECT_EQ(parse_one(md.buf, md.len + 1), -EINVAL);
+}
+
+/* Each field of the block, changed, refuses the whole metadata. */
+static void usdt_block_refuses_what_it_does_not_know(void)
+{
+	enum { BLOCK, ARG, SITE };
+	static const struct {
+		size_t	off;
+		int	from;
+		__u8	value;
+	} edits[] = {
+		{ offsetof(struct upatch_usdt_specs, magic), BLOCK, 0 },
+		{ offsetof(struct upatch_usdt_specs, version), BLOCK, 2 },
+		{ offsetof(struct upatch_usdt_specs, machine), BLOCK, 40 },	/* EM_ARM */
+		{ offsetof(struct upatch_usdt_specs, nr_specs), BLOCK, 0 },
+		{ offsetof(struct upatch_usdt_specs, nr_targets), BLOCK, 2 },
+		{ offsetof(struct upatch_usdt_specs, reserved), BLOCK, 1 },
+		{ offsetof(struct upatch_usdt_arg, type), ARG, 4 },
+		{ offsetof(struct upatch_usdt_arg, size), ARG, 3 },
+		{ offsetof(struct upatch_usdt_arg, is_signed), ARG, 2 },
+		{ offsetof(struct upatch_usdt_arg, scale_shift), ARG, 1 },
+		{ offsetof(struct upatch_usdt_arg, reg), ARG, USDT_X86_NR_REGS },
+		{ offsetof(struct upatch_usdt_arg, idx_reg), ARG, 1 },
+		{ offsetof(struct upatch_usdt_arg, reserved), ARG, 1 },
+		{ offsetof(struct upatch_usdt_arg, val_off), ARG, 1 },
+		{ offsetof(struct upatch_usdt_site, spec_id), SITE, 2 },
+		{ offsetof(struct upatch_usdt_site, reserved), SITE, 1 },
+	};
+	struct usdt_md md;
+	size_t i;
+
+	for (i = 0; i < ARRAY_SIZE(edits); i++) {
+		__u32 base;
+
+		one_usdt(&md);
+		base = edits[i].from == BLOCK ? md.block : edits[i].from == ARG ? md.arg : md.site;
+		md.buf[base + edits[i].off] = edits[i].value;
+		EXPECT_EQ(parse_one(md.buf, md.len), -EINVAL);
+	}
+}
+
+/* Only x86-64 has a scaled index. */
+static void usdt_scaled_index_is_x86_alone(void)
+{
+	struct upatch_usdt_arg sib = {
+		.type = USDT_ARG_SIB, .size = 8, .scale_shift = 3,
+		.reg = USDT_X86_RBP, .idx_reg = USDT_X86_RAX,
+	};
+	struct usdt_md md;
+
+	one_usdt(&md);
+	memcpy(md.buf + md.arg, &sib, sizeof(sib));
+	EXPECT_EQ(parse_one(md.buf, md.len), 0);
+	md.buf[md.block + offsetof(struct upatch_usdt_specs, machine)] = (__u8)USDT_EM_AARCH64;
+	EXPECT_EQ(parse_one(md.buf, md.len), -EINVAL);
+}
+
+/* A UPUS block is there for usdt programs, and always with one. */
+static void usdt_block_belongs_to_usdt_programs(void)
+{
+	struct usdt_md md;
+
+	one_usdt(&md);
+	set_prog(&md, UPATCH_ATTACH_UPROBE_MULTI, 0);
+	EXPECT_EQ(parse_one(md.buf, md.len), -EINVAL);
+	EXPECT_EQ(parse_one(md.buf, md.block), 0);
+
+	one_usdt(&md);
+	EXPECT_EQ(parse_one(md.buf, md.block), -EINVAL);
+	set_prog(&md, UPATCH_ATTACH_USDT, 1);
+	EXPECT_EQ(parse_one(md.buf, md.len), -EINVAL);
 }
 
 static bool path_valid(const char *path)
@@ -468,14 +670,77 @@ static void java_header_needs_the_signed_type(void)
 	struct java_fixture f;
 	struct upatch u;
 
-	java_load(&f, UPATCH_TYPE_BPF);
+	java_load(&f, UPATCH_TYPE_SIGNED_BPF);
 	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
 	java_load(&f, UPATCH_TYPE_JAVA);
 	f.trailer.nr_sections = cpu_to_le32(2);
 	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
 	java_load(&f, UPATCH_TYPE_JAVA);
-	f.header.type = cpu_to_le32(3);
+	f.header.type = cpu_to_le32(4);
 	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -EINVAL);
+	java_load(&f, UPATCH_TYPE_JAVA);
+	f.header.type = cpu_to_le32(UPATCH_TYPE_PLAIN_BPF);
+	EXPECT_EQ(upatch_open_memory(&f, sizeof(f), &u), -ENOEXEC);
+}
+
+static int memfd_holding(const void *data, size_t len)
+{
+	int fd = memfd_create("upatch", MFD_CLOEXEC);
+
+	if (fd >= 0 && write(fd, data, len) != (ssize_t)len) {
+		close(fd);
+		return -1;
+	}
+	return fd;
+}
+
+static void header_reads_without_the_sections(void)
+{
+	struct upatch_host_header h;
+	struct java_fixture f;
+	struct upatch u;
+	int fd;
+
+	java_load(&f, UPATCH_TYPE_JAVA);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	fd = memfd_holding(&f, sizeof(f));
+	ASSERT_TRUE(fd >= 0);
+	ASSERT_EQ(upatch_read_header(fd, &h), 0);
+	EXPECT_TRUE(!memcmp(&h, &u.hdr, sizeof(h)));
+	close(fd);
+	upatch_close(&u);
+}
+
+static void header_read_refuses_a_short_or_bad_header(void)
+{
+	struct upatch_host_header h;
+	struct java_fixture f;
+	int fd;
+
+	java_load(&f, UPATCH_TYPE_JAVA);
+	fd = memfd_holding(&f, UPATCH_HEADER_SIZE - 1);
+	ASSERT_TRUE(fd >= 0);
+	EXPECT_EQ(upatch_read_header(fd, &h), -EINVAL);
+	close(fd);
+	f.header.reserved1 = cpu_to_le32(1);
+	fd = memfd_holding(&f, sizeof(f));
+	ASSERT_TRUE(fd >= 0);
+	EXPECT_EQ(upatch_read_header(fd, &h), -EINVAL);
+	EXPECT_UEQ(h.magic, 0);
+	close(fd);
+}
+
+/* No page is mapped at address 0, and /proc/self/mem says so with EIO. */
+static void header_read_that_fails_is_no_bad_header(void)
+{
+	struct upatch_host_header h;
+	int fd;
+
+	fd = open("/proc/self/mem", O_RDONLY | O_CLOEXEC);
+	if (fd < 0)
+		unit_skip("no /proc/self/mem");
+	EXPECT_EQ(upatch_read_header(fd, &h), -EIO);
+	close(fd);
 }
 
 static void java_header_carries_no_loader(void)
@@ -517,7 +782,7 @@ static void split_load(struct split_fixture *f, __u32 shift)
 	memset(f, 0, sizeof(*f));
 	f->header.magic = cpu_to_le64(UPATCH_MAGIC);
 	f->header.version = cpu_to_le32(UPATCH_VERSION);
-	f->header.type = cpu_to_le32(UPATCH_TYPE_BPF);
+	f->header.type = cpu_to_le32(UPATCH_TYPE_SIGNED_BPF);
 	memcpy(f->header.name, "fix", sizeof("fix"));
 	f->header.signature_off =
 		cpu_to_le32(offsetof(struct split_fixture, signature));
@@ -554,12 +819,150 @@ static void one_signature_keeps_its_sections_in_one_split(void)
 	upatch_close(&u);
 }
 
+static bool config_takes(const char *base, const char *map)
+{
+	struct upatch_config_binding b;
+	struct upatch_config c;
+
+	config_binding(&b, base, map);
+	return upatch_config_parse(&b, sizeof(b), &c);
+}
+
+static void config_binding_names_a_upatch_and_a_pinned_map(void)
+{
+	struct upatch_config_binding b;
+	struct upatch_config c;
+
+	config_binding(&b, "policy-base", "cfg_slots");
+	ASSERT_TRUE(upatch_config_parse(&b, sizeof(b), &c));
+	EXPECT_STREQ(c.base, "policy-base");
+	EXPECT_STREQ(c.map, "cfg_slots");
+	EXPECT_UEQ(c.key, 7);
+	EXPECT_FALSE(upatch_config_parse(&b, sizeof(b) - 1, &c));
+	b.version = cpu_to_le32(2);
+	EXPECT_FALSE(upatch_config_parse(&b, sizeof(b), &c));
+	EXPECT_FALSE(config_takes(".base", "cfg_slots"));
+	EXPECT_FALSE(config_takes("", "cfg_slots"));
+	EXPECT_FALSE(config_takes("base", ""));
+	EXPECT_FALSE(config_takes("base", "cfg.rodata"));
+	EXPECT_FALSE(config_takes("base", "cfg/slots"));
+	EXPECT_FALSE(config_takes("base", "obs_i_slots"));
+	EXPECT_FALSE(config_takes("base", "a_sixteen_chars_"));
+	EXPECT_TRUE(config_takes("base", "fifteen_chars_x"));
+}
+
+/* A section that breaks a rule leaves the upatch no signed section. */
+static bool config_opens_as_config(const struct config_fixture *f)
+{
+	struct upatch_config c;
+	struct upatch u;
+	bool ret;
+
+	if (upatch_open_memory(f, sizeof(*f), &u))
+		return false;
+	ret = upatch_signed_config(&u, &c) && upatch_signed_name(&u);
+	upatch_close(&u);
+	return ret;
+}
+
+static void config_section_names_its_own_map_and_no_program(void)
+{
+	struct config_fixture f;
+	struct upatch_config c;
+	struct upatch u;
+
+	config_load(&f);
+	ASSERT_EQ(upatch_open_memory(&f, sizeof(f), &u), 0);
+	ASSERT_TRUE(upatch_signed_config(&u, &c));
+	EXPECT_STREQ(c.base, "base");
+	EXPECT_UEQ(c.map_idx, 0);
+	upatch_close(&u);
+	config_load(&f);
+	f.binding.map_idx = cpu_to_le32(1);
+	EXPECT_FALSE(config_opens_as_config(&f));
+	config_load(&f);
+	f.header.nr_progs = cpu_to_le32(1);
+	EXPECT_FALSE(config_opens_as_config(&f));
+	config_load(&f);
+	f.binding.map[0] = '.';
+	EXPECT_FALSE(config_opens_as_config(&f));
+	config_load(&f);
+	f.dir[1].len = cpu_to_le32(sizeof(f.binding) - 1);
+	EXPECT_FALSE(config_opens_as_config(&f));
+}
+
+static void write_archive(const char *name, const void *p, size_t len)
+{
+	int fd = open(name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+
+	ASSERT_TRUE(fd >= 0);
+	ASSERT_EQ(write_complete(fd, p, len), 0);
+	ASSERT_EQ(close(fd), 0);
+}
+
+static int open_read(const char *path)
+{
+	int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+
+	return fd < 0 ? -errno : fd;
+}
+
+static void expect_order(struct dirent **names, int n, const char *want)
+{
+	char got[64] = "";
+	size_t len = 0;
+
+	for (int i = 0; i < n; i++)
+		len += (size_t)strsprintf(got + len, sizeof(got) - len, "%c",
+					  names[i]->d_name[0]);
+	EXPECT_STREQ(got, want);
+}
+
+static void configs_go_last_to_load_and_first_to_unload(void)
+{
+	static const char *const files[] = {
+		"a.upatch", "b.upatch", "c.upatch", "d.upatch", "e.upatch",
+		"f.upatch",
+	};
+	static const char junk[512] = "not a upatch";
+	struct unit_tmpdir tmp;
+	struct dirent **names;
+	int n;
+
+	unit_tmpdir_enter(&tmp, "shirudo-unit-order");
+	config_write(AT_FDCWD, "a.upatch");
+	write_archive("b.upatch", junk, sizeof(junk));
+	config_write(AT_FDCWD, "c.upatch");
+	write_archive("d.upatch", junk, sizeof(junk));
+	/* Neither is followed nor waited on, so neither is a config. */
+	ASSERT_EQ(symlink("a.upatch", "e.upatch"), 0);
+	ASSERT_EQ(mkfifo("f.upatch", 0600), 0);
+	n = scandir(".", &names, upatch_select, alphasort);
+	ASSERT_EQ(n, 6);
+	ASSERT_EQ(upatch_order_configs(".", names, n, false, open_read), 0);
+	expect_order(names, n, "bdefac");
+	ASSERT_EQ(upatch_order_configs(".", names, n, true, open_read), 0);
+	expect_order(names, n, "acbdef");
+	EXPECT_EQ(upatch_order_configs(".", names, 0, true, open_read), 0);
+	for (int i = 0; i < n; i++)
+		libc_free(names[i]);
+	libc_free(names);
+	for (size_t i = 0; i < ARRAY_SIZE(files); i++)
+		EXPECT_EQ(unlink(files[i]), 0);
+	unit_tmpdir_leave(&tmp);
+}
+
 static const struct unit_case cases[] = {
 	UNIT_CASE(prog_specs_take_the_signed_counts),
 	UNIT_CASE(prog_specs_refuse_another_header_count),
 	UNIT_CASE(kprobe_multi_names_are_parsed_in_order),
 	UNIT_CASE(kprobe_multi_refuses_a_malformed_list),
 	UNIT_CASE(kprobe_multi_block_is_exact),
+	UNIT_CASE(usdt_specs_and_sites_are_parsed),
+	UNIT_CASE(usdt_block_is_exact),
+	UNIT_CASE(usdt_block_refuses_what_it_does_not_know),
+	UNIT_CASE(usdt_scaled_index_is_x86_alone),
+	UNIT_CASE(usdt_block_belongs_to_usdt_programs),
 	UNIT_CASE(policy_path_takes_a_wildcard_in_its_last_component),
 	UNIT_CASE(policy_path_ends_within_its_field_and_its_limit),
 	UNIT_CASE(policy_path_pattern_is_the_last_component_with_a_wildcard),
@@ -575,7 +978,13 @@ static const struct unit_case cases[] = {
 	UNIT_CASE(java_load_opens_with_its_jar),
 	UNIT_CASE(java_header_needs_the_signed_type),
 	UNIT_CASE(java_header_carries_no_loader),
+	UNIT_CASE(header_reads_without_the_sections),
+	UNIT_CASE(header_read_refuses_a_short_or_bad_header),
+	UNIT_CASE(header_read_that_fails_is_no_bad_header),
 	UNIT_CASE(one_signature_keeps_its_sections_in_one_split),
+	UNIT_CASE(config_binding_names_a_upatch_and_a_pinned_map),
+	UNIT_CASE(config_section_names_its_own_map_and_no_program),
+	UNIT_CASE(configs_go_last_to_load_and_first_to_unload),
 	{}
 };
 

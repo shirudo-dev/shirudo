@@ -10,8 +10,7 @@ Export to ClickHouse
 
 Store the keepalives and map snapshots of your targets in ClickHouse,
 through the OpenTelemetry Collector's ClickHouse exporter. The exporter
-writes OTLP logs to one table and each kind of metric to a table of its
-own.
+writes OTLP logs to one table and metrics to one table per kind.
 
 This is a do-it-yourself example to get started from, not an
 integration that shirudo ships or maintains. Adapt retention, access
@@ -101,9 +100,12 @@ Check the data
 
    ``Body`` holds the keepalive body, the JSON string the target's TPM
    quoted, and the queries read its keys with ``JSONExtract`` and its
-   kin. :doc:`/reference/cli/status` lists the keys. A target sends a
-   keepalive every minute, so each target shows up within a minute or
-   two of the restart.
+   kin. :doc:`/reference/cli/status` lists the keys. Root on the target
+   can have its TPM quote a body it wrote, so each key shows what the
+   target reported (:ref:`R17 <tm-r17>` in
+   :doc:`/security/threat-model`). A target sends a keepalive every
+   minute, so each target shows up within a minute or two of the
+   restart.
 
 #. Show the last verdict of every target and when it last reported:
 
@@ -160,7 +162,7 @@ to alert on.
       HAVING last_seen < now() - INTERVAL 10 MINUTE;
 
 #. Find targets that reported a verdict other than ``ok`` in the last
-   five minutes:
+   5 minutes:
 
    .. code-block:: sql
 
@@ -191,11 +193,11 @@ to alert on.
 
    ``tamper`` lists every counter, so their sum is the number of
    refusals since boot. The counters only grow within a boot and start
-   at zero at the next, so the query compares the keepalives of one boot,
-   ``boot_id``, and a reboot in the window reports nothing. ``integrity``
-   lists the integrity counters the same way; the query with
-   ``integrity`` in place of ``tamper`` finds targets that refused a
-   change to their running kernel.
+   at zero at the next, so the query compares the keepalives of one
+   boot, ``boot_id``, and does not report the reset of the counters at a
+   reboot in the window. ``integrity`` lists the integrity counters the
+   same way; the query with ``integrity`` in place of ``tamper`` finds
+   targets that refused a change to their running kernel.
 
 Next steps
 ----------

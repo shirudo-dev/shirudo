@@ -29,18 +29,18 @@ SLEEP_PIN="/run/shirudo/bpffs/upatches/$SLEEP_NAME/link"
 WORK=$(mktemp -d)
 cleanup() {
 	if [ -e "$PIN" ]; then
-		"$SHIRUDO_BIN" upatch unload "$UNLOAD" --no-precheck >/dev/null 2>&1 || true
+		"$SHIRUDO_BIN" upatch unload "$UNLOAD" >/dev/null 2>&1 || true
 	fi
 	if [ -e "$RET_PIN" ]; then
-		"$SHIRUDO_BIN" upatch unload "$RET_UNLOAD" --no-precheck >/dev/null 2>&1 || true
+		"$SHIRUDO_BIN" upatch unload "$RET_UNLOAD" >/dev/null 2>&1 || true
 	fi
 	if [ -e "$SLEEP_PIN" ]; then
-		"$SHIRUDO_BIN" upatch unload "$SLEEP_UNLOAD" --no-precheck >/dev/null 2>&1 || true
+		"$SHIRUDO_BIN" upatch unload "$SLEEP_UNLOAD" >/dev/null 2>&1 || true
 	fi
 	for single in $SINGLE_NAMES; do
 		if [ -e "/run/shirudo/bpffs/upatches/$single/link" ]; then
 			"$SHIRUDO_BIN" upatch unload "$FIXTURES/$single.unload.upatch" \
-				--no-precheck >/dev/null 2>&1 || true
+				>/dev/null 2>&1 || true
 		fi
 	done
 	rm -rf "$WORK"
@@ -59,14 +59,16 @@ cp "$TARGET" "$RUNTIME"
 cp "$RUNTIME" "$WORK/target.original"
 cp /bin/true "$RUNTIME"
 test_expect_success 'a changed target build ID is rejected before BPF load' '
-	cat=$("$SHIRUDO_BIN" upatch load "$LOAD" --no-precheck \
-		--report=- 2>/dev/null | report_field category) &&
+	cat=$("$SHIRUDO_BIN" upatch load "$LOAD" \
+		--report=- 2>"$WORK/mismatch.err" | report_field category) &&
 	[ "$cat" = binary_mismatch ] &&
+	grep -Eq "uprobe target $RUNTIME has build ID [0-9a-f]+, the upatch was built for [0-9a-f]+\$" \
+		"$WORK/mismatch.err" &&
 	[ ! -e "$PIN" ]
 '
 cp "$WORK/target.original" "$RUNTIME"
 
-"$SHIRUDO_BIN" upatch load "$LOAD" --no-precheck >/dev/null 2>&1 ||
+"$SHIRUDO_BIN" upatch load "$LOAD" >/dev/null 2>&1 ||
 	test_skip_all "kernel does not support this uprobe.multi load"
 
 test_expect_success 'status reports the target path and two functions' '
@@ -79,7 +81,10 @@ assert doc["upatch"]["location"] == \
     "uprobe.multi//tmp/shirudo-test-uprobe-target (2 funcs)"
 # The kernel counts none of the runs it skips of a uprobe.
 assert doc["upatch"]["missed_runs"] is None, doc
-assert doc["upatch"]["programs"] == [], doc
+assert doc["upatch"]["programs"] == [{
+    "location": doc["upatch"]["location"],
+    "program_id": doc["upatch"]["program_id"],
+    "missed_runs": None}], doc
 PY
 '
 
@@ -96,7 +101,7 @@ PY
 '
 
 test_expect_success 'uretprobe.multi loads, runs on both returns and unloads' '
-	"$SHIRUDO_BIN" upatch load "$RET_LOAD" --no-precheck >/dev/null 2>&1 &&
+	"$SHIRUDO_BIN" upatch load "$RET_LOAD" >/dev/null 2>&1 &&
 	[ -e "$RET_PIN" ] &&
 	"$RUNTIME" &&
 	"$SHIRUDO_BIN" upatch get "$RET_NAME" --json >"$WORK/ret.json" &&
@@ -109,12 +114,12 @@ assert doc["upatch"]["location"] == \
 hits = next(m for m in doc["upatch"]["maps"] if m["name"] == "hits")
 assert int(hits["entries"][0]["value"], 0) == 2, doc
 PY
-	"$SHIRUDO_BIN" upatch unload "$RET_UNLOAD" --no-precheck >/dev/null 2>&1 &&
+	"$SHIRUDO_BIN" upatch unload "$RET_UNLOAD" >/dev/null 2>&1 &&
 	[ ! -e "$RET_PIN" ]
 '
 
 test_expect_success 'a sleepable uprobe.multi.s reads user memory on both calls and unloads' '
-	"$SHIRUDO_BIN" upatch load "$SLEEP_LOAD" --no-precheck >/dev/null 2>&1 &&
+	"$SHIRUDO_BIN" upatch load "$SLEEP_LOAD" >/dev/null 2>&1 &&
 	[ -e "$SLEEP_PIN" ] &&
 	"$RUNTIME" &&
 	"$SHIRUDO_BIN" upatch get "$SLEEP_NAME" --json >"$WORK/sleep.json" &&
@@ -127,29 +132,31 @@ assert doc["upatch"]["location"] == \
 hits = next(m for m in doc["upatch"]["maps"] if m["name"] == "hits")
 assert int(hits["entries"][0]["value"], 0) == 2, doc
 PY
-	"$SHIRUDO_BIN" upatch unload "$SLEEP_UNLOAD" --no-precheck >/dev/null 2>&1 &&
+	"$SHIRUDO_BIN" upatch unload "$SLEEP_UNLOAD" >/dev/null 2>&1 &&
 	[ ! -e "$SLEEP_PIN" ]
 '
 
 # check_single <name> <prefix>: load, run fooFunc once, check, unload.
+# The location names the signed path, where the kernel has the descriptor
+# the load attached through.
 check_single() {
 	pin="/run/shirudo/bpffs/upatches/$1/link"
-	"$SHIRUDO_BIN" upatch load "$FIXTURES/$1.upatch" --no-precheck >/dev/null 2>&1 &&
+	"$SHIRUDO_BIN" upatch load "$FIXTURES/$1.upatch" >/dev/null 2>&1 &&
 	[ -e "$pin" ] &&
 	"$RUNTIME" &&
 	"$SHIRUDO_BIN" upatch get "$1" --json >"$WORK/$1.json" &&
-	python3 - "$WORK/$1.json" "$2" <<'PY' &&
+	python3 - "$WORK/$1.json" "$2" "$RUNTIME" <<'PY' &&
 import json
 import re
 import sys
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
-want = re.escape(sys.argv[2]) + r"//proc/self/fd/[0-9]+\+0x[0-9a-f]+"
+want = re.escape(sys.argv[2] + "/" + sys.argv[3]) + r"\+0x[0-9a-f]+"
 location = doc["upatch"]["location"]
 assert re.fullmatch(want, location), {"pattern": want, "location": location}
 hits = next(m for m in doc["upatch"]["maps"] if m["name"] == "hits")
 assert int(hits["entries"][0]["value"], 0) == 1, doc
 PY
-	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$1.unload.upatch" --no-precheck >/dev/null 2>&1 &&
+	"$SHIRUDO_BIN" upatch unload "$FIXTURES/$1.unload.upatch" >/dev/null 2>&1 &&
 	[ ! -e "$pin" ]
 }
 

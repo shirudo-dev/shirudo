@@ -15,7 +15,7 @@ TPM directly goes around every check shirudo makes. This checklist lists
 what a production target needs beyond :doc:`/operate/plan/system-requirements`,
 and says for each item whether shirudo checks it.
 
-The ``Checked`` column reads:
+The ``Checked`` column holds one of these values:
 
 - ``init fails``: init refuses to bring enforcement up without it
 - ``warns``: init logs a warning and continues
@@ -206,6 +206,14 @@ TPM
    * - A ``device:`` TCTI
      - A software TPM or another TCTI is for development.
      - init fails: an active target refuses any other TCTI
+   * - A Secure Boot key of their own for images with ``tpm.mode =
+       none``, where a fleet has targets of both modes
+     - A machine boots every UKI its firmware trusts. Root on a target
+       with a TPM that trusts the key of both installs the other UKI,
+       and the target comes up without evidence. ``init`` locks it only
+       while its eventlog or its TPM shows the earlier boots
+       (:ref:`R32 <tm-r32>`).
+     - no
    * - Custody of the TPM owner password, when the TPM has one
      - The password is in the UKI's initrd and readable by root in the
        runtime image.
@@ -227,11 +235,12 @@ Host files
    * - Item
      - Why
      - Checked
-   * - ``/etc/shirudo/map-export.env`` and
-       ``/etc/shirudo/bpm/environment`` empty, or owned by root with mode
-       ``0600`` and reviewed
-     - The timer services read them, and they are host files outside the
-       signed config. Their variables reach processes with shirudo's
+   * - ``/etc/shirudo/bpm/environment`` empty, or owned by root with
+       mode ``0600`` and reviewed; the config image's ``map-export.env``
+       owned by root with mode ``0600`` and reviewed
+     - The timer services read them. The bpm file is a host file
+       outside the signed config, and a drop-in can add variables to
+       any unit. Their variables reach processes with shirudo's
        authority: ``BPM_OCI_SCHEME=http`` switches registry traffic to
        cleartext, ``BPM_OCI_CA_FILE`` adds a trusted CA, and the
        ``OTEL_EXPORTER_OTLP_*`` variables name an export destination when
@@ -239,18 +248,16 @@ Host files
        installs.
      - partly: the overrides ``SHIRUDO_KEYS_DIR``, ``SHIRUDO_TPM_TCTI``,
        ``SHIRUDO_TPM_OWNER_AUTH``, ``SHIRUDO_EVENTLOG_PATH``,
-       ``SHIRUDO_EVENTLOG_PENDING_PATH``, ``SHIRUDO_INITRD_RELEASE`` and
-       ``SHIRUDO_SYSROOT`` are refused
-   * - ``/etc/shirudo/init.env`` absent
-     - ``shirudo.service`` reads it unless the drop-in from
-       ``shirudo-gen-runtime`` clears it, as
-       :ref:`unit-drop-ins` installs.
-     - no
+       ``SHIRUDO_EVENTLOG_PENDING_PATH`` and ``SHIRUDO_INITRD_RELEASE``
+       are refused, and so are ``TSS2_LOGFILE``, ``SSLKEYLOGFILE`` and
+       ``SYSTEMD_MEASURE_LOG_USERSPACE``, which name a file
 
 Related
 -------
 
 - :doc:`/operate/plan/system-requirements` for what shirudo needs to run
+- :doc:`/operate/deploy/production-kernel` for the kernel the tree builds
+  and its module signing key
 - :doc:`/operate/deploy/boot-integration` for the UKI, the command line and the
   config PCR
 - :doc:`/operate/run/attest` for the checks that catch a target booted

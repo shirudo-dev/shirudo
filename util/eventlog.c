@@ -347,7 +347,7 @@ static int adopt_pending(void)
  * namespace. A file beside the log is root's to cover with another
  * labeled inode in a namespace of its own, where a command would lock
  * that one and undo the pins of a load still in flight, which then
- * measures an upatch nothing runs. Only a log the environment names,
+ * measures a upatch nothing runs. Only a log the environment names,
  * which image_enter() allows on a host without shirudo's config alone,
  * keeps its lock beside it.
  */
@@ -430,11 +430,43 @@ int eventlog_replay(__u8 out[32])
 	return ret;
 }
 
+/*
+ * A boot keeps its register in the TPM or in a map, never both: a record
+ * of the other kind is root's, and read as the last one it would stand
+ * for the records before it.
+ */
+static bool init_kind_changes(const struct eventlog_init *out, bool in_map)
+{
+	return out->records && out->in_map != in_map;
+}
+
+/* The init record of a register in a BPF map, which no TPM field describes. */
+static int init_line_map(const char *epoch_hex, bool initrd,
+			 struct eventlog_init *out)
+{
+	__u8 epoch[32];
+
+	if (init_kind_changes(out, true) ||
+	    strlen(epoch_hex) != 2 * sizeof(epoch) ||
+	    hex_decode(epoch_hex, epoch, sizeof(epoch)))
+		return -EINVAL;
+	out->records++;
+	if (out->in_map && !memcmp(out->epoch, epoch, sizeof(epoch)))
+		out->records_epoch++;
+	else
+		out->records_epoch = 1;
+	out->in_map = true;
+	out->initrd = initrd;
+	memcpy(out->epoch, epoch, sizeof(epoch));
+	return 0;
+}
+
 static int init_line(const char *line, size_t len, bool is_init, void *ctx)
 {
 	char writer_public[2 * TPM_NV_RSA_BYTES + 1];
 	char pcr_before[2 * 32 + 1], name[2 * TPM_NAME_LEN + 1];
 	char phase_before[2 * 32 + 1], anchor[2 * 32 + 1], bound_in[8];
+	char epoch[2 * 32 + 1];
 	struct eventlog_init *out = ctx;
 	__s64 pcr = -1, reset_count = -1;
 	struct json_field f[] = {
@@ -453,14 +485,22 @@ static int init_line(const char *line, size_t len, bool is_init, void *ctx)
 		  0, NULL, 0 },
 		{ "nv_writer_public", JSON_T_STRING, writer_public,
 		  sizeof(writer_public), 0, NULL, 0 },
+		{ "register_epoch", JSON_T_STRING, epoch, sizeof(epoch), 0,
+		  NULL, 0 },
 	};
 	bool have_reset_count;
 
 	if (!is_init)
 		return 0;
 	bound_in[0] = '\0';
-	if (json_parse(line, len, f, 8) || !f[0].seen || !f[1].seen ||
-	    !f[2].seen || !f[3].seen || !f[5].seen || pcr < 0 || pcr >= 24 ||
+	if (json_parse(line, len, f, ARRAY_SIZE(f)))
+		return -EINVAL;
+	if (f[8].seen && !f[1].seen)
+		return init_line_map(epoch, f[6].seen &&
+				     !strcmp(bound_in, "initrd"), out);
+	if (init_kind_changes(out, false) || f[8].seen || !f[0].seen ||
+	    !f[1].seen || !f[2].seen || !f[3].seen || !f[5].seen ||
+	    pcr < 0 || pcr >= 24 ||
 	    (f[4].seen && (reset_count < 0 || reset_count > UINT32_MAX)) ||
 	    strlen(name) != 2 * TPM_NAME_LEN ||
 	    hex_decode(pcr_before, out->pcr_before, 32) ||
@@ -477,6 +517,7 @@ static int init_line(const char *line, size_t len, bool is_init, void *ctx)
 	 * reset in between.
 	 */
 	have_reset_count = f[4].seen;
+	out->in_map = false;
 	out->records++;
 	if (out->records == 1 ||
 	    (have_reset_count && out->have_reset_count &&
@@ -488,6 +529,40 @@ static int init_line(const char *line, size_t len, bool is_init, void *ctx)
 	out->reset_count = (__u32)reset_count;
 	out->name_len = TPM_NAME_LEN;
 	out->pcr = (__u32)pcr;
+	return 0;
+}
+
+static bool is_tpm_init(const char *line, size_t len)
+{
+	char type[32], name[2 * TPM_NAME_LEN + 1];
+	struct json_field f[] = {
+		{ "type", JSON_T_STRING, type, sizeof(type), 0, NULL, 0 },
+		{ "nv_name", JSON_T_STRING, name, sizeof(name), 0, NULL, 0 },
+	};
+
+	type[0] = '\0';
+	return !json_parse(line, len, f, ARRAY_SIZE(f)) && f[1].seen &&
+	       !strcmp(type, "init");
+}
+
+int eventlog_had_tpm(bool *out)
+{
+	const char *line;
+	size_t len = 0, n;
+	char *buf = NULL;
+	int ret;
+
+	*out = false;
+	ret = read_log(&buf, &len);
+	if (ret)
+		return ret == -ENOENT ? 0 : ret;
+	for_each_token(line, n, buf, strlen(buf), "\n") {
+		if (is_tpm_init(line, n)) {
+			*out = true;
+			break;
+		}
+	}
+	xfree(buf, len + 1);
 	return 0;
 }
 
@@ -541,11 +616,71 @@ static int tree_op_line(const char *line, size_t len, bool is_init,
 
 	if (json_parse(line, len, f, ARRAY_SIZE(f)))
 		return -EINVAL;
-	if (f[0].seen && !strcmp(type, "tree_op") && tree[0].seen &&
-	    tree[1].seen && seq == t->seq &&
-	    !strcmp(digest, t->operation_digest))
+	if (!f[0].seen)
+		return 0;
+	/* What the node measured for a tree it has left is not this tree's. */
+	if (!strcmp(type, "tree_leave"))
+		t->found = false;
+	else if (!strcmp(type, "tree_op") && tree[0].seen && tree[1].seen &&
+		 seq == t->seq && !strcmp(digest, t->operation_digest))
 		t->found = true;
 	return 0;
+}
+
+struct tree_leave_ctx {
+	const char	*tree_id;
+	const char	*projection_root;
+	__s64		last_seq;
+	bool		last;
+};
+
+static int tree_leave_line(const char *line, size_t len, bool is_init,
+			   void *ctx)
+{
+	char type[32], tree_id[CHAIN_TREE_ID_MAX + 1], root[2 * 32 + 1];
+	struct tree_leave_ctx *t = ctx;
+	__s64 seq = -1;
+	struct json_field leave[] = {
+		{ "tree_id", JSON_T_STRING, tree_id, sizeof(tree_id), 0, NULL,
+		  0 },
+		{ "last_seq", JSON_T_INT, &seq, 0, 0, NULL, 0 },
+		{ "projection_root", JSON_T_STRING, root, sizeof(root), 0,
+		  NULL, 0 },
+	};
+	struct json_field f[] = {
+		{ "type", JSON_T_STRING, type, sizeof(type), 0, NULL, 0 },
+		{ "leave", JSON_T_OBJECT, NULL, 0, 0, leave,
+		  ARRAY_SIZE(leave) },
+	};
+
+	if (json_parse(line, len, f, ARRAY_SIZE(f)))
+		return -EINVAL;
+	if (!f[0].seen)
+		return 0;
+	if (!strcmp(type, "tree_op"))
+		t->last = false;
+	else if (!strcmp(type, "tree_leave"))
+		t->last = leave[0].seen && leave[1].seen && leave[2].seen &&
+			  seq == t->last_seq && !strcmp(tree_id, t->tree_id) &&
+			  !strcmp(root, t->projection_root);
+	return 0;
+}
+
+int eventlog_tree_leave_last(const char *tree_id, __s64 last_seq,
+			     const char *projection_root)
+{
+	struct tree_leave_ctx t = {
+		.tree_id = tree_id, .projection_root = projection_root,
+		.last_seq = last_seq,
+	};
+	int ret;
+
+	ret = walk_boot(tree_leave_line, &t);
+	if (ret == -ENOENT)
+		return 0;
+	if (ret)
+		return ret;
+	return t.last;
 }
 
 int eventlog_tree_op_measured(__s64 seq, const char *operation_digest)
@@ -569,8 +704,8 @@ static const struct {
 	__u32		type;
 	bool		load;
 } upatch_records[] = {
-	{ "upatch_load",	"load",		UPATCH_TYPE_BPF,	true },
-	{ "upatch_unload",	"unload",	UPATCH_TYPE_BPF,	false },
+	{ "upatch_load",	"load",		UPATCH_TYPE_SIGNED_BPF,	true },
+	{ "upatch_unload",	"unload",	UPATCH_TYPE_SIGNED_BPF,	false },
 	{ "java_load",		"java-load",	UPATCH_TYPE_JAVA,	true },
 	{ "java_unload",	"java-unload",	UPATCH_TYPE_JAVA,	false },
 };
@@ -634,16 +769,27 @@ struct upatches_set {
 	const struct json_field	*entry;
 };
 
+/* Pin and archive membership use the same bytes as measurement replay. */
+static int upatches_member(struct upatches_ctx *u, enum eventlog_upatch_event event)
+{
+	__u8 payload[UPATCH_PAYLOAD_HASH_LEN];
+
+	if (!upatch_name_valid(u->name) ||
+	    hex_decode(u->payload_hex, payload, sizeof(payload)))
+		return -EINVAL;
+	hex_encode(payload, sizeof(payload), u->payload_hex);
+	return u->cb(event, u->name, u->payload_hex, u->ctx);
+}
+
 /* The buffers are the upatch member's too: an entry names both itself. */
 static int upatches_set_entry(void *arg)
 {
 	struct upatches_set *s = arg;
 	struct upatches_ctx *u = s->u;
 
-	if (!s->entry[0].seen || !s->entry[1].seen ||
-	    !upatch_member_valid(u->name, u->payload_hex))
+	if (!s->entry[0].seen || !s->entry[1].seen)
 		return -EINVAL;
-	u->ret = u->cb(EVENTLOG_UPATCH_LOAD, u->name, u->payload_hex, u->ctx);
+	u->ret = upatches_member(u, EVENTLOG_UPATCH_LOAD);
 	u->name[0] = '\0';
 	u->payload_hex[0] = '\0';
 	return u->ret;
@@ -688,10 +834,9 @@ static int upatches_line(const char *line, size_t len, bool is_init,
 		return 0;
 	if (!eventlog_upatch_record_parse(type, &payload_type, &load))
 		return 0;
-	if (!f[2].seen || !upatch_member_valid(u->name, u->payload_hex))
+	if (!f[2].seen)
 		return -EINVAL;
-	return u->cb(load ? EVENTLOG_UPATCH_LOAD : EVENTLOG_UPATCH_UNLOAD,
-		     u->name, u->payload_hex, u->ctx);
+	return upatches_member(u, load ? EVENTLOG_UPATCH_LOAD : EVENTLOG_UPATCH_UNLOAD);
 }
 
 int eventlog_boot_upatches(int (*cb)(enum eventlog_upatch_event event,

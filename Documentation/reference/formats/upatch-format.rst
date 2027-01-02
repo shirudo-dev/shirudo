@@ -8,10 +8,9 @@
 .upatch format
 ==============
 
-A ``.upatch`` file is the signed container that :doc:`/reference/cli/build`
-writes and that :doc:`/reference/cli/upatch-load` and
-:doc:`/reference/cli/upatch-unload` consume. One layout serves both a load
-artifact and an unload directive. The structures are defined in
+A ``.upatch`` file is a container that :doc:`/reference/cli/build` writes.
+:doc:`/reference/cli/upatch-load` and :doc:`/reference/cli/upatch-unload`
+consume signed artifacts. The structures are defined in
 :src:`include/shirudo/upatch.h`. The writer is :src:`tools/shirudo-build/package.c`
 and the reader is :src:`util/upatch.c`.
 
@@ -53,10 +52,6 @@ order and what ``data`` holds.
      - ``data_off``, ``data_len``
      - The loader's data blob (``gen_loader_opts.data``), then the signed
        sections, their directory and the trailer.
-   * - ``metadata``
-     - ``metadata_off``, ``metadata_len``
-     - Absent. ``shirudo build`` sets both fields to 0. The target never
-       reads this region.
 
 .. figure:: /images/reference-upatch-layout.svg
    :alt: A strip of the file: an unsigned 360-byte header, then
@@ -109,7 +104,8 @@ Header
    * - 272
      - 32
      - ``payload_sha256``
-     - SHA-256 of ``loader_insns || data``, the bytes the signature covers.
+     - SHA-256 of ``loader_insns || data``. For a signed artifact these
+       are the bytes the signature covers.
    * - 304
      - 4
      - ``loader_insns_off``
@@ -125,14 +121,14 @@ Header
    * - 316
      - 4
      - ``signature_len``
-     - Non-zero.
+     - Non-zero for signed artifacts.
    * - 320
      - 4
-     - ``metadata_off``
+     - ``reserved2``
      - 0.
    * - 324
      - 4
-     - ``metadata_len``
+     - ``reserved3``
      - 0.
    * - 328
      - 4
@@ -145,7 +141,7 @@ Header
    * - 336
      - 4
      - ``log_buf_sz``
-     - Writers set 1048576. The target ignores the field and sizes its
+     - Writers set 1,048,576. The target ignores the field and sizes its
        verifier log at 16 MiB.
    * - 340
      - 4
@@ -165,13 +161,34 @@ Header
    * - 352
      - 4
      - ``type``
-     - ``1`` (``UPATCH_TYPE_BPF``) or ``2`` (``UPATCH_TYPE_JAVA``), see
-       `Java payloads`_. Equal to the signed ``PTYP`` section, or 1 where
-       there is none.
+     - SignedBPF (``UPATCH_TYPE_SIGNED_BPF``) is ``1``.
+       Java (``UPATCH_TYPE_JAVA``) is ``2`` (see `Java payloads`_).
+       PlainBPF (``UPATCH_TYPE_PLAIN_BPF``) is ``3`` (see
+       `Unsigned BPF objects`_).
+       For signed artifacts, equal to the signed ``PTYP`` section, or
+       ``1`` if absent.
    * - 356
      - 4
      - ``reserved1``
      - 0.
+
+Unsigned BPF objects
+--------------------
+
+``shirudo build --bpf`` writes an artifact with the header followed by
+the relocatable BPF ELF object, byte for byte. ``data_off`` is ``360``
+and ``data_len`` is the size of the ELF object. ``payload_sha256`` is
+the digest of those ELF bytes. The flags, loader fields, signature
+offset and signature length are zero. The data contains only ELF bytes.
+Every command that reads a ``.upatch`` refuses this format, and
+``upatch load`` and ``upatch info`` say that the file is an unsigned BPF
+object.
+
+shirudo writes this format for other programs that take a BPF object in
+a ``.upatch`` container and does not use it itself. No part of the file
+is signed. Whoever changes the object can write its new digest into the
+header as well, so ``payload_sha256`` finds a damaged file but not a
+changed one, and nothing in the file shows who built it.
 
 Signature
 ---------
@@ -184,7 +201,7 @@ Signature
      - Value
    * - Signed bytes
      - ``loader_insns`` followed by ``data``, exactly as stored. The header
-       and ``metadata`` are outside the signature.
+       is outside the signature.
    * - Encoding
      - DER CMS ``SignedData``, detached (no encapsulated content), no
        certificates. The signer is identified by its subject key
@@ -213,7 +230,7 @@ check.
 Signed sections
 ---------------
 
-What the target needs beyond the loader rides inside ``data``, behind the
+``data`` also holds what the target needs beyond the loader, after the
 loader's own bytes, so the signature covers it, as Figure 1 shows. The
 loader addresses only its own prefix of ``data``. The writer aligns each
 section and the directory to 8 bytes from the start of ``data`` and fills
@@ -335,19 +352,25 @@ Section tags
      - variable, non-zero
      - The Java agent ``.jar``, byte for byte. Required in a Java load
        artifact.
+   * - ``UCFG``
+     - ``0x47464355``
+     - 288
+     - The binding of a config upatch to its base, see `UCFG section`_.
+       Present in a load artifact that ``shirudo build --config-base``
+       made, never beside ``SHPL``.
 
 For a BPF payload the writer emits ``NAME``, then ``UNLD`` for an unload
-directive, or ``UPGM`` and optional ``DCDB`` and ``SHPL`` sections for a
-load artifact. For a Java payload it emits ``NAME`` and ``PTYP``, then
-``UNLD`` for an unload directive or ``JAVA`` for a load artifact.
+directive, or ``UPGM`` and optional ``DCDB``, ``SHPL`` and ``UCFG``
+sections for a load artifact. For a Java payload it emits ``NAME`` and
+``PTYP``, then ``UNLD`` for an unload directive or ``JAVA`` for a load
+artifact.
 
 Java payloads
 ~~~~~~~~~~~~~
 
 A Java payload (``type`` 2) carries a Java agent ``.jar`` instead of a BPF
-loader. It has no loader instructions and no ``metadata``, and
-``loader_insns_off``, ``log_buf_sz``, ``nr_maps``, ``nr_progs`` and
-``rodata_data_off`` are 0. Its ``data`` holds only signed sections, so the
+loader. It has no loader instructions, and ``loader_insns_off``,
+``log_buf_sz``, ``nr_maps``, ``nr_progs`` and ``rodata_data_off`` are 0. Its ``data`` holds only signed sections, so the
 signature covers ``data`` alone and ``payload_sha256`` is SHA-256 of
 ``data``. The kernel never sees a Java payload. The target verifies its
 signature in userspace with OpenSSL, against the unrevoked certificates of
@@ -421,7 +444,7 @@ Each program entry is 160 bytes:
        function; the file offset the target uses is in the ``UPUT`` record.
        For XDP, a
        little-endian ``u32 device_classes`` followed by ``u32 reserved``
-       (0). The mask is nonzero and uses only bits 1 (network-facing),
+       (0). The mask is non-zero and uses only bits 1 (network-facing),
        2 (virtual), 8 (VM) and 16 (unknown); 27 selects all classes.
        0 for every other kind and role.
    * - +16
@@ -431,7 +454,9 @@ Each program entry is 160 bytes:
        ``kretprobe``, the function or the ``0x`` file offset as written for
        ``uprobe`` and ``uretprobe``, the function glob for ``uprobe.multi``
        and ``uretprobe.multi`` (no ``,`` or ``|``). Empty for every other
-       kind and role.
+       kind and role, ``kprobe.multi`` and ``kretprobe.multi`` included,
+       whose names are in the ``UPKS`` record, and
+       ``<provider>:<name>`` for ``usdt``.
    * - +144
      - 16
      - ``map``
@@ -505,6 +530,16 @@ Each program entry is 160 bytes:
      - ``uretprobe/<absolute-path>:<function>``,
        ``uretprobe/<absolute-path>:0x<file-offset>``, and their
        ``uretprobe.s`` forms
+   * - 12
+     - kprobe.multi
+     - ``kprobe.multi/<symbol>[,<symbol>...]``
+   * - 13
+     - kretprobe.multi
+     - ``kretprobe.multi/<symbol>[,<symbol>...]``
+   * - 14
+     - usdt
+     - ``usdt/<absolute-path>:<provider>:<name>``,
+       ``usdt.s/<absolute-path>:<provider>:<name>``
 
 :doc:`/upatches/write/attach-kinds` describes how the target attaches each kind.
 XDP retains the 160-byte entry and UPGM version 1; readers that do not
@@ -513,9 +548,12 @@ refuses a device-class mask that sets a bit outside 27, which bit 4 is,
 and a table whose XDP entries share a class.
 :doc:`/upatches/write/attach-kinds` says how a device is classified.
 
-When any entry has kind 7, 9, 10 or 11, one ``UPUT`` block follows the
-program entries and ends the section. Without such an entry the section
-ends after the program entries.
+When any entry has kind 7, 9, 10, 11 or 14, one ``UPUT`` block follows
+the program entries. When any entry has kind 12 or 13, one ``UPKS``
+block follows, after the ``UPUT`` block where there is one. When any
+entry has kind 14, one ``UPUS`` block follows the blocks before it. The
+last block ends the section, and without any of them the section ends
+after the program entries.
 
 .. list-table::
    :header-rows: 1
@@ -536,8 +574,8 @@ ends after the program entries.
    * - +8
      - 4
      - ``nr_targets``
-     - Number of target records, equal to the number of kind 7, 9, 10 and
-       11 entries.
+     - Number of target records, equal to the number of kind 7, 9, 10, 11
+       and 14 entries.
    * - +12
      - 4
      - ``reserved``
@@ -555,8 +593,8 @@ variable parts:
      - Value
    * - +0
      - ``prog_idx``
-     - Index of a kind 7, 9, 10 or 11 program entry. Each such entry has
-       exactly one record.
+     - Index of a kind 7, 9, 10, 11 or 14 program entry. Each such entry
+       has exactly one record.
    * - +4
      - ``path_len``
      - Length of the path, 1 to 4095.
@@ -565,7 +603,8 @@ variable parts:
      - Length of the GNU build ID, 1 to 64.
    * - +12
      - ``nr_offsets``
-     - Number of offsets, 1 to 1048576; exactly 1 for kinds 10 and 11.
+     - Number of offsets, 1 to 1,048,576; exactly 1 for kinds 10 and 11.
+       For kind 14, one per site of the probe.
    * - +16
      - path
      - ``path_len`` bytes, an absolute path without a NUL.
@@ -576,6 +615,176 @@ variable parts:
      - offsets
      - ``nr_offsets`` little-endian ``u64`` ELF file offsets, strictly
        increasing.
+
+The ``UPKS`` block names the kernel functions of the kprobe multi
+programs:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 8 6 20 66
+
+   * - Offset
+     - Size
+     - Field
+     - Value
+   * - +0
+     - 4
+     - ``magic``
+     - ``0x534b5055``, the bytes ``UPKS``.
+   * - +4
+     - 4
+     - ``version``
+     - ``1``.
+   * - +8
+     - 4
+     - ``nr_targets``
+     - Number of target records, equal to the number of kind 12 and 13
+       entries.
+   * - +12
+     - 4
+     - ``reserved``
+     - 0.
+
+Each target record is a 12-byte head followed, without padding, by its
+names:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 14 20 66
+
+   * - Offset
+     - Field
+     - Value
+   * - +0
+     - ``prog_idx``
+     - Index of a kind 12 or 13 program entry. Each such entry has
+       exactly one record.
+   * - +4
+     - ``nr_syms``
+     - Number of names, 1 to 1,048,576.
+   * - +8
+     - ``syms_len``
+     - Length of the names that follow.
+   * - +12
+     - names
+     - ``nr_syms`` NUL-terminated names in strictly ascending byte order,
+       which fill ``syms_len`` bytes exactly. A name is 1 to 511 printable
+       ASCII bytes without a space, ``,``, ``*``, ``?`` or ``|``.
+
+The ``UPUS`` block holds the argument specs of the usdt programs and
+which spec and semaphore each site takes. A 24-byte header comes first:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 8 6 20 66
+
+   * - Offset
+     - Size
+     - Field
+     - Value
+   * - +0
+     - 4
+     - ``magic``
+     - ``0x53555055``, the bytes ``UPUS``.
+   * - +4
+     - 4
+     - ``version``
+     - ``1``.
+   * - +8
+     - 4
+     - ``machine``
+     - The ``e_machine`` of the probed binaries: 62 (x86-64), 183 (arm64)
+       or 243 (riscv64).
+   * - +12
+     - 4
+     - ``nr_specs``
+     - Number of specs, 1 to 4096.
+   * - +16
+     - 4
+     - ``nr_targets``
+     - Number of target records, equal to the number of kind 14 entries.
+   * - +20
+     - 4
+     - ``reserved``
+     - 0.
+
+``nr_specs`` specs follow, each an 8-byte head, a little-endian ``u32
+nr_args`` of 0 to 12 and a ``u32`` 0, followed by ``nr_args`` args of 16
+bytes:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 8 6 20 66
+
+   * - Offset
+     - Size
+     - Field
+     - Value
+   * - +0
+     - 1
+     - ``type``
+     - 0 a constant, 1 a register, 2 memory at a register plus
+       ``val_off``, 3 memory at a base plus a scaled index plus
+       ``val_off``, which only x86-64 has.
+   * - +1
+     - 1
+     - ``size``
+     - 1, 2, 4 or 8 bytes.
+   * - +2
+     - 1
+     - ``is_signed``
+     - 0 or 1.
+   * - +3
+     - 1
+     - ``scale_shift``
+     - The index's scale as a shift, 0 to 3, for type 3; 0 otherwise.
+   * - +4
+     - 1
+     - ``reg``
+     - The register, numbered for ``machine``: x86-64 0 ``rip``, then
+       ``rax``, ``rbx``, ``rcx``, ``rdx``, ``rsi``, ``rdi``, ``rbp``,
+       ``rsp``, ``r8`` to ``r15``; arm64 0 to 30 ``x0`` to ``x30`` and 31
+       ``sp``; riscv64 the register's number, 1 to 31. 0 for type 0.
+   * - +5
+     - 1
+     - ``idx_reg``
+     - The index register for type 3, 0 otherwise.
+   * - +6
+     - 2
+     - ``reserved``
+     - 0.
+   * - +8
+     - 8
+     - ``val_off``
+     - The constant for type 0, the offset for types 2 and 3, 0 for
+       type 1. Little-endian and signed.
+
+Then ``nr_targets`` records, each a little-endian ``u32 prog_idx`` of a
+kind 14 entry and a ``u32 nr_sites`` equal to the ``nr_offsets`` of that
+entry's ``UPUT`` record, followed by ``nr_sites`` sites of 16 bytes in
+the order of those offsets:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 8 6 20 66
+
+   * - Offset
+     - Size
+     - Field
+     - Value
+   * - +0
+     - 4
+     - ``spec_id``
+     - Index of the site's spec, below ``nr_specs``; the BPF cookie of
+       the site's offset.
+   * - +4
+     - 4
+     - ``reserved``
+     - 0.
+   * - +8
+     - 8
+     - ``ref_ctr_offset``
+     - File offset of the site's semaphore, or 0 for none.
 
 DCDB section
 ~~~~~~~~~~~~
@@ -727,6 +936,58 @@ the pattern matches, without following a symbolic link there. It takes
 the entries from the copy of the artifact the kernel verified, not from
 the file again.
 
+UCFG section
+~~~~~~~~~~~~
+
+``UCFG`` makes a load artifact a config upatch. A config has no programs:
+its loader creates its maps, ``.rodata`` among them, and attaches
+nothing. The target then puts the map the section names into one slot of
+an outer map of the base upatch, a ``BPF_MAP_TYPE_ARRAY_OF_MAPS`` with
+4-byte keys that the base pins under the name the section gives. The base's programs read the config's values
+through that slot. An unload of the config puts an empty map of the
+same shape, whose value is all zeros, into the slot.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 8 6 24 62
+
+   * - Offset
+     - Size
+     - Field
+     - Value
+   * - +0
+     - 4
+     - ``magic``
+     - ``0x47464355``, the bytes ``UCFG``.
+   * - +4
+     - 4
+     - ``version``
+     - ``1``.
+   * - +8
+     - 4
+     - ``map_idx``
+     - Index of the config's map in the loader's map descriptor array,
+       less than ``nr_maps`` and 64. The builder takes the ``.rodata``
+       map.
+   * - +12
+     - 4
+     - ``key``
+     - The key of the slot in the base's outer map.
+   * - +16
+     - 256
+     - ``base``
+     - The name of the base upatch, NUL-padded, a valid upatch name.
+   * - +272
+     - 16
+     - ``map``
+     - The name of the base's pinned outer map, NUL-padded: letters,
+       digits and ``_``, not starting with ``obs_i_``.
+
+The target loads a config only when its base is loaded and was signed by
+the same key, the outer map the section names is pinned with a suitable
+type, and its slot is empty; :doc:`/reference/failure-categories` gives
+the refusal for each. A base with a config loaded cannot be unloaded.
+
 Header fields outside the signature
 -----------------------------------
 
@@ -770,10 +1031,8 @@ signed bytes and trusts others as they are.
        other signed bytes.
    * - ``log_buf_sz``
      - Ignored.
-   * - ``metadata_off``, ``metadata_len``
-     - Bounds-checked. Not read on the target.
-   * - ``magic``, ``version``, ``type``, ``reserved1``, section offsets and
-       lengths
+   * - ``magic``, ``version``, ``type``, ``reserved1`` to ``reserved3``,
+       section offsets and lengths
      - Checked by the reader, see `Reader validation`_.
 
 Reader validation
@@ -787,17 +1046,17 @@ file.
 #. ``magic`` equals ``0x53485244554e4150``.
 #. ``version`` equals 1.
 #. ``name`` contains a NUL.
-#. ``reserved1`` is 0.
-#. ``signature``, ``metadata`` and ``data`` each lie inside the file, and
-   each non-empty one starts at or after offset 360.
+#. ``reserved1``, ``reserved2`` and ``reserved3`` are 0.
+#. ``signature`` and ``data`` each lie inside the file, and each
+   non-empty one starts at or after offset 360.
 #. ``signature_len`` is not 0.
 #. ``type`` is 1 or 2.
 #. For ``type`` 1: ``loader_insns_off`` is at least 360 and a multiple of
    8, ``loader_insns_len`` is a multiple of 8 and not 0, the region lies
    inside the file, and ``rodata_data_off`` is at most ``data_len``.
 #. For ``type`` 2: ``loader_insns_off``, ``loader_insns_len``,
-   ``metadata_len``, ``log_buf_sz``, ``nr_maps``, ``nr_progs`` and
-   ``rodata_data_off`` are 0, and ``data_len`` is not.
+   ``log_buf_sz``, ``nr_maps``, ``nr_progs`` and ``rodata_data_off`` are
+   0, and ``data_len`` is not.
 
 The reader then parses the signed sections. A failure here does not reject
 the file. The reader treats the whole directory as absent, so a load or an
@@ -810,14 +1069,18 @@ unload later refuses for the section it lacks, and
    ``dir_off`` and end where the trailer begins.
 #. Each entry has ``reserved`` 0 and a section that ends at or before
    ``dir_off``.
-#. Each tag is ``NAME``, ``UPGM``, ``UNLD``, ``DCDB``, ``SHPL``, ``PTYP``
-   or ``JAVA``, and appears at most once.
+#. Each tag is ``NAME``, ``UPGM``, ``UNLD``, ``DCDB``, ``SHPL``, ``PTYP``,
+   ``JAVA`` or ``UCFG``, and appears at most once, and ``UCFG`` not with
+   ``SHPL``, ``UNLD``, ``PTYP`` or ``JAVA``.
 #. ``NAME`` is 256 bytes and contains a NUL. ``UPGM`` is not empty.
    ``UNLD`` is 32 bytes. ``PTYP`` is 4 bytes. ``JAVA`` is not empty.
 #. ``DCDB`` has magic ``DCDB``, version 1, at least one entry, all entries
    inside the section, NUL-terminated strings, non-zero ``language``,
    ``api_version``, ``input_format`` and ``export_signal``, and each source
    inside the section behind the entries.
+#. ``UCFG`` is 288 bytes with magic ``UCFG`` and version 1, a valid
+   ``base`` and ``map``, and a ``map_idx`` below ``nr_maps`` and 64, in an
+   artifact whose ``nr_progs`` is 0.
 
 Last, the reader rejects the file unless the header ``type`` equals the
 ``PTYP`` value, or is 1 where the sections carry no ``PTYP``. A Java file
@@ -828,10 +1091,11 @@ CBMC proves these checks of the reader for every header, of a file of
 any size, and for the signed sections, decoders, policy labels and
 program table within the bounds
 :doc:`/contribute/testing/proof-coverage` lists: what the reader accepts
-lies inside the file, and what it refuses leaves nothing behind. Within
-the bounds listed there it also proves that the reader takes what the
-writer lays out, and reads back the header, the signed sections, the
-decoders and the program table as they were written.
+lies inside the file, and when it refuses an input, it keeps no part of
+what it parsed and leaves no memory allocated. Within the bounds listed
+there it also proves that the reader takes what the writer lays out, and
+reads back the header, the signed sections, the decoders and the program
+table as they were written.
 
 Target admission
 ----------------
@@ -900,6 +1164,12 @@ Versioning
    * - ``UPUT``
      - 1
      - Load refused.
+   * - ``UPKS``
+     - 1
+     - Load refused.
+   * - ``UPUS``
+     - 1
+     - Load refused.
    * - ``DCDB``
      - 1
      - Treats the directory as absent.
@@ -913,9 +1183,9 @@ Versioning
 A section tag the reader does not know makes it treat the directory as
 absent. A new section therefore needs readers that know its tag before
 writers emit it. Reserved fields are 0 in every file a writer emits. The
-reader checks ``reserved1``, the directory entries' ``reserved`` and the
-``UPUT`` ``reserved`` field. It does not check ``flags``
-bits 1 to 31 or the ``DCDB`` ``reserved`` field.
+reader checks ``reserved1`` to ``reserved3``, the directory entries'
+``reserved`` and the ``UPUT`` ``reserved`` field. It does not check
+``flags`` bits 1 to 31 or the ``DCDB`` ``reserved`` field.
 
 Limits
 ------
@@ -946,7 +1216,7 @@ Limits
    * - GNU build ID
      - 1 to 64 bytes
    * - ``uprobe.multi`` or ``uretprobe.multi`` offsets per program
-     - 1 to 1048576
+     - 1 to 1,048,576
    * - Decoder source
      - 16 MiB per file
    * - Target verifier log

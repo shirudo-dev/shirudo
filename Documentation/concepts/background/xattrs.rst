@@ -189,8 +189,8 @@ dentry or a file. The hooks that decide a new entry receive the
 directory they change as a ``struct inode``; its dentry is only the new
 entry's ``d_parent``, a pointer the verifier does not trust. Two kernel
 project patches change that (:doc:`/internals/kernel-patches`):
-0003 adds ``inode_mkdir``, ``inode_link``, ``inode_copy_up`` and the ACL
-and inode flag hooks to the sleepable set, and 0004 lets a program pass
+0022 adds ``inode_mkdir``, ``inode_link``, ``inode_copy_up`` and the ACL
+and inode flag hooks to the sleepable set, and 0023 lets a program pass
 ``dentry->d_parent`` to the read kfuncs. Whether a hook can read the
 label it decides by, the directory's or for ``inode_copy_up`` the copied
 inode's, then comes out as follows:
@@ -209,20 +209,20 @@ inode's, then comes out as follows:
      - Never
    * - ``inode_copy_up``
      - No directory; the copied inode as a dentry
-     - With 0003
-     - With 0003
+     - With 0022
+     - With 0022
    * - ``inode_link``, ``inode_mkdir``
      - An inode, and the new entry as a dentry
-     - With 0003
-     - With 0003 and 0004
+     - With 0022
+     - With 0022 and 0023
    * - ``inode_create``, ``inode_mknod``, ``inode_symlink``
      - An inode, and the new entry as a dentry
      - Yes
-     - With 0004
+     - With 0023
    * - ``inode_rename``
      - Two inodes, and both entries as dentries
      - Yes
-     - With 0004
+     - With 0023
    * - ``file_open``
      - A file, when it opens the directory itself
      - Yes
@@ -238,7 +238,7 @@ the policy needs in inode storage, and ``inode_post_setxattr`` and
 changes. The other hooks consult the copy. The copy is a cache, and its
 weak point follows from the table: when the inode leaves the inode
 cache, the copy goes with it, and until a sleepable hook reads the xattr
-again, the other hooks find nothing. A policy has to decide what a
+again, the other hooks find no copy. A policy has to decide what a
 missing copy means at each hook. A task that needs the copy to stay can
 hold the directory or file open, which keeps its inode in memory.
 
@@ -282,7 +282,8 @@ directory in turn, so a subtree created in one go needs no reopen.
 (``SealCopyUp``).
 Like every map of shirudo's, ``seal_dir_marks`` is refused to tasks
 without runtime authority, so userspace can neither read nor change a
-record. See :doc:`/internals/seal`.
+record. :doc:`/internals/seal` explains the seal and draws these steps
+for a file created in a labeled directory.
 
 The second xattr, ``security.bpf.shirudo.payload``, sits on each upatch
 directory in the private bpffs, ``/run/shirudo/bpffs/upatches/<name>``.
@@ -291,8 +292,14 @@ directory in the private bpffs, ``/run/shirudo/bpffs/upatches/<name>``.
 when it differs from the digest the signed unload directive names, or
 cannot be read. shirudo's ``lsm/inode_setxattr`` and
 ``lsm/inode_removexattr`` programs refuse xattr changes in the private
-bpffs to every task without runtime authority (``PinXattr``). See
-:doc:`/reference/files` for the paths.
+bpffs to every task without runtime authority (``PinXattr``). The same
+directory carries ``security.bpf.shirudo.probed`` for a upatch with a
+uprobe: the device and inode of the file each program probes, which
+``shirudo status`` compares with the file the path names now. A upatch
+with a ``uprobe`` or ``uretprobe`` program also carries
+``security.bpf.shirudo.uprobe``, the signed path of the first one, which
+the location of the upatch names. See :doc:`/reference/files` for the
+paths.
 
 Limits
 ------

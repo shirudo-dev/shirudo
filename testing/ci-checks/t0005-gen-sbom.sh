@@ -28,12 +28,12 @@ echo zlib >"$W/sys/libz.a"
 for archive in libc.a libm.a libgcc.a libgcc_eh.a rcrt1.o; do
 	printf '%s\n' "$archive" >"$W/sys/$archive"
 done
-pc "$W/openssl/lib" openssl 3.5.9
+pc "$W/openssl/lib" openssl 3.5.10
 echo ssl >"$W/openssl/lib/libssl.a"
 echo crypto >"$W/openssl/lib/libcrypto.a"
-pc "$W/curl/lib" libcurl 8.18.0
+pc "$W/curl/lib" libcurl 8.24.0
 echo curl >"$W/curl/lib/libcurl.a"
-pc "$W/deps/lib" tss2-esys 4.1.3
+pc "$W/deps/lib" tss2-esys 4.2.1
 echo esys >"$W/deps/lib/libtss2-esys.a"
 cp "$W/openssl/lib/libssl.a" "$W/openssl/lib/libcrypto.a" \
 	"$W/sys/libelf.a" "$W/sys/libz.a" "$W/deps/lib/"
@@ -95,8 +95,8 @@ T=shirudo-target_1.0_amd64.deb
 test_expect_success 'a target package lists its static closure and libbpf' '
 	run sh "$S" "$W/out/$T" &&
 	doc $T "[.packages[].name] | sort == [\"curl\", \"libbpf\", \"libc6-dev\", \"libelf-dev\", \"libgcc-14-dev\", \"openssl\", \"shirudo-target\", \"tpm2-tss\", \"zlib1g-dev\"]" &&
-	doc $T ".packages[] | select(.name == \"openssl\") | .versionInfo == \"3.5.9\"" &&
-	doc $T ".packages[] | select(.name == \"tpm2-tss\") | .versionInfo == \"4.1.3\"" &&
+	doc $T ".packages[] | select(.name == \"openssl\") | .versionInfo == \"3.5.10\"" &&
+	doc $T ".packages[] | select(.name == \"tpm2-tss\") | .versionInfo == \"4.2.1\"" &&
 	doc $T "[.relationships[] | select(.relationshipType == \"CONTAINS\")] | length == 8"
 '
 
@@ -135,6 +135,27 @@ test_expect_success 'an operator package lists libbpf alone and needs no target 
 	run env -u SHIRUDO_TARGET_PKG_CONFIG_PATH -u SHIRUDO_TARGET_STATIC_LIBDIR \
 		sh "$S" "$W/out/shirudo-operator_1.0_amd64.deb" &&
 	doc shirudo-operator_1.0_amd64.deb "[.packages[].name] | sort == [\"libbpf\", \"shirudo-operator\"]"
+'
+
+test_expect_success 'Rust sysroot packages describe the verified archive' '
+	v=$(make -s -C .. rust-version) &&
+	sum=$(printf archive | sha256sum | cut -d" " -f1) &&
+	printf "%s\n" "$sum" >"$W/checksum" &&
+	for pkg in "shirudo-rust-bpf-$v"_"$v"-1_all.deb "shirudo-rust-bpf-$v"-"$v"-1.noarch.rpm; do
+		printf package >"$W/out/$pkg" &&
+		run env RUST_BPF_CHECKSUM_FILE="$W/checksum" sh "$S" "$W/out/$pkg" &&
+		doc "$pkg" ".spdxVersion == \"SPDX-2.3\" and ([.packages[].name] | sort) == [\"rust-std\", \"shirudo-rust-bpf-$v\"]" &&
+		doc "$pkg" ".packages[] | select(.name == \"rust-std\") | .versionInfo == \"$v\" and .licenseDeclared == \"MIT AND Apache-2.0 WITH LLVM-exception\" and .checksums[0].checksumValue == \"$sum\" and .downloadLocation == \"https://github.com/shirudo-dev/shirudo/releases/download/rust-bpf-sysroot-$v-v4/rust-std-$v-bpfel-unknown-none-v4.tar.zst\"" || return 1
+	done
+'
+
+test_expect_success 'a missing or malformed Rust archive checksum fails' '
+	v=$(make -s -C .. rust-version) &&
+	pkg=shirudo-rust-bpf-${v}_${v}-1_all.deb &&
+	printf invalid >"$W/checksum" &&
+	! run env RUST_BPF_CHECKSUM_FILE="$W/checksum" sh "$S" "$W/out/$pkg" &&
+	grep -q "invalid Rust BPF archive checksum" "$W/err" &&
+	! run env -u RUST_BPF_CHECKSUM_FILE sh "$S" "$W/out/$pkg"
 '
 
 test_expect_success 'a static archive no package installed fails' '
