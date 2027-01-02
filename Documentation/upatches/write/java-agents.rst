@@ -138,7 +138,8 @@ those.
 
 :src:`upatches/java-agent/test` has a shield that rewrites a method
 through a hook, and a test that installs and takes it out in running
-JVMs, by an attach and through ``apply``.
+JVMs, by an attach and through ``apply``. The test also checks that the
+shield's change stays when another agent retransforms the class.
 
 .. _java-agents-affects:
 
