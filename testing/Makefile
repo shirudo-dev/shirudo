@@ -127,6 +127,7 @@ TEST_VM_BUNDLE_SOURCES := $(sort $(wildcard \
 		$(ROOT)/upatches/kernel-obs/*.py $(ROOT)/upatches/kernel-obs/Beefile \
 	$(ROOT)/upatches/kernel-obs/decoders/* \
 	$(ROOT)/testing/fixtures/*.py \
+	$(ROOT)/upatches/kernel-cve/sources/cve-2026-98432-ipv4-inet-opt-ireq-opt-uaf/*/* \
 	$(ROOT)/upatches/java-watch/*.c $(ROOT)/upatches/java-watch/decoders/* \
 	$(ROOT)/upatches/metrics-bridge/*.c $(ROOT)/upatches/metrics-bridge/*.h \
 	$(ROOT)/upatches/metrics-bridge/decoders/*))

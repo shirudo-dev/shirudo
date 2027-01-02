@@ -581,6 +581,15 @@ unit tests offline with the pinned Rust toolchain.
        --bpf`` in its parse phase as ``parser_rejected`` with
        ``ENOEXEC``, and adds no pin, no archive and no eventlog line; its
        program loaded with ``bpf()`` is refused as ``LoadNotLoader``.
+   * - ``t3132-mptcp-block``
+     - The CVE-2026-98432 mitigation of ``upatches/kernel-cve``, built
+       from its shipped source, driven by the shipped probe: an MPTCP
+       socket is refused to a user task (``BLOCKED``) while the
+       mitigation is loaded, and a plain TCP socket is created. On a
+       kernel with ``CONFIG_MPTCP``, which ``kernel-ci.conf`` sets, the
+       probe creates the socket (``OPEN``) before the load and after the
+       unload. On a kernel without it the refusal shows only that the
+       hook runs, because the hook comes before the protocol lookup.
    * - ``t3121-rust-upatches``
      - Functional CI shard 1 builds four Rust fixtures with Rust
        nightly-2026-09-17. The upatch guest checks socket and file denials, the

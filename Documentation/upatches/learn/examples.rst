@@ -11,8 +11,8 @@ Example packages
 The tree ships packages under :src:`upatches/`: ``kernel-obs``, a
 complete observability package with arena tables, serializers, decoders
 and generated ``.rodata``, in ``kernel-cve`` three small CVE
-detectors exported from a mitigation campaign and one CVE mitigation,
-each a separate package, ``app-sandbox``, which enforces with
+detectors exported from a mitigation campaign and three CVE
+mitigations, each a separate package, ``app-sandbox``, which enforces with
 policy labels and takes its rules from a config upatch of generated
 ``.rodata``, ``tls-pqc-kex``, which
 changes what a function of a userspace library answers in the tasks
@@ -122,8 +122,8 @@ checked against an exploit.
 :doc:`/upatches/learn/kernel-fix-tutorial` takes the third detector from its fix
 to a package, as an ``fentry`` program.
 
-The directory also holds a mitigation, which the manifest does not
-list: ``cve-2026-31431-af-alg-block.bee`` builds
+The directory also holds mitigations, which the manifest does not
+list. ``cve-2026-31431-af-alg-block.bee`` builds
 ``sources/cve-2026-31431-crypto-algif-aead-copy-fail/mitigation/cve-2026-31431-af-alg-block.bpf.c``
 into a package of the same shape, with ``fixes`` naming CVE-2026-31431.
 Its one program, at ``lsm/socket_create``, refuses every ``AF_ALG``
@@ -138,6 +138,18 @@ publishes it with the detectors. Beside the source a reproducer,
 through a pipe into an ``AF_ALG`` aead socket and reports whether the
 bug corrupted it; ``t3115-af-alg-block`` drives it to check the
 mitigation refuses the socket.
+
+``cve-2026-98432-mptcp-block.bee`` builds a second program at
+``lsm/socket_create``, with ``fixes`` naming CVE-2026-98432, a
+use-after-free in the IPv4 TCP code. It refuses user tasks an
+``AF_INET`` or ``AF_INET6`` socket of ``IPPROTO_MPTCP`` with ``EPERM``
+and counts each refusal in the per-CPU map ``refused``. That closes the
+path through a multipath TCP listener and leaves two others open: the
+race on a plain TCP listener, and the migration of request sockets that
+``net.ipv4.tcp_migrate_req=1`` enables. A listener opened before the load
+keeps working. Its selector is ``CONFIG_MPTCP``. Beside the source
+``reproducer/cve-2026-98432-mptcp-probe.py`` tries to create such a
+socket, without triggering the bug, and ``t3132-mptcp-block`` drives it.
 
 app-sandbox
 -----------

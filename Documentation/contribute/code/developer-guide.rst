@@ -435,7 +435,7 @@ Project layout
    * - :src:`upatches/`
      - The shipped packages: ``kernel-obs`` with its Beefile, and the
        three ``kernel-cve`` detectors and the ``kernel-cve``
-       mitigation, each with a Beefile.
+       mitigations, each with a Beefile.
    * - :src:`systemd/`
      - Unit and timer templates for the target.
    * - :src:`completion/`
