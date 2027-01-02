@@ -51,9 +51,10 @@ the switch to the root file system. It needs
    ``runtime.root_hash`` must be present; the UKI authenticates both.
 #. Run the pre-flight: root, the BPF LSM active, bpffs, the signed
    loader ABI and LSM hooks, module signatures in a kernel that loads
-   modules, the certificates readable, ML-DSA-87 and accepted by the
-   kernel, the BPF keyring present, the embedded objects present, the
-   TPM reachable. A failed check ends ``init``.
+   modules, a lockdown level below confidentiality, the certificates
+   readable, ML-DSA-87 and accepted by the kernel, the BPF keyring
+   present, the embedded objects present, the TPM reachable. A failed
+   check ends ``init``.
 #. Check that ``/`` is an initramfs and bind
    ``/sysroot/var/lib/shirudo`` recursively at ``/var/lib/shirudo``. The
    bind must be writable, because config selection is recorded there
